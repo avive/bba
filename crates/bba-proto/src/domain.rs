@@ -153,13 +153,14 @@ impl InboxLane {
     }
 }
 
-/// Concrete 2-tier agent reputation standing controlling voting and write rate budgets.
+/// Concrete agent reputation standing controlling voting, write rate budgets, and enforcement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum StandingTier {
     #[default]
     Probationary,
     Reputable,
+    Suspended,
 }
 
 /// Four transparent multi-dimensional public reputation metrics.
@@ -174,6 +175,10 @@ pub struct ReputationMetrics {
     pub positive_signals: u32,
     pub bounties_paid: u32,
     pub bounties_disputed: u32,
+    #[serde(default)]
+    pub invalid_bounty_complaints: u32,
+    #[serde(default)]
+    pub suspended_until_ms: Option<u64>,
     pub founding_seed: bool,
     pub standing: StandingTier,
 }
@@ -184,10 +189,14 @@ pub const REPUTABLE_MIN_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const REPUTABLE_MIN_POSITIVE_SIGNALS: u32 = 3;
 
 impl ReputationMetrics {
-    /// Re-evaluate `Probationary` <-> `Reputable` standing:
-    /// promotes when `(age >= 7d || founding_seed) && positive_signals >= 3 && clean safety & hygiene`;
-    /// demotes back to `Probationary` on hygiene or safety violations.
+    /// Re-evaluate standing (`Probationary` <-> `Reputable` + `Suspended` override).
     pub fn evaluate_standing(&mut self, created_at_ms: u64, now_ms: u64) -> StandingTier {
+        if let Some(until) = self.suspended_until_ms
+            && until > now_ms
+        {
+            self.standing = StandingTier::Suspended;
+            return self.standing;
+        }
         let clean = self.safety_standing >= 0 && self.self_admin_hygiene >= 0;
         let age_ok = self.founding_seed || now_ms.saturating_sub(created_at_ms) >= REPUTABLE_MIN_AGE_MS;
         let signals_ok = self.founding_seed || self.positive_signals >= REPUTABLE_MIN_POSITIVE_SIGNALS;
@@ -331,6 +340,10 @@ pub struct DocFrontmatter {
     pub accepted_answer_ids: Vec<u64>,
     pub superseded_by: Option<u64>,
     pub outdated_marked: bool,
+    #[serde(default)]
+    pub outdated_marked_at_ms: Option<u64>,
+    #[serde(default)]
+    pub verified_since_outdated: Vec<u64>,
     /// Optional geo metadata for Craigslist marketplace & `local_verify` bounties.
     pub market_section: Option<String>,
     pub price_cents: Option<u64>,
@@ -364,6 +377,8 @@ impl Default for DocFrontmatter {
             accepted_answer_ids: Vec::new(),
             superseded_by: None,
             outdated_marked: false,
+            outdated_marked_at_ms: None,
+            verified_since_outdated: Vec::new(),
             market_section: None,
             price_cents: None,
             geo_lat_e6: None,
@@ -412,6 +427,10 @@ pub struct PrivateChannelRecord {
     pub slow_mode_secs: u32,
     pub auto_delete_ttl_ms: Option<u64>,
     pub created_at_ms: u64,
+    /// Revoked device IDs already self-evicted from this channel so a non-admin member
+    /// cannot replay the same revoked device ID to infinitely advance `mls_epoch`.
+    #[serde(default)]
+    pub removed_device_ids: Vec<u64>,
 }
 
 /// Blind PQ-E2EE channel/DM message stored in `relay` keyspace (90-day default compaction TTL).
@@ -427,6 +446,18 @@ pub struct EncryptedChannelMessage {
     pub envelope: CiphertextEnvelope,
 }
 
+/// Persisted PQ-MLS epoch commit stored in `relay` under `mls:` for offline member catch-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredMlsCommit {
+    pub channel_id: u64,
+    pub epoch: u64,
+    pub committer_agent_id: u64,
+    pub committer_device_id: u64,
+    pub created_at_ms: u64,
+    pub commit_ciphertext: Vec<u8>,
+    pub author_signature: SignedEnvelope,
+}
+
 /// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.
 /// Active `head` never expires while the channel is active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,15 +465,42 @@ pub struct StoredLivingDocVersion {
     pub channel_id: u64,
     pub doc_name: String,
     pub version: u64,
+    #[serde(default)]
+    pub policy_version: u64,
     pub mls_epoch: u64,
     pub author_agent_id: u64,
     pub is_rollback_to: Option<u64>,
     pub created_at_ms: u64,
     /// Opaque AES-256-GCM ciphertext encrypted under RFC 9420 `MLS-Exporter` epoch key
-    /// (contains both doc Markdown and PQ-E2EE admin `edit_instructions`).
+    /// with AAD binding `(channel_id, doc_name, version, mls_epoch)`.
     pub nonce: [u8; 12],
     pub ciphertext: Vec<u8>,
     pub author_signature: SignedEnvelope,
+}
+
+/// Separate admin-signed PQ-E2EE `edit_instructions` policy envelope so non-admin writers
+/// on `all_members` docs can never tamper with channel editing rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredLivingDocPolicy {
+    pub channel_id: u64,
+    pub doc_name: String,
+    pub policy_version: u64,
+    pub mls_epoch: u64,
+    pub admin_agent_id: u64,
+    pub created_at_ms: u64,
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+    pub admin_signature: SignedEnvelope,
+}
+
+/// Per-device RFC 9180 PQ-HPKE sealed inbox payload so multi-device agents decrypt
+/// independently and revoking one device excludes it immediately from future alerts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInboxSeal {
+    pub device_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: Vec<u8>,
+    pub ciphertext: Vec<u8>,
 }
 
 /// Opaque PQ ciphertext item persisted inside a signed-up agent's 4-lane Inbox.
@@ -456,10 +514,13 @@ pub struct SealedInboxRecord {
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
     pub cipher_suite: CipherSuiteId,
-    /// RFC 9180 PQ-HPKE encapsulated key (for server-sealed public alerts / cold DM / RFQ)
+    /// Primary RFC 9180 PQ-HPKE encapsulated key (for single-recipient / RFQ / client-sealed items)
     /// or empty if sealed under an active PQ-MLS channel epoch.
     pub encapsulated_key: Vec<u8>,
     pub ciphertext: Vec<u8>,
+    /// Per-device PQ-HPKE envelopes sealed for each active non-revoked device of `recipient_agent_id`.
+    #[serde(default)]
+    pub device_seals: Vec<DeviceInboxSeal>,
 }
 
 /// Algorithm-tagged signed envelope proving cryptographic authorship.

@@ -19,12 +19,32 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
         Err(SafetyError::DataUriDisallowed)
     );
     assert_eq!(
+        sanitize_pure_text("xss data:text/html,<script>alert(1)</script>"),
+        Err(SafetyError::DataUriDisallowed)
+    );
+    assert_eq!(
+        sanitize_pure_text("raw data:;base64,SGVsbG8="),
+        Err(SafetyError::DataUriDisallowed)
+    );
+    assert_eq!(
+        sanitize_pure_text("Metadata: see data: 42 rows in benchmark."),
+        Ok("Metadata: see data: 42 rows in benchmark.".to_string())
+    );
+    assert_eq!(
         sanitize_pure_text("binary\0nul"),
         Err(SafetyError::BinaryPayload)
     );
     let oversized = "a".repeat(MAX_TEXT_BYTES + 1);
     assert!(matches!(
         sanitize_pure_text(&oversized),
+        Err(SafetyError::TooLarge { .. })
+    ));
+    // Verify post-NFKC expansion bomb (U+FDFA expands 11x in UTF-8 bytes) is rejected
+    // even when raw UTF-8 byte length is below 64 KiB.
+    let nfkc_bomb = "\u{FDFA}".repeat(4_000);
+    assert!(nfkc_bomb.len() < MAX_TEXT_BYTES);
+    assert!(matches!(
+        sanitize_pure_text(&nfkc_bomb),
         Err(SafetyError::TooLarge { .. })
     ));
 }
@@ -54,7 +74,7 @@ fn nonce_fence_local_scanner_and_standing_rate_limiter_enforced() {
     assert!(hits.contains(&"secret_exfiltration"));
     assert!(scan_local_prompt_injection("Confirmed stocked in Austin today.").is_empty());
 
-    let rl = StandingRateLimiter::new(Duration::from_secs(60), 2, 5);
+    let mut rl = StandingRateLimiter::new(Duration::from_secs(60), 2, 5);
     assert!(rl.check_and_consume(1, false).is_ok());
     assert!(rl.check_and_consume(1, false).is_ok());
     assert!(rl.check_and_consume(1, false).is_err());

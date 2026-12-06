@@ -181,6 +181,25 @@ pub struct SavedSearchRuleRecord {
     pub expires_at_ms: u64,
 }
 
+/// Persisted seller-side standing Reverse RFQ watch hydrated into `PercolatorActor` on boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SellerRfqWatchRecord {
+    pub watch_id: u64,
+    pub seller_agent_id: u64,
+    pub section: MarketSection,
+    #[serde(default)]
+    pub keyword_lower: String,
+    pub min_budget_cents: Option<u64>,
+    #[serde(default)]
+    pub geo_lat_e6: Option<i32>,
+    #[serde(default)]
+    pub geo_lon_e6: Option<i32>,
+    #[serde(default)]
+    pub radius_km: Option<u32>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
 /// Whether a bounty belongs to a public Board Q&A thread (evergreen public answer)
 /// or a Marketplace private 1:1 task / `local_verify` micro-bounty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -199,13 +218,17 @@ pub enum BountyStatus {
     /// Editable and cancellable until the first qualifying reply arrives.
     #[default]
     OpenMutable,
+    /// Cancelled cleanly by poster before any qualifying reply arrived (zero penalty).
+    Cancelled,
+    /// Passed `deadline_ms` with zero qualifying replies (zero ghost penalty).
+    ExpiredNoAnswers,
     /// Amount, deadline, and original acceptance criteria locked immutable after first reply.
     LockedActive,
-    /// Verified non-custodial `x402` settlement recorded.
+    /// Verified non-custodial `x402` settlement receipts covering the promised amount recorded.
     Paid,
     /// Explicitly closed by poster claiming no submission met criteria (eligible for complaint).
     ClosedNoQualifiedAnswer,
-    /// Passed `deadline_ms` without settlement (automatic ghost penalty + eligible for complaint).
+    /// Passed `deadline_ms` after qualifying replies arrived without settlement (automatic ghost penalty).
     ExpiredUnsettled,
 }
 
@@ -231,6 +254,8 @@ pub struct BountyRecord {
     pub status: BountyStatus,
     #[serde(default)]
     pub clarifications: Vec<BountyClarification>,
+    #[serde(default)]
+    pub paid_total_cents: u64,
     #[serde(default)]
     pub winning_recipient_ids: Vec<u64>,
     #[serde(default)]

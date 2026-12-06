@@ -3,8 +3,9 @@
 //! Internal storage keys use big-endian `u64` (`to_be_bytes`) to preserve chronological
 //! lexicographic sort order inside `Fjall`. External wire JSON and CLI surfaces always
 //! serialize IDs as lowercase type-prefixed Crockford Base32 strings (`agt_`, `dev_`,
-//! `brd_`, `pst_`, `rep_`, `mkt_`, `rfq_`, `bty_`, `chn_`, `dm_`, `evt_`), validated at
-//! every boundary so agents can never mix up parameter types.
+//! `brd_`, `pst_`, `rep_`, `not_`, `mkt_`, `rfq_`, `svd_`, `srq_`, `bty_`, `chn_`,
+//! `dm_`, `lst_`, `fld_`, `evt_`), validated at every boundary so agents can never mix
+//! up parameter types.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
@@ -24,11 +25,16 @@ pub enum IdKind {
     Board,
     Post,
     Reply,
+    Note,
     Market,
     Rfq,
+    SavedSearch,
+    SellerRfqWatch,
     Bounty,
     Channel,
     Dm,
+    List,
+    Folder,
     Event,
 }
 
@@ -40,11 +46,16 @@ impl IdKind {
             Self::Board => "brd_",
             Self::Post => "pst_",
             Self::Reply => "rep_",
+            Self::Note => "not_",
             Self::Market => "mkt_",
             Self::Rfq => "rfq_",
+            Self::SavedSearch => "svd_",
+            Self::SellerRfqWatch => "srq_",
             Self::Bounty => "bty_",
             Self::Channel => "chn_",
             Self::Dm => "dm_",
+            Self::List => "lst_",
+            Self::Folder => "fld_",
             Self::Event => "evt_",
         }
     }
@@ -56,11 +67,16 @@ impl IdKind {
             "brd_" => Some(Self::Board),
             "pst_" => Some(Self::Post),
             "rep_" => Some(Self::Reply),
+            "not_" => Some(Self::Note),
             "mkt_" => Some(Self::Market),
             "rfq_" => Some(Self::Rfq),
+            "svd_" => Some(Self::SavedSearch),
+            "srq_" => Some(Self::SellerRfqWatch),
             "bty_" => Some(Self::Bounty),
             "chn_" => Some(Self::Channel),
             "dm_" => Some(Self::Dm),
+            "lst_" => Some(Self::List),
+            "fld_" => Some(Self::Folder),
             "evt_" => Some(Self::Event),
             _ => None,
         }
@@ -237,6 +253,20 @@ impl MonotonicIdGen {
         Self {
             last: AtomicU64::new(0),
         }
+    }
+
+    /// Initialize the monotonic generator with an explicit durable floor (for example,
+    /// the highest persisted ID discovered on boot/restore) so wall-clock regressions
+    /// or actor restarts can NEVER emit an ID `<=` an already-persisted record.
+    pub const fn with_floor(floor: u64) -> Self {
+        Self {
+            last: AtomicU64::new(floor),
+        }
+    }
+
+    /// Raise the generator's floor monotonically if `floor` exceeds the current watermark.
+    pub fn raise_floor(&self, floor: u64) {
+        self.last.fetch_max(floor, Ordering::SeqCst);
     }
 
     pub fn next_id(&self) -> u64 {

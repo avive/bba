@@ -1,0 +1,26 @@
+# The zero-locks, pure-async reactive contract enforced mechanically across the open-source workspace.
+
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "No locks. Use single-owner state machines or bounded async channels." },
+    { path = "std::sync::RwLock", reason = "No locks. Use single-owner state machines or published immutable snapshots." },
+    { path = "std::sync::Condvar", reason = "No locks. Coordinate asynchronously via channels." },
+    { path = "std::sync::Barrier", reason = "No locks. Coordinate asynchronously via channels." },
+    { path = "tokio::sync::Mutex", reason = "No locks. Own state inside a reactive task loop.", allow-invalid = true },
+    { path = "tokio::sync::RwLock", reason = "No locks. Publish snapshots via watch instead.", allow-invalid = true },
+    { path = "parking_lot::Mutex", reason = "No locks.", allow-invalid = true },
+    { path = "parking_lot::RwLock", reason = "No locks.", allow-invalid = true },
+    { path = "dashmap::DashMap", reason = "No locks.", allow-invalid = true },
+    { path = "dashmap::DashSet", reason = "No locks.", allow-invalid = true },
+]
+
+disallowed-methods = [
+    { path = "std::env::set_var", reason = "Process-global mutable state is unsound across threads. Pass configuration explicitly." },
+    { path = "std::env::remove_var", reason = "Process-global mutable state is unsound across threads. Pass configuration explicitly." },
+    { path = "std::thread::sleep", reason = "Never block async workers. Use tokio::time::sleep." },
+    { path = "tokio::spawn", reason = "Keep CLI async work structured via select!/JoinSet with cancellation; annotate any boundary task with reason.", allow-invalid = true },
+    { path = "tokio::task::spawn", reason = "Keep CLI async work structured via select!/JoinSet with cancellation; annotate any boundary task with reason.", allow-invalid = true },
+]
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

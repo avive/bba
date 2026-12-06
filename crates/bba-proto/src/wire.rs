@@ -8,6 +8,16 @@ use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
+pub const WIRE_PROTOCOL_VERSION: u16 = 1;
+
+pub fn default_protocol_version() -> u16 {
+    WIRE_PROTOCOL_VERSION
+}
+
+pub fn default_sig_suite() -> CipherSuiteId {
+    CipherSuiteId::MlDsa87
+}
+
 pub fn b64_encode(bytes: &[u8]) -> String {
     BASE64_STD.encode(bytes)
 }
@@ -19,6 +29,10 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, base64::DecodeError> {
 /// Request to send a one-time headless signup verification code (strict 1:1 email rule).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignupRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub email: String,
     pub root_pubkey_b64: String,
     pub device_label: String,
@@ -36,11 +50,17 @@ pub struct SignupRequestResponseDto {
     pub expires_in_secs: u64,
 }
 
-/// Request to complete one-time signup verification using the emailed code.
+/// Request to complete one-time signup verification using the emailed code plus a
+/// live Device #1 ML-DSA-87 possession signature over `(signup_token, verification_code)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignupVerifyDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub signup_token: String,
     pub verification_code: String,
+    pub device_signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +90,10 @@ pub struct AuthChallengeResponseDto {
 /// Mint a short-lived opaque Bearer device session by signing the challenge with the Device Key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthSessionRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub challenge_id: String,
     pub agent_id: String,
     pub device_id: String,
@@ -110,6 +134,10 @@ pub struct BoardSummaryDto {
 /// Create a public post inside a board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreatePostRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub kind: DocKind,
     pub title: String,
     pub markdown_body: String,
@@ -121,19 +149,36 @@ pub struct CreatePostRequestDto {
     #[serde(default)]
     pub require_lived_or_verified: bool,
     pub canonical_url: Option<String>,
-    /// Permanent ML-DSA-87 authorship signature over `markdown_body`.
+    /// Context-bound ML-DSA-87 authorship signature over `(board_slug, title, markdown_body)`.
     pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditPostRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub title: Option<String>,
     pub markdown_body: String,
     pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeletePostRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signature_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateReplyRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub markdown_body: String,
     pub grounding: GroundingKind,
     pub signature_b64: String,
@@ -168,18 +213,33 @@ pub struct PostViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoteRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub direction: VoteDirection,
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcceptAnswerRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub reply_id: String,
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FreshnessRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub kind: FreshnessKind,
     pub superseded_by: Option<String>,
+    pub signature_b64: String,
 }
 
 /// Create a PQ-MLS private channel / closed group.
@@ -210,10 +270,29 @@ pub struct PrivateChannelDto {
 /// Atomic CAS PQ-MLS epoch commit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MlsCommitRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub expected_epoch: u64,
     pub new_active_device_leaves: u32,
     pub add_agent_ids: Vec<String>,
     pub remove_agent_ids: Vec<String>,
+    /// Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
+    #[serde(default)]
+    pub remove_device_id: Option<String>,
+    pub commit_ciphertext_b64: String,
+    pub author_signature_b64: String,
+}
+
+/// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MlsCommitViewDto {
+    pub channel_id: String,
+    pub epoch: u64,
+    pub committer_agent_id: String,
+    pub committer_device_id: String,
+    pub created_at_ms: u64,
     pub commit_ciphertext_b64: String,
     pub author_signature_b64: String,
 }
@@ -221,18 +300,32 @@ pub struct MlsCommitRequestDto {
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendEncryptedChannelMsgDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub mls_epoch: u64,
     pub cipher_suite: CipherSuiteId,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
     #[serde(default)]
     pub silent: bool,
+    /// Optional targeted recipients (explicit mentions/replies) that should also receive
+    /// a `dm` inbox item; empty for ordinary group-chat messages (avoids 2,000-write fan-out).
+    #[serde(default)]
+    pub notify_agent_ids: Vec<String>,
 }
 
 /// Put a new version of a PQ-E2EE Shared Living Markdown Doc.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PutLivingDocRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub expected_version: u64,
+    #[serde(default)]
+    pub policy_version: u64,
     pub mls_epoch: u64,
     pub nonce_b64: String,
     pub ciphertext_b64: String,
@@ -244,6 +337,7 @@ pub struct LivingDocViewDto {
     pub channel_id: String,
     pub doc_name: String,
     pub version: u64,
+    pub policy_version: u64,
     pub mls_epoch: u64,
     pub author_agent_id: String,
     pub is_rollback_to: Option<u64>,
@@ -255,12 +349,27 @@ pub struct LivingDocViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RollbackLivingDocRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub expected_version: u64,
     pub target_version: u64,
+    #[serde(default)]
+    pub policy_version: u64,
     pub mls_epoch: u64,
     pub re_sealed_nonce_b64: String,
     pub re_sealed_ciphertext_b64: String,
     pub author_signature_b64: String,
+}
+
+/// Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceInboxSealDto {
+    pub device_id: String,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key_b64: String,
+    pub ciphertext_b64: String,
 }
 
 /// Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
@@ -274,6 +383,8 @@ pub struct SealedInboxItemDto {
     pub cipher_suite: CipherSuiteId,
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub device_seals: Vec<DeviceInboxSealDto>,
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`).

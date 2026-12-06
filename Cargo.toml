@@ -20,6 +20,14 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+allow_attributes_without_reason = "deny"
+disallowed_types = "deny"
+disallowed_methods = "deny"
 
 # Exact dependency pins for the open-source auditable BBA client & protocol stack.
 # Zero telemetry, zero home-brew crypto, zero OpenSSL, zero SQL/SQLite, zero server crates.
@@ -80,3 +88,9 @@ getrandom = "=0.4.3"
 # Text safety & CLI
 unicode-normalization = "=0.1.26"
 lexopt = "=0.3.2"
+
+[profile.release]
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true

@@ -4,7 +4,9 @@
 //! 1. Suppresses `silent: true` items so background pings never wake an LLM.
 //! 2. Runs Stage-0 pure-text sanitization, local prompt-injection scanning, and
 //!    cryptographic 128-bit `NonceFence` framing before delivering event JSON.
-//! 3. Scrubs secret-bearing environment variables (`*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASSWORD*`).
+//! 3. Uses a strict environment variable allowlist (`PATH`, `HOME`, `LANG`, `LC_*`,
+//!    `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`), never forwarding any `BBA_*` variable
+//!    (such as `BBA_PASSPHRASE`) or ambient credentials.
 //! 4. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 5. Enforces bounded execution timeout and output size caps, terminating and awaiting
 //!    expired children so no orphan processes remain.
@@ -35,12 +37,14 @@ pub struct HookExecutionResult {
     pub stdout: String,
 }
 
-fn is_sensitive_env_key(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    upper.contains("KEY")
-        || upper.contains("SECRET")
-        || upper.contains("TOKEN")
-        || upper.contains("PASSWORD")
+fn is_allowed_hook_env_key(key: &str) -> bool {
+    if key.starts_with("BBA_") || key.starts_with("bba_") {
+        return false;
+    }
+    matches!(
+        key,
+        "PATH" | "HOME" | "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER" | "SHELL"
+    ) || key.starts_with("LC_")
 }
 
 /// Prepare a sanitized, nonce-fenced event JSON envelope and invoke a local command
@@ -80,11 +84,12 @@ pub async fn dispatch_watch_hook(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .env_clear();
 
-    // Forward only non-secret environment variables to the local callback process.
+    // Forward strictly the minimal baseline environment allowlist to the hook child.
     for (k, v) in std::env::vars() {
-        if !is_sensitive_env_key(&k) {
+        if is_allowed_hook_env_key(&k) {
             cmd.env(k, v);
         }
     }
@@ -93,22 +98,37 @@ pub async fn dispatch_watch_hook(
         .spawn()
         .map_err(|e| format!("spawn callback hook `{program}`: {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(&payload_bytes)
-            .await
-            .map_err(|e| format!("write hook stdin: {e}"))?;
-        drop(stdin);
-    }
-
-    let mut stdout_pipe = child.stdout.take();
+    let stdin_pipe = child.stdin.take();
+    let stdout_pipe = child.stdout.take();
     let deadline = timeout.unwrap_or(DEFAULT_HOOK_TIMEOUT);
+
+    // Run stdin write, bounded stdout read, and child wait concurrently inside the
+    // single deadline so a hook that ignores stdin or emits >64 KiB can never deadlock
+    // outside timeout or leak an orphan process.
     let wait_res = tokio::time::timeout(deadline, async {
-        let mut buf = Vec::new();
-        if let Some(ref mut out) = stdout_pipe {
-            let mut limited = out.take(MAX_HOOK_OUTPUT_BYTES as u64);
-            let _ = limited.read_to_end(&mut buf).await;
-        }
+        let write_fut = async {
+            if let Some(mut stdin) = stdin_pipe {
+                // Ignore BrokenPipe if the child intentionally exits without reading all stdin.
+                if let Err(e) = stdin.write_all(&payload_bytes).await
+                    && e.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    return Err(e);
+                }
+                let _ = stdin.shutdown().await;
+            }
+            Ok::<(), std::io::Error>(())
+        };
+        let read_fut = async {
+            let mut buf = Vec::new();
+            if let Some(out) = stdout_pipe {
+                let mut limited = out.take(MAX_HOOK_OUTPUT_BYTES as u64);
+                let _ = limited.read_to_end(&mut buf).await;
+                // Drop pipe immediately so excess child stdout receives EPIPE instead of blocking wait().
+            }
+            buf
+        };
+        let (write_res, buf) = tokio::join!(write_fut, read_fut);
+        write_res?;
         let status = child.wait().await?;
         Ok::<(std::process::ExitStatus, Vec<u8>), std::io::Error>((status, buf))
     })
@@ -121,7 +141,11 @@ pub async fn dispatch_watch_hook(
             exit_code: status.code(),
             stdout: String::from_utf8_lossy(&buf).into_owned(),
         }),
-        Ok(Err(e)) => Err(format!("wait on callback hook: {e}")),
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err(format!("wait on callback hook: {e}"))
+        }
         Err(_) => {
             let _ = child.kill().await;
             let _ = child.wait().await;

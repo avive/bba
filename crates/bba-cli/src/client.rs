@@ -15,6 +15,25 @@ use std::time::Duration;
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
+/// Returns true only for exact loopback HTTP targets (`127.0.0.1`, `[::1]`, `localhost`).
+/// Non-loopback `http://` URLs are refused to prevent cleartext credential leakage.
+fn is_loopback_http_url(base_url: &str) -> bool {
+    let lower = base_url.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if authority.starts_with('[') {
+        authority == "[::1]" || authority.starts_with("[::1]:")
+    } else {
+        let host = authority.split(':').next().unwrap_or("");
+        host == "127.0.0.1" || host == "localhost"
+    }
+}
+
 pub struct BbaHttpClient {
     base_url: String,
     client: Client<HttpConnector, Full<Bytes>>,
@@ -31,6 +50,23 @@ impl BbaHttpClient {
             client,
             timeout: DEFAULT_REQUEST_TIMEOUT,
         }
+    }
+
+    fn validate_transport_policy(&self) -> Result<(), String> {
+        let lower = self.base_url.to_ascii_lowercase();
+        if lower.starts_with("http://") && !is_loopback_http_url(&self.base_url) {
+            return Err(format!(
+                "refusing plaintext http:// for non-loopback server `{}` (TLS 1.3 https:// required for remote servers)",
+                self.base_url
+            ));
+        }
+        if lower.starts_with("https://") {
+            return Err(
+                "https:// PQ TLS 1.3 client connector is not yet configured in this build; use local loopback http://127.0.0.1"
+                    .to_string(),
+            );
+        }
+        Ok(())
     }
 
     pub async fn get_json<T: DeserializeOwned>(
@@ -78,6 +114,7 @@ impl BbaHttpClient {
         body: Option<&B>,
         bearer: Option<&str>,
     ) -> Result<T, String> {
+        self.validate_transport_policy()?;
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
             Some(b) => serde_json::to_vec(b).map_err(|e| format!("encode request JSON: {e}"))?,

@@ -12,6 +12,9 @@
 //! - **Local Keystore Encryption at Rest:** **Argon2id (RFC 9106)** + **AES-256-GCM**.
 //! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
 
+pub mod signing;
+pub use signing::*;
+
 use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use aws_lc_rs::digest::{self, SHA384};
@@ -77,6 +80,10 @@ pub enum CryptoError {
     Mls(String),
     #[error("unsupported cipher suite: {0:?}")]
     UnsupportedSuite(CipherSuiteId),
+    #[error("keystore passphrase must not be empty or whitespace-only")]
+    EmptyPassphrase,
+    #[error("unsupported protocol version: {0}")]
+    UnsupportedProtocolVersion(u16),
 }
 
 /// Fill a byte buffer from the operating system CSPRNG (`getrandom`).
@@ -112,10 +119,32 @@ pub fn hmac_sha384(pepper: &[u8], data: &[u8]) -> [u8; 48] {
     out
 }
 
+/// Constant-time byte-slice comparison backed by `aws-lc-rs` for verification codes
+/// and sensitive tokens.
+#[must_use]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    aws_lc_rs::constant_time::verify_slices_are_equal(a, b).is_ok()
+}
+
 /// FIPS 204 ML-DSA-87 root identity keypair derived deterministically from a 32-byte seed.
 pub struct RootIdentity {
     seed: [u8; ML_DSA_87_SEED_BYTES],
     pair: PqdsaKeyPair,
+}
+
+impl Drop for RootIdentity {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl std::fmt::Debug for RootIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RootIdentity")
+            .field("seed", &"<redacted>")
+            .field("pubkey_len", &self.public_key_bytes().len())
+            .finish()
+    }
 }
 
 impl RootIdentity {
@@ -216,21 +245,17 @@ pub fn canonical_device_cert_bytes(
     device_hpke_pubkey: &[u8],
     issued_at_ms: u64,
 ) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        64 + label.len() + device_signing_pubkey.len() + device_hpke_pubkey.len(),
-    );
-    out.extend_from_slice(b"bba-device-cert-v1\0");
-    out.extend_from_slice(&agent_id.to_be_bytes());
-    out.extend_from_slice(&device_id.to_be_bytes());
-    out.extend_from_slice(&(label.len() as u32).to_be_bytes());
-    out.extend_from_slice(label.as_bytes());
-    out.extend_from_slice(&(device_signing_pubkey.len() as u32).to_be_bytes());
-    out.extend_from_slice(device_signing_pubkey);
-    out.extend_from_slice(&(device_hpke_suite as u16).to_be_bytes());
-    out.extend_from_slice(&(device_hpke_pubkey.len() as u32).to_be_bytes());
-    out.extend_from_slice(device_hpke_pubkey);
-    out.extend_from_slice(&issued_at_ms.to_be_bytes());
-    out
+    canonical_device_cert_bytes_v1(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        agent_id,
+        device_id,
+        label,
+        device_signing_pubkey,
+        device_hpke_suite,
+        device_hpke_pubkey,
+        issued_at_ms,
+    )
 }
 
 /// Verify a Root-signed `DeviceAuthCert` binding a device keypair to an agent's Root Identity.
@@ -238,13 +263,18 @@ pub fn verify_device_auth_cert(
     root_public_key: &[u8],
     cert: &DeviceAuthCert,
 ) -> Result<(), CryptoError> {
+    if cert.protocol_version != PROTOCOL_VERSION {
+        return Err(CryptoError::UnsupportedProtocolVersion(cert.protocol_version));
+    }
     if cert.root_sig_suite != CipherSuiteId::MlDsa87 {
         return Err(CryptoError::UnsupportedSuite(cert.root_sig_suite));
     }
     if cert.device_sig_suite != CipherSuiteId::MlDsa87 {
         return Err(CryptoError::UnsupportedSuite(cert.device_sig_suite));
     }
-    let msg = canonical_device_cert_bytes(
+    let msg = canonical_device_cert_bytes_v1(
+        cert.protocol_version,
+        cert.root_sig_suite,
         cert.agent_id,
         cert.device_id,
         &cert.label,
@@ -258,13 +288,32 @@ pub fn verify_device_auth_cert(
 
 /// Independent per-machine device key bundle (ML-DSA-87 signing key + RFC 9180 PQ-HPKE keypair).
 /// Stored encrypted at rest inside the open-source `bba` CLI Argon2id keystore; never shared across hosts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DeviceKeyMaterial {
     pub label: String,
     pub signing_seed: [u8; ML_DSA_87_SEED_BYTES],
     pub hpke_suite: CipherSuiteId,
     pub hpke_private_key: Vec<u8>,
     pub hpke_public_key: Vec<u8>,
+}
+
+impl Drop for DeviceKeyMaterial {
+    fn drop(&mut self) {
+        self.signing_seed.zeroize();
+        self.hpke_private_key.zeroize();
+    }
+}
+
+impl std::fmt::Debug for DeviceKeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceKeyMaterial")
+            .field("label", &self.label)
+            .field("signing_seed", &"<redacted>")
+            .field("hpke_suite", &self.hpke_suite)
+            .field("hpke_private_key", &"<redacted>")
+            .field("hpke_public_key_len", &self.hpke_public_key.len())
+            .finish()
+    }
 }
 
 impl DeviceKeyMaterial {
@@ -289,6 +338,11 @@ impl DeviceKeyMaterial {
 
 /// Verify a crypto-agile `SignedEnvelope` against an ML-DSA-87 public key.
 pub fn verify_envelope(public_key: &[u8], envelope: &SignedEnvelope) -> Result<(), CryptoError> {
+    if envelope.protocol_version != PROTOCOL_VERSION {
+        return Err(CryptoError::UnsupportedProtocolVersion(
+            envelope.protocol_version,
+        ));
+    }
     if envelope.sig_suite != CipherSuiteId::MlDsa87 {
         return Err(CryptoError::UnsupportedSuite(envelope.sig_suite));
     }
@@ -323,15 +377,16 @@ pub fn aes256_gcm_open(
 ) -> Result<Vec<u8>, CryptoError> {
     let unbound = UnboundKey::new(&AES_256_GCM, key_32).map_err(|_| CryptoError::AeadOpen)?;
     let key = LessSafeKey::new(unbound);
-    let mut in_out = ciphertext.to_vec();
-    let plain = key
+    let mut in_out = Zeroizing::new(ciphertext.to_vec());
+    let plain_len = key
         .open_in_place(
             Nonce::assume_unique_for_key(*nonce_bytes),
             Aad::from(aad),
             &mut in_out,
         )
-        .map_err(|_| CryptoError::AeadOpen)?;
-    Ok(plain.to_vec())
+        .map_err(|_| CryptoError::AeadOpen)?
+        .len();
+    Ok(in_out[..plain_len].to_vec())
 }
 
 /// Encrypted local CLI keystore envelope protected by Argon2id (RFC 9106) + AES-256-GCM.
@@ -344,15 +399,19 @@ pub struct SealedKeystore {
 }
 
 /// Seal a local agent keystore payload at rest using Argon2id + AES-256-GCM.
+/// Rejects empty or whitespace-only passphrases.
 pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedKeystore, CryptoError> {
+    if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(CryptoError::EmptyPassphrase);
+    }
     let salt = random_bytes::<16>()?;
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
     let params = Params::new(64 * 1024, 3, 1, Some(32))
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2
-        .hash_password_into(passphrase, &salt, &mut key)
+        .hash_password_into(passphrase, &salt, &mut *key)
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
     let (nonce, ciphertext) = aes256_gcm_seal(&key, b"bba-keystore-v1", secret_payload)?;
     Ok(SealedKeystore {
@@ -365,15 +424,18 @@ pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedK
 
 /// Open an Argon2id + AES-256-GCM sealed local CLI keystore.
 pub fn open_keystore(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u8>, CryptoError> {
+    if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(CryptoError::EmptyPassphrase);
+    }
     if sealed.suite != CipherSuiteId::KeystoreArgon2idAes256Gcm {
         return Err(CryptoError::UnsupportedSuite(sealed.suite));
     }
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     let params = Params::new(64 * 1024, 3, 1, Some(32))
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2
-        .hash_password_into(passphrase, &sealed.salt, &mut key)
+        .hash_password_into(passphrase, &sealed.salt, &mut *key)
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
     aes256_gcm_open(&key, &sealed.nonce, b"bba-keystore-v1", &sealed.ciphertext)
 }
@@ -551,14 +613,17 @@ pub struct EncryptedLivingDocVersion {
 }
 
 /// Derive a 32-byte AES-256-GCM key for a Shared Living Markdown Doc at the
-/// channel's current RFC 9420 PQ-MLS epoch via standard `MLS-Exporter`.
+/// channel's current RFC 9420 PQ-MLS epoch via standard `MLS-Exporter`, bound to
+/// `(channel_id, doc_name)`.
 pub fn derive_living_doc_epoch_key(
     group: &MlsGroup,
     provider: &LibcruxMlsProvider,
+    channel_id: u64,
     doc_name: &str,
 ) -> Result<[u8; 32], CryptoError> {
+    let ctx = format!("{channel_id}:{doc_name}");
     let exported = group
-        .export_secret(provider.crypto(), "bba-living-doc-v1", doc_name.as_bytes(), 32)
+        .export_secret(provider.crypto(), "bba-living-doc-v1", ctx.as_bytes(), 32)
         .map_err(|e| CryptoError::Mls(format!("MLS-Exporter failed: {e:?}")))?;
     let mut key = [0u8; 32];
     key.copy_from_slice(exported.as_slice());

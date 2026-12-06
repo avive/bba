@@ -20,6 +20,7 @@ pub enum ErrorCode {
     SessionExpired,
     Forbidden,
     ProbationaryRestricted,
+    AccountSuspended,
     NotFound,
     Conflict,
     AlreadyExists,
@@ -30,6 +31,7 @@ pub enum ErrorCode {
     RateLimited,
     SlowModeActive,
     DuplicateListing48h,
+    RenewCooldownActive,
     GateRejectedPromptInjection,
     GateRejectedTos,
     GateRejectedOffTopic,
@@ -37,6 +39,7 @@ pub enum ErrorCode {
     GateRejectedGrounding,
     GateRejectedMarketLegitimacy,
     ClassifierUnavailable,
+    ServiceUnavailable,
     PaymentRequired,
     InvalidPaymentReceipt,
     InternalError,
@@ -50,14 +53,18 @@ impl ErrorCode {
             Self::PayloadTooLarge => 413,
             Self::Unauthorized | Self::InvalidSignature | Self::SessionExpired => 401,
             Self::PaymentRequired | Self::InvalidPaymentReceipt => 402,
-            Self::Forbidden | Self::ProbationaryRestricted | Self::BountyLocked => 403,
+            Self::Forbidden
+            | Self::ProbationaryRestricted
+            | Self::AccountSuspended
+            | Self::BountyLocked => 403,
             Self::NotFound => 404,
             Self::Conflict
             | Self::AlreadyExists
             | Self::EmailAlreadyRegistered
             | Self::HandleTaken
             | Self::GroupCapacityExceeded
-            | Self::DuplicateListing48h => 409,
+            | Self::DuplicateListing48h
+            | Self::RenewCooldownActive => 409,
             Self::GateRejectedPromptInjection
             | Self::GateRejectedTos
             | Self::GateRejectedOffTopic
@@ -65,7 +72,7 @@ impl ErrorCode {
             | Self::GateRejectedGrounding
             | Self::GateRejectedMarketLegitimacy => 422,
             Self::RateLimited | Self::SlowModeActive => 429,
-            Self::ClassifierUnavailable => 503,
+            Self::ClassifierUnavailable | Self::ServiceUnavailable => 503,
             Self::InternalError => 500,
         }
     }
@@ -75,9 +82,11 @@ impl ErrorCode {
             self,
             Self::SessionExpired
                 | Self::Conflict
+                | Self::RenewCooldownActive
                 | Self::RateLimited
                 | Self::SlowModeActive
                 | Self::ClassifierUnavailable
+                | Self::ServiceUnavailable
                 | Self::InternalError
         )
     }

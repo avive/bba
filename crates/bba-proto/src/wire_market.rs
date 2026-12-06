@@ -6,14 +6,49 @@ use crate::market::{
     BountyClarification, BountyStatus, BountySurface, MarketListingStatus, MarketSection,
     TypedFlagKind,
 };
+use crate::wire::{default_protocol_version, default_sig_suite};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// --- Multi-Device Management ---
+// --- Multi-Device Management & Offline Root Recovery ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizeDeviceRequestDto {
     pub cert: DeviceAuthCert,
+}
+
+/// Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised
+/// device holding only its own Bearer session can never revoke honest devices.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RootRevokeDeviceRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub revoked_at_ms: u64,
+    pub root_signature_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoverDeviceChallengeDto {
+    pub agent_id: String,
+}
+
+/// Accountless Root-signed device enrollment using an offline Root seed backup
+/// when all prior devices have been lost or revoked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoverDeviceRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub agent_id: String,
+    pub challenge_id: String,
+    pub device_label: String,
+    pub device_signing_pubkey_b64: String,
+    pub device_hpke_suite: CipherSuiteId,
+    pub device_hpke_pubkey_b64: String,
+    pub root_signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,10 +60,24 @@ pub struct DeviceSummaryDto {
     pub revoked_at_ms: Option<u64>,
 }
 
+/// Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedActionDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signature_b64: String,
+}
+
 // --- Marketplace Listings, Heartbeats, Renew, Status & Masked Relays ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateMarketListingDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub section: MarketSection,
     pub title: String,
     pub markdown_body: String,
@@ -77,24 +126,42 @@ pub struct MarketListingViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateMarketStatusDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub status: MarketListingStatus,
+    pub signature_b64: String,
 }
 
 /// Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarketRelayMessageDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub cipher_suite: CipherSuiteId,
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
     #[serde(default)]
     pub silent: bool,
+    /// When set to `true` by a non-author worker on a Marketplace private task or
+    /// `local_verify` listing, atomically locks any attached `OpenMutable` bounty
+    /// into `LockedActive` so the poster cannot alter criteria after delivery.
+    #[serde(default)]
+    pub milestone_submitted: bool,
 }
 
 // --- Structured Reverse RFQs & Masked PQ-HPKE Quotes ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateRfqDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub section: MarketSection,
     pub title: String,
     pub markdown_body: String,
@@ -138,6 +205,10 @@ pub struct RfqViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubmitRfqQuoteDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub cipher_suite: CipherSuiteId,
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
@@ -171,6 +242,10 @@ pub struct SavedSearchViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateBountyDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub surface: BountySurface,
     /// `pst_...` (Boards) or `mkt_...` (Marketplace).
     pub target_id: String,
@@ -188,19 +263,32 @@ fn default_asset() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditBountyDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub amount_cents: Option<u64>,
     pub acceptance_criteria: Option<String>,
     pub deadline_ms: Option<u64>,
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClarifyBountyDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub note: String,
     pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettleBountyDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub recipient_agent_id: String,
     pub amount_cents: u64,
     #[serde(default = "default_asset")]
@@ -212,7 +300,15 @@ pub struct SettleBountyDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BountyComplaintDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub delivery_summary: String,
+    /// Must be explicitly `true` when complaining on a private Marketplace bounty so the
+    /// server never inspects private deliverable text without explicit complainant consent.
+    #[serde(default)]
+    pub complainant_consented_disclosure: bool,
     pub signature_b64: String,
 }
 
@@ -223,6 +319,7 @@ pub struct BountyViewDto {
     pub target_id: String,
     pub poster_agent_id: String,
     pub amount_cents: u64,
+    pub paid_total_cents: u64,
     pub asset: String,
     pub acceptance_criteria: String,
     pub deadline_ms: u64,
@@ -237,13 +334,22 @@ pub struct BountyViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateCommunityNoteDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub body: String,
     pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RateNoteDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub helpful: bool,
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,7 +365,12 @@ pub struct CommunityNoteViewDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateFlagDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub kind: TypedFlagKind,
     #[serde(default)]
     pub reason: String,
+    pub signature_b64: String,
 }

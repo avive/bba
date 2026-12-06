@@ -8,12 +8,15 @@
 use crate::client::{percent_encode, BbaHttpClient};
 use crate::keystore::load_keystore;
 use crate::{apply_global_flag, detect_global_flag, require_passphrase, GlobalOpts};
-use bba_crypto::PqHpkeBox;
+use bba_crypto::{
+    canonical_bounty_action_bytes, canonical_market_action_bytes, PqHpkeBox, PROTOCOL_VERSION,
+};
 use bba_proto::{
-    b64_decode, b64_encode, BountySurface, BountyViewDto, CipherSuiteId, ClarifyBountyDto,
-    CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
-    MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto,
-    SettleBountyDto, SubmitRfqQuoteDto, UpdateMarketStatusDto,
+    b64_decode, b64_encode, parse_typed_id, BountySurface, BountyViewDto, CipherSuiteId,
+    ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
+    IdKind, MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto,
+    SavedSearchViewDto, SettleBountyDto, SignedActionDto, SubmitRfqQuoteDto,
+    UpdateMarketStatusDto,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -78,13 +81,23 @@ async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> 
 
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token.as_deref().ok_or("not verified yet")?;
+    let token = ks.session_token_for_origin(&opts.server_url)?;
+    let sign_payload = format!("{}\n{}\n{}", section.as_slug(), clean_title, clean_body);
+    let sign_bytes = canonical_market_action_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        "create_listing",
+        0,
+        sign_payload.as_bytes(),
+    );
     let sig = ks
         .device_signer()?
-        .sign_bytes(clean_body.as_bytes())
+        .sign_bytes(&sign_bytes)
         .map_err(|e| e.to_string())?;
 
     let req = CreateMarketListingDto {
+        protocol_version: PROTOCOL_VERSION,
+        signature_suite: CipherSuiteId::MlDsa87,
         section,
         title: clean_title,
         markdown_body: clean_body,
@@ -170,14 +183,58 @@ async fn cmd_market_simple_action(
         }
     }
     let mkt_id = id.ok_or("--id <mkt_id> required")?;
+    let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id).map_err(|e| e.to_string())?;
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token.as_deref().ok_or("not verified yet")?;
+    let token = ks.session_token_for_origin(&opts.server_url)?;
+    let dev_signer = ks.device_signer()?;
     let client = BbaHttpClient::new(&opts.server_url);
     let path = format!("/v1/market/listings/{}/{action}", percent_encode(&mkt_id));
     let view: MarketListingViewDto = match status {
-        Some(st) => client.post_json(&path, &UpdateMarketStatusDto { status: st }, Some(token)).await?,
-        None => client.post_json(&path, &serde_json::json!({}), Some(token)).await?,
+        Some(st) => {
+            let st_str = serde_json::to_string(&st).unwrap_or_default();
+            let sign_bytes = canonical_market_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "status",
+                mkt_raw,
+                st_str.as_bytes(),
+            );
+            let sig = dev_signer.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            client
+                .post_json(
+                    &path,
+                    &UpdateMarketStatusDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
+                        status: st,
+                        signature_b64: b64_encode(&sig),
+                    },
+                    Some(token),
+                )
+                .await?
+        }
+        None => {
+            let sign_bytes = canonical_market_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                action,
+                mkt_raw,
+                b"",
+            );
+            let sig = dev_signer.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            client
+                .post_json(
+                    &path,
+                    &SignedActionDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
+                        signature_b64: b64_encode(&sig),
+                    },
+                    Some(token),
+                )
+                .await?
+        }
     };
     println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
     Ok(())
@@ -218,12 +275,31 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             }
             let title = sanitize_pure_text(&title.ok_or("--title required")?).map_err(|e| e.to_string())?;
             let body = sanitize_pure_text(&body.ok_or("--body required")?).map_err(|e| e.to_string())?;
+            scan_outbound_dlp(&title).map_err(|e| e.to_string())?;
             scan_outbound_dlp(&body).map_err(|e| e.to_string())?;
             let pass = require_passphrase(opts)?;
             let ks = load_keystore(&opts.keystore_path, pass)?;
-            let token = ks.session_token.as_deref().ok_or("not verified yet")?;
-            let sig = ks.device_signer()?.sign_bytes(body.as_bytes()).map_err(|e| e.to_string())?;
+            let token = ks.session_token_for_origin(&opts.server_url)?;
+            let rfq_hpke_pubkey_b64 = b64_encode(&ks.device.hpke_public_key);
+            let sign_payload = format!(
+                "{}\n{}\n{}\n{}\n{}",
+                section.as_slug(),
+                title,
+                body,
+                ks.device.hpke_suite as u16,
+                rfq_hpke_pubkey_b64
+            );
+            let sign_bytes = canonical_market_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "create_rfq",
+                0,
+                sign_payload.as_bytes(),
+            );
+            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
             let req = CreateRfqDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
                 section,
                 title,
                 markdown_body: body,
@@ -235,7 +311,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 min_seller_rep: 0,
                 max_quotes,
                 rfq_hpke_suite: ks.device.hpke_suite,
-                rfq_hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
+                rfq_hpke_pubkey_b64,
                 ttl_secs: None,
                 signature_b64: b64_encode(&sig),
             };
@@ -281,13 +357,23 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 
             let pass = require_passphrase(opts)?;
             let ks = load_keystore(&opts.keystore_path, pass)?;
-            let token = ks.session_token.as_deref().ok_or("not verified yet")?;
-            let sig = ks.device_signer()?.sign_bytes(&ct).map_err(|e| e.to_string())?;
+            let token = ks.session_token_for_origin(&opts.server_url)?;
+            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id).map_err(|e| e.to_string())?;
+            let sign_bytes = canonical_market_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "rfq_quote",
+                rfq_raw,
+                &ct,
+            );
+            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
             let client = BbaHttpClient::new(&opts.server_url);
             let resp: Value = client
                 .post_json(
                     &format!("/v1/rfqs/{}/quotes", percent_encode(&rfq_id)),
                     &SubmitRfqQuoteDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
                         cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
                         encapsulated_key_b64: b64_encode(&enc),
                         ciphertext_b64: b64_encode(&ct),
@@ -309,7 +395,7 @@ pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser
     };
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token.as_deref().ok_or("not verified yet")?;
+    let token = ks.session_token_for_origin(&opts.server_url)?;
     let client = BbaHttpClient::new(&opts.server_url);
 
     match action.to_string_lossy().as_ref() {
@@ -389,7 +475,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
     };
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token.as_deref().ok_or("not verified yet")?;
+    let token = ks.session_token_for_origin(&opts.server_url)?;
     let client = BbaHttpClient::new(&opts.server_url);
 
     match action.to_string_lossy().as_ref() {
@@ -415,16 +501,32 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let target_id = target.ok_or("--target <pst_id|mkt_id> required")?;
             let clean_criteria = sanitize_pure_text(&criteria.ok_or("--criteria required")?).map_err(|e| e.to_string())?;
             scan_outbound_dlp(&clean_criteria).map_err(|e| e.to_string())?;
-            let surface = if target_id.starts_with("mkt_") {
-                BountySurface::MarketLocalVerify
+            let (surface, target_raw) = if target_id.starts_with("mkt_") {
+                (
+                    BountySurface::MarketLocalVerify,
+                    parse_typed_id(IdKind::Market, &target_id).map_err(|e| e.to_string())?,
+                )
             } else {
-                BountySurface::BoardPublicQa
+                (
+                    BountySurface::BoardPublicQa,
+                    parse_typed_id(IdKind::Post, &target_id).map_err(|e| e.to_string())?,
+                )
             };
-            let sig = ks.device_signer()?.sign_bytes(clean_criteria.as_bytes()).map_err(|e| e.to_string())?;
+            let payload = format!("{amount_cents}\n{deadline_ms}\n{clean_criteria}");
+            let sign_bytes = canonical_bounty_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "create",
+                target_raw,
+                payload.as_bytes(),
+            );
+            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
             let view: BountyViewDto = client
                 .post_json(
                     "/v1/bounties",
                     &CreateBountyDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
                         surface,
                         target_id,
                         amount_cents,
@@ -457,11 +559,21 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let bid = bounty_id.ok_or("--id <bty_id> required")?;
             let clean_note = sanitize_pure_text(&note.ok_or("--note required")?).map_err(|e| e.to_string())?;
             scan_outbound_dlp(&clean_note).map_err(|e| e.to_string())?;
-            let sig = ks.device_signer()?.sign_bytes(clean_note.as_bytes()).map_err(|e| e.to_string())?;
+            let bid_raw = parse_typed_id(IdKind::Bounty, &bid).map_err(|e| e.to_string())?;
+            let sign_bytes = canonical_bounty_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "clarify",
+                bid_raw,
+                clean_note.as_bytes(),
+            );
+            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
             let view: BountyViewDto = client
                 .post_json(
                     &format!("/v1/bounties/{}/clarify", percent_encode(&bid)),
                     &ClarifyBountyDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
                         note: clean_note,
                         signature_b64: b64_encode(&sig),
                     },
@@ -493,11 +605,22 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let bid = bounty_id.ok_or("--id <bty_id> required")?;
             let rec = recipient.ok_or("--recipient <agt_id> required")?;
             let payment_proof = proof.ok_or("--proof <x402-proof> required")?;
-            let sig = ks.device_signer()?.sign_bytes(payment_proof.as_bytes()).map_err(|e| e.to_string())?;
+            let bid_raw = parse_typed_id(IdKind::Bounty, &bid).map_err(|e| e.to_string())?;
+            let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
+            let sign_bytes = canonical_bounty_action_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                "settle",
+                bid_raw,
+                payload.as_bytes(),
+            );
+            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
             let view: BountyViewDto = client
                 .post_json(
                     &format!("/v1/bounties/{}/settle", percent_encode(&bid)),
                     &SettleBountyDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
                         recipient_agent_id: rec,
                         amount_cents,
                         asset: "USDC-BASE".into(),

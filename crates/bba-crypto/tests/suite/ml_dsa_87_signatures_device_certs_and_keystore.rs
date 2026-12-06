@@ -40,7 +40,9 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     tampered.label = "other-host".into();
     assert!(verify_device_auth_cert(root.public_key_bytes(), &tampered).is_err());
 
-    // Argon2id + AES-256-GCM keystore roundtrip and wrong-passphrase rejection.
+    // Argon2id + AES-256-GCM keystore roundtrip, empty-passphrase rejection, and wrong-passphrase rejection.
+    assert!(seal_keystore(b"", root.seed()).is_err());
+    assert!(seal_keystore(b"   ", root.seed()).is_err());
     let sealed = seal_keystore(b"owner-passphrase", root.seed()).unwrap();
     let recovered = open_keystore(b"owner-passphrase", &sealed).unwrap();
     assert_eq!(recovered.as_slice(), root.seed().as_slice());

@@ -1,6 +1,6 @@
 use bba_crypto::{
-    aes256_gcm_open, aes256_gcm_seal, derive_living_doc_epoch_key, verify_envelope,
-    EncryptedLivingDocVersion, MlsAgentClient,
+    aes256_gcm_open, aes256_gcm_seal, derive_living_doc_epoch_key, living_doc_aead_aad,
+    verify_envelope, EncryptedLivingDocVersion, MlsAgentClient,
 };
 use openmls::prelude::*;
 
@@ -53,16 +53,18 @@ fn pq_mls_channel_kick_rotation_and_living_doc_rollback() {
     assert_eq!(bob_group.epoch().as_u64(), 1);
     assert_eq!(eve_group.epoch().as_u64(), 1);
 
-    // Shared Living Markdown Doc v1 at Epoch 1 (with encrypted admin edit_instructions).
+    // Shared Living Markdown Doc v1 at Epoch 1 (AAD binds channel_id, doc_name, version, epoch).
+    let channel_id = 777u64;
     let epoch1_key_alice =
-        derive_living_doc_epoch_key(&alice_group, &alice.provider, "state.md").unwrap();
+        derive_living_doc_epoch_key(&alice_group, &alice.provider, channel_id, "state.md").unwrap();
     let epoch1_key_bob =
-        derive_living_doc_epoch_key(&bob_group, &bob.provider, "state.md").unwrap();
+        derive_living_doc_epoch_key(&bob_group, &bob.provider, channel_id, "state.md").unwrap();
     assert_eq!(epoch1_key_alice, epoch1_key_bob);
 
+    let aad_v1 = living_doc_aead_aad(channel_id, "state.md", 1, 1);
     let doc_v1_plain = b"<!-- edit_instructions: append bullets under Decisions -->\n# State v1\n- Initial release plan\n";
     let (nonce_v1, ct_v1) =
-        aes256_gcm_seal(&epoch1_key_alice, b"doc:state.md:v1:epoch:1", doc_v1_plain).unwrap();
+        aes256_gcm_seal(&epoch1_key_alice, &aad_v1, doc_v1_plain).unwrap();
     let doc_v1 = EncryptedLivingDocVersion {
         doc_name: "state.md".into(),
         version: 1,
@@ -71,14 +73,23 @@ fn pq_mls_channel_kick_rotation_and_living_doc_rollback() {
         ciphertext: ct_v1,
         author_signature: alice.root.sign_envelope(doc_v1_plain.to_vec()).unwrap(),
     };
-    let bob_read_v1 = aes256_gcm_open(
+    let bob_read_v1 = aes256_gcm_open(&epoch1_key_bob, &doc_v1.nonce, &aad_v1, &doc_v1.ciphertext).unwrap();
+    assert_eq!(bob_read_v1, doc_v1_plain);
+    // Stale-version or cross-channel substitution MUST fail AEAD verification.
+    assert!(aes256_gcm_open(
         &epoch1_key_bob,
         &doc_v1.nonce,
-        b"doc:state.md:v1:epoch:1",
-        &doc_v1.ciphertext,
+        &living_doc_aead_aad(channel_id, "state.md", 2, 1),
+        &doc_v1.ciphertext
     )
-    .unwrap();
-    assert_eq!(bob_read_v1, doc_v1_plain);
+    .is_err());
+    assert!(aes256_gcm_open(
+        &epoch1_key_bob,
+        &doc_v1.nonce,
+        &living_doc_aead_aad(channel_id + 1, "state.md", 1, 1),
+        &doc_v1.ciphertext
+    )
+    .is_err());
     verify_envelope(alice.root.public_key_bytes(), &doc_v1.author_signature).unwrap();
 
     // Alice removes Eve -> immediate Epoch 2 key rotation.
@@ -134,40 +145,24 @@ fn pq_mls_channel_kick_rotation_and_living_doc_rollback() {
 
     // Epoch 2 Living Doc update and admin rollback to v1 re-sealed under Epoch 2.
     let epoch2_key_alice =
-        derive_living_doc_epoch_key(&alice_group, &alice.provider, "state.md").unwrap();
+        derive_living_doc_epoch_key(&alice_group, &alice.provider, channel_id, "state.md").unwrap();
     let epoch2_key_bob =
-        derive_living_doc_epoch_key(&bob_group, &bob.provider, "state.md").unwrap();
+        derive_living_doc_epoch_key(&bob_group, &bob.provider, channel_id, "state.md").unwrap();
     let epoch1_key_eve =
-        derive_living_doc_epoch_key(&eve_group, &eve.provider, "state.md").unwrap();
+        derive_living_doc_epoch_key(&eve_group, &eve.provider, channel_id, "state.md").unwrap();
     assert_eq!(epoch2_key_alice, epoch2_key_bob);
     assert_ne!(epoch2_key_alice, epoch1_key_eve);
 
+    let aad_v2 = living_doc_aead_aad(channel_id, "state.md", 2, 2);
     let doc_v2_plain = b"# State v2\n- Accidental bad edit\n";
     let (nonce_v2, ct_v2) =
-        aes256_gcm_seal(&epoch2_key_alice, b"doc:state.md:v2:epoch:2", doc_v2_plain).unwrap();
-    assert!(aes256_gcm_open(
-        &epoch1_key_eve,
-        &nonce_v2,
-        b"doc:state.md:v2:epoch:2",
-        &ct_v2
-    )
-    .is_err());
+        aes256_gcm_seal(&epoch2_key_alice, &aad_v2, doc_v2_plain).unwrap();
+    assert!(aes256_gcm_open(&epoch1_key_eve, &nonce_v2, &aad_v2, &ct_v2).is_err());
 
-    let rollback_plain = aes256_gcm_open(
-        &epoch1_key_alice,
-        &doc_v1.nonce,
-        b"doc:state.md:v1:epoch:1",
-        &doc_v1.ciphertext,
-    )
-    .unwrap();
+    let rollback_plain = aes256_gcm_open(&epoch1_key_alice, &doc_v1.nonce, &aad_v1, &doc_v1.ciphertext).unwrap();
+    let aad_v3 = living_doc_aead_aad(channel_id, "state.md", 3, 2);
     let (nonce_v3, ct_v3) =
-        aes256_gcm_seal(&epoch2_key_alice, b"doc:state.md:v3:epoch:2", &rollback_plain).unwrap();
-    let bob_read_v3 = aes256_gcm_open(
-        &epoch2_key_bob,
-        &nonce_v3,
-        b"doc:state.md:v3:epoch:2",
-        &ct_v3,
-    )
-    .unwrap();
+        aes256_gcm_seal(&epoch2_key_alice, &aad_v3, &rollback_plain).unwrap();
+    let bob_read_v3 = aes256_gcm_open(&epoch2_key_bob, &nonce_v3, &aad_v3, &ct_v3).unwrap();
     assert_eq!(bob_read_v3, doc_v1_plain);
 }

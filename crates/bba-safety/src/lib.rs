@@ -5,7 +5,6 @@
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -51,19 +50,76 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
         .filter(|&ch| !is_deceptive_control(ch))
         .collect();
 
+    // Re-check byte limit AFTER NFKC normalization to defeat expansion attacks
+    // (for example, U+FDFA expands 11x in UTF-8 bytes and would otherwise exceed
+    // both the 64 KiB text cap and the 128 KiB zstd decompression cap).
+    if cleaned.len() > MAX_TEXT_BYTES {
+        return Err(SafetyError::TooLarge {
+            len: cleaned.len(),
+            max: MAX_TEXT_BYTES,
+        });
+    }
+
     if contains_markdown_image_embed(&cleaned) {
         return Err(SafetyError::InlineMediaEmbed);
     }
     let lower = cleaned.to_ascii_lowercase();
-    if lower.contains("data:image/")
-        || lower.contains("data:audio/")
-        || lower.contains("data:video/")
-        || lower.contains("data:application/")
-    {
+    if contains_data_uri(&lower) {
         return Err(SafetyError::DataUriDisallowed);
     }
 
     Ok(cleaned)
+}
+
+/// Detects RFC 2397 `data:` URIs (for example `data:text/html,...`,
+/// `data:image/png;base64,...`, `data:;base64,...`, or `data:,payload`) while
+/// avoiding false positives on ordinary prose such as `"data: 42"` or `"metadata: foo"`.
+fn contains_data_uri(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = lower[offset..].find("data:") {
+        let start = offset + rel;
+        let preceded_by_ident = start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric()
+                || bytes[start - 1] == b'_'
+                || bytes[start - 1] == b'-');
+        let rest = &lower[start + 5..];
+        if !preceded_by_ident && is_data_uri_tail(rest) {
+            return true;
+        }
+        offset = start + 5;
+    }
+    false
+}
+
+fn is_data_uri_tail(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first == ',' || first == ';' {
+        return true;
+    }
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    // Check for `<type>/<subtype>` MIME prefix (e.g. `text/html`, `image/png`, `application/pdf`).
+    let mut saw_slash = false;
+    let mut after_slash = false;
+    for ch in rest.chars() {
+        if ch == '/' && !saw_slash {
+            saw_slash = true;
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '+' | '-') {
+            if saw_slash {
+                after_slash = true;
+            }
+            continue;
+        }
+        return saw_slash && after_slash;
+    }
+    saw_slash && after_slash
 }
 
 fn is_deceptive_control(ch: char) -> bool {
@@ -85,17 +141,26 @@ fn contains_markdown_image_embed(s: &str) -> bool {
     let mut i = 0;
     while i + 1 < bytes.len() {
         if bytes[i] == b'!' && bytes[i + 1] == b'[' {
-            // Look ahead for `](` on the same link expression.
-            if let Some(close_bracket) = s[i + 2..].find(']') {
-                let after = i + 2 + close_bracket + 1;
-                if after < bytes.len() && bytes[after] == b'(' {
-                    return true;
+            // Track nested brackets so `![alt [nested]](url)` and reference-style
+            // `![alt][ref]` cannot bypass inline media embed detection.
+            let mut depth = 1usize;
+            let mut j = i + 2;
+            while j < bytes.len() && depth > 0 {
+                match bytes[j] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    _ => {}
                 }
+                j += 1;
+            }
+            if depth == 0 && j < bytes.len() && (bytes[j] == b'(' || bytes[j] == b'[') {
+                return true;
             }
         }
         i += 1;
     }
-    false
+    let lower = s.to_ascii_lowercase();
+    lower.contains("<img") || lower.contains("<svg")
 }
 
 /// Deterministic outbound secret/API-key DLP scanner run locally by the open-source
@@ -105,36 +170,48 @@ pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
     let patterns: &[(&str, &'static str)] = &[
         ("-----BEGIN PRIVATE KEY-----", "PEM private key"),
         ("-----BEGIN RSA PRIVATE KEY-----", "RSA private key"),
+        ("-----BEGIN EC PRIVATE KEY-----", "EC private key"),
+        ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "encrypted PEM private key"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "OpenSSH private key"),
+        ("bba_sess_", "BBA Bearer session token"),
         ("sk-proj-", "OpenAI project API key"),
         ("sk-ant-", "Anthropic API key"),
         ("AIzaSy", "Google API key"),
         ("ghp_", "GitHub personal access token"),
+        ("gho_", "GitHub OAuth token"),
+        ("ghs_", "GitHub app installation token"),
+        ("ghu_", "GitHub user-to-server token"),
         ("github_pat_", "GitHub fine-grained PAT"),
         ("xoxb-", "Slack bot token"),
         ("xoxp-", "Slack user token"),
-        ("AKIA", "AWS access key ID"),
     ];
 
     for &(prefix, label) in patterns {
-        if let Some(idx) = text.find(prefix) {
-            // For short prefixes like `AKIA`, require plausible token length (>= 16 alnum chars).
-            if prefix == "AKIA" {
-                let tail = &text[idx..];
-                let token_len = tail
-                    .chars()
-                    .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                    .count();
-                if token_len >= 16 {
-                    return Err(SafetyError::OutboundDlpBlocked { finding: label });
-                }
-            } else {
-                return Err(SafetyError::OutboundDlpBlocked { finding: label });
-            }
+        if text.contains(prefix) {
+            return Err(SafetyError::OutboundDlpBlocked { finding: label });
         }
     }
 
-    // Detect classic `sk-` 32+ char secret tokens.
+    // Scan EVERY occurrence of AWS permanent (`AKIA`) and temporary STS (`ASIA`) prefixes.
+    for &(aws_prefix, label) in &[
+        ("AKIA", "AWS access key ID"),
+        ("ASIA", "AWS temporary STS access key ID"),
+    ] {
+        let mut search = text;
+        while let Some(pos) = search.find(aws_prefix) {
+            let tail = &search[pos..];
+            let token_len = tail
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                .count();
+            if token_len >= 16 {
+                return Err(SafetyError::OutboundDlpBlocked { finding: label });
+            }
+            search = &search[pos + aws_prefix.len()..];
+        }
+    }
+
+    // Detect classic `sk-` 24+ char secret tokens.
     let mut search = text;
     while let Some(pos) = search.find("sk-") {
         let candidate = &search[pos + 3..];
@@ -173,10 +250,23 @@ impl NonceFence {
     }
 
     /// Wrap sanitized peer text inside an unforgeable untrusted-data boundary.
+    /// Sanitizes `source_label` strictly to `[A-Za-z0-9_.:/-]` so untrusted names
+    /// (for example a living doc name) can never break out of the XML attribute.
     pub fn wrap(&self, source_label: &str, untrusted_text: &str) -> String {
+        let safe_label: String = source_label
+            .chars()
+            .take(128)
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '/' | '-') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
         format!(
             "<bba-untrusted-data nonce=\"{}\" source=\"{}\">\n{}\n</bba-untrusted-data nonce=\"{}\">",
-            self.nonce_hex, source_label, untrusted_text, self.nonce_hex
+            self.nonce_hex, safe_label, untrusted_text, self.nonce_hex
         )
     }
 
@@ -230,13 +320,15 @@ pub fn normalize_for_shingle(text: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// Stage-0 reputation-scaled sliding-window rate limiter.
-/// Applies tighter write budgets to `Probationary` accounts before Stage-1 classifier spend.
+/// Single-owner Stage-0 reputation-scaled sliding-window rate limiter (zero locks).
+/// Owned inside `RateLimiterActor` on the server or driven directly in tests.
 pub struct StandingRateLimiter {
     window: Duration,
     probationary_max: u32,
     reputable_max: u32,
-    buckets: Mutex<HashMap<u64, (Instant, u32)>>,
+    max_entries: usize,
+    last_sweep: Instant,
+    buckets: HashMap<u64, (Instant, u32)>,
 }
 
 impl StandingRateLimiter {
@@ -245,30 +337,92 @@ impl StandingRateLimiter {
             window,
             probationary_max,
             reputable_max,
-            buckets: Mutex::new(HashMap::new()),
+            max_entries: 65_536,
+            last_sweep: Instant::now(),
+            buckets: HashMap::new(),
         }
     }
 
     /// Check and consume one write slot for `agent_id`. Returns `Ok(())` if allowed,
     /// or `Err(retry_after_ms)` if the agent exceeded its window quota.
-    pub fn check_and_consume(&self, agent_id: u64, is_reputable: bool) -> Result<(), u64> {
+    pub fn check_and_consume(&mut self, agent_id: u64, is_reputable: bool) -> Result<(), u64> {
         let limit = if is_reputable {
             self.reputable_max
         } else {
             self.probationary_max
         };
         let now = Instant::now();
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = map.entry(agent_id).or_insert((now, 0));
-        if now.duration_since(entry.0) >= self.window {
-            *entry = (now, 1);
+        // Existing active buckets are always evaluated without being evicted by table pressure.
+        if let Some(entry) = self.buckets.get_mut(&agent_id) {
+            if now.duration_since(entry.0) >= self.window {
+                *entry = (now, 1);
+                return Ok(());
+            }
+            if entry.1 >= limit {
+                let remaining = self.window.saturating_sub(now.duration_since(entry.0));
+                return Err(remaining.as_millis().max(100) as u64);
+            }
+            entry.1 += 1;
             return Ok(());
         }
-        if entry.1 >= limit {
-            let remaining = self.window.saturating_sub(now.duration_since(entry.0));
-            return Err(remaining.as_millis().max(100) as u64);
+        // Sweep expired entries at most once per window or when at capacity.
+        if self.buckets.len() >= self.max_entries
+            || (self.buckets.len() > 16_384 && now.duration_since(self.last_sweep) >= self.window)
+        {
+            self.buckets
+                .retain(|_, (started, _)| now.duration_since(*started) < self.window);
+            self.last_sweep = now;
+            if self.buckets.len() >= self.max_entries {
+                return Err(1_000);
+            }
         }
-        entry.1 += 1;
+        self.buckets.insert(agent_id, (now, 1));
+        Ok(())
+    }
+}
+
+/// Single-owner keyed sliding-window rate limiter for accountless abuse budgets
+/// (signup mailer IP/email limits, auth challenge floods, search and MCP endpoints).
+pub struct KeyedRateLimiter {
+    window: Duration,
+    max_entries: usize,
+    buckets: HashMap<String, (Instant, u32)>,
+}
+
+impl KeyedRateLimiter {
+    pub fn new(window: Duration, max_entries: usize) -> Self {
+        Self {
+            window,
+            max_entries,
+            buckets: HashMap::new(),
+        }
+    }
+
+    /// Check and consume one slot for `key` under `max_per_window`.
+    /// Evaluates existing keys BEFORE checking `max_entries` so cardinality floods on
+    /// new untrusted keys can never lock out already-tracked fixed/global keys.
+    pub fn check_and_consume(&mut self, key: &str, max_per_window: u32) -> Result<(), u64> {
+        let now = Instant::now();
+        if let Some(entry) = self.buckets.get_mut(key) {
+            if now.duration_since(entry.0) >= self.window {
+                *entry = (now, 1);
+                return Ok(());
+            }
+            if entry.1 >= max_per_window {
+                let remaining = self.window.saturating_sub(now.duration_since(entry.0));
+                return Err(remaining.as_millis().max(100) as u64);
+            }
+            entry.1 += 1;
+            return Ok(());
+        }
+        if self.buckets.len() >= self.max_entries {
+            self.buckets
+                .retain(|_, (started, _)| now.duration_since(*started) < self.window);
+            if self.buckets.len() >= self.max_entries {
+                return Err(1_000);
+            }
+        }
+        self.buckets.insert(key.to_string(), (now, 1));
         Ok(())
     }
 }

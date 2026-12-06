@@ -12,13 +12,18 @@ use bba_crypto::{
 use bba_proto::CipherSuiteId;
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
-    pub root_seed: [u8; ML_DSA_87_SEED_BYTES],
+    /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security laptops may
+    /// strip this to `None` after enrolling Device #1 and keep the Root seed strictly offline.
+    #[serde(default)]
+    pub root_seed: Option<[u8; ML_DSA_87_SEED_BYTES]>,
     pub device: DeviceKeyMaterial,
     #[serde(default)]
     pub agent_id: Option<String>,
@@ -30,6 +35,47 @@ pub struct LocalKeystoreState {
     pub session_token: Option<String>,
     #[serde(default)]
     pub session_expires_at_ms: Option<u64>,
+    /// Normalized issuing server origin (`scheme://host[:port]`) binding the cached Bearer
+    /// session so changing `--server` / `BBA_SERVER` never leaks credentials to another origin.
+    #[serde(default)]
+    pub session_origin: Option<String>,
+}
+
+impl Drop for LocalKeystoreState {
+    fn drop(&mut self) {
+        if let Some(seed) = self.root_seed.as_mut() {
+            seed.zeroize();
+        }
+        if let Some(tok) = self.session_token.as_mut() {
+            tok.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for LocalKeystoreState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalKeystoreState")
+            .field("has_root_seed", &self.root_seed.is_some())
+            .field("device", &self.device)
+            .field("agent_id", &self.agent_id)
+            .field("device_id", &self.device_id)
+            .field("username", &self.username)
+            .field("has_session_token", &self.session_token.is_some())
+            .field("session_expires_at_ms", &self.session_expires_at_ms)
+            .field("session_origin", &self.session_origin)
+            .finish()
+    }
+}
+
+/// Normalize a BBA server base URL to its origin (`scheme://host[:port]`) for credential scoping.
+pub fn normalize_server_origin(server_url: &str) -> String {
+    let trimmed = server_url.trim().trim_end_matches('/');
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let authority = rest.split('/').next().unwrap_or(rest);
+        format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
 }
 
 impl LocalKeystoreState {
@@ -41,23 +87,113 @@ impl LocalKeystoreState {
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
-            root_seed: *root.seed(),
+            root_seed: Some(*root.seed()),
             device,
             agent_id: None,
             device_id: None,
             username: None,
             session_token: None,
             session_expires_at_ms: None,
+            session_origin: None,
         })
     }
 
+    /// Return the cached Bearer session token ONLY if it belongs to `server_url`'s origin.
+    pub fn session_token_for_origin(&self, server_url: &str) -> Result<&str, String> {
+        let tok = self
+            .session_token
+            .as_deref()
+            .ok_or_else(|| "not verified yet (run `bba signup` + `bba verify`)".to_string())?;
+        if let Some(bound) = self.session_origin.as_deref() {
+            let target = normalize_server_origin(server_url);
+            if bound != target {
+                return Err(format!(
+                    "refusing to send cached session token bound to `{bound}` to different server origin `{target}`"
+                ));
+            }
+        }
+        Ok(tok)
+    }
+
     pub fn root_identity(&self) -> Result<RootIdentity, String> {
-        RootIdentity::from_seed(self.root_seed).map_err(|e| e.to_string())
+        let seed = self
+            .root_seed
+            .ok_or_else(|| "Root seed is stored offline and not present in this device keystore".to_string())?;
+        RootIdentity::from_seed(seed).map_err(|e| e.to_string())
     }
 
     pub fn device_signer(&self) -> Result<RootIdentity, String> {
         self.device.signing_identity().map_err(|e| e.to_string())
     }
+}
+
+/// Load a headless keystore passphrase from a regular `0o600` file, refusing symlinks,
+/// FIFOs/directories, TOCTOU swaps, oversize files, group/world-readable modes, or blank text.
+pub fn read_passphrase_file(path: &Path) -> Result<String, String> {
+    let link_meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("stat passphrase file {}: {e}", path.display()))?;
+    if link_meta.file_type().is_symlink() {
+        return Err(format!(
+            "refusing symlink passphrase file {}",
+            path.display()
+        ));
+    }
+    if !link_meta.file_type().is_file() {
+        return Err(format!(
+            "passphrase path {} must be a regular file",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("open passphrase file {}: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("fstat passphrase file {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "passphrase path {} must be a regular file",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if meta.dev() != link_meta.dev() || meta.ino() != link_meta.ino() {
+            return Err(format!(
+                "passphrase file {} changed during open",
+                path.display()
+            ));
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o177 != 0 {
+            return Err(format!(
+                "refusing insecure passphrase file {} (mode {:04o}; expected 0600)",
+                path.display(),
+                mode
+            ));
+        }
+    }
+    if meta.len() > MAX_PASSPHRASE_FILE_BYTES {
+        return Err(format!(
+            "passphrase file {} exceeds maximum size ({MAX_PASSPHRASE_FILE_BYTES} bytes)",
+            path.display()
+        ));
+    }
+    let mut raw = Zeroizing::new(String::new());
+    file.take(MAX_PASSPHRASE_FILE_BYTES + 1)
+        .read_to_string(&mut raw)
+        .map_err(|e| format!("read passphrase file {}: {e}", path.display()))?;
+    if raw.len() as u64 > MAX_PASSPHRASE_FILE_BYTES {
+        return Err(format!(
+            "passphrase file {} exceeds maximum size ({MAX_PASSPHRASE_FILE_BYTES} bytes)",
+            path.display()
+        ));
+    }
+    let trimmed = raw.trim_end_matches(['\r', '\n']).to_string();
+    if trimmed.trim().is_empty() {
+        return Err("passphrase file must not be empty or whitespace-only".into());
+    }
+    Ok(trimmed)
 }
 
 pub fn default_keystore_path() -> PathBuf {
@@ -70,17 +206,25 @@ pub fn default_keystore_path() -> PathBuf {
     PathBuf::from(home).join(".bba").join("keystore.json")
 }
 
-/// Atomically encrypt and save `LocalKeystoreState` via unpredictable `create_new` temp file,
-/// `sync_all`, and rename so partial writes or symlink attacks cannot corrupt the keystore.
-pub fn save_keystore(
-    path: &Path,
+/// Helper writing a sealed keystore into an unpredictable sibling temp file created
+/// directly at `0o600` (zero open-to-chmod race) with `sync_all()` and automatic cleanup.
+fn write_temp_keystore(
+    parent: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
-) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        if !parent.exists() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(|e| format!("create keystore dir: {e}"))?;
+        }
+    }
+    #[cfg(not(unix))]
     std::fs::create_dir_all(parent).map_err(|e| format!("create keystore dir: {e}"))?;
 
     let plain_json = Zeroizing::new(
@@ -98,26 +242,94 @@ pub fn save_keystore(
     }
     let tmp_path = parent.join(format!(".bba-keystore-{hex}.tmp"));
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)
-        .map_err(|e| format!("create temp keystore file: {e}"))?;
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(0o600);
     }
-    file.write_all(&encoded)
-        .map_err(|e| format!("write temp keystore: {e}"))?;
-    file.sync_all()
-        .map_err(|e| format!("sync temp keystore: {e}"))?;
+    let mut file = open_opts
+        .open(&tmp_path)
+        .map_err(|e| format!("create temp keystore file: {e}"))?;
+    if let Err(e) = file.write_all(&encoded) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("write temp keystore: {e}"));
+    }
+    if let Err(e) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("sync temp keystore: {e}"));
+    }
     drop(file);
+    Ok(tmp_path)
+}
+
+/// Best-effort fsync of the parent directory so directory-entry updates (`hard_link` / `rename`)
+/// survive sudden power loss on POSIX filesystems.
+fn sync_parent_dir(parent: &Path) {
+    if let Ok(dir) = std::fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+}
+
+/// Atomically create a brand-new keystore WITHOUT replacing any existing file.
+///
+/// Used by `bba init` so accidentally re-running setup can never overwrite and permanently
+/// destroy an existing ML-DSA-87 Root identity seed.
+pub fn create_keystore_new(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!(
+            "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+            path.display()
+        ));
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let tmp_path = write_temp_keystore(parent, passphrase, state)?;
+
+    // `hard_link` atomically fails with `AlreadyExists` if another process created `path`
+    // concurrently — unlike `rename`, it NEVER silently replaces an existing keystore.
+    let link_res = std::fs::hard_link(&tmp_path, path);
+    let _ = std::fs::remove_file(&tmp_path);
+    match link_res {
+        Ok(()) => {
+            sync_parent_dir(parent);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+            "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+            path.display()
+        )),
+        Err(e) => Err(format!("link new keystore into place: {e}")),
+    }
+}
+
+/// Atomically encrypt and save updates to an existing `LocalKeystoreState` via unpredictable
+/// `create_new` temp file, `sync_all`, atomic `rename`, and parent-directory `sync_all`.
+pub fn save_keystore(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let tmp_path = write_temp_keystore(parent, passphrase, state)?;
 
     std::fs::rename(&tmp_path, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp_path);
         format!("rename keystore into place: {e}")
     })?;
+    sync_parent_dir(parent);
     Ok(())
 }
 
