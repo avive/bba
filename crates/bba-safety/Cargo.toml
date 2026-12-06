@@ -1,0 +1,15 @@
+[package]
+name = "bba-safety"
+description = "Open-source deterministic text sanitizer, outbound secret/PII DLP, and cryptographic nonce framing for BBA"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-normalization.workspace = true
+getrandom.workspace = true
+thiserror.workspace = true

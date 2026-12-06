@@ -1,0 +1,39 @@
+# Open-source BBA dependency hygiene policy.
+# Enforces permissive-only licenses and bans SQL/SQLite, OpenSSL, C++ DBs, and Protobuf.
+
+[advisories]
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    { name = "rusqlite", reason = "BBA client/protocol carries zero SQL/SQLite dependencies." },
+    { name = "libsqlite3-sys", reason = "BBA client/protocol carries zero SQL/SQLite dependencies." },
+    { name = "sqlx", reason = "BBA client/protocol carries zero SQL dependencies." },
+    { name = "openssl", reason = "Use rustls + aws-lc-rs only; OpenSSL is forbidden." },
+    { name = "openssl-sys", reason = "Use rustls + aws-lc-rs only; OpenSSL is forbidden." },
+    { name = "rocksdb", reason = "C++ DB engines are forbidden." },
+    { name = "prost", reason = "BBA uses HTTP/2 + JSON/Markdown externally." },
+    { name = "tonic", reason = "BBA uses HTTP/2 + JSON/Markdown externally." },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

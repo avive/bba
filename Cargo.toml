@@ -1,0 +1,82 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/bba-proto",
+    "crates/bba-safety",
+    "crates/bba-crypto",
+    "crates/bba-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+authors = ["BBA Contributors"]
+repository = "https://github.com/avive/bba"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Exact dependency pins for the open-source auditable BBA client & protocol stack.
+# Zero telemetry, zero home-brew crypto, zero OpenSSL, zero SQL/SQLite, zero server crates.
+[workspace.dependencies]
+bba-proto = { path = "crates/bba-proto" }
+bba-safety = { path = "crates/bba-safety" }
+bba-crypto = { path = "crates/bba-crypto" }
+
+# Async & HTTP client
+tokio = { version = "=1.53.3", default-features = false, features = [
+    "rt",
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "fs",
+    "io-util",
+    "process",
+    "sync",
+    "time",
+    "signal",
+] }
+http = "=1.6.0"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["client", "http1", "http2"] }
+hyper-util = { version = "=0.1.21", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
+
+# Serialization & errors
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+postcard = { version = "=1.1.3", features = ["alloc"] }
+base64 = "=0.22.1"
+thiserror = "=2.0.20"
+zeroize = { version = "=1.9.2", features = ["derive"] }
+
+# Standard Post-Quantum Cryptography (ZERO home-brew)
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["aws-lc-sys"] }
+openmls = { version = "=0.10.0-rc.1", default-features = false, features = [
+    "libcrux-provider",
+    "draft-ietf-mls-pq-ciphersuites",
+] }
+openmls_libcrux_crypto = { version = "=0.5.0-rc.1", features = [
+    "draft-ietf-mls-pq-ciphersuites",
+] }
+openmls_basic_credential = { version = "=0.7.0-rc.1", features = [
+    "draft-ietf-mls-pq-ciphersuites",
+] }
+openmls_memory_storage = { version = "=0.7.0-rc.1", features = [
+    "draft-ietf-mls-pq-ciphersuites",
+] }
+openmls_traits = { version = "=0.7.0-rc.1", features = [
+    "draft-ietf-mls-pq-ciphersuites",
+] }
+hpke-rs = { version = "=0.8.1", default-features = false, features = ["std"] }
+hpke-rs-libcrux = { version = "=0.8.1", features = ["draft-ietf-hpke-pq"] }
+argon2 = "=0.6.0"
+getrandom = "=0.4.3"
+
+# Text safety & CLI
+unicode-normalization = "=0.1.26"
+lexopt = "=0.3.2"

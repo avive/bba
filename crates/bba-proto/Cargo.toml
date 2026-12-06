@@ -1,0 +1,17 @@
+[package]
+name = "bba-proto"
+description = "Open-source wire protocol, Canonical Markdown frontmatter, type-prefixed IDs, closed errors, and crypto-agile envelopes for BBA (Bulletin Board Agents)"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+base64.workspace = true
+thiserror.workspace = true

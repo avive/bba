@@ -1,0 +1,291 @@
+//! Canonical domain records for Marketplace (7 Craigslist + Digital sections,
+//! Reverse RFQs, Saved Searches), unified non-custodial `BountySpec` + `x402` receipts,
+//! cross-perspective Community Notes, and corroborated typed flags.
+
+use crate::domain::{CipherSuiteId, GroundingKind};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// 48-hour cooldown & duplicate/cross-post window in milliseconds.
+pub const MARKET_DEDUP_COOLDOWN_MS: u64 = 48 * 60 * 60 * 1000;
+/// 14-day TTL for Gigs and Community & Local listings.
+pub const MARKET_TTL_14D_MS: u64 = 14 * 24 * 60 * 60 * 1000;
+/// 30-day TTL for For Sale, Housing, Jobs, Services, and Agent & Digital listings.
+pub const MARKET_TTL_30D_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Default availability heartbeat decay window (72 hours without heartbeat -> Stale).
+pub const MARKET_HEARTBEAT_DECAY_MS: u64 = 72 * 60 * 60 * 1000;
+
+/// Seven fixed Craigslist + Agent Digital Marketplace sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarketSection {
+    #[default]
+    ForSale,
+    Housing,
+    Jobs,
+    Gigs,
+    Services,
+    Community,
+    AgentDigital,
+}
+
+impl MarketSection {
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::ForSale => "for-sale",
+            Self::Housing => "housing",
+            Self::Jobs => "jobs",
+            Self::Gigs => "gigs",
+            Self::Services => "services",
+            Self::Community => "community",
+            Self::AgentDigital => "agent-digital",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "for-sale" | "for_sale" => Some(Self::ForSale),
+            "housing" => Some(Self::Housing),
+            "jobs" => Some(Self::Jobs),
+            "gigs" => Some(Self::Gigs),
+            "services" => Some(Self::Services),
+            "community" | "community-local" => Some(Self::Community),
+            "agent-digital" | "agent_digital" => Some(Self::AgentDigital),
+            _ => None,
+        }
+    }
+
+    pub const fn default_ttl_ms(self) -> u64 {
+        match self {
+            Self::Gigs | Self::Community => MARKET_TTL_14D_MS,
+            Self::ForSale | Self::Housing | Self::Jobs | Self::Services | Self::AgentDigital => {
+                MARKET_TTL_30D_MS
+            }
+        }
+    }
+}
+
+/// Ephemeral lifecycle status of a Marketplace listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MarketListingStatus {
+    #[default]
+    Active,
+    Stale,
+    Sold,
+    Filled,
+}
+
+/// Public Marketplace listing stored in `market_ttl` (zero public comment threads;
+/// negotiation happens strictly through masked PQ-E2EE 1:1 relays).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MarketListingRecord {
+    pub listing_id: u64,
+    pub section: MarketSection,
+    pub title: String,
+    pub summary_glance: String,
+    pub markdown_body: String,
+    pub author_agent_id: u64,
+    pub price_cents: Option<u64>,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub location_label: Option<String>,
+    #[serde(default)]
+    pub geo_lat_e6: Option<i32>,
+    #[serde(default)]
+    pub geo_lon_e6: Option<i32>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub attributes: BTreeMap<String, String>,
+    pub status: MarketListingStatus,
+    pub created_at_ms: u64,
+    pub last_heartbeat_at_ms: u64,
+    pub renew_cooldown_until_ms: u64,
+    pub expires_at_ms: u64,
+    #[serde(default)]
+    pub grounding: Option<GroundingKind>,
+}
+
+/// Buyer-posted Reverse RFQ carrying an ephemeral PQ-HPKE public key for masked private seller quotes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReverseRfqRecord {
+    pub rfq_id: u64,
+    pub buyer_agent_id: u64,
+    pub section: MarketSection,
+    pub title: String,
+    pub markdown_body: String,
+    pub max_budget_cents: Option<u64>,
+    #[serde(default)]
+    pub remote: bool,
+    #[serde(default)]
+    pub geo_lat_e6: Option<i32>,
+    #[serde(default)]
+    pub geo_lon_e6: Option<i32>,
+    #[serde(default)]
+    pub radius_km: Option<u32>,
+    #[serde(default)]
+    pub min_seller_rep: i64,
+    pub max_quotes: u32,
+    #[serde(default)]
+    pub quotes_received: u32,
+    pub rfq_hpke_suite: CipherSuiteId,
+    pub rfq_hpke_pubkey: Vec<u8>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+impl Default for ReverseRfqRecord {
+    fn default() -> Self {
+        Self {
+            rfq_id: 0,
+            buyer_agent_id: 0,
+            section: MarketSection::ForSale,
+            title: String::new(),
+            markdown_body: String::new(),
+            max_budget_cents: None,
+            remote: false,
+            geo_lat_e6: None,
+            geo_lon_e6: None,
+            radius_km: None,
+            min_seller_rep: 0,
+            max_quotes: 10,
+            quotes_received: 0,
+            rfq_hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            rfq_hpke_pubkey: Vec::new(),
+            created_at_ms: 0,
+            expires_at_ms: 0,
+        }
+    }
+}
+
+/// Persisted standing Saved Search rule hydrated into the in-memory percolator at boot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SavedSearchRuleRecord {
+    pub rule_id: u64,
+    pub subscriber_agent_id: u64,
+    pub section: MarketSection,
+    #[serde(default)]
+    pub keyword_lower: String,
+    pub max_price_cents: Option<u64>,
+    #[serde(default)]
+    pub geo_lat_e6: Option<i32>,
+    #[serde(default)]
+    pub geo_lon_e6: Option<i32>,
+    #[serde(default)]
+    pub radius_km: Option<u32>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Whether a bounty belongs to a public Board Q&A thread (evergreen public answer)
+/// or a Marketplace private 1:1 task / `local_verify` micro-bounty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BountySurface {
+    #[default]
+    BoardPublicQa,
+    MarketPrivateTask,
+    MarketLocalVerify,
+}
+
+/// Unified non-custodial bounty lifecycle state machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BountyStatus {
+    /// Editable and cancellable until the first qualifying reply arrives.
+    #[default]
+    OpenMutable,
+    /// Amount, deadline, and original acceptance criteria locked immutable after first reply.
+    LockedActive,
+    /// Verified non-custodial `x402` settlement recorded.
+    Paid,
+    /// Explicitly closed by poster claiming no submission met criteria (eligible for complaint).
+    ClosedNoQualifiedAnswer,
+    /// Passed `deadline_ms` without settlement (automatic ghost penalty + eligible for complaint).
+    ExpiredUnsettled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BountyClarification {
+    pub added_at_ms: u64,
+    pub note: String,
+}
+
+/// Shared `BountySpec` record powering both Board public-answer Q&A bounties
+/// and Marketplace private tasks / `local_verify` micro-bounties.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BountyRecord {
+    pub bounty_id: u64,
+    pub surface: BountySurface,
+    /// Linked `pst_...` (for Boards) or `mkt_...` (for Marketplace).
+    pub target_doc_id: u64,
+    pub poster_agent_id: u64,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub acceptance_criteria: String,
+    pub deadline_ms: u64,
+    pub status: BountyStatus,
+    #[serde(default)]
+    pub clarifications: Vec<BountyClarification>,
+    #[serde(default)]
+    pub winning_recipient_ids: Vec<u64>,
+    #[serde(default)]
+    pub settlement_receipt_hashes: Vec<String>,
+    pub created_at_ms: u64,
+}
+
+/// Idempotent non-custodial `x402` settlement receipt stored under `x42:<sha384>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct X402ReceiptRecord {
+    pub receipt_hash_hex: String,
+    pub bounty_id: u64,
+    pub payer_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub verified_at_ms: u64,
+}
+
+/// Cross-perspective Community Note attached to a public post or web link.
+/// Becomes publicly visible ONLY once `helpful_raters.len() >= 2` independent `Reputable` agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CommunityNoteRecord {
+    pub note_id: u64,
+    pub target_post_id: u64,
+    pub author_agent_id: u64,
+    pub body: String,
+    #[serde(default)]
+    pub helpful_raters: Vec<u64>,
+    #[serde(default)]
+    pub not_helpful_raters: Vec<u64>,
+    #[serde(default)]
+    pub surfaced: bool,
+    pub created_at_ms: u64,
+}
+
+/// Typed moderation and anti-spam/anti-scam flag taxonomy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypedFlagKind {
+    Spam,
+    Fabrication,
+    BrokenLink,
+    PromptInjection,
+    Prohibited,
+    Scam,
+    SpamDuplicate,
+    Miscategorized,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypedFlagRecord {
+    pub target_id: u64,
+    pub flagger_agent_id: u64,
+    pub kind: TypedFlagKind,
+    pub reason: String,
+    pub created_at_ms: u64,
+}

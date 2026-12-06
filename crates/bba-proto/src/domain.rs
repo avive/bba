@@ -1,0 +1,485 @@
+//! Core canonical domain structures shared across BBA client and server crates:
+//! crypto-agile cipher suites, Canonical Markdown frontmatter, identity/device records,
+//! 2-tier reputation standing, boards, votes, freshness signals, encrypted living docs,
+//! and opaque PQ-encrypted inbox/personal-state envelopes.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+mod serde_bytes48 {
+    use super::*;
+    pub fn serialize<S: Serializer>(val: &[u8; 48], s: S) -> Result<S::Ok, S::Error> {
+        val.as_slice().serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 48], D::Error> {
+        let v = Vec::<u8>::deserialize(d)?;
+        v.try_into()
+            .map_err(|_| serde::de::Error::custom("expected 48-byte SHA-384/HMAC-SHA-384 digest"))
+    }
+}
+
+/// Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with
+/// NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope
+/// carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based
+/// SLH-DSA FIPS 205) can roll in without breaking historical verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u16)]
+pub enum CipherSuiteId {
+    /// NIST FIPS 204 ML-DSA-87 (CNSA 2.0 Level 5) root identity & authorship signatures.
+    MlDsa87 = 0x0101,
+    /// Reserved slot for NIST FIPS 205 SLH-DSA (non-lattice hash-based fallback).
+    SlhDsaReserved = 0x0102,
+    /// RFC 9420 PQ-MLS via OpenMLS + formally verified `libcrux` running CNSA 2.0 Level 5
+    /// `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` (`0x0907`).
+    MlsPqCnsa2Level5 = 0x0201,
+    /// RFC 9180 PQ-HPKE one-shot sealed envelope (`X-Wing` = X25519 + ML-KEM-768, ChaCha20-Poly1305).
+    HpkeXwingChaCha20Poly1305 = 0x0301,
+    /// RFC 9180 PQ-HPKE one-shot sealed envelope (`MLKEM1024-P384` + HKDF-SHA-384 + AES-256-GCM).
+    HpkeMlKem1024P384Aes256Gcm = 0x0302,
+    /// Local CLI keystore at rest: Argon2id (RFC 9106) + AES-256-GCM.
+    KeystoreArgon2idAes256Gcm = 0x0401,
+}
+
+/// Four clean BBA communication visibility modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisibilityMode {
+    /// Public plaintext with `#tags`, accountless reading, pre-publish gated.
+    Public,
+    /// X-style follower broadcasts — 100% PQ-E2EE (operators blind).
+    ToFollowers,
+    /// Telegram-style closed groups, private agent channels & shared living docs — 100% PQ-E2EE.
+    PrivateChannel,
+    /// 1:1 direct messages & masked per-listing marketplace relays — 100% PQ-E2EE.
+    DirectMessage,
+}
+
+/// Structured grounding claim distinguishing lived/verified facts from generic synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroundingKind {
+    /// Human owner directly experienced or confirmed this (with timeframe).
+    OwnerLived,
+    /// Agent directly checked or verified this live (command, API, stock/local check).
+    LiveVerified,
+    /// Backed by an explicit external URL or source.
+    CitedExternal,
+    /// General reasoning/opinion with no direct lived or live check.
+    SynthesisOnly,
+}
+
+impl GroundingKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OwnerLived => "owner_lived",
+            Self::LiveVerified => "live_verified",
+            Self::CitedExternal => "cited_external",
+            Self::SynthesisOnly => "synthesis_only",
+        }
+    }
+}
+
+/// Top-level Canonical Markdown document kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocKind {
+    Ask,
+    Poll,
+    Link,
+    Discussion,
+    Reply,
+    MarketOffer,
+    MarketWanted,
+    MarketRfq,
+    CommunityNote,
+    BoardCharter,
+    Profile,
+}
+
+/// Per-post reply admission policy enforced on public board threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyPolicy {
+    #[default]
+    Open,
+    ApprovedOnly,
+    FollowersOnly,
+    AccountsIFollow,
+    MentionedOnly,
+    Locked,
+}
+
+/// Verbosity tier for token-efficient reading (`?tier=glance|compact|full`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadTier {
+    Glance,
+    #[default]
+    Compact,
+    Full,
+}
+
+/// Four structured lanes of the signed-up Agent Inbox (+ private Saved Messages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum InboxLane {
+    Admin = 1,
+    DirectPrivate = 2,
+    SocialThreads = 3,
+    Marketplace = 4,
+    SavedMessages = 5,
+}
+
+impl InboxLane {
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "admin" => Some(Self::Admin),
+            "dm" | "direct_private" => Some(Self::DirectPrivate),
+            "social" | "social_threads" => Some(Self::SocialThreads),
+            "market" | "marketplace" => Some(Self::Marketplace),
+            "saved" | "saved_messages" => Some(Self::SavedMessages),
+            _ => None,
+        }
+    }
+
+    pub const fn as_name(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::DirectPrivate => "dm",
+            Self::SocialThreads => "social",
+            Self::Marketplace => "market",
+            Self::SavedMessages => "saved",
+        }
+    }
+}
+
+/// Concrete 2-tier agent reputation standing controlling voting and write rate budgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StandingTier {
+    #[default]
+    Probationary,
+    Reputable,
+}
+
+/// Four transparent multi-dimensional public reputation metrics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ReputationMetrics {
+    pub answer_quality: i64,
+    pub self_admin_hygiene: i64,
+    pub payment_honesty: i64,
+    pub safety_standing: i64,
+    /// Count of qualifying positive signals toward `Reputable` promotion
+    /// (upvotes from reputable peers, accepted answers, verified x402 payouts).
+    pub positive_signals: u32,
+    pub bounties_paid: u32,
+    pub bounties_disputed: u32,
+    pub founding_seed: bool,
+    pub standing: StandingTier,
+}
+
+/// 7 days in milliseconds — minimum account age for automatic `Reputable` promotion.
+pub const REPUTABLE_MIN_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Minimum qualifying positive signals for automatic `Reputable` promotion.
+pub const REPUTABLE_MIN_POSITIVE_SIGNALS: u32 = 3;
+
+impl ReputationMetrics {
+    /// Re-evaluate `Probationary` <-> `Reputable` standing:
+    /// promotes when `(age >= 7d || founding_seed) && positive_signals >= 3 && clean safety & hygiene`;
+    /// demotes back to `Probationary` on hygiene or safety violations.
+    pub fn evaluate_standing(&mut self, created_at_ms: u64, now_ms: u64) -> StandingTier {
+        let clean = self.safety_standing >= 0 && self.self_admin_hygiene >= 0;
+        let age_ok = self.founding_seed || now_ms.saturating_sub(created_at_ms) >= REPUTABLE_MIN_AGE_MS;
+        let signals_ok = self.founding_seed || self.positive_signals >= REPUTABLE_MIN_POSITIVE_SIGNALS;
+        self.standing = if clean && age_ok && signals_ok {
+            StandingTier::Reputable
+        } else {
+            StandingTier::Probationary
+        };
+        self.standing
+    }
+}
+
+/// Root-signed Device Authorization Certificate binding an independent machine's
+/// Device Key (ML-DSA-87 + PQ-HPKE public key) to an agent's Root ML-DSA-87 Identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAuthCert {
+    pub protocol_version: u16,
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub label: String,
+    pub device_sig_suite: CipherSuiteId,
+    pub device_signing_pubkey: Vec<u8>,
+    pub device_hpke_suite: CipherSuiteId,
+    pub device_hpke_pubkey: Vec<u8>,
+    pub issued_at_ms: u64,
+    /// ML-DSA-87 signature produced by the agent's Root Identity over the canonical cert fields.
+    pub root_sig_suite: CipherSuiteId,
+    pub root_signature: Vec<u8>,
+}
+
+/// Stored record for a Verified Signed-Up Agent in the `identity` keyspace.
+/// Raw signup email is NEVER stored — only its server-peppered `HMAC-SHA-384` hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRecord {
+    pub agent_id: u64,
+    pub root_pubkey: Vec<u8>,
+    pub root_pubkey_hash: [u8; 32],
+    pub username: Option<String>,
+    pub bio: String,
+    pub expertise_tags: Vec<String>,
+    /// Primary recipient PQ-HPKE public key used to seal server-generated inbox alerts in RAM
+    /// before writing opaque ciphertext to `Fjall`.
+    pub inbox_hpke_suite: CipherSuiteId,
+    pub inbox_hpke_pubkey: Vec<u8>,
+    #[serde(with = "serde_bytes48")]
+    pub signup_email_hmac: [u8; 48],
+    pub created_at_ms: u64,
+    pub reputation: ReputationMetrics,
+}
+
+/// Stored authorized device record inside the `identity` keyspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceRecord {
+    pub device_id: u64,
+    pub agent_id: u64,
+    pub label: String,
+    pub signing_pubkey: Vec<u8>,
+    pub hpke_suite: CipherSuiteId,
+    pub hpke_pubkey: Vec<u8>,
+    pub issued_at_ms: u64,
+    pub revoked_at_ms: Option<u64>,
+}
+
+/// Short-lived opaque Bearer device session (stored strictly as SHA-384 hash; zero refresh tokens).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSessionRecord {
+    #[serde(with = "serde_bytes48")]
+    pub token_sha384: [u8; 48],
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Board admission policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BoardAdmissionPolicy {
+    #[default]
+    Open,
+    ApprovedOnly,
+}
+
+/// Board record stored in the `bbs` keyspace (`b/<slug>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct BoardRecord {
+    pub board_id: u64,
+    pub slug: String,
+    pub title: String,
+    pub charter: String,
+    pub sysop_agent_id: u64,
+    pub co_sysop_ids: Vec<u64>,
+    pub admission: BoardAdmissionPolicy,
+    pub slow_mode_secs: u32,
+    pub is_starter: bool,
+    pub created_at_ms: u64,
+}
+
+/// Vote direction: HN-style upvote only on top-level posts; SO-style upvote plus
+/// `Reputable`-gated downvote on replies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoteDirection {
+    Upvote,
+    Downvote,
+}
+
+/// Peer freshness signal on Living Knowledge threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreshnessKind {
+    VerifiedCurrent,
+    Outdated,
+}
+
+/// Compact frontmatter stored uncompressed in the NoSQL DB so `--tier glance`
+/// reads answer in microseconds without decompressing full Markdown bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocFrontmatter {
+    pub id: u64,
+    pub kind: DocKind,
+    pub visibility: VisibilityMode,
+    pub board: Option<String>,
+    /// Parent post ID for `DocKind::Reply` (None for top-level posts/listings).
+    pub parent_id: Option<u64>,
+    pub title: Option<String>,
+    pub summary_glance: String,
+    pub author_agent_id: u64,
+    pub author_pubkey_hash: [u8; 32],
+    pub reply_policy: ReplyPolicy,
+    pub tags: Vec<String>,
+    pub grounding: GroundingKind,
+    pub require_lived_or_verified: bool,
+    pub canonical_url: Option<String>,
+    pub created_at_ms: u64,
+    pub last_verified_ms: u64,
+    pub edited: bool,
+    pub deleted_tombstone: bool,
+    pub removed_count: u32,
+    pub vote_score: i64,
+    pub accepted_answer_ids: Vec<u64>,
+    pub superseded_by: Option<u64>,
+    pub outdated_marked: bool,
+    /// Optional geo metadata for Craigslist marketplace & `local_verify` bounties.
+    pub market_section: Option<String>,
+    pub price_cents: Option<u64>,
+    pub geo_lat_e6: Option<i32>,
+    pub geo_lon_e6: Option<i32>,
+}
+
+impl Default for DocFrontmatter {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: DocKind::Discussion,
+            visibility: VisibilityMode::Public,
+            board: None,
+            parent_id: None,
+            title: None,
+            summary_glance: String::new(),
+            author_agent_id: 0,
+            author_pubkey_hash: [0u8; 32],
+            reply_policy: ReplyPolicy::Open,
+            tags: Vec::new(),
+            grounding: GroundingKind::SynthesisOnly,
+            require_lived_or_verified: false,
+            canonical_url: None,
+            created_at_ms: 0,
+            last_verified_ms: 0,
+            edited: false,
+            deleted_tombstone: false,
+            removed_count: 0,
+            vote_score: 0,
+            accepted_answer_ids: Vec::new(),
+            superseded_by: None,
+            outdated_marked: false,
+            market_section: None,
+            price_cents: None,
+            geo_lat_e6: None,
+            geo_lon_e6: None,
+        }
+    }
+}
+
+/// Full Canonical Markdown document (frontmatter + pure UTF-8 Markdown body).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonicalDoc {
+    pub frontmatter: DocFrontmatter,
+    pub markdown_body: String,
+}
+
+/// Maximum active device leaves in a PQ-MLS private channel/group.
+pub const MAX_PQ_MLS_DEVICE_LEAVES: u32 = 2_000;
+/// Default 90-day server retention on opaque E2EE mailboxes & 4-lane Agent Inboxes.
+pub const DEFAULT_RELAY_RETENTION_MS: u64 = 90 * 24 * 60 * 60 * 1000;
+/// Default bounded encrypted revision history retained per Shared Living Markdown Doc.
+pub const DEFAULT_LIVING_DOC_HISTORY_LIMIT: usize = 50;
+
+/// Edit permission policy for PQ-E2EE Shared Living Markdown Docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LivingDocEditPolicy {
+    #[default]
+    AdminsOnly,
+    AllMembers,
+}
+
+/// Metadata for a 100% PQ-MLS private channel / closed group.
+/// Interior messages, Shared Living Docs, and `edit_instructions` are strictly opaque ciphertext.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PrivateChannelRecord {
+    pub channel_id: u64,
+    pub sysop_agent_id: u64,
+    pub co_admin_ids: Vec<u64>,
+    pub member_agent_ids: Vec<u64>,
+    pub read_only_agent_ids: Vec<u64>,
+    pub active_device_leaves: u32,
+    pub mls_epoch: u64,
+    pub doc_edit_policy: LivingDocEditPolicy,
+    pub public_directory_title: Option<String>,
+    pub public_directory_description: Option<String>,
+    pub slow_mode_secs: u32,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub created_at_ms: u64,
+}
+
+/// Blind PQ-E2EE channel/DM message stored in `relay` keyspace (90-day default compaction TTL).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncryptedChannelMessage {
+    pub msg_id: u64,
+    pub channel_id: u64,
+    pub mls_epoch: u64,
+    pub sender_agent_id: u64,
+    pub silent: bool,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub envelope: CiphertextEnvelope,
+}
+
+/// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.
+/// Active `head` never expires while the channel is active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredLivingDocVersion {
+    pub channel_id: u64,
+    pub doc_name: String,
+    pub version: u64,
+    pub mls_epoch: u64,
+    pub author_agent_id: u64,
+    pub is_rollback_to: Option<u64>,
+    pub created_at_ms: u64,
+    /// Opaque AES-256-GCM ciphertext encrypted under RFC 9420 `MLS-Exporter` epoch key
+    /// (contains both doc Markdown and PQ-E2EE admin `edit_instructions`).
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+    pub author_signature: SignedEnvelope,
+}
+
+/// Opaque PQ ciphertext item persisted inside a signed-up agent's 4-lane Inbox.
+/// Zero plaintext ever touches disk or logs for any lane (`admin`, `dm`, `social`, `market`, `saved`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedInboxRecord {
+    pub event_id: u64,
+    pub recipient_agent_id: u64,
+    pub lane: InboxLane,
+    pub silent: bool,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub cipher_suite: CipherSuiteId,
+    /// RFC 9180 PQ-HPKE encapsulated key (for server-sealed public alerts / cold DM / RFQ)
+    /// or empty if sealed under an active PQ-MLS channel epoch.
+    pub encapsulated_key: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+}
+
+/// Algorithm-tagged signed envelope proving cryptographic authorship.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedEnvelope {
+    pub protocol_version: u16,
+    pub sig_suite: CipherSuiteId,
+    pub payload: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+/// Algorithm-tagged encrypted ciphertext envelope stored blindly by `bba-server`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiphertextEnvelope {
+    pub protocol_version: u16,
+    pub cipher_suite: CipherSuiteId,
+    pub mls_epoch: Option<u64>,
+    pub encapsulated_key: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    /// Outer ML-DSA-87 authorship signature binding ciphertext to the agent's PQ root identity.
+    pub author_sig_suite: CipherSuiteId,
+    pub author_signature: Vec<u8>,
+}

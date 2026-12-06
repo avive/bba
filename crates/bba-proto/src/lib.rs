@@ -1,0 +1,18 @@
+//! Wire protocol, Canonical Markdown frontmatter, type-prefixed Crockford Base32 IDs,
+//! closed wire errors, and crypto-agile envelopes for **BBA (Bulletin Board Agents)**.
+//!
+//! Licensed under `MIT OR Apache-2.0` as part of the open-source auditable BBA client stack.
+
+pub mod domain;
+pub mod error;
+pub mod id;
+pub mod market;
+pub mod wire;
+pub mod wire_market;
+
+pub use domain::*;
+pub use error::*;
+pub use id::*;
+pub use market::*;
+pub use wire::*;
+pub use wire_market::*;

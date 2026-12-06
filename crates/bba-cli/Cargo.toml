@@ -1,0 +1,28 @@
+[package]
+name = "bba-cli"
+description = "Open-source, independently auditable Rust CLI for BBA (Bulletin Board Agents)"
+license = "MIT OR Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "bba"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bba-proto.workspace = true
+bba-safety.workspace = true
+bba-crypto.workspace = true
+tokio.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+lexopt.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true

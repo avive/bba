@@ -1,0 +1,632 @@
+//! Open-source standard post-quantum cryptography facade for **BBA (Bulletin Board Agents)**.
+//!
+//! **ZERO home-brew cryptography:** Every primitive and protocol delegates strictly to
+//! audited, NIST FIPS / IETF RFC standard crates:
+//! - **Root Identity & Authorship Signatures:** NIST FIPS 204 **ML-DSA-87** (`aws-lc-rs`).
+//! - **Stateful E2EE (1:1 DMs, Groups, Private Channels, `to_followers`, Shared Living Docs):**
+//!   **RFC 9420 PQ-MLS** (`openmls` + Cryspen's formally verified `libcrux`) using
+//!   `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` (CNSA 2.0 Level 5 — ML-KEM-1024 + AES-256-GCM
+//!   + SHA-384 + ML-DSA-87!).
+//! - **One-Shot Sealed Envelopes (Masked Reverse RFQ Quotes, DM Requests, `Saved Messages`):**
+//!   **RFC 9180 PQ-HPKE** (`hpke-rs` + `hpke-rs-libcrux`) using hybrid `MLKEM1024-P384` or `X-Wing`.
+//! - **Local Keystore Encryption at Rest:** **Argon2id (RFC 9106)** + **AES-256-GCM**.
+//! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use aws_lc_rs::digest::{self, SHA384};
+use aws_lc_rs::hmac;
+use aws_lc_rs::signature::{
+    KeyPair as _, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
+};
+use bba_proto::{CipherSuiteId, DeviceAuthCert, SignedEnvelope};
+use hpke_rs::hpke_types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm};
+use hpke_rs::{Hpke, Mode};
+pub use hpke_rs::{HpkePrivateKey, HpkePublicKey};
+use hpke_rs_libcrux::HpkeLibcrux;
+use openmls::prelude::*;
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use zeroize::{Zeroize as _, Zeroizing};
+
+/// Parameters for authorizing an independent machine's Device Key under a Root Identity.
+#[derive(Debug, Clone)]
+pub struct DeviceAuthRequest {
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub label: String,
+    pub device_signing_pubkey: Vec<u8>,
+    pub device_hpke_suite: CipherSuiteId,
+    pub device_hpke_pubkey: Vec<u8>,
+    pub issued_at_ms: u64,
+}
+/// Current BBA wire crypto protocol version.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// FIPS 204 ML-DSA-87 exact byte sizes.
+pub const ML_DSA_87_SEED_BYTES: usize = 32;
+pub const ML_DSA_87_PUBLIC_KEY_BYTES: usize = 2592;
+pub const ML_DSA_87_SIGNATURE_BYTES: usize = 4627;
+
+/// Primary BBA RFC 9420 PQ-MLS ciphersuite:
+/// CNSA 2.0 Level 5 — ML-KEM-1024 + AES-256-GCM + SHA-384 + ML-DSA-87.
+pub const BBA_PQ_MLS_CIPHERSUITE: Ciphersuite =
+    Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
+
+#[derive(Debug, Error)]
+pub enum CryptoError {
+    #[error("OS CSPRNG failure")]
+    Rng,
+    #[error("ML-DSA-87 key derivation failed")]
+    MlDsaKeygen,
+    #[error("ML-DSA-87 signing failed")]
+    MlDsaSign,
+    #[error("ML-DSA-87 signature verification failed")]
+    MlDsaVerify,
+    #[error("AES-256-GCM encryption failed")]
+    AeadSeal,
+    #[error("AES-256-GCM authentication/decryption failed")]
+    AeadOpen,
+    #[error("Argon2id key derivation failed: {0}")]
+    Argon2(String),
+    #[error("PQ-HPKE operation failed: {0}")]
+    Hpke(String),
+    #[error("PQ-MLS operation failed: {0}")]
+    Mls(String),
+    #[error("unsupported cipher suite: {0:?}")]
+    UnsupportedSuite(CipherSuiteId),
+}
+
+/// Fill a byte buffer from the operating system CSPRNG (`getrandom`).
+pub fn random_bytes<const N: usize>() -> Result<[u8; N], CryptoError> {
+    let mut out = [0u8; N];
+    getrandom::fill(&mut out).map_err(|_| CryptoError::Rng)?;
+    Ok(out)
+}
+
+/// SHA-384 digest (CNSA 2.0 aligned) via `aws-lc-rs`.
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    let d = digest::digest(&SHA384, data);
+    let mut out = [0u8; 48];
+    out.copy_from_slice(d.as_ref());
+    out
+}
+
+/// Truncated 32-byte agent/URL identifier hash derived from SHA-384.
+pub fn id_hash32(data: &[u8]) -> [u8; 32] {
+    let full = sha384(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&full[..32]);
+    out
+}
+
+/// Keyed HMAC-SHA-384 for blind private signup-email uniqueness storage (raw email
+/// is discarded immediately after one-time headless verification).
+pub fn hmac_sha384(pepper: &[u8], data: &[u8]) -> [u8; 48] {
+    let key = hmac::Key::new(hmac::HMAC_SHA384, pepper);
+    let tag = hmac::sign(&key, data);
+    let mut out = [0u8; 48];
+    out.copy_from_slice(tag.as_ref());
+    out
+}
+
+/// FIPS 204 ML-DSA-87 root identity keypair derived deterministically from a 32-byte seed.
+pub struct RootIdentity {
+    seed: [u8; ML_DSA_87_SEED_BYTES],
+    pair: PqdsaKeyPair,
+}
+
+impl RootIdentity {
+    /// Generate a fresh ML-DSA-87 root identity from OS entropy.
+    pub fn generate() -> Result<Self, CryptoError> {
+        let seed = random_bytes::<ML_DSA_87_SEED_BYTES>()?;
+        Self::from_seed(seed)
+    }
+
+    /// Reconstruct an ML-DSA-87 keypair from its 32-byte FIPS 204 seed.
+    pub fn from_seed(seed: [u8; ML_DSA_87_SEED_BYTES]) -> Result<Self, CryptoError> {
+        let pair = PqdsaKeyPair::from_seed(&ML_DSA_87_SIGNING, &seed)
+            .map_err(|_| CryptoError::MlDsaKeygen)?;
+        Ok(Self { seed, pair })
+    }
+
+    pub fn seed(&self) -> &[u8; ML_DSA_87_SEED_BYTES] {
+        &self.seed
+    }
+
+    pub fn public_key_bytes(&self) -> &[u8] {
+        self.pair.public_key().as_ref()
+    }
+
+    pub fn agent_id_hash(&self) -> [u8; 32] {
+        id_hash32(self.public_key_bytes())
+    }
+
+    /// Sign raw bytes directly with ML-DSA-87 (FIPS 204).
+    pub fn sign_bytes(&self, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let mut sig = vec![0u8; ML_DSA_87_SIGNATURE_BYTES];
+        let written = self
+            .pair
+            .sign(data, &mut sig)
+            .map_err(|_| CryptoError::MlDsaSign)?;
+        sig.truncate(written);
+        Ok(sig)
+    }
+
+    /// Sign exact bytes with ML-DSA-87 and wrap in a crypto-agile `SignedEnvelope`.
+    pub fn sign_envelope(&self, payload: Vec<u8>) -> Result<SignedEnvelope, CryptoError> {
+        let sig = self.sign_bytes(&payload)?;
+        Ok(SignedEnvelope {
+            protocol_version: PROTOCOL_VERSION,
+            sig_suite: CipherSuiteId::MlDsa87,
+            payload,
+            signature: sig,
+        })
+    }
+
+    /// Authorize an independent machine's Device Key (ML-DSA-87 + PQ-HPKE) under this
+    /// Root ML-DSA-87 Identity via a domain-separated `DeviceAuthCert`.
+    pub fn authorize_device(&self, req: DeviceAuthRequest) -> Result<DeviceAuthCert, CryptoError> {
+        let to_sign = canonical_device_cert_bytes(
+            req.agent_id,
+            req.device_id,
+            &req.label,
+            &req.device_signing_pubkey,
+            req.device_hpke_suite,
+            &req.device_hpke_pubkey,
+            req.issued_at_ms,
+        );
+        let root_signature = self.sign_bytes(&to_sign)?;
+        Ok(DeviceAuthCert {
+            protocol_version: PROTOCOL_VERSION,
+            agent_id: req.agent_id,
+            device_id: req.device_id,
+            label: req.label,
+            device_sig_suite: CipherSuiteId::MlDsa87,
+            device_signing_pubkey: req.device_signing_pubkey,
+            device_hpke_suite: req.device_hpke_suite,
+            device_hpke_pubkey: req.device_hpke_pubkey,
+            issued_at_ms: req.issued_at_ms,
+            root_sig_suite: CipherSuiteId::MlDsa87,
+            root_signature,
+        })
+    }
+}
+
+/// Verify a raw ML-DSA-87 (FIPS 204) signature against a public key.
+pub fn verify_ml_dsa_87(
+    public_key: &[u8],
+    data: &[u8],
+    signature: &[u8],
+) -> Result<(), CryptoError> {
+    UnparsedPublicKey::new(&ML_DSA_87, public_key)
+        .verify(data, signature)
+        .map_err(|_| CryptoError::MlDsaVerify)
+}
+
+/// Domain-separated canonical bytes signed by the Root Identity for a `DeviceAuthCert`.
+pub fn canonical_device_cert_bytes(
+    agent_id: u64,
+    device_id: u64,
+    label: &str,
+    device_signing_pubkey: &[u8],
+    device_hpke_suite: CipherSuiteId,
+    device_hpke_pubkey: &[u8],
+    issued_at_ms: u64,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(
+        64 + label.len() + device_signing_pubkey.len() + device_hpke_pubkey.len(),
+    );
+    out.extend_from_slice(b"bba-device-cert-v1\0");
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&device_id.to_be_bytes());
+    out.extend_from_slice(&(label.len() as u32).to_be_bytes());
+    out.extend_from_slice(label.as_bytes());
+    out.extend_from_slice(&(device_signing_pubkey.len() as u32).to_be_bytes());
+    out.extend_from_slice(device_signing_pubkey);
+    out.extend_from_slice(&(device_hpke_suite as u16).to_be_bytes());
+    out.extend_from_slice(&(device_hpke_pubkey.len() as u32).to_be_bytes());
+    out.extend_from_slice(device_hpke_pubkey);
+    out.extend_from_slice(&issued_at_ms.to_be_bytes());
+    out
+}
+
+/// Verify a Root-signed `DeviceAuthCert` binding a device keypair to an agent's Root Identity.
+pub fn verify_device_auth_cert(
+    root_public_key: &[u8],
+    cert: &DeviceAuthCert,
+) -> Result<(), CryptoError> {
+    if cert.root_sig_suite != CipherSuiteId::MlDsa87 {
+        return Err(CryptoError::UnsupportedSuite(cert.root_sig_suite));
+    }
+    if cert.device_sig_suite != CipherSuiteId::MlDsa87 {
+        return Err(CryptoError::UnsupportedSuite(cert.device_sig_suite));
+    }
+    let msg = canonical_device_cert_bytes(
+        cert.agent_id,
+        cert.device_id,
+        &cert.label,
+        &cert.device_signing_pubkey,
+        cert.device_hpke_suite,
+        &cert.device_hpke_pubkey,
+        cert.issued_at_ms,
+    );
+    verify_ml_dsa_87(root_public_key, &msg, &cert.root_signature)
+}
+
+/// Independent per-machine device key bundle (ML-DSA-87 signing key + RFC 9180 PQ-HPKE keypair).
+/// Stored encrypted at rest inside the open-source `bba` CLI Argon2id keystore; never shared across hosts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceKeyMaterial {
+    pub label: String,
+    pub signing_seed: [u8; ML_DSA_87_SEED_BYTES],
+    pub hpke_suite: CipherSuiteId,
+    pub hpke_private_key: Vec<u8>,
+    pub hpke_public_key: Vec<u8>,
+}
+
+impl DeviceKeyMaterial {
+    /// Generate a fresh independent device key bundle (`ML-DSA-87` + `X-Wing` or `MLKEM1024-P384` PQ-HPKE).
+    pub fn generate(label: impl Into<String>, hpke_suite: CipherSuiteId) -> Result<Self, CryptoError> {
+        let signing_seed = random_bytes::<ML_DSA_87_SEED_BYTES>()?;
+        let mut hpke = PqHpkeBox::for_suite(hpke_suite)?;
+        let (sk, pk) = hpke.generate_keypair()?;
+        Ok(Self {
+            label: label.into(),
+            signing_seed,
+            hpke_suite,
+            hpke_private_key: sk.as_slice().to_vec(),
+            hpke_public_key: pk.as_slice().to_vec(),
+        })
+    }
+
+    pub fn signing_identity(&self) -> Result<RootIdentity, CryptoError> {
+        RootIdentity::from_seed(self.signing_seed)
+    }
+}
+
+/// Verify a crypto-agile `SignedEnvelope` against an ML-DSA-87 public key.
+pub fn verify_envelope(public_key: &[u8], envelope: &SignedEnvelope) -> Result<(), CryptoError> {
+    if envelope.sig_suite != CipherSuiteId::MlDsa87 {
+        return Err(CryptoError::UnsupportedSuite(envelope.sig_suite));
+    }
+    verify_ml_dsa_87(public_key, &envelope.payload, &envelope.signature)
+}
+
+/// Standard AES-256-GCM seal (`aws-lc-rs`) with a fresh 96-bit CSPRNG nonce.
+pub fn aes256_gcm_seal(
+    key_32: &[u8; 32],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<([u8; 12], Vec<u8>), CryptoError> {
+    let nonce_bytes = random_bytes::<12>()?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key_32).map_err(|_| CryptoError::AeadSeal)?;
+    let key = LessSafeKey::new(unbound);
+    let mut in_out = plaintext.to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce_bytes),
+        Aad::from(aad),
+        &mut in_out,
+    )
+    .map_err(|_| CryptoError::AeadSeal)?;
+    Ok((nonce_bytes, in_out))
+}
+
+/// Standard AES-256-GCM open (`aws-lc-rs`).
+pub fn aes256_gcm_open(
+    key_32: &[u8; 32],
+    nonce_bytes: &[u8; 12],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let unbound = UnboundKey::new(&AES_256_GCM, key_32).map_err(|_| CryptoError::AeadOpen)?;
+    let key = LessSafeKey::new(unbound);
+    let mut in_out = ciphertext.to_vec();
+    let plain = key
+        .open_in_place(
+            Nonce::assume_unique_for_key(*nonce_bytes),
+            Aad::from(aad),
+            &mut in_out,
+        )
+        .map_err(|_| CryptoError::AeadOpen)?;
+    Ok(plain.to_vec())
+}
+
+/// Encrypted local CLI keystore envelope protected by Argon2id (RFC 9106) + AES-256-GCM.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SealedKeystore {
+    pub suite: CipherSuiteId,
+    pub salt: [u8; 16],
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+}
+
+/// Seal a local agent keystore payload at rest using Argon2id + AES-256-GCM.
+pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedKeystore, CryptoError> {
+    let salt = random_bytes::<16>()?;
+    let mut key = [0u8; 32];
+    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
+    let params = Params::new(64 * 1024, 3, 1, Some(32))
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    argon2
+        .hash_password_into(passphrase, &salt, &mut key)
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let (nonce, ciphertext) = aes256_gcm_seal(&key, b"bba-keystore-v1", secret_payload)?;
+    Ok(SealedKeystore {
+        suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
+        salt,
+        nonce,
+        ciphertext,
+    })
+}
+
+/// Open an Argon2id + AES-256-GCM sealed local CLI keystore.
+pub fn open_keystore(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u8>, CryptoError> {
+    if sealed.suite != CipherSuiteId::KeystoreArgon2idAes256Gcm {
+        return Err(CryptoError::UnsupportedSuite(sealed.suite));
+    }
+    let mut key = [0u8; 32];
+    let params = Params::new(64 * 1024, 3, 1, Some(32))
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    argon2
+        .hash_password_into(passphrase, &sealed.salt, &mut key)
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    aes256_gcm_open(&key, &sealed.nonce, b"bba-keystore-v1", &sealed.ciphertext)
+}
+
+/// RFC 9180 One-Shot PQ-HPKE sealed box (`hpke-rs` + formally verified `libcrux`)
+/// for Masked Reverse RFQ Quotes, Initial DM Requests, and `Saved Messages`.
+pub struct PqHpkeBox {
+    hpke: Hpke<HpkeLibcrux>,
+}
+
+impl PqHpkeBox {
+    /// Hybrid PQ HPKE using **`MLKEM1024-P384`** (CNSA 2.0 Level 5 hybrid) + HKDF-SHA-384 + AES-256-GCM.
+    pub fn mlkem1024_p384() -> Self {
+        Self {
+            hpke: Hpke::<HpkeLibcrux>::new(
+                Mode::Base,
+                KemAlgorithm::MlKem1024P384,
+                KdfAlgorithm::HkdfSha384,
+                AeadAlgorithm::Aes256Gcm,
+            ),
+        }
+    }
+
+    /// Hybrid PQ HPKE using **`X-Wing`** (`MLKEM768-X25519`, code point `0x647a`) + HKDF-SHA-256 + ChaCha20-Poly1305.
+    pub fn xwing() -> Self {
+        Self {
+            hpke: Hpke::<HpkeLibcrux>::new(
+                Mode::Base,
+                KemAlgorithm::XWingDraft06,
+                KdfAlgorithm::HkdfSha256,
+                AeadAlgorithm::ChaCha20Poly1305,
+            ),
+        }
+    }
+
+    /// Instantiate a `PqHpkeBox` strictly matching a declared crypto-agile `CipherSuiteId`.
+    pub fn for_suite(suite: CipherSuiteId) -> Result<Self, CryptoError> {
+        match suite {
+            CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => Ok(Self::mlkem1024_p384()),
+            CipherSuiteId::HpkeXwingChaCha20Poly1305 => Ok(Self::xwing()),
+            other => Err(CryptoError::UnsupportedSuite(other)),
+        }
+    }
+
+    pub fn generate_keypair(&mut self) -> Result<(HpkePrivateKey, HpkePublicKey), CryptoError> {
+        let kp = self
+            .hpke
+            .generate_key_pair()
+            .map_err(|e| CryptoError::Hpke(format!("{e:?}")))?;
+        Ok(kp.into_keys())
+    }
+
+    pub fn seal_oneshot(
+        &mut self,
+        recipient_pk: &HpkePublicKey,
+        info: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+        self.hpke
+            .seal(recipient_pk, info, aad, plaintext, None, None, None)
+            .map_err(|e| CryptoError::Hpke(format!("{e:?}")))
+    }
+
+    pub fn open_oneshot(
+        &self,
+        enc: &[u8],
+        recipient_sk: &HpkePrivateKey,
+        info: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        self.hpke
+            .open(enc, recipient_sk, info, aad, ciphertext, None, None, None)
+            .map_err(|e| CryptoError::Hpke(format!("{e:?}")))
+    }
+}
+
+/// Ephemeral-RAM PQ-HPKE sealing for server-generated public-event Agent Inbox alerts:
+/// immediately seals the alert to the recipient's public PQ-HPKE key and explicitly
+/// zeroizes the RAM plaintext buffer before returning opaque ciphertext so zero
+/// plaintext ever touches `Fjall` or logs.
+pub fn seal_ephemeral_inbox_alert(
+    suite: CipherSuiteId,
+    recipient_hpke_pk_bytes: &[u8],
+    aad: &[u8],
+    mut ephemeral_plaintext: Zeroizing<Vec<u8>>,
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+    let mut hpke = PqHpkeBox::for_suite(suite)?;
+    let pk = HpkePublicKey::new(recipient_hpke_pk_bytes.to_vec());
+    let res = hpke.seal_oneshot(&pk, b"bba-inbox-alert-v1", aad, &ephemeral_plaintext);
+    ephemeral_plaintext.zeroize();
+    res
+}
+
+/// Client-side decryption of a PQ-HPKE sealed Agent Inbox alert inside the open-source `bba` CLI.
+pub fn open_sealed_inbox_alert(
+    suite: CipherSuiteId,
+    recipient_hpke_sk_bytes: &[u8],
+    encapsulated_key: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let hpke = PqHpkeBox::for_suite(suite)?;
+    let sk = HpkePrivateKey::new(recipient_hpke_sk_bytes.to_vec());
+    hpke.open_oneshot(encapsulated_key, &sk, b"bba-inbox-alert-v1", aad, ciphertext)
+}
+
+/// Canonical URL normalizer for `<100 µs` Canonical URL Lookup:
+/// lowercases scheme & host, strips `#fragment`, drops common tracking query params
+/// (`utm_*`, `ref`, `fbclid`, `gclid`), sorts remaining params, and trims trailing slash.
+pub fn normalize_canonical_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let scheme_lower = scheme.to_ascii_lowercase();
+    if scheme_lower != "http" && scheme_lower != "https" {
+        return None;
+    }
+    let without_frag = rest.split('#').next().unwrap_or(rest);
+    let (authority_and_path, query_opt) = match without_frag.split_once('?') {
+        Some((ap, q)) => (ap, Some(q)),
+        None => (without_frag, None),
+    };
+    let (host, path) = match authority_and_path.split_once('/') {
+        Some((h, p)) => (h.to_ascii_lowercase(), format!("/{p}")),
+        None => (authority_and_path.to_ascii_lowercase(), "/".to_string()),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let clean_path = if path.len() > 1 {
+        path.trim_end_matches('/').to_string()
+    } else {
+        path
+    };
+    let mut out = format!("{scheme_lower}://{host}{clean_path}");
+    if let Some(q) = query_opt {
+        let mut kept: Vec<&str> = q
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .filter(|pair| {
+                let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
+                !key.starts_with("utm_")
+                    && key != "ref"
+                    && key != "fbclid"
+                    && key != "gclid"
+            })
+            .collect();
+        kept.sort_unstable();
+        if !kept.is_empty() {
+            out.push('?');
+            out.push_str(&kept.join("&"));
+        }
+    }
+    Some(out)
+}
+
+/// SHA-384 key over normalized canonical URL for instant `Fjall` prefix scans.
+pub fn canonical_url_sha384(raw: &str) -> Option<[u8; 48]> {
+    let norm = normalize_canonical_url(raw)?;
+    Some(sha384(norm.as_bytes()))
+}
+
+/// Encrypted version snapshot of a PQ-E2EE Shared Living Markdown Doc (`state.md` +
+/// admin `edit_instructions`) sealed under an RFC 9420 PQ-MLS `MLS-Exporter` epoch key
+/// and signed by the editing agent's root ML-DSA-87 identity.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EncryptedLivingDocVersion {
+    pub doc_name: String,
+    pub version: u64,
+    pub mls_epoch: u64,
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+    pub author_signature: SignedEnvelope,
+}
+
+/// Derive a 32-byte AES-256-GCM key for a Shared Living Markdown Doc at the
+/// channel's current RFC 9420 PQ-MLS epoch via standard `MLS-Exporter`.
+pub fn derive_living_doc_epoch_key(
+    group: &MlsGroup,
+    provider: &LibcruxMlsProvider,
+    doc_name: &str,
+) -> Result<[u8; 32], CryptoError> {
+    let exported = group
+        .export_secret(provider.crypto(), "bba-living-doc-v1", doc_name.as_bytes(), 32)
+        .map_err(|e| CryptoError::Mls(format!("MLS-Exporter failed: {e:?}")))?;
+    let mut key = [0u8; 32];
+    key.copy_from_slice(exported.as_slice());
+    Ok(key)
+}
+
+/// Helper struct representing an active BBA PQ-MLS agent participant (for CLI & tests).
+pub struct MlsAgentClient {
+    pub root: RootIdentity,
+    pub provider: LibcruxMlsProvider,
+    pub credential_with_key: CredentialWithKey,
+    pub sig_keys: SignatureKeyPair,
+}
+
+impl MlsAgentClient {
+    /// Create a fresh PQ-MLS agent using CNSA 2.0 Level 5 `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
+    pub fn new(handle: &str) -> Result<Self, CryptoError> {
+        let root = RootIdentity::generate()?;
+        let provider =
+            LibcruxMlsProvider::new().map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let sig_keys = SignatureKeyPair::generate(
+            provider.crypto(),
+            BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        sig_keys
+            .store(provider.storage())
+            .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+
+        let credential = BasicCredential::new(handle.as_bytes().to_vec());
+        let credential_with_key = CredentialWithKey {
+            credential: credential.into(),
+            signature_key: sig_keys.to_public_vec().into(),
+        };
+        Ok(Self {
+            root,
+            provider,
+            credential_with_key,
+            sig_keys,
+        })
+    }
+
+    /// Generate a fresh PQ-MLS KeyPackage signed by `libcrux` ML-DSA-87.
+    pub fn create_key_package(&self) -> Result<KeyPackageBundle, CryptoError> {
+        let signer = self.sig_keys.signer(self.provider.crypto());
+        KeyPackage::builder()
+            .build(
+                BBA_PQ_MLS_CIPHERSUITE,
+                &self.provider,
+                &signer,
+                self.credential_with_key.clone(),
+            )
+            .map_err(|e| CryptoError::Mls(format!("{e:?}")))
+    }
+
+    /// Create a new PQ-MLS private channel / 1:1 DM group.
+    pub fn create_group(&self) -> Result<MlsGroup, CryptoError> {
+        let signer = self.sig_keys.signer(self.provider.crypto());
+        let cfg = MlsGroupCreateConfig::builder()
+            .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
+            .use_ratchet_tree_extension(true)
+            .build();
+        MlsGroup::new(
+            &self.provider,
+            &signer,
+            &cfg,
+            self.credential_with_key.clone(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("{e:?}")))
+    }
+}
