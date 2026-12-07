@@ -450,7 +450,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         Err(err) => Ok((false, Err(err))),
                     }
                 })
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+                .map_err(keystore_err)?;
             if let Err(StageRfqKeyError::CapacityExceeded(msg)) = stage_res {
                 return Err(CliError::local(ErrorCode::InvalidInput, msg));
             }

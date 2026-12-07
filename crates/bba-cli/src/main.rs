@@ -834,7 +834,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         latest.set_session(&server_url, session_token, session_expires_at_ms);
         Ok(())
     })
-    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    .map_err(keystore_err)?;
 
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
     // transcripts or terminal logs); the session is stored encrypted inside the local keystore.
