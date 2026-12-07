@@ -818,21 +818,26 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
             let path = format!("/v1/bounties/{}", percent_encode(&bid));
-            // Attach the cached Bearer session only when the local keystore is already unlocked
-            // and holds a live session bound to this exact origin so posters and assigned workers
-            // receive privacy-scoped `assigned_workers` rows without breaking unauthenticated reads.
+            // Attach the cached Bearer session when credentials are supplied and the local
+            // keystore exists with a live session bound to this exact origin so posters and
+            // assigned workers receive privacy-scoped `assigned_workers` rows. Surface read or
+            // decryption failures on an existing keystore as keystore exit code 3 instead of
+            // silently degrading to an anonymous view, while keeping anonymous reads working when
+            // no credentials or keystore file are present.
             let optional_bearer: Option<Zeroizing<String>> = if !opts.passphrase.is_empty() {
-                let now_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() as u64);
-                load_keystore(&opts.keystore_path, opts.passphrase.as_bytes())
-                    .ok()
-                    .and_then(|ks| {
+                match std::fs::symlink_metadata(&opts.keystore_path) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Ok(_) | Err(_) => {
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_millis() as u64);
+                        let ks = load_keystore(&opts.keystore_path, opts.passphrase.as_bytes())
+                            .map_err(keystore_err)?;
                         ks.valid_session_for_origin(&opts.server_url, now_ms)
-                            .ok()
-                            .flatten()
+                            .map_err(|e| bad_input(e.to_string()))?
                             .map(|tok| Zeroizing::new(tok.to_owned()))
-                    })
+                    }
+                }
             } else {
                 None
             };
@@ -849,6 +854,10 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             ErrorCode::SessionExpired | ErrorCode::Unauthorized
                         ) =>
                 {
+                    eprintln!(
+                        "Warning: cached session for {} was expired or rejected; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
+                        opts.server_url
+                    );
                     client.get_json(&path, None).await?
                 }
                 Err(err) => return Err(err),

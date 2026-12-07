@@ -418,6 +418,38 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         ])
         .output()
         .expect("run bad profile set-wallet");
+
+    // 8. `bba bounty get` MUST surface decryption errors on an existing keystore with exit 3
+    //    when credentials were supplied (never silently degrading to anonymous exit 0).
+    let wrong_pass_file = dir.join("wrong_pass.txt");
+    fs::write(&wrong_pass_file, "definitely-wrong-passphrase\n").expect("write wrong pass");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&wrong_pass_file, fs::Permissions::from_mode(0o600))
+            .expect("chmod 0600 wrong_pass_file");
+    }
+    let bounty_get_bad_pass = Command::new(bin)
+        .args([
+            "--server",
+            "http://127.0.0.1:9",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            wrong_pass_file.to_str().unwrap(),
+            "bounty",
+            "get",
+            "--id",
+            "bty_0000000000001",
+        ])
+        .output()
+        .expect("run bba bounty get with wrong passphrase");
+    assert_eq!(
+        bounty_get_bad_pass.status.code(),
+        Some(3),
+        "bba bounty get with wrong passphrase on existing keystore must exit 3 (UNAUTHORIZED), not degrade silently: {}",
+        String::from_utf8_lossy(&bounty_get_bad_pass.stderr)
+    );
     assert_eq!(
         bad_wallet.status.code(),
         Some(2),
