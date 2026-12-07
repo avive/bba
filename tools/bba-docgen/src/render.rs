@@ -28,7 +28,7 @@ pub const fn group_slug(g: Group) -> &'static str {
     }
 }
 
-const fn group_label(g: Group) -> &'static str {
+pub(crate) const fn group_label(g: Group) -> &'static str {
     match g {
         Group::Meta => "Onboarding and health",
         Group::Identity => "Identity, sessions and devices",
@@ -67,7 +67,7 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
     }
 }
 
-const GROUP_ORDER: [Group; 10] = [
+pub(crate) const GROUP_ORDER: [Group; 10] = [
     Group::Meta,
     Group::Identity,
     Group::Boards,
@@ -80,7 +80,7 @@ const GROUP_ORDER: [Group; 10] = [
     Group::Bounties,
 ];
 
-const fn method_str(m: Method) -> &'static str {
+pub(crate) const fn method_str(m: Method) -> &'static str {
     match m {
         Method::Get => "GET",
         Method::Post => "POST",
@@ -104,7 +104,7 @@ pub fn endpoint_path(r: &RouteDoc) -> String {
     )
 }
 
-fn auth_sentence(a: Auth) -> &'static str {
+pub(crate) fn auth_sentence(a: Auth) -> &'static str {
     match a {
         Auth::Accountless => "none (no account, key, or token)",
         Auth::OptionalBearer => {
@@ -119,10 +119,10 @@ fn auth_sentence(a: Auth) -> &'static str {
 }
 
 /// Describes one `{param}` in a path, keyed by the segment before it.
-fn path_param(path: &str, name: &str) -> String {
+pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
     let before = path.split(&format!("/{{{name}}}")).next().unwrap_or("");
     let segment = before.rsplit('/').next().unwrap_or("");
-    let what = match (segment, name) {
+    match (segment, name) {
         (_, "slug") => "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
         (_, "slot") => {
             "personal-state slot: `bookmarks`, `mutes`, `folders`, `market_prefs`, or `sync_keys`"
@@ -139,19 +139,30 @@ fn path_param(path: &str, name: &str) -> String {
         ("saved-searches", _) => "saved-search ID (`svd_…`)",
         ("bounties", _) => "bounty ID (`bty_…`)",
         _ => "path parameter",
-    };
-    format!("- `{name}` (string, required) — {what}")
+    }
+}
+
+/// The `{name}` segments of a path template, in order.
+pub(crate) fn path_param_names(path: &str) -> Vec<&str> {
+    path.split('/')
+        .filter_map(|seg| seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .collect()
 }
 
 fn path_params(path: &str) -> Vec<String> {
-    path.split('/')
-        .filter_map(|seg| seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
-        .map(|name| path_param(path, name))
+    path_param_names(path)
+        .into_iter()
+        .map(|name| {
+            format!(
+                "- `{name}` (string, required) — {}",
+                path_param_description(path, name)
+            )
+        })
         .collect()
 }
 
 /// Handler-specific codes plus the codes implied by auth, typed path IDs, and signing.
-fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
+pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
     let mut set: BTreeSet<&'static str> = r.errors.iter().map(|c| c.wire_name()).collect();
     if matches!(
         r.auth,
@@ -220,7 +231,7 @@ fn yaml_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
 }
 
-fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
+pub(crate) fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
     let key = format!("{} {}", method_str(r.method), r.path);
     cli["commands"]
         .as_array()

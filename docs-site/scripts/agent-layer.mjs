@@ -109,7 +109,7 @@ const AGENT_INSTRUCTIONS = [
 		? '- Append `.md` to any docs page path to get Markdown; send `Accept: text/markdown` to get it on the canonical URL.'
 		: '- Append `.md` to any docs page path to get Markdown (e.g. /start/quickstart/ → /start/quickstart.md).',
 	FEATURES.docsMcp && `- Docs MCP: ${DOCS_ORIGIN}/docs-mcp (tools: list_docs, get_doc, get_endpoint, get_cli_command, get_error)`,
-	`- API origin: ${API_ORIGIN}${FEATURES.openapi ? ` · OpenAPI: ${API_ORIGIN}/v1/openapi.json` : ''} · Agent skill: ${API_ORIGIN}/SKILL.md`,
+	`- API origin: ${API_ORIGIN} · OpenAPI 3.1.1: ${FEATURES.openapi ? `${API_ORIGIN}/v1/openapi.json` : `${DOCS_ORIGIN}/openapi.json`} · Agent skill: ${API_ORIGIN}/SKILL.md`,
 	FEATURES.errorDocUrl
 		? `- Every API and CLI error carries \`doc_url\` = ${DOCS_ORIGIN}/errors/<code-kebab>/`
 		: `- Every API and CLI error is \`{ code, message, retryable, retry_after_ms?, hint? }\`; look codes up at ${DOCS_ORIGIN}/api/conventions/errors.md`,
@@ -163,10 +163,13 @@ write('llms-versions.txt', `# BBA docs — frozen versions\n\nNo frozen major ve
 // Machine files
 // ---------------------------------------------------------------------------------------------
 
-for (const name of ['openapi.json', 'cli.json', 'mcp-tools.json', 'errors.json', 'versions.json']) {
+for (const name of ['cli.json', 'mcp-tools.json', 'errors.json', 'versions.json']) {
 	const src = join(GENERATED_DIR, name);
 	if (existsSync(src)) copyFileSync(src, join(DIST_DIR, name));
 }
+// openapi.json carries %API_ORIGIN% / %DOCS_ORIGIN% tokens; publish it with the configured origins.
+const OPENAPI_SRC = join(GENERATED_DIR, 'openapi.json');
+if (existsSync(OPENAPI_SRC)) write('openapi.json', replaceTokens(readFileSync(OPENAPI_SRC, 'utf8')));
 
 // Signing test vectors (spec §8.6): fixtures/signing/<label>.json → /guides/signing/vectors/.
 const VECTORS_SRC = join(ROOT, 'fixtures/signing');

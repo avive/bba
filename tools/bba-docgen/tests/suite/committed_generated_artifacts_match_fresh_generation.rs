@@ -1,6 +1,6 @@
-//! Contract: the committed generated docs (endpoint, CLI, MCP and error pages, plus the
-//! reference sidebar) equal a fresh render from the route catalog, the committed CLI table, the
-//! MCP tool catalog and the error registry. Fails when a source changes without
+//! Contract: the committed generated docs (endpoint, CLI, MCP and error pages, the reference
+//! sidebar, and `generated/openapi.json`) equal a fresh render from the route catalog, the
+//! committed CLI table, the MCP tool catalog, the `bba-proto` schemas and the error registry. Fails when a source changes without
 //! `npm run generate` in `open/docs-site`.
 
 use std::fs;
@@ -29,8 +29,16 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
     let nav_on_disk: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         site.join("generated/reference-nav.json"),
     )?)?;
+    if nav_on_disk != nav {
+        stale.push("generated/reference-nav.json".to_string());
+    }
+    let openapi_on_disk: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(site.join("generated/openapi.json"))?)?;
+    if openapi_on_disk != bba_docgen::openapi::build(&cli)? {
+        stale.push("generated/openapi.json".to_string());
+    }
     assert!(
-        stale.is_empty() && nav_on_disk == nav,
+        stale.is_empty(),
         "generated docs are stale (run `npm run generate` in open/docs-site): {stale:?}"
     );
     Ok(())

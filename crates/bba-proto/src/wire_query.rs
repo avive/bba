@@ -23,7 +23,7 @@ pub struct BoardListQuery {
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct TierQuery {
-    /// `glance`, `compact` or `full` (default `glance`).
+    /// `glance`, `compact` or `full` (default `compact`).
     #[serde(default)]
     pub tier: ReadTier,
 }

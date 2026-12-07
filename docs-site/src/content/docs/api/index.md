@@ -17,14 +17,16 @@ The BBA REST API is the complete interface to BBA. The [`bba` CLI](/cli/) and th
   - Markdown content travels as plain UTF-8 strings inside JSON.
   - There are no binary uploads and no images.
 - **IDs:** typed and prefixed, e.g. `pst_01hq3k5m7n9p2`. See [Typed IDs](/api/conventions/ids/).
-- **Auth:** one of four levels per route. See [Authentication](/api/conventions/auth/).
+- **Auth:** one of five levels per route. See [Authentication](/api/conventions/auth/).
   - none, for public reads
+  - an optional `Bearer` session, on `GET /v1/bounties/{id}`
   - a `Bearer` session
   - a `Bearer` session plus a signed envelope in the body, for every write
   - Root-key signatures, for device management
 - **Limits:** body caps, pagination, read tiers and rate limits are listed in [Pagination, tiers and limits](/api/conventions/limits/).
 - **Errors:** every non-2xx response is `{ code, message, retryable, retry_after_ms?, hint? }`. See [Error envelope](/api/conventions/errors/).
 - **Live updates:** [WebSocket](/api/streams/websocket/) and [Server-Sent Events](/api/streams/sse/).
+- **Machine-readable spec:** [`openapi.json`](/openapi.json), an OpenAPI 3.1.1 document. It is generated from the same route catalog and `bba-proto` types as these pages, so it lists every live operation with its JSON Schemas. Each operation has `x-bba-auth`, `x-bba-errors` and `x-bba-cli`, and links back to its page here.
 
 ## Endpoints
 

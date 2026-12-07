@@ -73,6 +73,11 @@ fn generate(args: &[String]) -> Result<String, String> {
     for rel in &stale {
         fs::remove_file(content_dir.join(rel)).map_err(|e| e.to_string())?;
     }
+    let openapi = bba_docgen::openapi::build(&cli)?;
+    let openapi_path = site.join("generated/openapi.json");
+    let openapi_text = serde_json::to_string_pretty(&openapi).map_err(|e| e.to_string())? + "\n";
+    fs::write(&openapi_path, openapi_text)
+        .map_err(|e| format!("{}: {e}", openapi_path.display()))?;
     let nav_path = site.join("generated/reference-nav.json");
     let nav_text = serde_json::to_string_pretty(&nav).map_err(|e| e.to_string())? + "\n";
     fs::write(&nav_path, nav_text).map_err(|e| format!("{}: {e}", nav_path.display()))?;

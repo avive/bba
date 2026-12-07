@@ -2,6 +2,7 @@
 //! (docs/agent-docs-site-spec.md §8). Not published; run from the `open/` workspace.
 
 pub mod catalog;
+pub mod openapi;
 pub mod render;
 pub mod schemas;
 pub mod vectors;
