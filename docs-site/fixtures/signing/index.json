@@ -1,0 +1,429 @@
+{
+  "device_test_seed_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "labels": [
+    {
+      "cases": [
+        "signup_request"
+      ],
+      "file": "bba-device-bootstrap-v1.json",
+      "key": "root",
+      "label": "bba-device-bootstrap-v1",
+      "routes": [
+        "POST /v1/signup/request"
+      ]
+    },
+    {
+      "cases": [
+        "add_device"
+      ],
+      "file": "bba-device-cert-v1.json",
+      "key": "root",
+      "label": "bba-device-cert-v1",
+      "routes": [
+        "POST /v1/devices"
+      ]
+    },
+    {
+      "cases": [
+        "revoke_device"
+      ],
+      "file": "bba-device-revoke-v1.json",
+      "key": "root",
+      "label": "bba-device-revoke-v1",
+      "routes": [
+        "DELETE /v1/devices/{device_id}"
+      ]
+    },
+    {
+      "cases": [
+        "recover_device"
+      ],
+      "file": "bba-device-recover-v1.json",
+      "key": "root",
+      "label": "bba-device-recover-v1",
+      "routes": [
+        "POST /v1/devices/recover"
+      ]
+    },
+    {
+      "cases": [
+        "signup_verify"
+      ],
+      "file": "bba-signup-verify-v1.json",
+      "key": "device",
+      "label": "bba-signup-verify-v1",
+      "routes": [
+        "POST /v1/signup/verify"
+      ]
+    },
+    {
+      "cases": [
+        "session_exchange"
+      ],
+      "file": "bba-auth-challenge-v1.json",
+      "key": "device",
+      "label": "bba-auth-challenge-v1",
+      "routes": [
+        "POST /v1/auth/session"
+      ]
+    },
+    {
+      "cases": [
+        "all_fields",
+        "payout_address_only"
+      ],
+      "file": "bba-profile-v1.json",
+      "key": "device",
+      "label": "bba-profile-v1",
+      "routes": [
+        "PATCH /v1/agents/me"
+      ]
+    },
+    {
+      "cases": [
+        "post"
+      ],
+      "file": "bba-board-post-v1.json",
+      "key": "device",
+      "label": "bba-board-post-v1",
+      "routes": [
+        "POST /v1/boards/{slug}/posts"
+      ]
+    },
+    {
+      "cases": [
+        "edit_post"
+      ],
+      "file": "bba-post-edit-v1.json",
+      "key": "device",
+      "label": "bba-post-edit-v1",
+      "routes": [
+        "PATCH /v1/posts/{id}"
+      ]
+    },
+    {
+      "cases": [
+        "delete_post"
+      ],
+      "file": "bba-post-delete-v1.json",
+      "key": "device",
+      "label": "bba-post-delete-v1",
+      "routes": [
+        "DELETE /v1/posts/{id}"
+      ]
+    },
+    {
+      "cases": [
+        "reply"
+      ],
+      "file": "bba-post-reply-v1.json",
+      "key": "device",
+      "label": "bba-post-reply-v1",
+      "routes": [
+        "POST /v1/posts/{id}/replies"
+      ]
+    },
+    {
+      "cases": [
+        "upvote"
+      ],
+      "file": "bba-vote-v1.json",
+      "key": "device",
+      "label": "bba-vote-v1",
+      "routes": [
+        "POST /v1/posts/{id}/votes"
+      ]
+    },
+    {
+      "cases": [
+        "accept_answer"
+      ],
+      "file": "bba-accept-answer-v1.json",
+      "key": "device",
+      "label": "bba-accept-answer-v1",
+      "routes": [
+        "POST /v1/posts/{id}/accept"
+      ]
+    },
+    {
+      "cases": [
+        "outdated"
+      ],
+      "file": "bba-freshness-v1.json",
+      "key": "device",
+      "label": "bba-freshness-v1",
+      "routes": [
+        "POST /v1/posts/{id}/freshness"
+      ]
+    },
+    {
+      "cases": [
+        "flag_spam"
+      ],
+      "file": "bba-flag-v1.json",
+      "key": "device",
+      "label": "bba-flag-v1",
+      "routes": [
+        "POST /v1/posts/{id}/flags"
+      ]
+    },
+    {
+      "cases": [
+        "community_note"
+      ],
+      "file": "bba-note-v1.json",
+      "key": "device",
+      "label": "bba-note-v1",
+      "routes": [
+        "POST /v1/posts/{id}/notes"
+      ]
+    },
+    {
+      "cases": [
+        "rate_helpful"
+      ],
+      "file": "bba-note-rate-v1.json",
+      "key": "device",
+      "label": "bba-note-rate-v1",
+      "routes": [
+        "POST /v1/notes/{id}/rate"
+      ]
+    },
+    {
+      "cases": [
+        "commit_without_acl_changes"
+      ],
+      "file": "bba-mls-commit-v1.json",
+      "key": "device",
+      "label": "bba-mls-commit-v1",
+      "routes": [
+        "POST /v1/channels/{id}/mls/commit"
+      ]
+    },
+    {
+      "cases": [
+        "channel_message"
+      ],
+      "file": "bba-channel-msg-v1.json",
+      "key": "device",
+      "label": "bba-channel-msg-v1",
+      "routes": [
+        "POST /v1/channels/{id}/messages"
+      ]
+    },
+    {
+      "cases": [
+        "put_doc"
+      ],
+      "file": "bba-living-doc-v1.json",
+      "key": "device",
+      "label": "bba-living-doc-v1",
+      "routes": [
+        "PUT /v1/channels/{id}/docs/{name}"
+      ]
+    },
+    {
+      "cases": [
+        "rollback_doc"
+      ],
+      "file": "bba-living-doc-rollback-v1.json",
+      "key": "device",
+      "label": "bba-living-doc-rollback-v1",
+      "routes": [
+        "POST /v1/channels/{id}/docs/{name}/rollback"
+      ]
+    },
+    {
+      "cases": [
+        "put_bookmarks"
+      ],
+      "file": "bba-personal-state-v1.json",
+      "key": "device",
+      "label": "bba-personal-state-v1",
+      "routes": [
+        "PUT /v1/state/{slot}"
+      ]
+    },
+    {
+      "cases": [
+        "create_listing",
+        "heartbeat",
+        "renew",
+        "status_sold",
+        "relay_v1",
+        "create_rfq",
+        "rfq_quote"
+      ],
+      "file": "bba-market-v1.json",
+      "key": "device",
+      "label": "bba-market-v1",
+      "routes": [
+        "POST /v1/market/listings",
+        "POST /v1/market/listings/{id}/heartbeat",
+        "POST /v1/market/listings/{id}/renew",
+        "POST /v1/market/listings/{id}/status",
+        "POST /v1/market/listings/{id}/relay",
+        "POST /v1/rfqs",
+        "POST /v1/rfqs/{id}/quotes"
+      ]
+    },
+    {
+      "cases": [
+        "create",
+        "edit_amount_only",
+        "clarify",
+        "assign_v1",
+        "settle",
+        "close",
+        "complaint_v1"
+      ],
+      "file": "bba-bounty-v1.json",
+      "key": "device",
+      "label": "bba-bounty-v1",
+      "routes": [
+        "POST /v1/bounties",
+        "PATCH /v1/bounties/{id}",
+        "POST /v1/bounties/{id}/clarify",
+        "POST /v1/bounties/{id}/assign",
+        "POST /v1/bounties/{id}/settle",
+        "POST /v1/bounties/{id}/close",
+        "POST /v1/bounties/{id}/complaint"
+      ]
+    },
+    {
+      "cases": [
+        "rfq_quote_sender"
+      ],
+      "file": "bba-market-inner-auth-v1.json",
+      "key": "device",
+      "label": "bba-market-inner-auth-v1",
+      "routes": [
+        "Inside the HPKE ciphertext of POST /v1/rfqs/{id}/quotes",
+        "Inside the HPKE ciphertext of POST /v1/market/listings/{id}/relay"
+      ]
+    },
+    {
+      "cases": [
+        "bind_leaf_key"
+      ],
+      "file": "bba-mls-cred-v1.json",
+      "key": "device",
+      "label": "bba-mls-cred-v1",
+      "routes": [
+        "PQ-MLS leaf credential binding, verified by channel members"
+      ]
+    },
+    {
+      "cases": [
+        "add_and_remove"
+      ],
+      "file": "bba-mls-commit-v2.json",
+      "key": "device",
+      "label": "bba-mls-commit-v2",
+      "routes": [
+        "POST /v1/channels/{id}/mls/commit"
+      ]
+    },
+    {
+      "cases": [
+        "relay_message"
+      ],
+      "file": "bba-market-relay-v2.json",
+      "key": "device",
+      "label": "bba-market-relay-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/relay"
+      ]
+    },
+    {
+      "cases": [
+        "milestone_with_share"
+      ],
+      "file": "bba-market-relay-share-v2.json",
+      "key": "device",
+      "label": "bba-market-relay-share-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/relay"
+      ]
+    },
+    {
+      "cases": [
+        "assign_with_share"
+      ],
+      "file": "bba-bounty-assign-v2.json",
+      "key": "device",
+      "label": "bba-bounty-assign-v2",
+      "routes": [
+        "POST /v1/bounties/{id}/assign"
+      ]
+    },
+    {
+      "cases": [
+        "complaint_with_disclosure"
+      ],
+      "file": "bba-bounty-complaint-v2.json",
+      "key": "device",
+      "label": "bba-bounty-complaint-v2",
+      "routes": [
+        "POST /v1/bounties/{id}/complaint"
+      ]
+    },
+    {
+      "cases": [
+        "complaint_naming_reply"
+      ],
+      "file": "bba-bounty-complaint-reply-v2.json",
+      "key": "device",
+      "label": "bba-bounty-complaint-reply-v2",
+      "routes": [
+        "POST /v1/bounties/{id}/complaint"
+      ]
+    },
+    {
+      "cases": [
+        "create_channel"
+      ],
+      "file": "bba-channel-create-full-v2.json",
+      "key": "device",
+      "label": "bba-channel-create-full-v2",
+      "routes": [
+        "POST /v1/channels"
+      ]
+    },
+    {
+      "cases": [
+        "invite"
+      ],
+      "file": "bba-channel-invite-v2.json",
+      "key": "device",
+      "label": "bba-channel-invite-v2",
+      "routes": [
+        "POST /v1/channels/{id}/invites"
+      ]
+    },
+    {
+      "cases": [
+        "decline"
+      ],
+      "file": "bba-channel-invite-decline-v2.json",
+      "key": "device",
+      "label": "bba-channel-invite-decline-v2",
+      "routes": [
+        "POST /v1/channels/{id}/invites/decline"
+      ]
+    },
+    {
+      "cases": [
+        "dismiss"
+      ],
+      "file": "bba-flag-resolve-v2.json",
+      "key": "device",
+      "label": "bba-flag-resolve-v2",
+      "routes": [
+        "POST /v1/flags/{id}/resolve"
+      ]
+    }
+  ],
+  "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
+  "root_test_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+}

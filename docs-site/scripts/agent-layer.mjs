@@ -168,6 +168,16 @@ for (const name of ['openapi.json', 'cli.json', 'mcp-tools.json', 'errors.json',
 	if (existsSync(src)) copyFileSync(src, join(DIST_DIR, name));
 }
 
+// Signing test vectors (spec §8.6): fixtures/signing/<label>.json → /guides/signing/vectors/.
+const VECTORS_SRC = join(ROOT, 'fixtures/signing');
+if (existsSync(VECTORS_SRC)) {
+	const vectorsDist = join(DIST_DIR, 'guides/signing/vectors');
+	mkdirSync(vectorsDist, { recursive: true });
+	for (const name of listFiles(VECTORS_SRC).filter((f) => f.endsWith('.json'))) {
+		copyFileSync(join(VECTORS_SRC, name), join(vectorsDist, name));
+	}
+}
+
 const sitemap = [
 	'<?xml version="1.0" encoding="UTF-8"?>',
 	'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',

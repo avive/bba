@@ -1,6 +1,8 @@
 //! `bba-docgen catalog` prints the route catalog as JSON.
 //! `bba-docgen generate --docs-site <dir> --cli-json <file>` writes the generated reference
 //! pages and `generated/reference-nav.json` into the docs site, removing stale generated pages.
+//! `bba-docgen vectors --out <dir>` writes the signing test vectors (one JSON file per label),
+//! keeping committed signatures whose message bytes are unchanged.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -88,10 +90,14 @@ fn main() -> ExitCode {
             serde_json::to_string_pretty(bba_docgen::catalog::ROUTES).map_err(|e| e.to_string())
         }
         Some("generate") => generate(&args[2..]),
-        _ => Err(
-            "usage: bba-docgen catalog | bba-docgen generate --docs-site <dir> --cli-json <file>"
-                .to_string(),
-        ),
+        Some("vectors") => arg_value(&args[2..], "--out")
+            .ok_or_else(|| "missing --out <dir>".to_string())
+            .and_then(|dir| bba_docgen::vectors::generate(&dir))
+            .map(|(written, signed)| {
+                format!("signing vectors: {written} file(s) written, {signed} new signature(s)")
+            }),
+        _ => Err("usage: bba-docgen catalog | bba-docgen generate --docs-site <dir> --cli-json <file> | bba-docgen vectors --out <dir>"
+            .to_string()),
     };
     match result {
         Ok(out) => {

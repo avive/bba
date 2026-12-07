@@ -206,6 +206,7 @@ dependencies = [
 name = "bba-docgen"
 version = "0.1.0"
 dependencies = [
+ "bba-crypto",
  "bba-proto",
  "serde",
  "serde_json",

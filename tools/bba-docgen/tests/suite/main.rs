@@ -1,1 +1,2 @@
 mod committed_generated_artifacts_match_fresh_generation;
+mod committed_signing_vectors_verify_and_match_canonical_bytes;
