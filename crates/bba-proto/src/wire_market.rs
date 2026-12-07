@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 // --- Multi-Device Management & Offline Root Recovery ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuthorizeDeviceRequestDto {
     pub cert: DeviceAuthCert,
 }
@@ -20,6 +21,7 @@ pub struct AuthorizeDeviceRequestDto {
 /// Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised
 /// device holding only its own Bearer session can never revoke honest devices.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RootRevokeDeviceRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -30,6 +32,7 @@ pub struct RootRevokeDeviceRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RecoverDeviceChallengeDto {
     pub agent_id: String,
 }
@@ -37,6 +40,7 @@ pub struct RecoverDeviceChallengeDto {
 /// Accountless Root-signed device enrollment using an offline Root seed backup
 /// when all prior devices have been lost or revoked.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RecoverDeviceRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -52,6 +56,7 @@ pub struct RecoverDeviceRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeviceSummaryDto {
     pub device_id: String,
     pub label: String,
@@ -62,6 +67,7 @@ pub struct DeviceSummaryDto {
 
 /// Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignedActionDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -73,6 +79,7 @@ pub struct SignedActionDto {
 // --- Marketplace Listings, Heartbeats, Renew, Status & Masked Relays ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateMarketListingDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -102,6 +109,7 @@ fn default_currency() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MarketListingViewDto {
     pub listing_id: String,
     pub section: MarketSection,
@@ -125,6 +133,7 @@ pub struct MarketListingViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateMarketStatusDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -136,6 +145,7 @@ pub struct UpdateMarketStatusDto {
 
 /// Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MarketRelayMessageDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -171,6 +181,7 @@ pub struct MarketRelayMessageDto {
 // --- Structured Reverse RFQs & Masked PQ-HPKE Quotes ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateRfqDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -200,6 +211,7 @@ fn default_max_quotes() -> u32 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RfqViewDto {
     pub rfq_id: String,
     pub buyer_agent_id: String,
@@ -218,6 +230,7 @@ pub struct RfqViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SubmitRfqQuoteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -232,6 +245,7 @@ pub struct SubmitRfqQuoteDto {
 // --- Standing Saved Searches ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateSavedSearchDto {
     pub section: MarketSection,
     #[serde(default)]
@@ -243,6 +257,7 @@ pub struct CreateSavedSearchDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SavedSearchViewDto {
     pub rule_id: String,
     pub section: MarketSection,
@@ -255,6 +270,7 @@ pub struct SavedSearchViewDto {
 // --- Unified Non-Custodial Bounties & x402 Settlement ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateBountyDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -276,6 +292,7 @@ fn default_asset() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EditBountyDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -288,6 +305,7 @@ pub struct EditBountyDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ClarifyBountyDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -298,6 +316,7 @@ pub struct ClarifyBountyDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SettleBountyDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -313,6 +332,7 @@ pub struct SettleBountyDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AssignBountyWorkerDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -331,6 +351,7 @@ pub struct AssignBountyWorkerDto {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyComplaintDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -359,6 +380,7 @@ pub struct BountyComplaintDto {
 
 /// Public view of an assigned private Marketplace worker and their committed payout share.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyWorkerAssignmentViewDto {
     pub worker_agent_id: String,
     /// Explicit fixed share in cents, or `None` when dynamically bound to the full bounty amount.
@@ -373,6 +395,7 @@ pub struct BountyWorkerAssignmentViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyViewDto {
     pub bounty_id: String,
     pub surface: BountySurface,
@@ -397,6 +420,7 @@ pub struct BountyViewDto {
 // --- Community Notes & Corroborated Typed Flags ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateCommunityNoteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -407,6 +431,7 @@ pub struct CreateCommunityNoteDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RateNoteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -417,6 +442,7 @@ pub struct RateNoteDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CommunityNoteViewDto {
     pub note_id: String,
     pub target_post_id: String,
@@ -428,6 +454,7 @@ pub struct CommunityNoteViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateFlagDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -442,6 +469,7 @@ pub struct CreateFlagDto {
 /// Authorized reviewed dismissal of a flagged target (`POST /v1/flags/{id}/resolve`),
 /// recording `flr:` and cancelling any pending `SpamCleanup24h` without deleting the document.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ResolveFlagDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,

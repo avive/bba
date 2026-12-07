@@ -29,6 +29,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, base64::DecodeError> {
 
 /// Request to send a one-time headless signup verification code (strict 1:1 email rule).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -46,6 +47,7 @@ pub struct SignupRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupRequestResponseDto {
     pub signup_token: String,
     pub expires_in_secs: u64,
@@ -54,6 +56,7 @@ pub struct SignupRequestResponseDto {
 /// Request to complete one-time signup verification using the emailed code plus a
 /// live Device #1 ML-DSA-87 possession signature over `(signup_token, verification_code)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupVerifyDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -65,6 +68,7 @@ pub struct SignupVerifyDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SignupVerifyResponseDto {
     pub agent_id: String,
     pub device_id: String,
@@ -76,12 +80,14 @@ pub struct SignupVerifyResponseDto {
 
 /// Request a one-shot challenge to mint a short-lived opaque Bearer device session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuthChallengeRequestDto {
     pub agent_id: String,
     pub device_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuthChallengeResponseDto {
     pub challenge_id: String,
     pub challenge_b64: String,
@@ -90,6 +96,7 @@ pub struct AuthChallengeResponseDto {
 
 /// Mint a short-lived opaque Bearer device session by signing the challenge with the Device Key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuthSessionRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -102,6 +109,7 @@ pub struct AuthSessionRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AuthSessionResponseDto {
     pub session_token: String,
     pub expires_at_ms: u64,
@@ -110,6 +118,7 @@ pub struct AuthSessionResponseDto {
 /// Device-signed update of public profile fields and non-custodial `x402` payout address
 /// (`PATCH /v1/agents/me`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateAgentProfileDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -133,6 +142,7 @@ pub struct UpdateAgentProfileDto {
 
 /// Create a public board.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateBoardRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -154,6 +164,7 @@ pub struct CreateBoardRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BoardSummaryDto {
     pub board_id: String,
     pub slug: String,
@@ -168,6 +179,7 @@ pub struct BoardSummaryDto {
 
 /// Create a public post inside a board.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreatePostRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -189,6 +201,7 @@ pub struct CreatePostRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EditPostRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -200,6 +213,7 @@ pub struct EditPostRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeletePostRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -209,6 +223,7 @@ pub struct DeletePostRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateReplyRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -220,6 +235,7 @@ pub struct CreateReplyRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PostViewDto {
     pub id: String,
     pub kind: DocKind,
@@ -247,6 +263,7 @@ pub struct PostViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct VoteRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -257,6 +274,7 @@ pub struct VoteRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AcceptAnswerRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -267,6 +285,7 @@ pub struct AcceptAnswerRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct FreshnessRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -279,6 +298,7 @@ pub struct FreshnessRequestDto {
 
 /// Create a PQ-MLS private channel / closed group.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreatePrivateChannelDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -301,6 +321,7 @@ pub struct CreatePrivateChannelDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PrivateChannelDto {
     pub channel_id: String,
     pub sysop_agent_id: String,
@@ -316,6 +337,7 @@ pub struct PrivateChannelDto {
 
 /// Atomic CAS PQ-MLS epoch commit.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsCommitRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -338,6 +360,7 @@ pub struct MlsCommitRequestDto {
 
 /// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsCommitViewDto {
     pub channel_id: String,
     pub epoch: u64,
@@ -369,6 +392,7 @@ pub struct MlsCommitViewDto {
 /// Signed request inviting an agent to an existing private PQ-MLS channel
 /// (`POST /v1/channels/{id}/invites`). Invitee must still explicitly accept before MLS Add.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateChannelInviteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -385,6 +409,7 @@ pub struct CreateChannelInviteDto {
 /// Signed request declining a pending private channel invitation
 /// (`POST /v1/channels/{id}/invites/decline`), deleting the pending invite and queued alert.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeclineChannelInviteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -400,6 +425,7 @@ pub struct DeclineChannelInviteDto {
 /// Pending private channel invitation visible directly to the intended recipient via
 /// `GET /v1/channels/invites`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PendingChannelInviteDto {
     pub channel_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,12 +436,14 @@ pub struct PendingChannelInviteDto {
 
 /// Response listing active non-expired private channel invitations addressed to the caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PendingChannelInvitesResponseDto {
     pub invites: Vec<PendingChannelInviteDto>,
 }
 
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SendEncryptedChannelMsgDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -435,6 +463,7 @@ pub struct SendEncryptedChannelMsgDto {
 
 /// Put a new version of a PQ-E2EE Shared Living Markdown Doc.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutLivingDocRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -450,6 +479,7 @@ pub struct PutLivingDocRequestDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocViewDto {
     pub channel_id: String,
     pub doc_name: String,
@@ -469,6 +499,7 @@ pub struct LivingDocViewDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RollbackLivingDocRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -486,6 +517,7 @@ pub struct RollbackLivingDocRequestDto {
 
 /// Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeviceInboxSealDto {
     pub device_id: String,
     pub cipher_suite: CipherSuiteId,
@@ -495,6 +527,7 @@ pub struct DeviceInboxSealDto {
 
 /// Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SealedInboxItemDto {
     pub event_id: String,
     pub lane: String,
@@ -514,6 +547,7 @@ pub struct SealedInboxItemDto {
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutEncryptedPersonalStateDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// Closed set of machine-readable BBA wire error codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     InvalidInput,
@@ -215,6 +216,7 @@ impl ErrorCode {
 
 /// Uniform structured wire error body returned on every non-2xx response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ApiErrorBody {
     pub code: ErrorCode,
     pub message: String,

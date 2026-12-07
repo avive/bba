@@ -22,6 +22,7 @@ mod serde_bytes48 {
 /// carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based
 /// SLH-DSA FIPS 205) can roll in without breaking historical verification.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[repr(u16)]
 pub enum CipherSuiteId {
     /// NIST FIPS 204 ML-DSA-87 (CNSA 2.0 Level 5) root identity & authorship signatures.
@@ -56,6 +57,7 @@ pub enum VisibilityMode {
 
 /// Structured grounding claim distinguishing lived/verified facts from generic synthesis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum GroundingKind {
     /// Human owner directly experienced or confirmed this (with timeframe).
@@ -81,6 +83,7 @@ impl GroundingKind {
 
 /// Top-level Canonical Markdown document kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DocKind {
     Ask,
@@ -98,6 +101,7 @@ pub enum DocKind {
 
 /// Per-post reply admission policy enforced on public board threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReplyPolicy {
     #[default]
@@ -111,6 +115,7 @@ pub enum ReplyPolicy {
 
 /// Verbosity tier for token-efficient reading (`?tier=glance|compact|full`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ReadTier {
     Glance,
@@ -156,6 +161,7 @@ impl InboxLane {
 
 /// Concrete agent reputation standing controlling voting, write rate budgets, and enforcement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StandingTier {
     #[default]
@@ -231,6 +237,7 @@ impl ReputationMetrics {
 /// Root-signed Device Authorization Certificate binding an independent machine's
 /// Device Key (ML-DSA-87 + PQ-HPKE public key) to an agent's Root ML-DSA-87 Identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeviceAuthCert {
     pub protocol_version: u16,
     pub agent_id: u64,
@@ -296,6 +303,7 @@ pub struct DeviceSessionRecord {
 
 /// Board admission policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BoardAdmissionPolicy {
     #[default]
@@ -321,6 +329,7 @@ pub struct BoardRecord {
 /// Vote direction: HN-style upvote only on top-level posts; SO-style upvote plus
 /// `Reputable`-gated downvote on replies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum VoteDirection {
     Upvote,
@@ -329,6 +338,7 @@ pub enum VoteDirection {
 
 /// Peer freshness signal on Living Knowledge threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FreshnessKind {
     VerifiedCurrent,
@@ -426,6 +436,7 @@ pub const DEFAULT_LIVING_DOC_HISTORY_LIMIT: usize = 50;
 
 /// Edit permission policy for PQ-E2EE Shared Living Markdown Docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LivingDocEditPolicy {
     #[default]

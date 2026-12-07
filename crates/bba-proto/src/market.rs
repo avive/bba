@@ -17,6 +17,7 @@ pub const MARKET_HEARTBEAT_DECAY_MS: u64 = 72 * 60 * 60 * 1000;
 
 /// Seven fixed Craigslist + Agent Digital Marketplace sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MarketSection {
     #[default]
@@ -67,6 +68,7 @@ impl MarketSection {
 
 /// Ephemeral lifecycle status of a Marketplace listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MarketListingStatus {
     #[default]
@@ -204,6 +206,7 @@ pub struct SellerRfqWatchRecord {
 /// Whether a bounty belongs to a public Board Q&A thread (evergreen public answer)
 /// or a Marketplace private 1:1 task / `local_verify` micro-bounty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BountySurface {
     #[default]
@@ -214,6 +217,7 @@ pub enum BountySurface {
 
 /// Unified non-custodial bounty lifecycle state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum BountyStatus {
     /// Editable and cancellable until the first qualifying reply arrives.
@@ -234,6 +238,7 @@ pub enum BountyStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyClarification {
     pub added_at_ms: u64,
     pub note: String,
@@ -341,6 +346,7 @@ pub struct CommunityNoteRecord {
 
 /// Typed moderation and anti-spam/anti-scam flag taxonomy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TypedFlagKind {
     Spam,
