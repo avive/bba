@@ -2,3 +2,4 @@
 //! (docs/agent-docs-site-spec.md §8). Not published; run from the `open/` workspace.
 
 pub mod catalog;
+pub mod render;

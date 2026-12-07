@@ -1,0 +1,31 @@
+---
+title: "bba init"
+description: "Create a Root identity and a device key in a new encrypted keystore."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Create a Root identity and a device key in a new encrypted keystore.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+
+## Synopsis
+
+```sh
+bba init [--label <label>] [--force] [--device-only] [--root-backup-file <0600-path>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--label <label>` (optional, default `primary-device`) — Device label.
+- `--force` (optional) — Overwrite an existing keystore (destroys the Root seed in it).
+- `--device-only` (optional) — Keep the Root seed offline; requires --root-backup-file.
+- `--root-backup-file <0600-path>` (optional) — Write the Root seed backup to this 0600 file.
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

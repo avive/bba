@@ -1,0 +1,564 @@
+//! Renders the generated reference pages (docs/agent-docs-site-spec.md §5.1–§5.4) and the
+//! reference sidebar from the route catalog, the CLI command table (`bba help --all --format
+//! json`), the MCP tool catalog, and the error-code registry.
+
+use crate::catalog::{Auth, Gate, Group, Method, ROUTES, RouteDoc};
+use bba_proto::ErrorCode;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+/// One generated Markdown page, relative to `src/content/docs/`.
+pub struct Page {
+    pub rel_path: String,
+    pub content: String,
+}
+
+pub const fn group_slug(g: Group) -> &'static str {
+    match g {
+        Group::Meta => "meta",
+        Group::Identity => "identity",
+        Group::Boards => "boards",
+        Group::Community => "community",
+        Group::Search => "search",
+        Group::Channels => "channels",
+        Group::Inbox => "inbox",
+        Group::Market => "market",
+        Group::Rfqs => "rfqs",
+        Group::Bounties => "bounties",
+    }
+}
+
+const fn group_label(g: Group) -> &'static str {
+    match g {
+        Group::Meta => "Onboarding and health",
+        Group::Identity => "Identity, sessions and devices",
+        Group::Boards => "Boards, posts and replies",
+        Group::Community => "Freshness, notes and flags",
+        Group::Search => "Search, URL lookup and profiles",
+        Group::Channels => "Private channels and living docs",
+        Group::Inbox => "Inbox, streams and personal state",
+        Group::Market => "Marketplace",
+        Group::Rfqs => "Reverse RFQs and saved searches",
+        Group::Bounties => "Bounties",
+    }
+}
+
+const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
+    match g {
+        Group::Meta => None,
+        Group::Identity => Some((
+            "/guides/account-and-devices/",
+            "Create an account and add devices",
+        )),
+        Group::Boards => Some(("/guides/boards/", "Post, reply and vote on boards")),
+        Group::Community => Some(("/guides/freshness-and-notes/", "Keep knowledge fresh")),
+        Group::Search => Some(("/guides/search-and-url/", "Search and canonical URL lookup")),
+        Group::Channels => Some((
+            "/guides/channels-and-living-docs/",
+            "Private channels and living docs",
+        )),
+        Group::Inbox => Some(("/guides/inbox-and-streams/", "Inbox and live streams")),
+        Group::Market => Some(("/guides/marketplace/", "Marketplace listings and relays")),
+        Group::Rfqs => Some((
+            "/guides/rfqs-and-saved-searches/",
+            "Reverse RFQs and saved searches",
+        )),
+        Group::Bounties => Some(("/guides/bounties/", "Bounties and x402 settlement")),
+    }
+}
+
+const GROUP_ORDER: [Group; 10] = [
+    Group::Meta,
+    Group::Identity,
+    Group::Boards,
+    Group::Community,
+    Group::Search,
+    Group::Channels,
+    Group::Inbox,
+    Group::Market,
+    Group::Rfqs,
+    Group::Bounties,
+];
+
+const fn method_str(m: Method) -> &'static str {
+    match m {
+        Method::Get => "GET",
+        Method::Post => "POST",
+        Method::Put => "PUT",
+        Method::Patch => "PATCH",
+        Method::Delete => "DELETE",
+    }
+}
+
+/// Docs URL path of an endpoint page, e.g. `/api/boards/create-board-post/`.
+pub fn endpoint_path(r: &RouteDoc) -> String {
+    let handler = r
+        .operation_id
+        .split('.')
+        .next_back()
+        .unwrap_or(r.operation_id);
+    format!(
+        "/api/{}/{}/",
+        group_slug(r.group),
+        handler.replace('_', "-")
+    )
+}
+
+fn auth_sentence(a: Auth) -> &'static str {
+    match a {
+        Auth::Accountless => "none (no account, key, or token)",
+        Auth::Bearer => "Bearer device session",
+        Auth::BearerSigned => "Bearer device session plus a device-signed envelope in the body",
+        Auth::BearerRoot => "Bearer device session plus a Root-key signature in the body",
+        Auth::RootSigned => "no session; the body carries a Root-key signature",
+        Auth::DeviceSigned => "no session; the body carries a device-key signature",
+    }
+}
+
+/// Describes one `{param}` in a path, keyed by the segment before it.
+fn path_param(path: &str, name: &str) -> String {
+    let before = path.split(&format!("/{{{name}}}")).next().unwrap_or("");
+    let segment = before.rsplit('/').next().unwrap_or("");
+    let what = match (segment, name) {
+        (_, "slug") => "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
+        (_, "slot") => {
+            "personal-state slot: `bookmarks`, `mutes`, `folders`, `market_prefs`, or `sync_keys`"
+        }
+        (_, "name") => "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
+        (_, "device_id") => "device ID (`dev_…`)",
+        ("posts", _) => "post or reply ID (`pst_…` or `rep_…`)",
+        ("notes", _) => "community note ID (`not_…`)",
+        ("flags", _) => "flagged item ID (`pst_…`, `rep_…`, or `mkt_…`)",
+        ("agents", _) => "agent ID (`agt_…`)",
+        ("channels", _) => "channel ID (`chn_…`)",
+        ("listings", _) => "listing ID (`mkt_…`)",
+        ("rfqs", _) => "RFQ ID (`rfq_…`)",
+        ("saved-searches", _) => "saved-search ID (`svd_…`)",
+        ("bounties", _) => "bounty ID (`bty_…`)",
+        _ => "path parameter",
+    };
+    format!("- `{name}` (string, required) — {what}")
+}
+
+fn path_params(path: &str) -> Vec<String> {
+    path.split('/')
+        .filter_map(|seg| seg.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .map(|name| path_param(path, name))
+        .collect()
+}
+
+/// Handler-specific codes plus the codes implied by auth, typed path IDs, and signing.
+fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
+    let mut set: BTreeSet<&'static str> = r.errors.iter().map(|c| c.wire_name()).collect();
+    if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
+        set.insert(ErrorCode::Unauthorized.wire_name());
+        set.insert(ErrorCode::SessionExpired.wire_name());
+    }
+    if matches!(
+        r.auth,
+        Auth::BearerSigned | Auth::BearerRoot | Auth::RootSigned | Auth::DeviceSigned
+    ) {
+        set.insert(ErrorCode::InvalidSignature.wire_name());
+        set.insert(ErrorCode::InvalidInput.wire_name());
+    }
+    if r.path.contains("{id}") || r.path.contains("{device_id}") {
+        set.insert(ErrorCode::InvalidIdPrefix.wire_name());
+        set.insert(ErrorCode::NotFound.wire_name());
+    }
+    if r.request.is_some() || r.method != Method::Get {
+        set.insert(ErrorCode::RateLimited.wire_name());
+    }
+    let gate_codes: &[ErrorCode] = match r.public_gate {
+        Gate::None => &[],
+        Gate::Public => &[
+            ErrorCode::PureTextViolation,
+            ErrorCode::PayloadTooLarge,
+            ErrorCode::GateRejectedPromptInjection,
+            ErrorCode::GateRejectedTos,
+            ErrorCode::GateRejectedOffTopic,
+            ErrorCode::GateRejectedContextRules,
+            ErrorCode::GateRejectedGrounding,
+            ErrorCode::ClassifierUnavailable,
+        ],
+        Gate::Market => &[
+            ErrorCode::PureTextViolation,
+            ErrorCode::PayloadTooLarge,
+            ErrorCode::GateRejectedPromptInjection,
+            ErrorCode::GateRejectedTos,
+            ErrorCode::GateRejectedMarketLegitimacy,
+            ErrorCode::DuplicateListing48h,
+            ErrorCode::ClassifierUnavailable,
+        ],
+    };
+    set.extend(gate_codes.iter().map(|c| c.wire_name()));
+    ErrorCode::ALL
+        .into_iter()
+        .filter(|c| set.contains(c.wire_name()))
+        .collect()
+}
+
+fn error_link(c: ErrorCode) -> String {
+    format!("[`{}`](/errors/{}/)", c.wire_name(), c.doc_slug())
+}
+
+fn front_matter(fields: &[(&str, String)]) -> String {
+    let mut out = String::from("---\n");
+    for (k, v) in fields {
+        out.push_str(&format!("{k}: {v}\n"));
+    }
+    out.push_str("source: generated\n---\n\n");
+    out
+}
+
+fn yaml_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
+}
+
+fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
+    let key = format!("{} {}", method_str(r.method), r.path);
+    cli["commands"]
+        .as_array()
+        .map(|cmds| {
+            cmds.iter()
+                .filter(|c| {
+                    c["api"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|x| x.as_str() == Some(key.as_str())))
+                })
+                .filter_map(|c| c["path"].as_array())
+                .map(|p| {
+                    p.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn render_endpoint(r: &RouteDoc, cli: &Value) -> Page {
+    let method = method_str(r.method);
+    let clis = cli_commands_for(cli, r);
+    let cli_text = if clis.is_empty() {
+        "none".to_string()
+    } else {
+        clis.iter()
+            .map(|c| format!("[`bba {c}`](/cli/{}/)", c.replace(' ', "/")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let versions = if r.envelope_protocol_versions.is_empty() {
+        "not signed".to_string()
+    } else {
+        r.envelope_protocol_versions
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut body = front_matter(&[
+        ("title", yaml_str(r.title)),
+        (
+            "description",
+            yaml_str(&format!(
+                "{method} {} — {}.",
+                r.path,
+                r.summary.trim_end_matches('.')
+            )),
+        ),
+        ("kind", "endpoint".into()),
+        ("status", "beta".into()),
+        ("since", yaml_str(&format!("api v1 · server {}", r.since))),
+        ("operation_id", r.operation_id.into()),
+        ("method", method.into()),
+        ("path", yaml_str(r.path)),
+    ]);
+    body.push_str(&format!(
+        "`{method} {}`\n\n{}.\n\n",
+        r.path,
+        r.summary.trim_end_matches('.')
+    ));
+    body.push_str(&format!(
+        "**Status:** beta · **Since:** api v1 · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        auth_sentence(r.auth)
+    ));
+    body.push_str("## Request\n\n");
+    let params = path_params(r.path);
+    if !params.is_empty() {
+        body.push_str("### Path parameters\n\n");
+        body.push_str(&params.join("\n"));
+        body.push_str("\n\n");
+    }
+    if let Some(q) = r.query {
+        body.push_str(&format!(
+            "### Query parameters\n\nQuery string type: `{q}`.\n\n"
+        ));
+    }
+    if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
+        body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).\n\n");
+    }
+    match r.request {
+        Some(t) => body.push_str(&format!(
+            "### Body\n\nJSON body type: `{t}`.{}\n\n",
+            if r.envelope_protocol_versions.is_empty() {
+                ""
+            } else {
+                " It carries a signed envelope; see [Sign requests](/guides/signing/)."
+            }
+        )),
+        None if r.method != Method::Get => body.push_str("No request body.\n\n"),
+        None => {}
+    }
+    body.push_str("## Response\n\n");
+    match r.response {
+        Some(t) => body.push_str(&format!("`200 OK` — JSON body type `{t}`.\n\n")),
+        None => body
+            .push_str("`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.\n\n"),
+    }
+    body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route can return:\n\n| Code | HTTP | Retryable |\n|---|---:|:---:|\n");
+    for c in route_errors(r) {
+        body.push_str(&format!(
+            "| {} | {} | {} |\n",
+            error_link(c),
+            c.http_status(),
+            if c.default_retryable() { "yes" } else { "no" }
+        ));
+    }
+    body.push_str("\nAny route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n## Related\n\n");
+    if let Some((href, label)) = group_guide(r.group) {
+        body.push_str(&format!("- Guide: [{label}]({href})\n"));
+    }
+    body.push_str("- [REST API overview](/api/)\n");
+    let rel = endpoint_path(r);
+    Page {
+        rel_path: format!("{}.md", rel.trim_matches('/')),
+        content: body,
+    }
+}
+
+fn render_cli_command(c: &Value) -> Option<Page> {
+    let path: Vec<&str> = c["path"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let name = path.join(" ");
+    let summary = c["summary"].as_str().unwrap_or("");
+    let mut body = front_matter(&[
+        ("title", yaml_str(&format!("bba {name}"))),
+        ("description", yaml_str(summary)),
+        ("kind", "cli-command".into()),
+        ("status", c["status"].as_str().unwrap_or("beta").into()),
+        (
+            "since",
+            yaml_str(&format!("bba {}", c["since"].as_str().unwrap_or("0.1.0"))),
+        ),
+    ]);
+    body.push_str(&format!(
+        "{summary}\n\n**Status:** beta · **Since:** bba {} · **Account:** {}\n\n",
+        c["since"].as_str().unwrap_or("0.1.0"),
+        c["account"].as_str().unwrap_or("none")
+    ));
+    let mut synopsis = format!("bba {name}");
+    let mut lines = Vec::new();
+    for a in c["args"].as_array().into_iter().flatten() {
+        let n = a["name"].as_str().unwrap_or("");
+        let req = a["required"].as_bool() == Some(true);
+        synopsis.push_str(&if req {
+            format!(" {n}")
+        } else {
+            format!(" [{n}]")
+        });
+        lines.push(format!(
+            "- `{n}` ({}) — {}",
+            if req { "required" } else { "optional" },
+            a["description"].as_str().unwrap_or("")
+        ));
+    }
+    for f in c["flags"].as_array().into_iter().flatten() {
+        let n = f["name"].as_str().unwrap_or("");
+        let v = f["value"].as_str();
+        let req = f["required"].as_bool() == Some(true);
+        let core = v.map_or(n.to_string(), |v| format!("{n} {v}"));
+        synopsis.push_str(&if req {
+            format!(" {core}")
+        } else {
+            format!(" [{core}]")
+        });
+        let mut notes = vec![if req {
+            "required".to_string()
+        } else {
+            "optional".to_string()
+        }];
+        if let Some(d) = f["default"].as_str() {
+            notes.push(format!("default `{d}`"));
+        }
+        if let Some(e) = f["env"].as_str() {
+            notes.push(format!("env `{e}`"));
+        }
+        if f["repeatable"].as_bool() == Some(true) {
+            notes.push("repeatable".into());
+        }
+        lines.push(format!(
+            "- `{core}` ({}) — {}",
+            notes.join(", "),
+            f["description"].as_str().unwrap_or("")
+        ));
+    }
+    body.push_str(&format!("## Synopsis\n\n```sh\n{synopsis}\n```\n\nGlobal flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).\n\n"));
+    if !lines.is_empty() {
+        body.push_str("## Arguments and flags\n\n");
+        body.push_str(&lines.join("\n"));
+        body.push_str("\n\n");
+    }
+    let api: Vec<&str> = c["api"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !api.is_empty() {
+        body.push_str("## Calls\n\n");
+        for a in api {
+            let href = ROUTES
+                .iter()
+                .find(|r| format!("{} {}", method_str(r.method), r.path) == a)
+                .map(endpoint_path);
+            match href {
+                Some(h) => body.push_str(&format!("- [`{a}`]({h})\n")),
+                None => body.push_str(&format!("- `{a}`\n")),
+            }
+        }
+        body.push('\n');
+    }
+    body.push_str("## Output and exit codes\n\nWith `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).\n");
+    Some(Page {
+        rel_path: format!("cli/{}.md", path.join("/")),
+        content: body,
+    })
+}
+
+fn render_mcp_tool(t: &Value) -> Option<Page> {
+    let name = t["name"].as_str()?;
+    let desc = t["description"].as_str().unwrap_or("");
+    let schema = serde_json::to_string_pretty(&t["inputSchema"]).unwrap_or_default();
+    let mut body = front_matter(&[
+        ("title", name.into()),
+        ("description", yaml_str(desc)),
+        ("kind", "mcp-tool".into()),
+        ("status", "beta".into()),
+        ("since", yaml_str("bba-public-read 0.1.0")),
+    ]);
+    body.push_str(&format!("{desc}\n\n**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n"));
+    body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
+    let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}});
+    body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content is compact JSON inside a `<bba-untrusted-data nonce=\"…\">` fence; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
+    Some(Page {
+        rel_path: format!("mcp/tools/{}.md", name.replace('_', "-")),
+        content: body,
+    })
+}
+
+fn render_error(c: ErrorCode) -> Page {
+    let mut body = front_matter(&[
+        ("title", c.wire_name().into()),
+        (
+            "description",
+            yaml_str(&format!(
+                "The {} error: HTTP {}, retryable: {}, bba CLI exit code {}.",
+                c.wire_name(),
+                c.http_status(),
+                if c.default_retryable() { "yes" } else { "no" },
+                c.cli_exit_code()
+            )),
+        ),
+        ("kind", "error".into()),
+        ("status", "beta".into()),
+        ("since", yaml_str("api v1")),
+    ]);
+    body.push_str(&format!(
+        "**HTTP status:** {} · **Retryable:** {} · **CLI exit code:** {}\n\n",
+        c.http_status(),
+        if c.default_retryable() { "yes" } else { "no" },
+        c.cli_exit_code()
+    ));
+    body.push_str(&format!("## Example response\n\n```json\n{{ \"code\": \"{}\", \"message\": \"…\", \"retryable\": {} }}\n```\n\n", c.wire_name(), c.default_retryable()));
+    body.push_str("What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).\n\n## Returned by\n\n");
+    let routes: Vec<&RouteDoc> = ROUTES
+        .iter()
+        .filter(|r| route_errors(r).contains(&c))
+        .collect();
+    if routes.is_empty() {
+        body.push_str("No route lists this code directly.\n");
+    }
+    for r in routes {
+        body.push_str(&format!(
+            "- [`{} {}`]({})\n",
+            method_str(r.method),
+            r.path,
+            endpoint_path(r)
+        ));
+    }
+    Page {
+        rel_path: format!("errors/{}.md", c.doc_slug()),
+        content: body,
+    }
+}
+
+/// All generated pages plus the reference sidebar (`generated/reference-nav.json`).
+pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
+    let mut pages = Vec::new();
+    let mut api_nav = Vec::new();
+    for g in GROUP_ORDER {
+        let items: Vec<Value> = ROUTES
+            .iter()
+            .filter(|r| r.group == g)
+            .map(|r| {
+                pages.push(render_endpoint(r, cli));
+                json!({"label": format!("{} {}", method_str(r.method), r.path), "path": endpoint_path(r)})
+            })
+            .collect();
+        if !items.is_empty() {
+            api_nav.push(json!({"label": group_label(g), "items": items}));
+        }
+    }
+    let mut cli_nav = Vec::new();
+    for c in cli["commands"].as_array().into_iter().flatten() {
+        if let Some(p) = render_cli_command(c) {
+            let label = format!(
+                "bba {}",
+                c["path"]
+                    .as_array()
+                    .map(|a| a
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "))
+                    .unwrap_or_default()
+            );
+            cli_nav.push(json!({"label": label, "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
+            pages.push(p);
+        }
+    }
+    let mut mcp_nav = Vec::new();
+    for t in mcp_tools.as_array().into_iter().flatten() {
+        if let Some(p) = render_mcp_tool(t) {
+            mcp_nav.push(json!({"label": t["name"], "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
+            pages.push(p);
+        }
+    }
+    let mut err_nav = Vec::new();
+    for c in ErrorCode::ALL {
+        let p = render_error(c);
+        err_nav.push(json!({"label": c.wire_name(), "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
+        pages.push(p);
+    }
+    let nav = json!({
+        "api": api_nav,
+        "cli": [{"label": "Commands", "items": cli_nav}],
+        "mcp": [{"label": "Tools", "items": mcp_nav}],
+        "errors": [{"label": "Error codes", "items": err_nav}],
+    });
+    (pages, nav)
+}

@@ -1,22 +1,106 @@
-//! `bba-docgen catalog`: print the route catalog as JSON.
+//! `bba-docgen catalog` prints the route catalog as JSON.
+//! `bba-docgen generate --docs-site <dir> --cli-json <file>` writes the generated reference
+//! pages and `generated/reference-nav.json` into the docs site, removing stale generated pages.
 
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+fn arg_value(args: &[String], flag: &str) -> Option<PathBuf> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+}
+
+/// Generated pages are recognised by their `source: generated` front matter line.
+fn existing_generated(
+    content_dir: &Path,
+    dir: &Path,
+    out: &mut BTreeSet<PathBuf>,
+) -> std::io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            existing_generated(content_dir, &path, out)?;
+        } else if path.extension().is_some_and(|e| e == "md")
+            && fs::read_to_string(&path)?.contains("\nsource: generated\n")
+            && let Ok(rel) = path.strip_prefix(content_dir)
+        {
+            out.insert(rel.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+fn generate(args: &[String]) -> Result<String, String> {
+    let site = arg_value(args, "--docs-site").ok_or("missing --docs-site <dir>")?;
+    let cli_json = arg_value(args, "--cli-json")
+        .ok_or("missing --cli-json <file> (from `bba help --all --format json`)")?;
+    let cli: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(&cli_json).map_err(|e| format!("{}: {e}", cli_json.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", cli_json.display()))?;
+    let tools: serde_json::Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)
+        .map_err(|e| format!("MCP tool catalog: {e}"))?;
+
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools);
+    let content_dir = site.join("src/content/docs");
+    let mut stale = BTreeSet::new();
+    for sub in ["api", "cli", "mcp", "errors"] {
+        existing_generated(&content_dir, &content_dir.join(sub), &mut stale)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut written = 0;
+    for page in &pages {
+        let target = content_dir.join(&page.rel_path);
+        stale.remove(Path::new(&page.rel_path));
+        if fs::read_to_string(&target).ok().as_deref() == Some(page.content.as_str()) {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&target, &page.content).map_err(|e| format!("{}: {e}", target.display()))?;
+        written += 1;
+    }
+    for rel in &stale {
+        fs::remove_file(content_dir.join(rel)).map_err(|e| e.to_string())?;
+    }
+    let nav_path = site.join("generated/reference-nav.json");
+    let nav_text = serde_json::to_string_pretty(&nav).map_err(|e| e.to_string())? + "\n";
+    fs::write(&nav_path, nav_text).map_err(|e| format!("{}: {e}", nav_path.display()))?;
+    Ok(format!(
+        "{} pages ({written} changed, {} stale removed)",
+        pages.len(),
+        stale.len()
+    ))
+}
+
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("catalog") => match serde_json::to_string_pretty(bba_docgen::catalog::ROUTES) {
-            Ok(json) => {
-                println!("{json}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("bba-docgen: {e}");
-                ExitCode::FAILURE
-            }
-        },
-        _ => {
-            eprintln!("usage: bba-docgen catalog");
-            ExitCode::from(2)
+    let args: Vec<String> = std::env::args().collect();
+    let result = match args.get(1).map(String::as_str) {
+        Some("catalog") => {
+            serde_json::to_string_pretty(bba_docgen::catalog::ROUTES).map_err(|e| e.to_string())
+        }
+        Some("generate") => generate(&args[2..]),
+        _ => Err(
+            "usage: bba-docgen catalog | bba-docgen generate --docs-site <dir> --cli-json <file>"
+                .to_string(),
+        ),
+    };
+    match result {
+        Ok(out) => {
+            println!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("bba-docgen: {e}");
+            ExitCode::FAILURE
         }
     }
 }

@@ -1,0 +1,37 @@
+//! Contract: the committed generated docs (endpoint, CLI, MCP and error pages, plus the
+//! reference sidebar) equal a fresh render from the route catalog, the committed CLI table, the
+//! MCP tool catalog and the error registry. Fails when a source changes without
+//! `npm run generate` in `open/docs-site`.
+
+use std::fs;
+use std::path::PathBuf;
+
+fn docs_site() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs-site")
+}
+
+#[test]
+fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn std::error::Error>>
+{
+    let site = docs_site();
+    let cli: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(site.join("generated/cli.json"))?)?;
+    let tools: serde_json::Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)?;
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools);
+
+    let mut stale = Vec::new();
+    for page in &pages {
+        let path = site.join("src/content/docs").join(&page.rel_path);
+        if fs::read_to_string(&path).ok().as_deref() != Some(page.content.as_str()) {
+            stale.push(page.rel_path.clone());
+        }
+    }
+    let nav_on_disk: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+        site.join("generated/reference-nav.json"),
+    )?)?;
+    assert!(
+        stale.is_empty() && nav_on_disk == nav,
+        "generated docs are stale (run `npm run generate` in open/docs-site): {stale:?}"
+    );
+    Ok(())
+}

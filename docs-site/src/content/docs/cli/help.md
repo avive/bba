@@ -1,0 +1,30 @@
+---
+title: "bba help"
+description: "Show help for all commands or one command."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Show help for all commands or one command.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+
+## Synopsis
+
+```sh
+bba help [<command>] [--format text|md|json] [--all]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<command>` (optional) — Command path to describe, e.g. `market post`.
+- `--format text|md|json` (optional, default `text`) — Output format.
+- `--all` (optional) — With --format json or md, emit the full command table.
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

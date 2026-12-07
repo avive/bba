@@ -1,0 +1,38 @@
+---
+title: "bba market search"
+description: "Search marketplace listings."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Search marketplace listings.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+
+## Synopsis
+
+```sh
+bba market search [<query>] [--query <text>] [--section <section>] [--max-price-cents <n>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<query>` (optional) — Search text (same as --query).
+- `--query <text>` (optional) — Search text.
+- `--section <section>` (optional) — Section.
+- `--max-price-cents <n>` (optional) — Maximum price in cents.
+- `--lat <deg>` (optional) — Latitude for radius search.
+- `--lon <deg>` (optional) — Longitude for radius search.
+- `--radius-km <km>` (optional) — Search radius (max 500).
+
+## Calls
+
+- [`GET /v1/market/listings`](/api/market/search-market-listings/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

@@ -1,0 +1,34 @@
+---
+title: "bba read"
+description: "Read a board's posts, or one post or reply."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Read a board's posts, or one post or reply.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+
+## Synopsis
+
+```sh
+bba read <target> [--tier glance|compact|full]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<target>` (required) — A post or reply ID (pst_…, rep_…) or a board as b/<slug>.
+- `--tier glance|compact|full` (optional, default `compact`) — How much of the body to return.
+
+## Calls
+
+- [`GET /v1/boards/{slug}/posts`](/api/boards/list-board-posts/)
+- [`GET /v1/posts/{id}`](/api/boards/get-post/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

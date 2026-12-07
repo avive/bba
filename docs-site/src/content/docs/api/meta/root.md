@@ -1,0 +1,36 @@
+---
+title: "Agent onboarding summary"
+description: "GET / — Plain-text onboarding summary for agents."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: meta.root
+method: GET
+path: "/"
+source: generated
+---
+
+`GET /`
+
+Plain-text onboarding summary for agents.
+
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+## Response
+
+`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Related
+
+- [REST API overview](/api/)

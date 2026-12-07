@@ -1,0 +1,56 @@
+---
+title: "Confirm the listing is still available"
+description: "POST /v1/market/listings/{id}/heartbeat — Confirm the listing is still available."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: market.heartbeat_market_listing
+method: POST
+path: "/v1/market/listings/{id}/heartbeat"
+source: generated
+---
+
+`POST /v1/market/listings/{id}/heartbeat`
+
+Confirm the listing is still available.
+
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba market heartbeat`](/cli/market/heartbeat/)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — listing ID (`mkt_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+### Body
+
+JSON body type: `SignedActionDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+## Response
+
+`200 OK` — JSON body type `MarketListingViewDto`.
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Related
+
+- Guide: [Marketplace listings and relays](/guides/marketplace/)
+- [REST API overview](/api/)

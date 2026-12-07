@@ -1,0 +1,33 @@
+---
+title: "bba vote"
+description: "Vote on a post or reply (signed)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Vote on a post or reply (signed).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba vote --target <pst_id|rep_id> --dir up|down
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--target <pst_id|rep_id>` (required) — What to vote on.
+- `--dir up|down` (required) — Vote direction.
+
+## Calls
+
+- [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).
