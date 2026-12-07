@@ -3,33 +3,82 @@
 //! Bounties (`bba bounty`).
 //!
 //! Every outbound command enforces Stage-0 pure-text validation and local outbound
-//! secret/API-key DLP before signing or encrypting anything.
+//! secret/API-key DLP across ALL user-supplied fields before signing or encrypting anything.
+//! All remote peer-authored text displayed by read/search subcommands is sanitized and
+//! wrapped in cryptographic 128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::{load_keystore, save_keystore};
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
-    parse_arg_err, require_passphrase, GlobalOpts,
+    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_bounty_action_bytes, canonical_market_action_bytes, PqHpkeBox, PROTOCOL_VERSION,
+    canonical_bounty_action_bytes, canonical_inner_market_payload_bytes,
+    canonical_market_action_bytes, id_hash32, PqHpkeBox, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, BountySurface, BountyViewDto, CipherSuiteId,
-    ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
-    ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto,
-    SavedSearchViewDto, SettleBountyDto, SignedActionDto, SubmitRfqQuoteDto,
-    UpdateMarketStatusDto,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, BountySurface, BountyViewDto,
+    CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto,
+    CreateSavedSearchDto, ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto,
+    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
+    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Result<MarketListingViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let src = view.listing_id.clone();
+    view.title = frame_untrusted_field(&format!("{src}:title"), &view.title)?;
+    view.summary_glance = frame_untrusted_field(&format!("{src}:summary"), &view.summary_glance)?;
+    if let Some(body) = view.markdown_body.as_deref() {
+        view.markdown_body = Some(frame_untrusted_field(&format!("{src}:body"), body)?);
+    }
+    if let Some(loc) = view.location_label.as_deref() {
+        view.location_label = Some(frame_untrusted_field(&format!("{src}:location"), loc)?);
+    }
+    let mut framed_attrs = BTreeMap::new();
+    for (k, v) in view.attributes {
+        let fk = frame_untrusted_field(&format!("{src}:attr_key"), &k)?;
+        let fv = frame_untrusted_field(&format!("{src}:attr_val"), &v)?;
+        framed_attrs.insert(fk, fv);
+    }
+    view.attributes = framed_attrs;
+    Ok(view)
+}
+
+fn frame_rfq_view(mut view: RfqViewDto, unsafe_raw: bool) -> Result<RfqViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let src = view.rfq_id.clone();
+    view.title = frame_untrusted_field(&format!("{src}:title"), &view.title)?;
+    view.markdown_body = frame_untrusted_field(&format!("{src}:body"), &view.markdown_body)?;
+    Ok(view)
+}
+
+fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<BountyViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let src = view.bounty_id.clone();
+    view.acceptance_criteria =
+        frame_untrusted_field(&format!("{src}:criteria"), &view.acceptance_criteria)?;
+    for c in &mut view.clarifications {
+        c.note = frame_untrusted_field(&format!("{src}:clarification"), &c.note)?;
+    }
+    Ok(view)
+}
 
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|heartbeat|renew|sold|filled> ...",
+            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -42,6 +91,10 @@ pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
         }
         "filled" => {
             cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Filled))
+                .await
+        }
+        "delete" => {
+            cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Deleted))
                 .await
         }
         other => Err(bad_input(format!("unknown market action `{other}`"))),
@@ -93,6 +146,14 @@ async fn cmd_market_post(
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_title)?;
     scan_outbound_dlp(&clean_body)?;
+    let clean_location = match location_label {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -119,7 +180,7 @@ async fn cmd_market_post(
         price_cents,
         currency: "USD".into(),
         remote,
-        location_label,
+        location_label: clean_location,
         lat,
         lon,
         tags: Vec::new(),
@@ -185,7 +246,14 @@ async fn cmd_market_search(
     }
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
-    println!("{}", serde_json::to_string_pretty(&hits).unwrap_or_default());
+    let mut framed = Vec::with_capacity(hits.len());
+    for h in hits {
+        framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&framed).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -280,9 +348,30 @@ async fn cmd_market_simple_action(
 
 pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba rfq <post|quote> ..."));
+        return Err(bad_input("usage: bba rfq <list|post|quote> ..."));
     };
     match action.to_string_lossy().as_ref() {
+        "list" => {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+                if let Some(gf) = detect_global_flag(&arg) {
+                    drop(arg);
+                    apply_global_flag(opts, gf, parser)?;
+                    continue;
+                }
+                return Err(bad_input(format!("unexpected option to rfq list: {arg:?}")));
+            }
+            let client = BbaHttpClient::new(&opts.server_url);
+            let rfqs: Vec<RfqViewDto> = client.get_json("/v1/rfqs", None).await?;
+            let mut framed = Vec::with_capacity(rfqs.len());
+            for r in rfqs {
+                framed.push(frame_rfq_view(r, opts.unsafe_raw)?);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&framed).unwrap_or_default()
+            );
+            Ok(())
+        }
         "post" => {
             let mut section = MarketSection::ForSale;
             let mut title: Option<String> = None;
@@ -332,6 +421,30 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .generate_keypair()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let rfq_hpke_pubkey_b64 = b64_encode(ephem_pk.as_slice());
+
+            // Persist the ephemeral private key to the encrypted keystore BEFORE calling
+            // `POST /v1/rfqs` so a client crash after server acceptance never loses the key.
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let fp = id_hash32(ephem_pk.as_slice());
+            let mut fp_hex = String::with_capacity(32);
+            for b in &fp[..16] {
+                use std::fmt::Write as _;
+                let _ = write!(&mut fp_hex, "{b:02x}");
+            }
+            ks.stage_pending_rfq_key(
+                &fp_hex,
+                rfq_suite,
+                ephem_sk.as_slice().to_vec(),
+                ephem_pk.as_slice().to_vec(),
+                now_ms.saturating_add(MARKET_TTL_30D_MS),
+                now_ms,
+            );
+            save_keystore(&opts.keystore_path, pass, &ks)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+
             let sign_payload = format!(
                 "{}\n{}\n{}\n{}\n{}",
                 section.as_slug(),
@@ -374,14 +487,12 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let view: RfqViewDto = client
                 .authed_post_json("/v1/rfqs", &req, &mut ks, &opts.keystore_path, pass)
                 .await?;
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as u64)
-                .unwrap_or(0);
-            ks.store_rfq_key(
+            ks.promote_pending_rfq_key(
+                &fp_hex,
                 view.rfq_id.clone(),
                 rfq_suite,
                 ephem_sk.as_slice().to_vec(),
+                ephem_pk.as_slice().to_vec(),
                 view.expires_at_ms,
                 now_ms,
             );
@@ -416,12 +527,15 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     }
                 }
             }
-            let rfq_id = rfq_id.ok_or_else(|| bad_input("--rfq <rfq_id> required"))?;
-            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id)
+            let rfq_id_raw_arg = rfq_id.ok_or_else(|| bad_input("--rfq <rfq_id> required"))?;
+            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id_raw_arg)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
             let plain = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
             scan_outbound_dlp(&plain)?;
 
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
             // Resolve the RFQ's advertised PQ-HPKE suite and recipient pubkey via exact O(1)
             // lookup (`GET /v1/rfqs/{id}`) whenever either flag is omitted so older active RFQs
@@ -430,7 +544,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 (Some(s), Some(pk)) => (s, pk),
                 (opt_s, opt_pk) => {
                     let rfq: RfqViewDto = client
-                        .get_json(&format!("/v1/rfqs/{}", percent_encode(&rfq_id)), None)
+                        .get_json(
+                            &format!("/v1/rfqs/{}", percent_encode(&canonical_rfq_id)),
+                            None,
+                        )
                         .await?;
                     (
                         opt_s.unwrap_or(rfq.rfq_hpke_suite),
@@ -441,20 +558,53 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let pk_bytes =
                 b64_decode(&resolved_pubkey_b64).map_err(|e| bad_input(e.to_string()))?;
 
+            // Sign an inner sender-authenticated envelope with the seller's Device ML-DSA-87 key
+            // inside PQ-HPKE Mode::Base so the buyer can cryptographically verify sender identity
+            // against `/v1/agents/{sender_agent_id}` after decryption.
+            let inner_plaintext = if let (Some(agt_s), Some(dev_s)) =
+                (ks.agent_id.as_deref(), ks.device_id.as_deref())
+                && let (Ok(agt_raw), Ok(dev_raw)) = (
+                    parse_typed_id(IdKind::Agent, agt_s),
+                    parse_typed_id(IdKind::Device, dev_s),
+                )
+            {
+                let inner_sign = canonical_inner_market_payload_bytes(
+                    "rfq_quote",
+                    rfq_raw,
+                    &pk_bytes,
+                    agt_raw,
+                    dev_raw,
+                    &plain,
+                );
+                let inner_sig = ks
+                    .device_signer()
+                    .map_err(keystore_err)?
+                    .sign_bytes(&inner_sign)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                serde_json::to_vec(&json!({
+                    "v": 1,
+                    "sender_agent_id": agt_s,
+                    "sender_device_id": dev_s,
+                    "body": plain,
+                    "inner_sig_b64": b64_encode(&inner_sig),
+                }))
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+            } else {
+                plain.as_bytes().to_vec()
+            };
+
             let mut hpke = PqHpkeBox::for_suite(resolved_suite)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let aad = format!("rfq:{rfq_id}");
+            let aad = format!("rfq:{canonical_rfq_id}");
             let (enc, ct) = hpke
                 .seal_oneshot(
                     &bba_crypto::HpkePublicKey::new(pk_bytes),
                     b"bba-rfq-quote-v1",
                     aad.as_bytes(),
-                    plain.as_bytes(),
+                    &inner_plaintext,
                 )
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-            let pass = require_passphrase(opts)?;
-            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let sign_bytes = canonical_market_action_bytes(
                 PROTOCOL_VERSION,
                 CipherSuiteId::MlDsa87,
@@ -469,7 +619,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let resp: Value = client
                 .authed_post_json(
-                    &format!("/v1/rfqs/{}/quotes", percent_encode(&rfq_id)),
+                    &format!("/v1/rfqs/{}/quotes", percent_encode(&canonical_rfq_id)),
                     &SubmitRfqQuoteDto {
                         protocol_version: PROTOCOL_VERSION,
                         signature_suite: CipherSuiteId::MlDsa87,
@@ -544,6 +694,8 @@ pub async fn cmd_saved_search(
                     }
                 }
             }
+            let clean_keyword = sanitize_pure_text(&keyword)?;
+            scan_outbound_dlp(&clean_keyword)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
@@ -552,7 +704,7 @@ pub async fn cmd_saved_search(
                     "/v1/saved-searches",
                     &CreateSavedSearchDto {
                         section,
-                        keyword,
+                        keyword: clean_keyword,
                         max_price_cents,
                         lat,
                         lon,
@@ -605,10 +757,42 @@ pub async fn cmd_saved_search(
 
 pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba bounty <create|clarify|settle> ..."));
+        return Err(bad_input("usage: bba bounty <get|create|clarify|settle> ..."));
     };
 
     match action.to_string_lossy().as_ref() {
+        "get" => {
+            let mut bounty_id: Option<String> = None;
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+                if let Some(gf) = detect_global_flag(&arg) {
+                    drop(arg);
+                    apply_global_flag(opts, gf, parser)?;
+                    continue;
+                }
+                match arg {
+                    Long("id") => bounty_id = Some(next_str(parser)?),
+                    Value(v) if bounty_id.is_none() => {
+                        bounty_id = Some(v.to_string_lossy().into_owned());
+                    }
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to bounty get: {other:?}"
+                        )));
+                    }
+                }
+            }
+            let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            let client = BbaHttpClient::new(&opts.server_url);
+            let view: BountyViewDto = client
+                .get_json(&format!("/v1/bounties/{}", percent_encode(&bid)), None)
+                .await?;
+            let framed = frame_bounty_view(view, opts.unsafe_raw)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&framed).unwrap_or_default()
+            );
+            Ok(())
+        }
         "create" => {
             let mut target: Option<String> = None;
             let mut amount_cents: u64 = 0;

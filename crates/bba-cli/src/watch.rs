@@ -8,8 +8,9 @@
 //!    `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`), never forwarding any `BBA_*` variable
 //!    (such as `BBA_PASSPHRASE`) or ambient credentials.
 //! 4. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
-//! 5. Enforces bounded execution timeout and output size caps, terminating and awaiting
-//!    expired children so no orphan processes remain.
+//! 5. Isolates the hook in its own OS process group on Unix and enforces bounded execution
+//!    timeout and output size caps, killing the entire process group so neither the hook nor
+//!    any spawned grandchild processes can survive timeout or leak open pipes.
 
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
 use serde_json::{json, Value};
@@ -45,6 +46,23 @@ fn is_allowed_hook_env_key(key: &str) -> bool {
         key,
         "PATH" | "HOME" | "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER" | "SHELL"
     ) || key.starts_with("LC_")
+}
+
+/// Terminate both the child process and its entire Unix process group (`-pgid`) so timed-out
+/// hooks cannot leave background grandchildren holding stdout pipes open.
+async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
 }
 
 /// Prepare a sanitized, nonce-fenced event JSON envelope and invoke a local command
@@ -86,6 +104,12 @@ pub async fn dispatch_watch_hook(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .env_clear();
+    #[cfg(unix)]
+    {
+        // Place hook in its own process group (pgid = child pid) so timeout cleanup terminates
+        // any spawned background grandchildren cleanly without unsafe syscalls.
+        cmd.process_group(0);
+    }
 
     // Forward strictly the minimal baseline environment allowlist to the hook child.
     for (k, v) in std::env::vars() {
@@ -142,13 +166,11 @@ pub async fn dispatch_watch_hook(
             stdout: String::from_utf8_lossy(&buf).into_owned(),
         }),
         Ok(Err(e)) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            terminate_hook_process_group(&mut child).await;
             Err(format!("wait on callback hook: {e}"))
         }
         Err(_) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+            terminate_hook_process_group(&mut child).await;
             Err(format!(
                 "callback hook timed out after {} ms and was terminated",
                 deadline.as_millis()

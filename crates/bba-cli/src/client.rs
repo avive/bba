@@ -156,6 +156,12 @@ fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full
         Ok(raw) => PqTlsProfile::parse_str(&raw).map_err(|e| e.to_string())?,
         Err(_) => PqTlsProfile::StrictHybridPq,
     };
+    if matches!(profile, PqTlsProfile::PreferPqTls13) {
+        return Err(
+            "bba-cli refuses classical TLS fallback (`prefer-pq`); set BBA_TLS_PROFILE to `strict-hybrid-pq` or `strict-pure-mlkem1024`"
+                .into(),
+        );
+    }
     let custom_ca = match std::env::var("BBA_TLS_CA_FILE") {
         Ok(path) if !path.trim().is_empty() => {
             Some(read_tls_ca_pem_file(&PathBuf::from(path)).map_err(|e| e.to_string())?)

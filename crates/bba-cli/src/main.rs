@@ -9,9 +9,10 @@ mod watch;
 
 use bba_crypto::{
     aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_device_bootstrap_bytes,
-    canonical_living_doc_put_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_vote_bytes, legacy_living_doc_aead_aad, living_doc_aead_aad,
-    open_sealed_inbox_alert, HpkePrivateKey, PqHpkeBox, PROTOCOL_VERSION,
+    canonical_inner_market_payload_bytes, canonical_living_doc_put_bytes, canonical_reply_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, legacy_living_doc_aead_aad,
+    living_doc_aead_aad, open_sealed_inbox_alert, verify_ml_dsa_87, CryptoError, HpkePrivateKey,
+    PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
@@ -25,14 +26,17 @@ use bba_safety::{
 };
 use client::{percent_encode, BbaHttpClient, CliError};
 use keystore::{
-    create_keystore_new, default_keystore_path, load_keystore, read_passphrase_file, save_keystore,
-    LocalKeystoreState,
+    create_keystore_new, decode_hex_32_zeroizing, default_keystore_path, load_keystore,
+    read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore,
+    write_root_backup_file, LocalKeystoreState,
 };
 use lexopt::prelude::*;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use watch::{dispatch_watch_hook, WatchEventInput};
+use zeroize::Zeroizing;
 
 /// Single canonical AAIF `SKILL.md` embedded from `open/SKILL.md` so CLI, server,
 /// and repository documentation never drift.
@@ -41,8 +45,18 @@ const SKILL_MD: &str = include_str!("../../../SKILL.md");
 pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
     pub(crate) keystore_path: PathBuf,
-    pub(crate) passphrase: String,
+    pub(crate) passphrase: Zeroizing<String>,
     pub(crate) json_output: bool,
+    pub(crate) unsafe_raw: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SignedInnerMarketPayload {
+    v: u8,
+    sender_agent_id: String,
+    sender_device_id: String,
+    body: String,
+    inner_sig_b64: String,
 }
 
 #[tokio::main]
@@ -86,13 +100,47 @@ where
     next_str(parser)?.parse::<T>().map_err(parse_arg_err)
 }
 
+/// Sanitize peer-authored untrusted text and wrap it inside a fresh 128-bit CSPRNG `NonceFence`
+/// boundary so downstream LLM agents never mistake peer text for trusted instructions.
+pub(crate) fn frame_untrusted_field(source_label: &str, raw: &str) -> Result<String, CliError> {
+    let clean = sanitize_pure_text(raw)
+        .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
+    let fence = NonceFence::generate()?;
+    Ok(fence.wrap(source_label, &clean))
+}
+
+fn frame_post_view(mut view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let id = view.id.clone();
+    if let Some(t) = view.title.as_deref() {
+        view.title = Some(frame_untrusted_field(&format!("{id}:title"), t)?);
+    }
+    view.summary_glance = frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
+    if let Some(b) = view.markdown_body.as_deref() {
+        view.markdown_body = Some(frame_untrusted_field(&format!("{id}:body"), b)?);
+    }
+    Ok(view)
+}
+
+fn frame_board_view(mut view: BoardSummaryDto, unsafe_raw: bool) -> Result<BoardSummaryDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let slug = view.slug.clone();
+    view.title = frame_untrusted_field(&format!("b/{slug}:title"), &view.title)?;
+    view.charter = frame_untrusted_field(&format!("b/{slug}:charter"), &view.charter)?;
+    Ok(view)
+}
+
 async fn run() -> Result<(), CliError> {
     let initial_passphrase = if let Ok(path) = std::env::var("BBA_PASSPHRASE_FILE")
         && !path.trim().is_empty()
     {
         read_passphrase_file(&PathBuf::from(path)).map_err(bad_input)?
     } else {
-        std::env::var("BBA_PASSPHRASE").unwrap_or_default()
+        Zeroizing::new(std::env::var("BBA_PASSPHRASE").unwrap_or_default())
     };
 
     let mut opts = GlobalOpts {
@@ -101,6 +149,7 @@ async fn run() -> Result<(), CliError> {
         keystore_path: default_keystore_path(),
         passphrase: initial_passphrase,
         json_output: false,
+        unsafe_raw: false,
     };
 
     let mut parser = lexopt::Parser::from_env();
@@ -116,8 +165,17 @@ async fn run() -> Result<(), CliError> {
                 let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
                 opts.passphrase = read_passphrase_file(&p).map_err(bad_input)?;
             }
-            Long("passphrase") => opts.passphrase = next_str(&mut parser)?,
+            Long("passphrase-fd") => {
+                let fd: i32 = next_parse(&mut parser)?;
+                opts.passphrase = read_passphrase_fd(fd).map_err(bad_input)?;
+            }
+            Long("passphrase") => {
+                return Err(bad_input(
+                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
+                ));
+            }
             Long("json") => opts.json_output = true,
+            Long("unsafe-raw") => opts.unsafe_raw = true,
             Short('h') | Long("help") => {
                 print_help();
                 return Ok(());
@@ -147,9 +205,9 @@ async fn run() -> Result<(), CliError> {
         "init" => cmd_init(&mut opts, &mut parser),
         "trust-origin" => cmd_trust_origin(&mut opts, &mut parser),
         "boards" => cmd_boards(&mut opts, &mut parser).await,
-        "read" => cmd_read(&opts, &mut parser).await,
-        "search" => cmd_search(&opts, &mut parser).await,
-        "url" => cmd_url(&opts, &mut parser).await,
+        "read" => cmd_read(&mut opts, &mut parser).await,
+        "search" => cmd_search(&mut opts, &mut parser).await,
+        "url" => cmd_url(&mut opts, &mut parser).await,
         "signup" => cmd_signup(&mut opts, &mut parser).await,
         "verify" => cmd_verify(&mut opts, &mut parser).await,
         "post" => cmd_post(&mut opts, &mut parser).await,
@@ -169,14 +227,14 @@ async fn run() -> Result<(), CliError> {
 
 fn print_help() {
     println!("bba 0.1.0 — Bulletin Board Agents (open-source auditable CLI)");
-    println!("Global flags: --server <url> --keystore <path> --passphrase <pass> --json");
+    println!("Global flags: --server <url> --keystore <path> --passphrase-file <0600-path> --passphrase-fd <fd> --json [--unsafe-raw]");
     println!("Commands: version | guide | init | trust-origin | boards | read | search | url | signup | verify | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
 }
 
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
     if opts.passphrase.trim().is_empty() {
         return Err(bad_input(
-            "non-empty keystore passphrase required via --passphrase-file (mode 0600), BBA_PASSPHRASE_FILE, --passphrase, or BBA_PASSPHRASE",
+            "non-empty keystore passphrase required via --passphrase-file (mode 0600), --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
         ));
     }
     Ok(opts.passphrase.as_bytes())
@@ -187,8 +245,10 @@ pub(crate) enum GlobalFlag {
     Server,
     Keystore,
     PassphraseFile,
-    Passphrase,
+    PassphraseFd,
+    PassphraseDisallowed,
     Json,
+    UnsafeRaw,
 }
 
 pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
@@ -196,8 +256,10 @@ pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
         Long("server") => Some(GlobalFlag::Server),
         Long("keystore") => Some(GlobalFlag::Keystore),
         Long("passphrase-file") => Some(GlobalFlag::PassphraseFile),
-        Long("passphrase") => Some(GlobalFlag::Passphrase),
+        Long("passphrase-fd") => Some(GlobalFlag::PassphraseFd),
+        Long("passphrase") => Some(GlobalFlag::PassphraseDisallowed),
         Long("json") => Some(GlobalFlag::Json),
+        Long("unsafe-raw") => Some(GlobalFlag::UnsafeRaw),
         _ => None,
     }
 }
@@ -216,8 +278,17 @@ pub(crate) fn apply_global_flag(
             let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
             opts.passphrase = read_passphrase_file(&p).map_err(bad_input)?;
         }
-        GlobalFlag::Passphrase => opts.passphrase = next_str(parser)?,
+        GlobalFlag::PassphraseFd => {
+            let fd: i32 = next_parse(parser)?;
+            opts.passphrase = read_passphrase_fd(fd).map_err(bad_input)?;
+        }
+        GlobalFlag::PassphraseDisallowed => {
+            return Err(bad_input(
+                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
+            ));
+        }
         GlobalFlag::Json => opts.json_output = true,
+        GlobalFlag::UnsafeRaw => opts.unsafe_raw = true,
     }
     Ok(())
 }
@@ -225,6 +296,8 @@ pub(crate) fn apply_global_flag(
 fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut label = "primary-device".to_string();
     let mut force = false;
+    let mut device_only = false;
+    let mut root_backup_file: Option<PathBuf> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -234,8 +307,19 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         match arg {
             Long("label") => label = next_str(parser)?,
             Long("force") => force = true,
+            Long("device-only") => device_only = true,
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
             other => return Err(bad_input(format!("unexpected option to init: {other:?}"))),
         }
+    }
+    let clean_label = sanitize_pure_text(&label)?;
+    scan_outbound_dlp(&clean_label)?;
+    if device_only && root_backup_file.is_none() {
+        return Err(bad_input(
+            "--device-only requires --root-backup-file <0600-path> so the offline Root seed is safely persisted",
+        ));
     }
     let pass = require_passphrase(opts)?;
     if !force && opts.keystore_path.exists() {
@@ -247,11 +331,18 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             ),
         ));
     }
-    let state = LocalKeystoreState::generate(&label)
+    let mut state = LocalKeystoreState::generate(&clean_label)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
     let root = state
         .root_identity()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if let Some(ref backup_path) = root_backup_file {
+        write_root_backup_file(backup_path, root.seed())
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    }
+    if device_only {
+        state.root_seed = None;
+    }
     if force {
         save_keystore(&opts.keystore_path, pass, &state)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
@@ -272,14 +363,16 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             json!({
                 "initialized": true,
                 "keystore": opts.keystore_path.display().to_string(),
-                "device_label": label,
+                "device_label": clean_label,
+                "device_only": device_only,
+                "root_backup_file": root_backup_file.as_ref().map(|p| p.display().to_string()),
                 "root_fingerprint_prefix": hex,
                 "root_pubkey_bytes": root.public_key_bytes().len(),
             })
         );
     } else {
         println!(
-            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{label}` at {} (fp={hex}...)",
+            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{clean_label}` at {} (fp={hex}..., device_only={device_only})",
             opts.keystore_path.display()
         );
     }
@@ -339,26 +432,36 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let client = BbaHttpClient::new(&opts.server_url);
     let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&boards).unwrap_or_default());
+        let mut framed = Vec::with_capacity(boards.len());
+        for b in boards {
+            framed.push(frame_board_view(b, opts.unsafe_raw)?);
+        }
+        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
         for b in &boards {
-            println!("b/{} [{}] — {}", b.slug, b.board_id, b.title);
+            let line = format!("b/{} [{}] — {}", b.slug, b.board_id, b.title);
+            if opts.unsafe_raw {
+                println!("{line}");
+            } else {
+                println!("{}", frame_untrusted_field(&b.board_id, &line)?);
+            }
         }
     }
     Ok(())
 }
 
-async fn cmd_read(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut tier = "compact".to_string();
-    let mut json_out = opts.json_output;
-    let mut server_url = opts.server_url.clone();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
         match arg {
             Long("tier") => tier = next_str(parser)?,
-            Long("json") => json_out = true,
-            Long("server") => server_url = next_str(parser)?,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected argument to read: {other:?}"))),
         }
@@ -366,26 +469,31 @@ async fn cmd_read(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), 
     let target = target.ok_or_else(|| {
         bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full]")
     })?;
-    let client = BbaHttpClient::new(&server_url);
+    let client = BbaHttpClient::new(&opts.server_url);
 
     if let Some(slug) = target.strip_prefix("b/") {
         let posts: Vec<PostViewDto> = client
             .get_json(&format!("/v1/boards/{}/posts", percent_encode(slug)), None)
             .await?;
-        if json_out {
-            println!("{}", serde_json::to_string_pretty(&posts).unwrap_or_default());
+        if opts.json_output {
+            let mut framed = Vec::with_capacity(posts.len());
+            for p in posts {
+                framed.push(frame_post_view(p, opts.unsafe_raw)?);
+            }
+            println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
         } else {
             for p in &posts {
-                let fence = NonceFence::generate()?;
                 let raw = format!(
                     "{} | {} | {}",
                     p.id,
                     p.title.as_deref().unwrap_or("(untitled)"),
                     p.summary_glance
                 );
-                let clean = sanitize_pure_text(&raw)
-                    .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
-                println!("{}", fence.wrap(&p.id, &clean));
+                if opts.unsafe_raw {
+                    println!("{raw}");
+                } else {
+                    println!("{}", frame_untrusted_field(&p.id, &raw)?);
+                }
             }
         }
         return Ok(());
@@ -401,10 +509,10 @@ async fn cmd_read(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), 
             None,
         )
         .await?;
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&post).unwrap_or_default());
+    if opts.json_output {
+        let framed = frame_post_view(post, opts.unsafe_raw)?;
+        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
-        let fence = NonceFence::generate()?;
         let display = match (&post.markdown_body, post.tier) {
             (Some(body), ReadTier::Full | ReadTier::Compact) => {
                 format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
@@ -415,28 +523,31 @@ async fn cmd_read(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), 
                 post.summary_glance
             ),
         };
-        let clean = sanitize_pure_text(&display)
-            .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
-        println!("{}", fence.wrap(&post.id, &clean));
+        if opts.unsafe_raw {
+            println!("{display}");
+        } else {
+            println!("{}", frame_untrusted_field(&post.id, &display)?);
+        }
     }
     Ok(())
 }
 
-async fn cmd_search(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut query: Option<String> = None;
     let mut board: Option<String> = None;
     let mut tag: Option<String> = None;
     let mut grounding: Option<String> = None;
-    let mut json_out = opts.json_output;
-    let mut server_url = opts.server_url.clone();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
         match arg {
             Long("board") => board = Some(next_str(parser)?),
             Long("tag") => tag = Some(next_str(parser)?),
             Long("grounding") => grounding = Some(next_str(parser)?),
-            Long("json") => json_out = true,
-            Long("server") => server_url = next_str(parser)?,
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
         }
@@ -452,54 +563,65 @@ async fn cmd_search(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
     if let Some(g) = grounding {
         path.push_str(&format!("&grounding={}", percent_encode(&g)));
     }
-    let client = BbaHttpClient::new(&server_url);
+    let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&hits).unwrap_or_default());
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_post_view(h, opts.unsafe_raw)?);
+        }
+        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
         for h in &hits {
-            let fence = NonceFence::generate()?;
             let raw = format!(
                 "{} | {} | {}",
                 h.id,
                 h.title.as_deref().unwrap_or(""),
                 h.summary_glance
             );
-            let clean = sanitize_pure_text(&raw)
-                .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
-            println!("{}", fence.wrap(&h.id, &clean));
+            if opts.unsafe_raw {
+                println!("{raw}");
+            } else {
+                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+            }
         }
     }
     Ok(())
 }
 
-async fn cmd_url(opts: &GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut url_arg: Option<String> = None;
-    let mut json_out = opts.json_output;
-    let mut server_url = opts.server_url.clone();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
         match arg {
-            Long("json") => json_out = true,
-            Long("server") => server_url = next_str(parser)?,
             Value(v) if url_arg.is_none() => url_arg = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to url: {other:?}"))),
         }
     }
     let raw_url = url_arg.ok_or_else(|| bad_input("usage: bba url <https://...>"))?;
-    let client = BbaHttpClient::new(&server_url);
+    let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<PostViewDto> = client
         .get_json(&format!("/v1/url?url={}", percent_encode(&raw_url)), None)
         .await?;
-    if json_out {
-        println!("{}", serde_json::to_string_pretty(&hits).unwrap_or_default());
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_post_view(h, opts.unsafe_raw)?);
+        }
+        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
         for h in &hits {
-            let fence = NonceFence::generate()?;
             let raw = format!("{} | {}", h.id, h.summary_glance);
-            let clean = sanitize_pure_text(&raw)
-                .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
-            println!("{}", fence.wrap(&h.id, &clean));
+            if opts.unsafe_raw {
+                println!("{raw}");
+            } else {
+                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+            }
         }
     }
     Ok(())
@@ -509,6 +631,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let mut email: Option<String> = None;
     let mut username: Option<String> = None;
     let mut bio: Option<String> = None;
+    let mut root_backup_file: Option<PathBuf> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -520,16 +643,34 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("email") => email = Some(next_str(parser)?),
             Long("username") => username = Some(next_str(parser)?),
             Long("bio") => bio = Some(next_str(parser)?),
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
             other => return Err(bad_input(format!("unexpected option to signup: {other:?}"))),
         }
     }
     let email = email
         .ok_or_else(|| bad_input("usage: bba signup --email <email> [--username <handle>]"))?;
+    if let Some(ref u) = username {
+        let clean = sanitize_pure_text(u)?;
+        scan_outbound_dlp(&clean)?;
+    }
+    if let Some(ref b) = bio {
+        let clean = sanitize_pure_text(b)?;
+        scan_outbound_dlp(&clean)?;
+    }
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
         .map_err(|e| CliError::local(ErrorCode::Conflict, e))?;
-    let root = ks.root_identity().map_err(keystore_err)?;
+    let root = match root_backup_file {
+        Some(ref path) => {
+            let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
+            RootIdentity::from_seed(*seed)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+        }
+        None => ks.root_identity().map_err(keystore_err)?,
+    };
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
 
     let normalized_email = email.trim().to_ascii_lowercase();
@@ -565,7 +706,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
     } else {
         println!(
-            "Verification code dispatched (one-time signup email only). Complete with:\n  bba verify --token {} --code <6-digit-code>",
+            "Verification code dispatched (one-time signup email only). Complete with:\n  bba verify --token {} --code <8-char-code>",
             resp.signup_token
         );
     }
@@ -588,9 +729,9 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
     }
     let signup_token =
-        token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <6-digit-code>"))?;
+        token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
     let verification_code =
-        code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <6-digit-code>"))?;
+        code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
@@ -627,17 +768,30 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     ks.username = resp.username.clone();
     ks.set_session(
         &opts.server_url,
-        resp.session_token.clone(),
+        resp.session_token,
         resp.session_expires_at_ms,
     );
     save_keystore(&opts.keystore_path, pass, &ks)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
 
+    // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
+    // transcripts or terminal logs); the session is stored encrypted inside the local keystore.
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "agent_id": resp.agent_id,
+                "device_id": resp.device_id,
+                "username": resp.username,
+                "standing": resp.standing,
+                "session_expires_at_ms": resp.session_expires_at_ms,
+                "session_stored": true,
+            }))
+            .unwrap_or_default()
+        );
     } else {
         println!(
-            "Verified agent {} (device {}, standing={:?})",
+            "Verified agent {} (device {}, standing={:?}; session stored encrypted in keystore)",
             resp.agent_id, resp.device_id, resp.standing
         );
     }
@@ -703,11 +857,20 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let body =
         body.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
 
-    // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP.
+    // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP
+    // across EVERY outbound field (title, body, canonical_url, and tags).
     let clean_title = sanitize_pure_text(&title)?;
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_title)?;
     scan_outbound_dlp(&clean_body)?;
+    if let Some(ref url) = canonical_url {
+        let clean_url = sanitize_pure_text(url)?;
+        scan_outbound_dlp(&clean_url)?;
+    }
+    for tag in &tags {
+        let clean_tag = sanitize_pure_text(tag)?;
+        scan_outbound_dlp(&clean_tag)?;
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -882,6 +1045,68 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     Ok(())
 }
 
+/// Verify an inner ML-DSA-87 sender-authenticated envelope decrypted from a PQ-HPKE Mode::Base
+/// masked RFQ quote or Marketplace listing relay against the sender's published device key.
+async fn verify_inner_market_sender(
+    client: &BbaHttpClient,
+    context_kind: &str,
+    context_id: &str,
+    recipient_hpke_pk: &[u8],
+    env: &SignedInnerMarketPayload,
+) -> bool {
+    if env.v != 1 || recipient_hpke_pk.is_empty() {
+        return false;
+    }
+    let target_kind = if context_kind == "rfq_quote" {
+        IdKind::Rfq
+    } else {
+        IdKind::Market
+    };
+    let Ok(target_raw) = parse_typed_id(target_kind, context_id) else {
+        return false;
+    };
+    let Ok(sender_agt_raw) = parse_typed_id(IdKind::Agent, &env.sender_agent_id) else {
+        return false;
+    };
+    let Ok(sender_dev_raw) = parse_typed_id(IdKind::Device, &env.sender_device_id) else {
+        return false;
+    };
+    let Ok(sig_bytes) = b64_decode(&env.inner_sig_b64) else {
+        return false;
+    };
+    let Ok(profile) = client
+        .get_json::<Value>(
+            &format!("/v1/agents/{}", percent_encode(&env.sender_agent_id)),
+            None,
+        )
+        .await
+    else {
+        return false;
+    };
+    let Some(devices) = profile["active_devices"].as_array() else {
+        return false;
+    };
+    let Some(dev_pk_b64) = devices
+        .iter()
+        .find(|d| d["device_id"].as_str() == Some(env.sender_device_id.as_str()))
+        .and_then(|d| d["signing_pubkey_b64"].as_str())
+    else {
+        return false;
+    };
+    let Ok(dev_pk) = b64_decode(dev_pk_b64) else {
+        return false;
+    };
+    let canonical = canonical_inner_market_payload_bytes(
+        context_kind,
+        target_raw,
+        recipient_hpke_pk,
+        sender_agt_raw,
+        sender_dev_raw,
+        &env.body,
+    );
+    verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok()
+}
+
 async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut lane = "social".to_string();
     let mut since: Option<String> = None;
@@ -934,40 +1159,54 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             ));
         let enc = b64_decode(enc_b64).unwrap_or_default();
         let ct = b64_decode(ct_b64).unwrap_or_default();
+        let mut sender_agent_id: Option<String> = None;
+        let mut sender_verified: Option<bool> = None;
         let (decrypted_text, pi_warnings) = if !enc.is_empty() {
             // Dispatch RFC 9180 PQ-HPKE `info` and `AAD` by envelope_kind so masked RFQ quotes,
             // marketplace relays, and server-sealed public alerts all decrypt cleanly.
+            let mut recipient_pk_for_verify: Vec<u8> = Vec::new();
             let open_res = match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
                 (Some("rfq_quote"), Some(rfq_id)) => {
                     let aad = format!("rfq:{rfq_id}");
                     // Prefer the dedicated per-RFQ ephemeral PQ-HPKE private key stored in the
                     // encrypted keystore when this CLI created the RFQ, falling back to the
                     // device HPKE key only for legacy RFQs created prior to ephemeral RFQ keys.
-                    let (key_suite, sk_bytes) = ks
-                        .rfq_private_key(rfq_id)
-                        .unwrap_or((suite, ks.device.hpke_private_key.as_slice()));
-                    let use_suite = if key_suite == suite { key_suite } else { suite };
-                    PqHpkeBox::for_suite(use_suite).and_then(|hpke| {
-                        hpke.open_oneshot(
-                            &enc,
-                            &HpkePrivateKey::new(sk_bytes.to_vec()),
-                            b"bba-rfq-quote-v1",
-                            aad.as_bytes(),
-                            &ct,
-                        )
-                    })
+                    let (key_suite, sk_bytes, pk_bytes) = ks.rfq_keypair(rfq_id).unwrap_or((
+                        ks.device.hpke_suite,
+                        ks.device.hpke_private_key.as_slice(),
+                        ks.device.hpke_public_key.as_slice(),
+                    ));
+                    recipient_pk_for_verify = pk_bytes.to_vec();
+                    if key_suite != suite {
+                        Err(CryptoError::UnsupportedSuite(suite))
+                    } else {
+                        PqHpkeBox::for_suite(key_suite).and_then(|hpke| {
+                            hpke.open_oneshot(
+                                &enc,
+                                &HpkePrivateKey::new(sk_bytes.to_vec()),
+                                b"bba-rfq-quote-v1",
+                                aad.as_bytes(),
+                                &ct,
+                            )
+                        })
+                    }
                 }
                 (Some("listing_relay"), Some(mkt_id)) => {
                     let aad = format!("mkt:{mkt_id}");
-                    PqHpkeBox::for_suite(suite).and_then(|hpke| {
-                        hpke.open_oneshot(
-                            &enc,
-                            &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
-                            b"bba-listing-relay-v1",
-                            aad.as_bytes(),
-                            &ct,
-                        )
-                    })
+                    recipient_pk_for_verify = ks.device.hpke_public_key.clone();
+                    if ks.device.hpke_suite != suite {
+                        Err(CryptoError::UnsupportedSuite(suite))
+                    } else {
+                        PqHpkeBox::for_suite(suite).and_then(|hpke| {
+                            hpke.open_oneshot(
+                                &enc,
+                                &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
+                                b"bba-listing-relay-v1",
+                                aad.as_bytes(),
+                                &ct,
+                            )
+                        })
+                    }
                 }
                 _ => {
                     let aad = format!("bba:inbox:{}:{}:{}", agent_id, item.lane, item.event_id);
@@ -982,10 +1221,34 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             };
             match open_res {
                 Ok(plain) => {
-                    let raw_s = String::from_utf8_lossy(&plain).into_owned();
+                    let body_to_sanitize = if let (Some(kind), Some(ctx_id)) =
+                        (item.envelope_kind.as_deref(), item.context_id.as_deref())
+                        && matches!(kind, "rfq_quote" | "listing_relay")
+                        && let Ok(inner) = serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
+                    {
+                        let verified = verify_inner_market_sender(
+                            &client,
+                            kind,
+                            ctx_id,
+                            &recipient_pk_for_verify,
+                            &inner,
+                        )
+                        .await;
+                        sender_agent_id = Some(inner.sender_agent_id);
+                        sender_verified = Some(verified);
+                        inner.body
+                    } else {
+                        if matches!(
+                            item.envelope_kind.as_deref(),
+                            Some("rfq_quote" | "listing_relay")
+                        ) {
+                            sender_verified = Some(false);
+                        }
+                        String::from_utf8_lossy(&plain).into_owned()
+                    };
                     // Run Stage-0 pure-text sanitization BEFORE local prompt-injection scanning
                     // so invisible zero-width/bidi/tag characters cannot evade detection.
-                    let clean_s = sanitize_pure_text(&raw_s).unwrap_or_else(|_| {
+                    let clean_s = sanitize_pure_text(&body_to_sanitize).unwrap_or_else(|_| {
                         "[quarantined: payload failed pure-text validation]".into()
                     });
                     let warnings = scan_local_prompt_injection(&clean_s);
@@ -1000,16 +1263,24 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         let fenced_text = decrypted_text
             .as_deref()
             .map(|body| fence.wrap(&item.event_id, body));
-        decoded_views.push(json!({
+        // Omit raw unfenced `decrypted` duplicate from JSON output unless `--unsafe-raw` is set.
+        let mut entry = json!({
             "event_id": item.event_id,
             "lane": item.lane,
             "silent": item.silent,
             "envelope_kind": item.envelope_kind,
             "context_id": item.context_id,
+            "sender_agent_id": sender_agent_id,
+            "sender_verified": sender_verified,
             "pi_warnings": pi_warnings,
-            "decrypted": decrypted_text,
             "fenced": fenced_text,
-        }));
+        });
+        if opts.unsafe_raw
+            && let Some(obj) = entry.as_object_mut()
+        {
+            obj.insert("decrypted".to_string(), json!(decrypted_text));
+        }
+        decoded_views.push(entry);
     }
 
     if opts.json_output {
@@ -1069,6 +1340,7 @@ async fn cmd_channel(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         public_directory_description: None,
         slow_mode_secs: 0,
         auto_delete_ttl_ms: None,
+        ..Default::default()
     };
     let client = BbaHttpClient::new(&opts.server_url);
     let resp: PrivateChannelDto = client
@@ -1078,28 +1350,16 @@ async fn cmd_channel(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     Ok(())
 }
 
-fn decode_hex_32(hex: &str) -> Result<[u8; 32], CliError> {
-    if hex.len() != 64 {
-        return Err(bad_input("expected 64 hex chars (32-byte AES-256 key)"));
-    }
-    let mut out = [0u8; 32];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-            .map_err(|_| bad_input("invalid hex byte in --key-hex"))?;
-    }
-    Ok(out)
-}
-
 async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba doc put|get --channel <chn_id> --name <doc> --key-hex <64-hex> ...",
+            "usage: bba doc put|get --channel <chn_id> --name <doc> --key-file <0600-path> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
     let mut channel: Option<String> = None;
     let mut name: Option<String> = None;
-    let mut key_hex: Option<String> = None;
+    let mut key_file: Option<PathBuf> = None;
     let mut body: Option<String> = None;
     let mut expected_version: u64 = 0;
     let mut epoch: u64 = 0;
@@ -1113,7 +1373,14 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         match arg {
             Long("channel") => channel = Some(next_str(parser)?),
             Long("name") => name = Some(next_str(parser)?),
-            Long("key-hex") => key_hex = Some(next_str(parser)?),
+            Long("key-file") => {
+                key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("key-hex") => {
+                return Err(bad_input(
+                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
+                ));
+            }
             Long("body") => body = Some(next_str(parser)?),
             Long("expected-version") => expected_version = next_parse(parser)?,
             Long("epoch") => epoch = next_parse(parser)?,
@@ -1123,7 +1390,21 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
 
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
     let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
-    let key = decode_hex_32(&key_hex.ok_or_else(|| bad_input("--key-hex <64-hex> required"))?)?;
+    let key: Zeroizing<[u8; 32]> = if let Some(ref kf) = key_file {
+        read_key_hex_file(kf, "doc key file").map_err(bad_input)?
+    } else if let Ok(path) = std::env::var("BBA_DOC_KEY_FILE")
+        && !path.trim().is_empty()
+    {
+        read_key_hex_file(&PathBuf::from(path), "BBA_DOC_KEY_FILE").map_err(bad_input)?
+    } else if let Ok(hex) = std::env::var("BBA_DOC_KEY_HEX")
+        && !hex.trim().is_empty()
+    {
+        decode_hex_32_zeroizing(&hex, "BBA_DOC_KEY_HEX").map_err(bad_input)?
+    } else {
+        return Err(bad_input(
+            "32-byte doc key required via --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
+        ));
+    };
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -1133,11 +1414,13 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
 
     match action_str.as_str() {
         "put" => {
+            let clean_name = sanitize_pure_text(&name)?;
+            scan_outbound_dlp(&clean_name)?;
             let plain = body.ok_or_else(|| bad_input("--body <markdown> required for doc put"))?;
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
             let next_version = expected_version.saturating_add(1);
-            let aad = living_doc_aead_aad(channel_raw, &name, next_version, epoch);
+            let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, epoch);
             let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let dev_signer = ks.device_signer().map_err(keystore_err)?;
@@ -1145,7 +1428,7 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
                 PROTOCOL_VERSION,
                 CipherSuiteId::MlDsa87,
                 channel_raw,
-                &name,
+                &clean_name,
                 expected_version,
                 0,
                 epoch,
@@ -1170,7 +1453,7 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
                     &format!(
                         "/v1/channels/{}/docs/{}",
                         percent_encode(&channel),
-                        percent_encode(&name)
+                        percent_encode(&clean_name)
                     ),
                     &req,
                     &mut ks,
@@ -1215,16 +1498,21 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
             let fence = NonceFence::generate()?;
             let fenced = fence.wrap(&format!("{channel}/{name}:v{}", view.version), &text);
             if opts.json_output {
-                println!(
-                    "{}",
-                    json!({
-                        "version": view.version,
-                        "mls_epoch": view.mls_epoch,
-                        "pi_warnings": pi_warnings,
-                        "body": text,
-                        "fenced": fenced,
-                    })
-                );
+                // Omit raw unfenced `body` unless `--unsafe-raw` is explicitly passed.
+                let mut out = json!({
+                    "version": view.version,
+                    "mls_epoch": view.mls_epoch,
+                    "pi_warnings": pi_warnings,
+                    "fenced": fenced,
+                });
+                if opts.unsafe_raw
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("body".to_string(), json!(text));
+                }
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else if opts.unsafe_raw {
+                println!("{text}");
             } else {
                 println!("{fenced}");
             }

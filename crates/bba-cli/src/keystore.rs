@@ -1,23 +1,37 @@
-//! Argon2id + AES-256-GCM encrypted local CLI keystore with durable atomic file writes.
+//! Argon2id + AES-256-GCM encrypted local CLI keystore with durable atomic file writes
+//! and advisory OS file locking.
 //!
-//! Stores the agent's Root ML-DSA-87 seed, this host's independent Device Key bundle
-//! (`ML-DSA-87` + `PQ-HPKE`), and current short-lived Bearer device session token.
+//! Stores the optional Root ML-DSA-87 seed (or `None` in device-only mode where the Root seed
+//! lives offline), this host's independent Device Key bundle (`ML-DSA-87` + `PQ-HPKE`),
+//! origin-bound short-lived Bearer device session token, and per-RFQ ephemeral PQ-HPKE keys.
 //! Private key material never leaves the host; temp files use unpredictable names with
-//! `create_new(true)` and `sync_all()` before atomic rename.
+//! `create_new(true)` at `0o600` and `sync_all()` before atomic rename.
 
 use bba_crypto::{
     open_keystore, random_bytes, seal_keystore, DeviceKeyMaterial, RootIdentity, SealedKeystore,
     ML_DSA_87_SEED_BYTES,
 };
-use bba_proto::CipherSuiteId;
+use bba_proto::{format_typed_id, parse_typed_id, CipherSuiteId, IdKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize as _, Zeroizing};
 
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
+const MAX_KEY_FILE_BYTES: u64 = 512;
+const MAX_KEYSTORE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Normalize a typed `rfq_...` ID to canonical Crockford casing when valid so keystore lookups
+/// never miss due to lowercase/uppercase path differences.
+fn canonicalize_rfq_key_id(rfq_id: &str) -> String {
+    if let Ok(raw) = parse_typed_id(IdKind::Rfq, rfq_id) {
+        format_typed_id(IdKind::Rfq, raw)
+    } else {
+        rfq_id.to_string()
+    }
+}
 
 /// Per-RFQ ephemeral PQ-HPKE private key stored encrypted inside `LocalKeystoreState`
 /// so buyer CLI `bba rfq post` never reuses its long-lived device HPKE key across RFQs
@@ -26,6 +40,8 @@ const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
 pub struct EphemeralRfqKey {
     pub cipher_suite: CipherSuiteId,
     pub private_key: Vec<u8>,
+    #[serde(default)]
+    pub public_key: Vec<u8>,
     pub expires_at_ms: u64,
 }
 
@@ -47,8 +63,9 @@ impl std::fmt::Debug for EphemeralRfqKey {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
-    /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security laptops may
-    /// strip this to `None` after enrolling Device #1 and keep the Root seed strictly offline.
+    /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security hosts may strip
+    /// this to `None` (`bba init --device-only --root-backup-file <path>`) and keep the Root
+    /// seed strictly offline.
     #[serde(default)]
     pub root_seed: Option<[u8; ML_DSA_87_SEED_BYTES]>,
     pub device: DeviceKeyMaterial,
@@ -71,7 +88,8 @@ pub struct LocalKeystoreState {
     /// keystores never silently authenticate against an untrusted `--server` origin.
     #[serde(default)]
     trusted_origin: Option<String>,
-    /// Per-RFQ ephemeral PQ-HPKE private keys keyed by typed `rfq_...` ID.
+    /// Per-RFQ ephemeral PQ-HPKE private keys keyed by canonical typed `rfq_...` ID
+    /// (or temporary `pending:<pubkey-fp>` key before `POST /v1/rfqs` returns its assigned ID).
     #[serde(default)]
     rfq_ephemeral_keys: BTreeMap<String, EphemeralRfqKey>,
 }
@@ -138,14 +156,16 @@ impl LocalKeystoreState {
         })
     }
 
-    /// Store a per-RFQ ephemeral PQ-HPKE private key keyed by typed `rfq_...` ID,
-    /// pruning expired RFQ keys automatically when the map grows.
-    pub fn store_rfq_key(
+    /// Persist a newly generated ephemeral RFQ private key BEFORE submitting `POST /v1/rfqs`
+    /// under `pending:<pubkey_fp_hex>` so a crash after the server accepts the RFQ never strands
+    /// encrypted seller quotes permanently undecryptable.
+    pub fn stage_pending_rfq_key(
         &mut self,
-        rfq_id: String,
+        pubkey_fp_hex: &str,
         cipher_suite: CipherSuiteId,
         private_key: Vec<u8>,
-        expires_at_ms: u64,
+        public_key: Vec<u8>,
+        provisional_expires_at_ms: u64,
         now_ms: u64,
     ) {
         if self.rfq_ephemeral_keys.len() >= 128 {
@@ -153,20 +173,82 @@ impl LocalKeystoreState {
                 .retain(|_, v| v.expires_at_ms > now_ms);
         }
         self.rfq_ephemeral_keys.insert(
-            rfq_id,
+            format!("pending:{pubkey_fp_hex}"),
             EphemeralRfqKey {
                 cipher_suite,
                 private_key,
+                public_key,
+                expires_at_ms: provisional_expires_at_ms,
+            },
+        );
+    }
+
+    /// Promote a staged `pending:<pubkey_fp_hex>` ephemeral RFQ key to its server-assigned
+    /// canonical `rfq_...` ID once `POST /v1/rfqs` succeeds.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "promotes staged ephemeral RFQ keypair metadata to its assigned canonical RFQ ID"
+    )]
+    pub fn promote_pending_rfq_key(
+        &mut self,
+        pubkey_fp_hex: &str,
+        rfq_id: String,
+        cipher_suite: CipherSuiteId,
+        fallback_private_key: Vec<u8>,
+        fallback_public_key: Vec<u8>,
+        expires_at_ms: u64,
+        now_ms: u64,
+    ) {
+        let pending_key = format!("pending:{pubkey_fp_hex}");
+        let (sk, pk) = self
+            .rfq_ephemeral_keys
+            .remove(&pending_key)
+            .map(|k| (k.private_key.clone(), k.public_key.clone()))
+            .unwrap_or((fallback_private_key, fallback_public_key));
+        self.store_rfq_key(rfq_id, cipher_suite, sk, pk, expires_at_ms, now_ms);
+    }
+
+    /// Store a per-RFQ ephemeral PQ-HPKE private key keyed by canonical typed `rfq_...` ID,
+    /// pruning expired RFQ keys automatically when the map grows.
+    pub fn store_rfq_key(
+        &mut self,
+        rfq_id: String,
+        cipher_suite: CipherSuiteId,
+        private_key: Vec<u8>,
+        public_key: Vec<u8>,
+        expires_at_ms: u64,
+        now_ms: u64,
+    ) {
+        if self.rfq_ephemeral_keys.len() >= 128 {
+            self.rfq_ephemeral_keys
+                .retain(|_, v| v.expires_at_ms > now_ms);
+        }
+        let canonical_id = canonicalize_rfq_key_id(&rfq_id);
+        self.rfq_ephemeral_keys.insert(
+            canonical_id,
+            EphemeralRfqKey {
+                cipher_suite,
+                private_key,
+                public_key,
                 expires_at_ms,
             },
         );
     }
 
-    /// Look up the ephemeral PQ-HPKE private key for a specific `rfq_...` context ID.
-    pub fn rfq_private_key(&self, rfq_id: &str) -> Option<(CipherSuiteId, &[u8])> {
+    /// Look up the ephemeral PQ-HPKE keypair for a specific `rfq_...` context ID,
+    /// checking canonical Crockford casing first and raw string second for legacy entries.
+    pub fn rfq_keypair(&self, rfq_id: &str) -> Option<(CipherSuiteId, &[u8], &[u8])> {
+        let canonical = canonicalize_rfq_key_id(rfq_id);
         self.rfq_ephemeral_keys
-            .get(rfq_id)
-            .map(|k| (k.cipher_suite, k.private_key.as_slice()))
+            .get(&canonical)
+            .or_else(|| self.rfq_ephemeral_keys.get(rfq_id))
+            .map(|k| {
+                (
+                    k.cipher_suite,
+                    k.private_key.as_slice(),
+                    k.public_key.as_slice(),
+                )
+            })
     }
 
     /// Return the keystore's bound server origin, falling back to `session_origin` for
@@ -297,7 +379,7 @@ impl LocalKeystoreState {
     pub fn root_identity(&self) -> Result<RootIdentity, String> {
         let seed = self
             .root_seed
-            .ok_or_else(|| "Root seed is stored offline and not present in this device keystore".to_string())?;
+            .ok_or_else(|| "Root seed is stored offline and not present in this device keystore; pass --root-backup-file <path>".to_string())?;
         RootIdentity::from_seed(seed).map_err(|e| e.to_string())
     }
 
@@ -306,73 +388,207 @@ impl LocalKeystoreState {
     }
 }
 
-/// Load a headless keystore passphrase from a regular `0o600` file, refusing symlinks,
-/// FIFOs/directories, TOCTOU swaps, oversize files, group/world-readable modes, or blank text.
-pub fn read_passphrase_file(path: &Path) -> Result<String, String> {
+/// Platform-specific `O_NOFOLLOW | O_NONBLOCK` flags closing symlink and FIFO open races
+/// without requiring unsafe code or extra FFI dependencies.
+#[cfg(unix)]
+fn apply_safe_secret_open_flags(opts: &mut OpenOptions) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const O_NONBLOCK: i32 = 0x0004;
+        const O_NOFOLLOW: i32 = 0x0100;
+        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const O_NONBLOCK: i32 = 0x0800;
+        const O_NOFOLLOW: i32 = 0x20000;
+        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        const O_NONBLOCK: i32 = 0x0800;
+        const O_NOFOLLOW: i32 = 0x10000;
+        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+    }
+}
+
+/// Open and read a regular `0o600` secret file (passphrase, key, or sealed keystore) into a
+/// bounded zeroizing byte buffer, refusing symlinks, FIFOs/directories, TOCTOU swaps, oversize
+/// files, and group/world-readable modes.
+fn read_regular_secret_bytes(
+    path: &Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<Zeroizing<Vec<u8>>, String> {
     let link_meta = std::fs::symlink_metadata(path)
-        .map_err(|e| format!("stat passphrase file {}: {e}", path.display()))?;
+        .map_err(|e| format!("stat {label} {}: {e}", path.display()))?;
     if link_meta.file_type().is_symlink() {
-        return Err(format!(
-            "refusing symlink passphrase file {}",
-            path.display()
-        ));
+        return Err(format!("refusing symlink {label} {}", path.display()));
     }
     if !link_meta.file_type().is_file() {
-        return Err(format!(
-            "passphrase path {} must be a regular file",
-            path.display()
-        ));
+        return Err(format!("{label} {} must be a regular file", path.display()));
     }
-    let file = std::fs::File::open(path)
-        .map_err(|e| format!("open passphrase file {}: {e}", path.display()))?;
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    apply_safe_secret_open_flags(&mut open_opts);
+    let file = open_opts
+        .open(path)
+        .map_err(|e| format!("open {label} {}: {e}", path.display()))?;
     let meta = file
         .metadata()
-        .map_err(|e| format!("fstat passphrase file {}: {e}", path.display()))?;
+        .map_err(|e| format!("fstat {label} {}: {e}", path.display()))?;
     if !meta.file_type().is_file() {
-        return Err(format!(
-            "passphrase path {} must be a regular file",
-            path.display()
-        ));
+        return Err(format!("{label} {} must be a regular file", path.display()));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         if meta.dev() != link_meta.dev() || meta.ino() != link_meta.ino() {
-            return Err(format!(
-                "passphrase file {} changed during open",
-                path.display()
-            ));
+            return Err(format!("{label} {} changed during open", path.display()));
         }
         let mode = meta.permissions().mode() & 0o777;
         if mode & 0o177 != 0 {
             return Err(format!(
-                "refusing insecure passphrase file {} (mode {:04o}; expected 0600)",
+                "refusing insecure {label} {} (mode {:04o}; expected 0600)",
                 path.display(),
                 mode
             ));
         }
     }
-    if meta.len() > MAX_PASSPHRASE_FILE_BYTES {
+    if meta.len() > max_bytes {
         return Err(format!(
-            "passphrase file {} exceeds maximum size ({MAX_PASSPHRASE_FILE_BYTES} bytes)",
+            "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         ));
     }
-    let mut raw = Zeroizing::new(String::new());
-    file.take(MAX_PASSPHRASE_FILE_BYTES + 1)
-        .read_to_string(&mut raw)
-        .map_err(|e| format!("read passphrase file {}: {e}", path.display()))?;
-    if raw.len() as u64 > MAX_PASSPHRASE_FILE_BYTES {
+    let mut buf = Zeroizing::new(Vec::new());
+    file.take(max_bytes + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read {label} {}: {e}", path.display()))?;
+    if buf.len() as u64 > max_bytes {
         return Err(format!(
-            "passphrase file {} exceeds maximum size ({MAX_PASSPHRASE_FILE_BYTES} bytes)",
+            "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         ));
     }
-    let trimmed = raw.trim_end_matches(['\r', '\n']).to_string();
+    Ok(buf)
+}
+
+/// Load a headless keystore passphrase from a regular `0o600` file, refusing symlinks,
+/// FIFOs/directories, TOCTOU swaps, oversize files, group/world-readable modes, or blank text.
+pub fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>, String> {
+    let bytes = read_regular_secret_bytes(path, MAX_PASSPHRASE_FILE_BYTES, "passphrase file")?;
+    let raw = Zeroizing::new(
+        String::from_utf8(bytes.to_vec())
+            .map_err(|_| format!("passphrase file {} must contain valid UTF-8", path.display()))?,
+    );
+    let trimmed = Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_string());
     if trimmed.trim().is_empty() {
         return Err("passphrase file must not be empty or whitespace-only".into());
     }
     Ok(trimmed)
+}
+
+/// Load a headless keystore passphrase from an inherited file descriptor (`0` = stdin, or
+/// `/dev/fd/<fd>` on Unix) without placing the secret in process argv or environment.
+pub fn read_passphrase_fd(fd: i32) -> Result<Zeroizing<String>, String> {
+    if fd < 0 {
+        return Err("passphrase file descriptor must be non-negative".into());
+    }
+    let mut raw = Zeroizing::new(String::new());
+    if fd == 0 {
+        std::io::stdin()
+            .take(MAX_PASSPHRASE_FILE_BYTES + 1)
+            .read_to_string(&mut raw)
+            .map_err(|e| format!("read passphrase from stdin (fd 0): {e}"))?;
+    } else {
+        #[cfg(unix)]
+        {
+            let dev_path = PathBuf::from(format!("/dev/fd/{fd}"));
+            let proc_path = PathBuf::from(format!("/proc/self/fd/{fd}"));
+            let file = File::open(&dev_path)
+                .or_else(|_| File::open(&proc_path))
+                .map_err(|e| format!("open passphrase fd {fd}: {e}"))?;
+            file.take(MAX_PASSPHRASE_FILE_BYTES + 1)
+                .read_to_string(&mut raw)
+                .map_err(|e| format!("read passphrase from fd {fd}: {e}"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            return Err("--passphrase-fd with fd > 0 is only supported on Unix platforms".into());
+        }
+    }
+    if raw.len() as u64 > MAX_PASSPHRASE_FILE_BYTES {
+        return Err(format!(
+            "passphrase on fd {fd} exceeds maximum size ({MAX_PASSPHRASE_FILE_BYTES} bytes)"
+        ));
+    }
+    let trimmed = Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_string());
+    if trimmed.trim().is_empty() {
+        return Err("passphrase from fd must not be empty or whitespace-only".into());
+    }
+    Ok(trimmed)
+}
+
+/// Decode a 64-character hex string into a zeroizing 32-byte symmetric key or ML-DSA-87 seed.
+pub fn decode_hex_32_zeroizing(hex: &str, label: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 64 {
+        return Err(format!("expected 64 hex chars (32-byte key) for {label}"));
+    }
+    let mut out = Zeroizing::new([0u8; 32]);
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16)
+            .map_err(|_| format!("invalid hex byte in {label}"))?;
+    }
+    Ok(out)
+}
+
+/// Read a 32-byte hex key (e.g., Shared Living Doc symmetric key or offline Root seed backup)
+/// strictly from a regular `0o600` file, never from command-line argv.
+pub fn read_key_hex_file(path: &Path, label: &str) -> Result<Zeroizing<[u8; 32]>, String> {
+    let bytes = read_regular_secret_bytes(path, MAX_KEY_FILE_BYTES, label)?;
+    let raw = Zeroizing::new(
+        String::from_utf8(bytes.to_vec())
+            .map_err(|_| format!("{label} {} must contain valid UTF-8 hex", path.display()))?,
+    );
+    decode_hex_32_zeroizing(&raw, label)
+}
+
+/// Write an offline 32-byte ML-DSA-87 Root seed backup to a brand-new `0o600` file with
+/// `create_new(true)` and `sync_all()` so high-security devices can strip `root_seed` locally.
+pub fn write_root_backup_file(path: &Path, root_seed: &[u8; 32]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_private_parent_dir(parent)?;
+    let mut hex = Zeroizing::new(String::with_capacity(65));
+    for b in root_seed {
+        use std::fmt::Write as _;
+        let _ = write!(&mut *hex, "{b:02x}");
+    }
+    hex.push('\n');
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(0o600);
+    }
+    let mut file = open_opts
+        .open(path)
+        .map_err(|e| format!("create offline root backup file {}: {e}", path.display()))?;
+    file.write_all(hex.as_bytes())
+        .map_err(|e| format!("write offline root backup file {}: {e}", path.display()))?;
+    file.sync_all()
+        .map_err(|e| format!("sync offline root backup file {}: {e}", path.display()))?;
+    sync_parent_dir(parent);
+    Ok(())
 }
 
 pub fn default_keystore_path() -> PathBuf {
@@ -385,13 +601,7 @@ pub fn default_keystore_path() -> PathBuf {
     PathBuf::from(home).join(".bba").join("keystore.json")
 }
 
-/// Helper writing a sealed keystore into an unpredictable sibling temp file created
-/// directly at `0o600` (zero open-to-chmod race) with `sync_all()` and automatic cleanup.
-fn write_temp_keystore(
-    parent: &Path,
-    passphrase: &[u8],
-    state: &LocalKeystoreState,
-) -> Result<PathBuf, String> {
+fn ensure_private_parent_dir(parent: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -405,6 +615,41 @@ fn write_temp_keystore(
     }
     #[cfg(not(unix))]
     std::fs::create_dir_all(parent).map_err(|e| format!("create keystore dir: {e}"))?;
+    Ok(())
+}
+
+/// Acquire an exclusive advisory OS lock on sibling `.bba-keystore.lock` to serialize
+/// concurrent CLI processes mutating the same keystore (session refreshes, ephemeral RFQ keys).
+fn acquire_keystore_lock(path: &Path) -> Result<File, String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_private_parent_dir(parent)?;
+    let lock_path = parent.join(".bba-keystore.lock");
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts
+        .open(&lock_path)
+        .map_err(|e| format!("open keystore lock {}: {e}", lock_path.display()))?;
+    file.lock()
+        .map_err(|e| format!("lock keystore {}: {e}", lock_path.display()))?;
+    Ok(file)
+}
+
+/// Helper writing a sealed keystore into an unpredictable sibling temp file created
+/// directly at `0o600` (zero open-to-chmod race) with `sync_all()` and automatic cleanup.
+fn write_temp_keystore(
+    parent: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<PathBuf, String> {
+    ensure_private_parent_dir(parent)?;
 
     let plain_json = Zeroizing::new(
         serde_json::to_vec(state).map_err(|e| format!("serialize keystore state: {e}"))?,
@@ -448,7 +693,7 @@ fn write_temp_keystore(
 /// Best-effort fsync of the parent directory so directory-entry updates (`hard_link` / `rename`)
 /// survive sudden power loss on POSIX filesystems.
 fn sync_parent_dir(parent: &Path) {
-    if let Ok(dir) = std::fs::File::open(parent) {
+    if let Ok(dir) = File::open(parent) {
         let _ = dir.sync_all();
     }
 }
@@ -462,6 +707,7 @@ pub fn create_keystore_new(
     passphrase: &[u8],
     state: &LocalKeystoreState,
 ) -> Result<(), String> {
+    let _lock = acquire_keystore_lock(path)?;
     if path.exists() {
         return Err(format!(
             "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
@@ -491,13 +737,15 @@ pub fn create_keystore_new(
     }
 }
 
-/// Atomically encrypt and save updates to an existing `LocalKeystoreState` via unpredictable
-/// `create_new` temp file, `sync_all`, atomic `rename`, and parent-directory `sync_all`.
+/// Atomically encrypt and save updates to an existing `LocalKeystoreState` via advisory OS lock,
+/// unpredictable `create_new` temp file at `0o600`, `sync_all`, atomic `rename`, and parent
+/// directory `sync_all`.
 pub fn save_keystore(
     path: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
 ) -> Result<(), String> {
+    let _lock = acquire_keystore_lock(path)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -512,9 +760,12 @@ pub fn save_keystore(
     Ok(())
 }
 
+/// Load and decrypt an existing `LocalKeystoreState` with bounded 4 MiB read, strict `0o600`
+/// regular-file checks, and advisory OS locking.
 pub fn load_keystore(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
-    let raw = std::fs::read(path)
-        .map_err(|e| format!("read keystore {}: {e} (run `bba init` first)", path.display()))?;
+    let _lock = acquire_keystore_lock(path)?;
+    let raw = read_regular_secret_bytes(path, MAX_KEYSTORE_FILE_BYTES, "keystore")
+        .map_err(|e| format!("{e} (run `bba init` first)"))?;
     let sealed: SealedKeystore =
         serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
     let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
