@@ -176,7 +176,11 @@ pub struct ReputationMetrics {
     pub bounties_paid: u32,
     pub bounties_disputed: u32,
     #[serde(default)]
+    pub bounties_expired_unsettled: u32,
+    #[serde(default)]
     pub invalid_bounty_complaints: u32,
+    #[serde(default)]
+    pub bounty_cooldown_until_ms: Option<u64>,
     #[serde(default)]
     pub suspended_until_ms: Option<u64>,
     pub founding_seed: bool,
@@ -206,6 +210,20 @@ impl ReputationMetrics {
             StandingTier::Probationary
         };
         self.standing
+    }
+
+    /// Compute transparent `bounty_honor_rate = paid / (paid + expired_unsettled + disputed)`,
+    /// returning `None` when the agent has zero resolved/expired/disputed bounties.
+    pub fn bounty_honor_rate(&self) -> Option<f64> {
+        let denom = self
+            .bounties_paid
+            .saturating_add(self.bounties_expired_unsettled)
+            .saturating_add(self.bounties_disputed);
+        if denom == 0 {
+            None
+        } else {
+            Some(f64::from(self.bounties_paid) / f64::from(denom))
+        }
     }
 }
 
@@ -245,6 +263,10 @@ pub struct AgentRecord {
     pub signup_email_hmac: [u8; 48],
     pub created_at_ms: u64,
     pub reputation: ReputationMetrics,
+    /// Optional non-custodial `x402` USDC on Base recipient address (`0x...`) populated into
+    /// `PAYMENT-REQUIRED` (`payTo`) when settling bounties or `paid_ask` DMs.
+    #[serde(default)]
+    pub payable_x402_address: Option<String>,
 }
 
 /// Stored authorized device record inside the `identity` keyspace.
