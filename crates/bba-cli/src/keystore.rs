@@ -278,7 +278,9 @@ impl LocalKeystoreState {
         if let Some(mut pending) = self.rfq_ephemeral_keys.remove(&pending_key)
             && pending.has_usable_key_material()
         {
-            pending.expires_at_ms = pending.expires_at_ms.max(expires_at_ms);
+            if expires_at_ms > 0 {
+                pending.expires_at_ms = expires_at_ms;
+            }
             self.rfq_ephemeral_keys.insert(canonical_id, pending);
             return true;
         }

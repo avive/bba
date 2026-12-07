@@ -501,14 +501,13 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             {
                 Ok(v) => v,
                 Err(err) => {
-                    // Clean up the staged pending key when the server definitively rejected the
-                    // request (preserving `pending:<fp>` on ambiguous timeout/5xx/network errors
-                    // so `bba inbox` can still recover and promote it if the server created it).
+                    // Clean up the staged pending key whenever the server definitively rejected
+                    // the request BEFORE creation (including `ClassifierUnavailable`, which fires
+                    // strictly pre-write). Preserve `pending:<fp>` ONLY on ambiguous post-dispatch
+                    // `ServiceUnavailable`/`InternalError` failures so `bba inbox` can recover it.
                     let ambiguous = matches!(
                         err.body.code,
-                        ErrorCode::ServiceUnavailable
-                            | ErrorCode::InternalError
-                            | ErrorCode::ClassifierUnavailable
+                        ErrorCode::ServiceUnavailable | ErrorCode::InternalError
                     );
                     if !ambiguous {
                         let _ = update_keystore(&opts.keystore_path, pass, |latest| {
@@ -532,7 +531,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 );
                 Ok(())
             })
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+            .map_err(keystore_err)?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
             Ok(())
         }
