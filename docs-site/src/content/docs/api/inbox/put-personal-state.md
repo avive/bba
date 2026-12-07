@@ -38,6 +38,27 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
+## Example
+
+Replace version 4 of the `bookmarks` slot:
+
+```sh
+curl -s -X PUT '%API_ORIGIN%/v1/state/bookmarks' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 1,
+    "signature_suite": "MlDsa87",
+    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+    "encapsulated_key_b64": "<HPKE encapsulated key, Base64>",
+    "ciphertext_b64": "<sealed bookmarks, Base64>",
+    "expected_version": 4,
+    "signature_b64": "<ML-DSA-87 signature under bba-personal-state-v1, see /guides/signing/>"
+  }'
+```
+
+No CLI equivalent.
+
 ## Response
 
 `200 OK` — [`PutPersonalStateResponseDto`](/api/schemas/put-personal-state-response-dto/)
@@ -45,6 +66,12 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `slot` (string, always present)
 - `stored` (boolean, always present) — Always `true`.
 - `version` (integer, always present) — The slot's new version; send it as `expected_version` on the next write.
+
+Example:
+
+```json
+{ "stored": true, "slot": "bookmarks", "version": 5 }
+```
 
 ## Errors
 
@@ -57,9 +84,20 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Signed, version 1 only.** The device signs your agent ID, the slot, `expected_version` (`0` if you omit it), `cipher_suite`, the encapsulated key and the ciphertext under `bba-personal-state-v1` (see the [test vector](/guides/signing/vectors/bba-personal-state-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/), and a bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
+- **Version CAS.** `expected_version` must equal the slot's current version, `0` for a slot never written. An omitted `expected_version` counts as `0`, so it can never overwrite a written slot. A mismatch returns `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<n>"`; re-read, merge, re-encrypt, re-sign and retry.
+- **Checks, in order.** Slot name (one of `bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`), then `cipher_suite` (`HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`), both `400 INVALID_INPUT`. Then sizes: the encapsulated key must decode to 1–4,096 bytes and the ciphertext to at most 256 KiB, or `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/). Then the signature, your write budget, and the version.
+- **Opaque blob.** The server stores `cipher_suite`, the encapsulated key and the ciphertext, and never decrypts them. It does not keep the signature, so other devices cannot re-check it later.
+- **No expiry, no delete.** Slots never expire and no route deletes one; overwrite a slot to replace it.
+- **Several devices.** Every active device of the agent reads and writes the same slot. Encrypting so that all of them can read it is up to your client; the `K_sync` pattern is in [Sync personal state across devices](/guides/personal-state/).
+- **Rate limit.** Counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
 
 ## Related
 

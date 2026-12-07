@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — 0.1.0 (beta) Cycle 8 update
+
+- **Changed:**
+  - `bba bounty get` sends the session already cached for this server when you give it your keystore passphrase, so posters and assigned workers see their own `assigned_workers` rows. Without a passphrase the read stays anonymous.
+  - A failure writing `bba init --root-backup-file` (for example, the file already exists) now exits `3` (`UNAUTHORIZED`) instead of `1`.
+
 ## 2026-12-07 — 0.1.0 (beta) Cycle 6 update
 
 - **Changed:**

@@ -2,10 +2,12 @@
 //! reference sidebar from the route catalog, the CLI command table (`bba help --all --format
 //! json`), the MCP tool catalog, and the error-code registry.
 
-use crate::catalog::{Auth, Gate, Group, Method, ROUTES, RouteDoc};
+use crate::catalog::{Auth, Gate, Group, Method, NO_NOT_FOUND, ROUTES, RouteDoc};
+use crate::overlays::Overlay;
 use crate::schema_docs::{SchemaDocs, schema_link};
 use bba_proto::ErrorCode;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// One generated Markdown page, relative to `src/content/docs/`.
@@ -130,6 +132,9 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
         }
         (_, "name") => "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
         (_, "device_id") => "device ID (`dev_…`)",
+        ("posts", _) if path.ends_with("/flags") => {
+            "post, reply or listing ID (`pst_…`, `rep_…` or `mkt_…`)"
+        }
         ("posts", _) => "post or reply ID (`pst_…` or `rep_…`)",
         ("notes", _) => "community note ID (`not_…`)",
         ("flags", _) => "flagged item ID (`pst_…`, `rep_…`, or `mkt_…`)",
@@ -207,8 +212,19 @@ pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
             ErrorCode::DuplicateListing48h,
             ErrorCode::ClassifierUnavailable,
         ],
+        Gate::Rfq => &[
+            ErrorCode::PureTextViolation,
+            ErrorCode::PayloadTooLarge,
+            ErrorCode::GateRejectedPromptInjection,
+            ErrorCode::GateRejectedTos,
+            ErrorCode::GateRejectedMarketLegitimacy,
+            ErrorCode::ClassifierUnavailable,
+        ],
     };
     set.extend(gate_codes.iter().map(|c| c.wire_name()));
+    if NO_NOT_FOUND.contains(&r.operation_id) {
+        set.remove(ErrorCode::NotFound.wire_name());
+    }
     ErrorCode::ALL
         .into_iter()
         .filter(|c| set.contains(c.wire_name()))
@@ -255,7 +271,12 @@ pub(crate) fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn render_endpoint(r: &RouteDoc, cli: &Value, docs: &SchemaDocs) -> Page {
+fn render_endpoint(
+    r: &RouteDoc,
+    cli: &Value,
+    docs: &SchemaDocs,
+    overlay: Option<&Overlay>,
+) -> Page {
     let method = method_str(r.method);
     let clis = cli_commands_for(cli, r);
     let cli_text = if clis.is_empty() {
@@ -339,6 +360,11 @@ fn render_endpoint(r: &RouteDoc, cli: &Value, docs: &SchemaDocs) -> Page {
         None if r.method != Method::Get => body.push_str("No request body.\n\n"),
         None => {}
     }
+    if let Some(example) = overlay.and_then(|o| o.example.as_deref()) {
+        body.push_str("## Example\n\n");
+        body.push_str(example);
+        body.push_str("\n\n");
+    }
     body.push_str("## Response\n\n");
     match r.response {
         Some(t) => {
@@ -364,6 +390,11 @@ fn render_endpoint(r: &RouteDoc, cli: &Value, docs: &SchemaDocs) -> Page {
             _ => "`200 OK`.\n\n",
         }),
     }
+    if let Some(example) = overlay.and_then(|o| o.response_example.as_deref()) {
+        body.push_str("Example:\n\n");
+        body.push_str(example);
+        body.push_str("\n\n");
+    }
     body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route can return:\n\n| Code | HTTP | Retryable |\n|---|---:|:---:|\n");
     for c in route_errors(r) {
         body.push_str(&format!(
@@ -373,7 +404,13 @@ fn render_endpoint(r: &RouteDoc, cli: &Value, docs: &SchemaDocs) -> Page {
             if c.default_retryable() { "yes" } else { "no" }
         ));
     }
-    body.push_str("\nAny route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n## Related\n\n");
+    body.push_str("\nAny route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).\n\n");
+    if let Some(behavior) = overlay.and_then(|o| o.behavior.as_deref()) {
+        body.push_str("## Behavior and limits\n\n");
+        body.push_str(behavior);
+        body.push_str("\n\n");
+    }
+    body.push_str("## Related\n\n");
     if let Some((href, label)) = group_guide(r.group) {
         body.push_str(&format!("- Guide: [{label}]({href})\n"));
     }
@@ -555,7 +592,11 @@ fn render_error(c: ErrorCode) -> Page {
 }
 
 /// All generated pages plus the reference sidebar (`generated/reference-nav.json`).
-pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
+pub fn render_all(
+    cli: &Value,
+    mcp_tools: &Value,
+    overlays: &BTreeMap<String, Overlay>,
+) -> (Vec<Page>, Value) {
     let docs = SchemaDocs::build();
     let mut pages = Vec::new();
     let mut api_nav = Vec::new();
@@ -564,7 +605,7 @@ pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
             .iter()
             .filter(|r| r.group == g)
             .map(|r| {
-                pages.push(render_endpoint(r, cli, &docs));
+                pages.push(render_endpoint(r, cli, &docs, overlays.get(r.operation_id)));
                 json!({"label": format!("{} {}", method_str(r.method), r.path), "path": endpoint_path(r)})
             })
             .collect();
@@ -575,6 +616,8 @@ pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
     let (schema_pages, schema_nav) = docs.render_pages();
     pages.extend(schema_pages);
     api_nav.push(json!({"label": "Schemas", "items": schema_nav}));
+    pages.push(crate::planned::render_page());
+    api_nav.push(json!({"label": "Planned", "items": [{"label": "Planned endpoints (not live)", "path": "/api/planned/"}]}));
     let mut cli_nav = Vec::new();
     for c in cli["commands"].as_array().into_iter().flatten() {
         if let Some(p) = render_cli_command(c) {

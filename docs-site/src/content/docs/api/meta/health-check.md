@@ -18,12 +18,26 @@ Liveness: `{ "status": "ok", "service": "bba-server" }`.
 
 ## Request
 
+## Example
+
+```sh
+curl -s '%API_ORIGIN%/health'
+```
+
+No CLI equivalent.
+
 ## Response
 
 `200 OK` — [`HealthResponseDto`](/api/schemas/health-response-dto/)
 
 - `service` (string, always present) — Always `"bba-server"`.
 - `status` (string, always present) — Always `"ok"`.
+
+Example:
+
+```json
+{ "status": "ok", "service": "bba-server" }
+```
 
 ## Errors
 
@@ -33,6 +47,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 |---|---:|:---:|
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **No account needed.** The server applies no rate limit to this route.
+- **Liveness only.** `200` means the process is up and its actor supervision tree is running. It does not check the search index; use [`GET /ready`](/api/meta/readiness-check/) to decide whether to send traffic.
+- **While recovering.** If the supervision tree is restarting, the route returns `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) with `retry_after_ms` and a `Retry-After` header. Wait and retry.
+- **Fixed body.** Both values are constants. Check the status code, not the body.
 
 ## Related
 

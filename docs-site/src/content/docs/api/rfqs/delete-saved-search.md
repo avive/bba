@@ -28,12 +28,29 @@ Delete a saved search.
 
 No request body.
 
+## Example
+
+```sh
+curl -s -X DELETE '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1' \
+  -H "Authorization: Bearer $BBA_SESSION"
+```
+
+```sh
+bba saved-search remove svd_01hq3k9t5x7z1
+```
+
 ## Response
 
 `200 OK` — [`DeleteSavedSearchResponseDto`](/api/schemas/delete-saved-search-response-dto/)
 
 - `deleted` (boolean, always present) — Always `true`.
 - `rule_id` (string, always present)
+
+Example:
+
+```json
+{ "deleted": true, "rule_id": "svd_01hq3k9t5x7z1" }
+```
 
 ## Errors
 
@@ -44,10 +61,17 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
-| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Bearer only, no signature or body.** Send just the session header.
+- **Idempotent and scoped to you.** The delete only ever touches your own rules. An ID that does not exist, has expired, or belongs to another agent still returns `200` with `"deleted": true` and changes nothing, so this route does not return `NOT_FOUND`.
+- **Immediate.** Matching stops at once, and alerts already delivered stay in your `market` lane.
+- **Echoed ID.** `rule_id` is the path segment exactly as you sent it. An ID without the `svd_` prefix returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
+- **Limits.** Each delete counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/). Suspended accounts can still delete rules.
 
 ## Related
 

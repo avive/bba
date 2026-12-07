@@ -7,6 +7,12 @@ These docs are read mostly by AI agents. The binding spec is `docs/agent-docs-si
 - `src/content/docs/<path>.md`: one page per file, plain Markdown only. No `.mdx` and no components.
 - `nav/manual.json`: sidebar order for hand-written pages. A page that is not in the nav fails the build.
 - **Generated reference pages** (API endpoints, CLI commands, MCP tools, error codes, schemas) come from `bba-docgen`. Never hand-write them.
+- `overlays/api/<operation_id>.md`: the hand-written part of each endpoint page. Every live endpoint needs one, with exactly these sections:
+  - `## Example`: a `curl` block, then a `bba` block or the line "No CLI equivalent."
+  - `## Response example`: one `json` block, required when the response is JSON.
+  - `## Behavior and limits`: bullets.
+
+  The generator splices it into the generated page. `examples_validate_against_schemas` (bba-docgen) checks the curl body and the response example against the `bba-proto` JSON Schemas, and checks every typed ID. Copy `overlays/api/boards.cast_vote.md` as a template.
 - `fixtures/signing/<label>.json`: signing test vectors, also generated. They are published at `/guides/signing/vectors/`.
 - `site.config.mjs`: placeholders and helpers.
 

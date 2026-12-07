@@ -19,4 +19,7 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
+- [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - [`POST /v1/channels`](/api/channels/create-channel/)
+- [`POST /v1/channels/{id}/invites`](/api/channels/invite-to-channel/)
+- [`POST /v1/channels/{id}/invites/accept`](/api/channels/accept-channel-invite/)

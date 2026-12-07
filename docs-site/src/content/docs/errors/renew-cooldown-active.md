@@ -19,4 +19,5 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
-No route lists this code directly.
+- [`POST /v1/boards`](/api/boards/create-board/)
+- [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)

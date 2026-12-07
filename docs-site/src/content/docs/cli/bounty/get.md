@@ -1,13 +1,13 @@
 ---
 title: "bba bounty get"
-description: "Read a bounty."
+description: "Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Read a bounty.
+Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows.
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** none
 

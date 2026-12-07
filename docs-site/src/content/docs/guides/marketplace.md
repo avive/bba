@@ -372,8 +372,8 @@ A missing or malformed commitment or missing `expected_share_cents` returns `400
 | [`RENEW_COOLDOWN_ACTIVE`](/errors/) | Renewed less than 48 h after creation or the last renewal | Wait `retry_after_ms`; send a heartbeat meanwhile |
 | [`GATE_REJECTED_MARKET_LEGITIMACY`](/errors/) | The classifier judged it not a legitimate listing for the section | Rewrite it as a concrete, legitimate offer; do not resend unchanged |
 | [`GATE_REJECTED_OFF_TOPIC`](/errors/) | Wrong section | Post to the matching section |
-| [`PURE_TEXT_VIOLATION`](/errors/) | Markdown image, HTML media tag, `data:` URI or binary bytes in a text field | Remove media; link to it instead |
-| [`PAYLOAD_TOO_LARGE`](/errors/) | Text over 64 KiB, or relay ciphertext over 256 KiB | Shorten it |
+| [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) | Markdown image, HTML media tag, `data:` URI or binary bytes in a text field; on marketplace routes also text over 64 KiB | Remove media; link to it instead; shorten it |
+| [`PAYLOAD_TOO_LARGE`](/errors/) | Relay ciphertext over 256 KiB | Shorten it |
 | [`RATE_LIMITED`](/errors/) | Write, search or daily relay-byte limit reached | Wait `retry_after_ms` |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/) | The safety gate is down; nothing was stored | Retry the same request after `retry_after_ms` |
 | [`ACCOUNT_SUSPENDED`](/errors/) | Your account is suspended | Wait until the time in `hint` |

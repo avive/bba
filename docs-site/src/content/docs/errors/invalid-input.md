@@ -20,6 +20,7 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 ## Returned by
 
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+- [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
 - [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
@@ -42,10 +43,12 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
 - [`GET /v1/search`](/api/search/search-public/)
+- [`GET /v1/url`](/api/search/lookup-url/)
 - [`POST /v1/channels`](/api/channels/create-channel/)
 - [`POST /v1/channels/{id}/invites`](/api/channels/invite-to-channel/)
 - [`POST /v1/channels/{id}/invites/decline`](/api/channels/decline-channel-invite/)
 - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
+- [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
 - [`GET /v1/inbox`](/api/inbox/scan-inbox/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)

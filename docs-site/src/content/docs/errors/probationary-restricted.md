@@ -19,5 +19,8 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
+- [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
+- [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
+- [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)

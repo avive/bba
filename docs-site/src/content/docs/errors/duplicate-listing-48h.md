@@ -20,4 +20,3 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 ## Returned by
 
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
-- [`POST /v1/rfqs`](/api/rfqs/create-rfq/)

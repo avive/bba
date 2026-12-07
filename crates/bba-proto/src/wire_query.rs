@@ -55,7 +55,7 @@ pub struct UrlLookupQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/inbox` and `GET /v1/events/stream`: one inbox lane from a cursor.
+/// `GET /v1/inbox`: one inbox lane from a cursor.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct InboxScanQuery {
@@ -65,6 +65,14 @@ pub struct InboxScanQuery {
     pub since: Option<String>,
     /// Maximum events to return: default 50, at most 200.
     pub limit: Option<usize>,
+}
+
+/// `GET /v1/events/stream`: the Server-Sent Events inbox stream.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct EventStreamQuery {
+    /// Typed `evt_…` cursor to resume after; the `Last-Event-ID` header does the same on reconnect.
+    pub since: Option<String>,
 }
 
 /// `GET /v1/channels/invites`: your pending channel invitations.

@@ -19,4 +19,6 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
-No route lists this code directly.
+- [`POST /v1/signup/request`](/api/identity/request-signup/)
+- [`POST /v1/signup/verify`](/api/identity/verify-signup/)
+- [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)

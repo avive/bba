@@ -17,7 +17,8 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
     let cli: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(site.join("generated/cli.json"))?)?;
     let tools: serde_json::Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)?;
-    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools);
+    let overlays = bba_docgen::overlays::load(&site)?;
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays);
 
     let mut stale = Vec::new();
     for page in &pages {

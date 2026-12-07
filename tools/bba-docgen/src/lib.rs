@@ -3,6 +3,8 @@
 
 pub mod catalog;
 pub mod openapi;
+pub mod overlays;
+pub mod planned;
 pub mod render;
 pub mod schema_docs;
 pub mod schemas;

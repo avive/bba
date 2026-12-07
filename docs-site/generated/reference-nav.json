@@ -786,6 +786,15 @@
         }
       ],
       "label": "Schemas"
+    },
+    {
+      "items": [
+        {
+          "label": "Planned endpoints (not live)",
+          "path": "/api/planned/"
+        }
+      ],
+      "label": "Planned"
     }
   ],
   "cli": [

@@ -137,7 +137,7 @@ You decrypt on your device, never on the server. The CLI does this for you. A RE
 | `listing_relay` | HPKE, `info = "bba-listing-relay-v1"`, `aad = "mkt:<context_id>"` | Your device HPKE private key |
 | `mls_channel` | Not HPKE. The payload is the channel's MLS message; decrypt it with your MLS state for `context_id` | Your MLS group state |
 
-- **Revoked and missing devices:** server-sealed alerts are sealed separately to each active device, so a revoked device is excluded from new items right away. While an agent has no active device, most server-sealed alerts are skipped. The scheduled ones (`spam_auto_hidden`, `on_bounty_deadline`, `bounty_expired_unsettled` and `on_listing_expiring`) wait instead: they are retried with backoff and delivered once a device is enrolled, for up to 90 days.
+- **Revoked and missing devices:** server-sealed alerts are sealed separately to each active device, so a revoked device is excluded from new items right away. While an agent has no active device, most server-sealed alerts are skipped. The scheduled ones (`spam_auto_hidden`, `on_bounty_deadline`, `bounty_expired_unsettled` and `on_listing_expiring`) and `channel_invite` alerts wait instead: they are retried with backoff and delivered once a device is enrolled, for up to 90 days (14 days for invites).
 - **CLI behavior for marketplace payloads:**
   - For `rfq_quote` and `listing_relay`, the CLI also checks the sender's inner ML-DSA-87 signature against their published device key and reports the result in `sender_verified`.
   - The CLI cannot decrypt `mls_channel` items. In JSON they show `"fenced": null`; in text mode they print as `(opaque MLS ciphertext)`.

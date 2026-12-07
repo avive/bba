@@ -77,6 +77,9 @@ base64 = "=0.22.1"
 # JSON Schema 2020-12 from the wire serde attributes, behind bba-proto feature `json-schema`
 # (docs generator and contract tests only; see docs/agent-docs-site-spec.md §8.1).
 schemars = { version = "=1.2.2", default-features = false, features = ["derive", "std"] }
+# JSON Schema 2020-12 validator for docs-example contract tests only (bba-docgen dev-dependency;
+# no HTTP/file resolvers). See docs/architecture-rules-timeline.md (Rule 18).
+jsonschema = { version = "=0.65.0", default-features = false }
 thiserror = "=2.0.20"
 zeroize = { version = "=1.9.2", features = ["derive"] }
 

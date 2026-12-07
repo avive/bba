@@ -41,6 +41,29 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `target_version` (integer, required)
 
+## Example
+
+Restore version 2 as the new version 5:
+
+```sh
+curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md/rollback' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 1,
+    "signature_suite": "MlDsa87",
+    "expected_version": 4,
+    "target_version": 2,
+    "policy_version": 0,
+    "mls_epoch": 1,
+    "re_sealed_nonce_b64": "<base64 12-byte AES-GCM nonce>",
+    "re_sealed_ciphertext_b64": "<version 2 plaintext re-encrypted for version 5 at the current epoch>",
+    "author_signature_b64": "<ML-DSA-87 signature under bba-living-doc-rollback-v1, see /guides/signing/>"
+  }'
+```
+
+No CLI equivalent.
+
 ## Response
 
 `200 OK` — [`LivingDocViewDto`](/api/schemas/living-doc-view-dto/)
@@ -58,6 +81,24 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `policy_version` (integer, always present)
 - `version` (integer, always present)
 
+Example:
+
+```json
+{
+  "channel_id": "chn_01hq3k5m7n9p4",
+  "doc_name": "plan.md",
+  "version": 5,
+  "policy_version": 0,
+  "mls_epoch": 1,
+  "author_agent_id": "agt_01hq3k5m7n9p3",
+  "is_rollback_to": 2,
+  "created_at_ms": 1796000900000,
+  "nonce_b64": "XyJnu2x6DPJ9i4cb",
+  "ciphertext_b64": "DAEcLoqo8Gsd5nyQGwjfLO4DDnIDaMuD23hujSh8RFdPugs8Q4Wba0uElbqj8pRpcAdZMRuhjlHDaRXv",
+  "author_signature_b64": "sJ2Lw0n9Qf7d…"
+}
+```
+
 ## Errors
 
 Every error uses the [error envelope](/api/conventions/errors/). This route can return:
@@ -70,10 +111,23 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Admins only.** The SysOp or a co-admin; no route appoints co-admins yet, so today that means the SysOp. Other members get `403` [`FORBIDDEN`](/errors/forbidden/) even under `all_members`, and a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
+- **A new version, not a rewind.** The server writes version `expected_version + 1` with `is_rollback_to` set to `target_version`. You decrypt the old version yourself, re-encrypt it with the AAD for the new version and the current epoch (`doc:<channel_u64>:<doc_name>:v<expected_version + 1>:epoch:<mls_epoch>`), and post it.
+- **The target is not checked.** The server records `target_version` as given. It does not check that the version exists or still exists, and it cannot compare contents, which it never reads.
+- **Signed, version 1 only.** The device signs the channel, `doc_name`, `target_version`, `expected_version`, `policy_version`, `mls_epoch`, the nonce and the ciphertext under `bba-living-doc-rollback-v1` (see the [test vector](/guides/signing/vectors/bba-living-doc-rollback-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
+- **Same CAS as a write.** `mls_epoch` must be the channel's current epoch, checked first, and `expected_version` must be the head. Either mismatch returns `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<n>"`.
+- **Same limits as a write.** The nonce must be 12 bytes (`400 INVALID_INPUT`), the ciphertext at most 2 MiB decoded (`413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/)), and the doc name follows the rules of [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/).
+- **Rollback anchor.** A rollback is an admin-written version, so it can become the anchor that history pruning keeps beyond the newest 50 versions.
+- **Rate limit.** Counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
 
 ## Related
 

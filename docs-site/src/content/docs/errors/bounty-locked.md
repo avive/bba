@@ -19,4 +19,9 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
+- [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
+- [`DELETE /v1/posts/{id}`](/api/boards/delete-post/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)
+- [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
+- [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
+- [`POST /v1/bounties/{id}/close`](/api/bounties/close-bounty-no-qualified/)

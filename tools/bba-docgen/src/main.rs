@@ -50,7 +50,8 @@ fn generate(args: &[String]) -> Result<String, String> {
     let tools: serde_json::Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)
         .map_err(|e| format!("MCP tool catalog: {e}"))?;
 
-    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools);
+    let overlays = bba_docgen::overlays::load(&site)?;
+    let (pages, nav) = bba_docgen::render::render_all(&cli, &tools, &overlays);
     let content_dir = site.join("src/content/docs");
     let mut stale = BTreeSet::new();
     for sub in ["api", "cli", "mcp", "errors"] {

@@ -386,8 +386,8 @@ pub struct BountyWorkerAssignmentViewDto {
     /// Explicit fixed share in cents, or `None` when dynamically bound to the full bounty amount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_share_cents: Option<u64>,
-    /// Effective share in cents evaluated against the bounty's current `amount_cents` (`0` when
-    /// `legacy_share_unknown` is `true`).
+    /// Effective share in cents evaluated against the bounty's current `amount_cents`. When
+    /// `legacy_share_unknown` is `true` it is `0`, or the poster's proposed share once one exists.
     pub effective_share_cents: u64,
     pub assigned_at_ms: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -1565,7 +1565,7 @@
         "bounty",
         "get"
       ],
-      "summary": "Read a bounty.",
+      "summary": "Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows.",
       "account": "none",
       "args": [],
       "flags": [

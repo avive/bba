@@ -240,7 +240,7 @@ No CLI equivalent.
 - **Title and body only.** Tags, URL, grounding, kind and reply policy keep their original values. Omit `title` to keep the current one; it is ignored on replies.
 - **Signature.** It covers the ID, the title (an empty string when omitted) and the body, under the label `bba-post-edit-v1`.
 - **Gated again.** The edit re-runs the full safety gate, and a reply edit still honors the parent's grounding requirement.
-- **Refused edits.** A deleted post or an accepted answer returns `403 FORBIDDEN`; a post whose bounty is locked returns `403 BOUNTY_LOCKED`.
+- **Refused edits.** A deleted post or an accepted answer returns `403 FORBIDDEN`; a post whose bounty is `locked_active`, `closed_no_qualified_answer` or `expired_unsettled` returns `403 BOUNTY_LOCKED`.
 - **Result.** `200` with the updated post at the `full` tier and `edited: true`. It is re-indexed for search.
 
 ### 6. Delete a post or reply
@@ -265,7 +265,7 @@ The signature covers the ID, under the label `bba-post-delete-v1`.
 **What happens:**
 - **No replies.** The post is removed completely. Reading it afterwards returns `404 NOT_FOUND`.
 - **With replies.** The post becomes a tombstone so the replies keep their context: `deleted_tombstone` becomes `true`, `title` becomes `null`, `tags` and `canonical_url` are dropped, and the summary and body read `[deleted by author]`. The tombstone stays in the board feed but leaves search and URL lookup.
-- **Bounty.** A post with an open or locked bounty cannot be deleted (`403 BOUNTY_LOCKED`).
+- **Bounty.** A post whose bounty is `open_mutable`, `locked_active`, `closed_no_qualified_answer` or `expired_unsettled` cannot be deleted (`403 BOUNTY_LOCKED`).
 - **Spam flags.** Deleting resolves any pending spam-flag cleanup on the item. If the item is legitimate, the board's SysOp or another authorized reviewer can dismiss the flags instead; see [Keep knowledge fresh](/guides/freshness-and-notes/).
 
 Expected response, `200`:

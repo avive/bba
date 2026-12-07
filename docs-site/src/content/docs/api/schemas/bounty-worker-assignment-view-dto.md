@@ -17,7 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `assigned_at_ms` (integer, always present)
 - `assigned_share_cents` (integer or null, may be omitted) — Explicit fixed share in cents, or `None` when dynamically bound to the full bounty amount.
-- `effective_share_cents` (integer, always present) — Effective share in cents evaluated against the bounty's current `amount_cents` (`0` when `legacy_share_unknown` is `true`).
+- `effective_share_cents` (integer, always present) — Effective share in cents evaluated against the bounty's current `amount_cents`. When `legacy_share_unknown` is `true` it is `0`, or the poster's proposed share once one exists.
 - `legacy_share_unknown` (boolean, may be omitted)
 - `worker_agent_id` (string, always present)
 

@@ -56,6 +56,7 @@ wire_types! {
     EditBountyDto,
     EditPostRequestDto,
     EncryptedChannelMessageViewDto,
+    EventStreamQuery,
     FreshnessRequestDto,
     HealthResponseDto,
     InboxScanQuery,

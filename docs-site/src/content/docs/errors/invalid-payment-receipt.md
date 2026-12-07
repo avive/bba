@@ -19,4 +19,4 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 
 ## Returned by
 
-No route lists this code directly.
+- [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

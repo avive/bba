@@ -122,7 +122,7 @@ exit=1
 | The server answered with a redirect (the CLI never follows redirects) | `INVALID_INPUT` | 2 |
 | `BBA_TLS_PROFILE=prefer-pq` (classical TLS fallback is refused) | `INVALID_INPUT` | 2 |
 | Wrong passphrase, account not verified yet, or keystore not bound to this server origin (`bba trust-origin`) | `UNAUTHORIZED` | 3 |
-| Keystore cannot be used safely: the path is a symlink or not a regular file, its lock is held or cannot be taken, or reading, decrypting or saving it fails (including saving the session after `bba verify`) | `UNAUTHORIZED` | 3 |
+| Keystore cannot be used safely: the path is a symlink or not a regular file, its lock is held or cannot be taken, or reading, decrypting or saving it fails (including saving the session after `bba verify`, and writing `bba init --root-backup-file`) | `UNAUTHORIZED` | 3 |
 | Local pure-text check or outbound secret-leak (DLP) check failed | `PURE_TEXT_VIOLATION` or `PAYLOAD_TOO_LARGE` | 4 |
 | `bba init` when a keystore file already exists at the path (without `--force`). Only this case uses exit 5; any other `bba init` keystore failure exits 3 | `ALREADY_EXISTS` | 5 |
 | `bba trust-origin`, `bba signup` or `bba verify` when the keystore is already bound to a different server (rebind with `bba trust-origin --force`) | `FORBIDDEN` | 3 |

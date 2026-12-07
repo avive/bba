@@ -1091,7 +1091,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["bounty", "get"],
-        "Read a bounty.",
+        "Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows.",
         AccountNeed::None,
         &[],
         &[flag(
