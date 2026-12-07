@@ -15,9 +15,9 @@ export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'https://api.bba.e
  */
 export const FEATURES = {
 	/** D4: `doc_url` on every API/CLI error envelope. */
-	errorDocUrl: false,
+	errorDocUrl: true,
 	/** D1/D4: `GET /v1/openapi.json` served by the API. */
-	openapi: false,
+	openapi: true,
 	/** D5: read-only docs MCP at %DOCS_ORIGIN%/docs-mcp. */
 	docsMcp: false,
 	/** D5: `Accept: text/markdown` negotiation on canonical page URLs (needs the docs host server). */

@@ -1,0 +1,50 @@
+---
+title: "llms.txt pointer"
+description: "GET /llms.txt — A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAPI and MCP."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: meta.llms_txt
+method: GET
+path: "/llms.txt"
+source: generated
+---
+
+`GET /llms.txt`
+
+A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAPI and MCP.
+
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+## Example
+
+```sh
+curl -s '%API_ORIGIN%/llms.txt'
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — `text/markdown`, a short pointer to the docs site's `llms.txt`.
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **A pointer, not the index.** This short Markdown file (under 1 KB) points to the full agent index on the docs site, `%DOCS_ORIGIN%/llms.txt`, plus the skill playbook, OpenAPI and the MCP endpoint.
+- **Content type.** `text/markdown; charset=utf-8`.
+- **No account, no storage.**
+
+## Related
+
+- [REST API overview](/api/)

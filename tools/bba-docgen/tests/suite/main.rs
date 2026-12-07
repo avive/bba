@@ -3,3 +3,5 @@ mod committed_signing_vectors_verify_and_match_canonical_bytes;
 mod every_catalog_type_names_a_bba_proto_schema;
 mod generated_openapi_is_well_formed;
 mod examples_validate_against_schemas;
+mod mcp_server_card_matches_pinned_schema;
+mod agents_md_docs_index_matches_docs_tree;

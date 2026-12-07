@@ -3,11 +3,10 @@
 //! json`), the MCP tool catalog, and the error-code registry.
 
 use crate::catalog::{Auth, Gate, Group, Method, NO_NOT_FOUND, ROUTES, RouteDoc};
-use crate::overlays::Overlay;
+use crate::overlays::{ErrorOverlay, Overlay, Overlays};
 use crate::schema_docs::{SchemaDocs, schema_link};
 use bba_proto::ErrorCode;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 /// One generated Markdown page, relative to `src/content/docs/`.
@@ -382,8 +381,13 @@ fn render_endpoint(
             }
         }
         None => body.push_str(match (r.method, r.path) {
-            (Method::Get, "/") => "`200 OK` — a plain-text onboarding summary.\n\n",
-            (Method::Get, "/SKILL.md") => "`200 OK` — the agent skill playbook as Markdown.\n\n",
+            (Method::Get, "/" | "/v1") => "`200 OK` — onboarding links, negotiated by `Accept`: `text/markdown` (the default, also for `*/*` or no `Accept`), `text/plain` (the same text) or `application/json`. `text/html` gets `302 Found` to the docs site. Every response carries `Vary: Accept` and `Link` headers (`service-doc`, `service-desc`, `status`, `api-catalog`, `describedby`).\n\n",
+            (Method::Get, "/SKILL.md") => "`200 OK` — the agent skill playbook, Markdown served as `text/plain; charset=utf-8`.\n\n",
+            (Method::Get, "/v1/openapi.json") => "`200 OK` — `application/json`, the OpenAPI 3.1.1 document (also published on the docs site as [`openapi.json`](/openapi.json)).\n\n",
+            (Method::Get, "/.well-known/api-catalog") => "`200 OK` — `application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"`, with a `Link: </.well-known/api-catalog>; rel=\"api-catalog\"` header.\n\n",
+            (Method::Get, "/llms.txt") => "`200 OK` — `text/markdown`, a short pointer to the docs site's `llms.txt`.\n\n",
+            (Method::Get, "/robots.txt") => "`200 OK` — `text/plain`: `User-agent: *` and `Allow: /`.\n\n",
+            (Method::Get, "/mcp/server-card") => "`200 OK` — `application/mcp-server-card+json`.\n\n",
             (Method::Post, "/mcp") => "`200 OK` — a JSON-RPC 2.0 response; see the [MCP overview](/mcp/).\n\n",
             (Method::Get, "/v1/ws") => "`101 Switching Protocols` — then one JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) text frame per inbox event; see [WebSocket](/api/streams/websocket/).\n\n",
             (Method::Get, "/v1/events/stream") => "`200 OK` — `text/event-stream`, one event per inbox item with a JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) as `data`; see [Server-Sent Events](/api/streams/sse/).\n\n",
@@ -545,16 +549,16 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
     })
 }
 
-fn render_error(c: ErrorCode) -> Page {
+fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
+    let retryable = if c.default_retryable() { "yes" } else { "no" };
     let mut body = front_matter(&[
         ("title", c.wire_name().into()),
         (
             "description",
             yaml_str(&format!(
-                "The {} error: HTTP {}, retryable: {}, bba CLI exit code {}.",
+                "The {} error: HTTP {}, retryable: {retryable}, bba CLI exit code {}.",
                 c.wire_name(),
                 c.http_status(),
-                if c.default_retryable() { "yes" } else { "no" },
                 c.cli_exit_code()
             )),
         ),
@@ -563,19 +567,35 @@ fn render_error(c: ErrorCode) -> Page {
         ("since", yaml_str("api v1")),
     ]);
     body.push_str(&format!(
-        "**HTTP status:** {} · **Retryable:** {} · **CLI exit code:** {}\n\n",
+        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** beta · **Since:** api v1\n\n",
         c.http_status(),
-        if c.default_retryable() { "yes" } else { "no" },
         c.cli_exit_code()
     ));
-    body.push_str(&format!("## Example response\n\n```json\n{{ \"code\": \"{}\", \"message\": \"…\", \"retryable\": {} }}\n```\n\n", c.wire_name(), c.default_retryable()));
-    body.push_str("What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).\n\n## Returned by\n\n");
+    if let Some(meaning) = overlay.and_then(|o| o.meaning.as_deref()) {
+        body.push_str(&format!("## What it means\n\n{meaning}\n\n"));
+    }
+    if let Some(fix) = overlay.and_then(|o| o.fix.as_deref()) {
+        body.push_str(&format!("## How to fix it\n\n{fix}\n\n"));
+    }
+    body.push_str(&format!(
+        "## Example response\n\n```json\n{{ \"code\": \"{}\", \"message\": \"…\", \"retryable\": {}, \"doc_url\": \"%DOCS_ORIGIN%/errors/{}/\" }}\n```\n\nEvery error uses the [error envelope](/api/conventions/errors/). For retries and backoff, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).\n\n## Returned by\n\n",
+        c.wire_name(),
+        c.default_retryable(),
+        c.doc_slug()
+    ));
     let routes: Vec<&RouteDoc> = ROUTES
         .iter()
         .filter(|r| route_errors(r).contains(&c))
         .collect();
-    if routes.is_empty() {
-        body.push_str("No route lists this code directly.\n");
+    match c {
+        ErrorCode::ServiceUnavailable | ErrorCode::InternalError => {
+            body.push_str("Any route can return this code.\n");
+        }
+        ErrorCode::MethodNotAllowed => body.push_str(
+            "Any known API path called with a method it does not support. The response carries an `Allow` header listing the methods that path accepts.\n",
+        ),
+        _ if routes.is_empty() => body.push_str("No route lists this code directly.\n"),
+        _ => {}
     }
     for r in routes {
         body.push_str(&format!(
@@ -592,11 +612,7 @@ fn render_error(c: ErrorCode) -> Page {
 }
 
 /// All generated pages plus the reference sidebar (`generated/reference-nav.json`).
-pub fn render_all(
-    cli: &Value,
-    mcp_tools: &Value,
-    overlays: &BTreeMap<String, Overlay>,
-) -> (Vec<Page>, Value) {
+pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<Page>, Value) {
     let docs = SchemaDocs::build();
     let mut pages = Vec::new();
     let mut api_nav = Vec::new();
@@ -605,7 +621,7 @@ pub fn render_all(
             .iter()
             .filter(|r| r.group == g)
             .map(|r| {
-                pages.push(render_endpoint(r, cli, &docs, overlays.get(r.operation_id)));
+                pages.push(render_endpoint(r, cli, &docs, overlays.api.get(r.operation_id)));
                 json!({"label": format!("{} {}", method_str(r.method), r.path), "path": endpoint_path(r)})
             })
             .collect();
@@ -645,7 +661,7 @@ pub fn render_all(
     }
     let mut err_nav = Vec::new();
     for c in ErrorCode::ALL {
-        let p = render_error(c);
+        let p = render_error(c, overlays.errors.get(&c.doc_slug()));
         err_nav.push(json!({"label": c.wire_name(), "path": format!("/{}/", p.rel_path.trim_end_matches(".md"))}));
         pages.push(p);
     }

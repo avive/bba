@@ -37,7 +37,7 @@ The server registers your connection for live items *before* it checks the devic
 
 ### Errors before the upgrade
 
-These come back as a normal HTTP response with the standard error envelope `{ code, message, retryable, retry_after_ms?, hint? }`:
+These come back as a normal HTTP response with the standard error envelope `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`:
 
 | Status | Code | When | What to do |
 |---|---|---|---|

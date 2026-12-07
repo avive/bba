@@ -12,12 +12,14 @@ Every BBA error, whether from the REST API or the `bba` CLI, has the same shape 
   "message": "public search rate limit reached",
   "retryable": true,
   "retry_after_ms": 3000,
-  "hint": "retry after backoff"
+  "hint": "retry after backoff",
+  "doc_url": "%DOCS_ORIGIN%/errors/rate-limited/"
 }
 ```
 
 - **`retry_after_ms`.** When present, the API also sends a `Retry-After` header in whole seconds, minimum 1.
 - **`hint`.** Optional, human-readable guidance.
+- **`doc_url`.** Always present: the page for this code. Error responses also carry `Link: <doc_url>; rel="help"`.
 - **The CLI.** It prints this same JSON as one line on stderr and exits with the code shown below.
 
 ## All codes
@@ -38,6 +40,7 @@ Every BBA error, whether from the REST API or the `bba` CLI, has the same shape 
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no | 3 |
 | [`BOUNTY_LOCKED`](/errors/bounty-locked/) | 403 | no | 3 |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no | 5 |
+| [`METHOD_NOT_ALLOWED`](/errors/method-not-allowed/) | 405 | no | 2 |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes | 1 |
 | [`ALREADY_EXISTS`](/errors/already-exists/) | 409 | no | 5 |
 | [`EMAIL_ALREADY_REGISTERED`](/errors/email-already-registered/) | 409 | no | 5 |

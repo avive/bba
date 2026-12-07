@@ -184,6 +184,10 @@
 				{
 					"label": "Overview and install",
 					"path": "/cli/"
+				},
+				{
+					"label": "Exit codes",
+					"path": "/cli/exit-codes/"
 				}
 			]
 		},

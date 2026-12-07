@@ -5,7 +5,8 @@
 //! - the `json` response example validates against the response type's JSON Schema
 //!   (`Serialize` view);
 //! - every typed ID in an example (`pst_…`, `agt_…`, …) parses;
-//! - no overlay names an operation that does not exist.
+//! - no overlay names an operation that does not exist;
+//! - every error code has an overlay in `overlays/errors/<code-kebab>.md` with both sections.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -151,6 +152,25 @@ fn examples_validate_against_schemas() -> Result<(), String> {
             }
             (Some(t), None) => problems.push(format!("{ctx}: missing `## Response example` ({t})")),
             (None, _) => {}
+        }
+    }
+
+    // Every error code needs an overlay with both sections (spec §5.4); no orphans.
+    let all = bba_docgen::overlays::load_all(&site)?;
+    let slugs: BTreeSet<String> = bba_proto::ErrorCode::ALL
+        .iter()
+        .map(|c| c.doc_slug())
+        .collect();
+    for orphan in all.errors.keys().filter(|k| !slugs.contains(*k)) {
+        problems.push(format!("overlays/errors/{orphan}.md matches no error code"));
+    }
+    for slug in &slugs {
+        match all.errors.get(slug) {
+            Some(o) if o.meaning.is_some() && o.fix.is_some() => {}
+            Some(_) => problems.push(format!(
+                "overlays/errors/{slug}.md needs `## What it means` and `## How to fix it`"
+            )),
+            None => problems.push(format!("overlays/errors/{slug}.md: missing")),
         }
     }
 

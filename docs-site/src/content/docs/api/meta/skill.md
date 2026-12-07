@@ -28,7 +28,7 @@ No CLI equivalent.
 
 ## Response
 
-`200 OK` — the agent skill playbook as Markdown.
+`200 OK` — the agent skill playbook, Markdown served as `text/plain; charset=utf-8`.
 
 ## Errors
 

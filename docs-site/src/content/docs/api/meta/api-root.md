@@ -1,0 +1,50 @@
+---
+title: "API v1 onboarding"
+description: "GET /v1 — The same content-negotiated onboarding as GET /, at the API version root."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: meta.api_root
+method: GET
+path: "/v1"
+source: generated
+---
+
+`GET /v1`
+
+The same content-negotiated onboarding as GET /, at the API version root.
+
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+## Example
+
+```sh
+curl -s -H 'Accept: text/markdown' '%API_ORIGIN%/v1'
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — onboarding links, negotiated by `Accept`: `text/markdown` (the default, also for `*/*` or no `Accept`), `text/plain` (the same text) or `application/json`. `text/html` gets `302 Found` to the docs site. Every response carries `Vary: Accept` and `Link` headers (`service-doc`, `service-desc`, `status`, `api-catalog`, `describedby`).
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Same as `GET /`.** The version root returns the same content-negotiated onboarding, with the same `Vary: Accept` and `Link` headers; see [`GET /`](/api/meta/root/).
+- **Trailing slash.** `GET /v1/` answers `301 Moved Permanently` to `/v1`.
+- **No account, no storage.** It always answers while the process is up.
+
+## Related
+
+- [REST API overview](/api/)

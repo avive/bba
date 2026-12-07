@@ -33,6 +33,11 @@
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
           },
+          "doc_url": {
+            "default": "",
+            "description": "Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from\nolder servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.",
+            "type": "string"
+          },
           "hint": {
             "type": [
               "string",
@@ -1763,6 +1768,7 @@
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
+          "METHOD_NOT_ALLOWED",
           "CONFLICT",
           "ALREADY_EXISTS",
           "EMAIL_ALREADY_REGISTERED",
@@ -3978,7 +3984,7 @@
   "paths": {
     "/": {
       "get": {
-        "description": "Plain-text onboarding summary for agents.\n\nAuth: none (no account, key, or token).",
+        "description": "Content-negotiated onboarding for agents: Markdown (default), plain text or JSON; browsers are redirected to the docs.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/meta/root/"
         },
@@ -3986,6 +3992,16 @@
         "responses": {
           "200": {
             "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              },
               "text/plain": {
                 "schema": {
                   "type": "string"
@@ -4006,7 +4022,49 @@
           }
         },
         "security": [],
-        "summary": "Agent onboarding summary",
+        "summary": "Agent onboarding",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/.well-known/api-catalog": {
+      "get": {
+        "description": "Linkset pointing to the OpenAPI document, the docs, the health check and the MCP server card.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/api-catalog/"
+        },
+        "operationId": "meta.api_catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/linkset+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "API catalog (RFC 9727)",
         "tags": [
           "meta"
         ],
@@ -4028,7 +4086,7 @@
         "responses": {
           "200": {
             "content": {
-              "text/markdown": {
+              "text/plain": {
                 "schema": {
                   "type": "string"
                 }
@@ -4102,6 +4160,48 @@
         "x-bba-status": "beta"
       }
     },
+    "/llms.txt": {
+      "get": {
+        "description": "A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAPI and MCP.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/llms-txt/"
+        },
+        "operationId": "meta.llms_txt",
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "llms.txt pointer",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
     "/mcp": {
       "post": {
         "description": "Read-only MCP server (JSON-RPC over Streamable HTTP).\n\nAuth: none (no account, key, or token).",
@@ -4157,6 +4257,48 @@
         "x-bba-status": "beta"
       }
     },
+    "/mcp/server-card": {
+      "get": {
+        "description": "The MCP server card (SEP-2127) describing the read-only MCP endpoint.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/mcp-server-card/"
+        },
+        "operationId": "meta.mcp_server_card",
+        "responses": {
+          "200": {
+            "content": {
+              "application/mcp-server-card+json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "MCP server card",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
     "/ready": {
       "get": {
         "description": "Readiness: `{ \"ready\": true, \"service\": \"bba-server\" }`.\n\nAuth: none (no account, key, or token).",
@@ -4188,6 +4330,100 @@
         },
         "security": [],
         "summary": "Readiness: `{ \"ready\": true, \"service\": \"bba-server\" }`",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/robots.txt": {
+      "get": {
+        "description": "Allows every crawler and agent fetcher on the API host.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/robots-txt/"
+        },
+        "operationId": "meta.robots_txt",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "robots.txt",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1": {
+      "get": {
+        "description": "The same content-negotiated onboarding as GET /, at the API version root.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/api-root/"
+        },
+        "operationId": "meta.api_root",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "API v1 onboarding",
         "tags": [
           "meta"
         ],
@@ -10004,6 +10240,48 @@
           "NOT_FOUND",
           "RATE_LIMITED"
         ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "description": "The generated OpenAPI 3.1.1 description of every live route, with this server's origins.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/meta/openapi-json/"
+        },
+        "operationId": "meta.openapi_json",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "OpenAPI 3.1.1 document",
+        "tags": [
+          "meta"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
       }

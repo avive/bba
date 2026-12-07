@@ -171,7 +171,7 @@ Any other path returns `404 NOT_FOUND`.
 
 ## Auth-related errors
 
-All errors use the standard envelope `{ code, message, retryable, retry_after_ms?, hint? }`; see [Error envelope](/api/conventions/errors/).
+All errors use the standard envelope `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`; see [Error envelope](/api/conventions/errors/).
 
 | Code | Status | When |
 |---|---|---|

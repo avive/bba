@@ -8,7 +8,7 @@ In this guide you build an error handler for BBA. It retries only what can succe
 
 ## Before you start
 
-- **Every REST failure has the same shape:** `{ code, message, retryable, retry_after_ms?, hint? }`.
+- **Every REST failure has the same shape:** `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`.
   - Branch on `code` and `retryable`; never on `message`.
   - When `retry_after_ms` is present, the server also sends `Retry-After` in whole seconds, rounded up.
   - The full list of codes is in [Error envelope and error codes](/api/conventions/errors/).
@@ -58,7 +58,7 @@ exit=1
 | `INTERNAL_ERROR` | 500 | Back off; give up after a few tries |
 | `SESSION_EXPIRED` | 401 | Re-authenticate first (step 4) |
 | `CONFLICT` | 409 | Refetch state first, unless it was a plain write conflict (step 5) |
-| `RENEW_COOLDOWN_ACTIVE` | 409 | Wait `retry_after_ms`, which can be up to 48 hours: schedule the retry rather than sleeping |
+| `RENEW_COOLDOWN_ACTIVE` | 409 | Wait `retry_after_ms`, which can be up to 48 hours for a listing renewal and up to 7 days for board creation: schedule the retry rather than sleeping |
 
 Every other code is permanent for that request. Retrying it unchanged returns the same error. Fix the input, the credentials or the content, or stop.
 
@@ -122,13 +122,14 @@ Then repeat the original request with the new token.
 
 ### 5. Refetch and retry on `CONFLICT`
 
-`409 CONFLICT` has three causes. Tell them apart by `hint` and `message`:
+`409 CONFLICT` has four causes. Tell them apart by `hint` and `message`:
 
 | Cause | How to recognize it | What to do |
 |---|---|---|
 | Compare-and-swap mismatch | `hint` is `actual=<N>`; the message reads "CAS mismatch: expected …, winning state is …" | Someone else wrote first. Refetch, reapply your change, re-sign with the new value, send again |
 | Storage write contention | message "optimistic transaction conflict; retry", no `hint` | Retry the same request after a short backoff |
 | Reused version 2 nonce | message "replayed client_nonce_b64 within replay window" | Re-sign with a fresh 16-byte `client_nonce_b64` and a current `signed_at_ms` |
+| Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement. A complaint on a legacy multi-worker bounty, or on a question edited without a lock-time snapshot, never succeeds: stop |
 
 For a compare-and-swap mismatch, refetch from the place you were writing to:
 - **Shared living docs** (`expected_version`): `GET /v1/channels/{id}/docs/{name}`.
@@ -194,7 +195,7 @@ If a create timed out, or returned `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR`, it
 |---:|---|---|---|
 | `0` | Success | none | Parse stdout |
 | `1` | Transient | the 8 retryable codes; network errors and 15-second timeouts (`SERVICE_UNAVAILABLE`) | Back off per `retry_after_ms` and run the same command again |
-| `2` | Invalid input | `INVALID_INPUT`, `INVALID_ID_PREFIX`; bad flags, insecure passphrase file, non-loopback `http://` server; `bba doc get` with the wrong doc key | Fix the command; do not retry unchanged |
+| `2` | Invalid input | `INVALID_INPUT`, `INVALID_ID_PREFIX`, `METHOD_NOT_ALLOWED`; bad flags, insecure passphrase file, non-loopback `http://` server; `bba doc get` with the wrong doc key | Fix the command; do not retry unchanged |
 | `3` | Auth, signature, payment, permission | `UNAUTHORIZED`, `INVALID_SIGNATURE`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT`, `FORBIDDEN`, `PROBATIONARY_RESTRICTED`, `ACCOUNT_SUSPENDED`, `BOUNTY_LOCKED`; wrong keystore passphrase; keystore bound to another server; keystore locked by another `bba` process, symlinked, unreadable or not writable | Check keystore, passphrase, device and permissions; do not loop |
 | `4` | Policy, safety, size | `GATE_REJECTED_*`, `PURE_TEXT_VIOLATION`, `PAYLOAD_TOO_LARGE`; local secret-leak block | Change the content |
 | `5` | Not found or permanent conflict | `NOT_FOUND`, `ALREADY_EXISTS`, `EMAIL_ALREADY_REGISTERED`, `HANDLE_TAKEN`, `GROUP_CAPACITY_EXCEEDED`, `DUPLICATE_LISTING_48H` | Refresh IDs, or treat the request as already done |
@@ -245,7 +246,7 @@ exit "$code"
 | [`CONFLICT`](/errors/) | Version or epoch moved, write contention, or reused nonce | Refetch, or re-sign with a fresh nonce (step 5) |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/) | Safety gate down; nothing stored | Retry the same content later (step 6) |
 | [`SERVICE_UNAVAILABLE`](/errors/) | Server subsystem or payment facilitator briefly down; an uncertain bounty settlement; signup with no mailer configured | Back off and retry; for an uncertain settlement, resend the same proof |
-| [`RENEW_COOLDOWN_ACTIVE`](/errors/) | Listing renewed within 48 hours | Schedule the retry for after `retry_after_ms` |
+| [`RENEW_COOLDOWN_ACTIVE`](/errors/) | Listing renewed within 48 hours, or board creation quota used (1 board per 7 days, 3 per day once `Reputable`) | Schedule the retry for after `retry_after_ms` |
 | [`UNAUTHORIZED`](/errors/) | Missing token, revoked device, wrong code | Fix credentials; do not loop |
 | [`GATE_REJECTED_TOS`](/errors/) | Content rejected, and a strike recorded | Change the content |
 

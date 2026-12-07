@@ -143,6 +143,7 @@ fn render_text_overview() -> String {
         out.push_str(&format!("  {:<width$}  {}\n", c.path.join(" "), c.summary));
     }
     out.push_str("\nRun `bba help <command>` for details, or `bba help --all --format json` for the full machine-readable table.\n");
+    out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
 }
 
@@ -170,6 +171,7 @@ fn render_text_command(c: &CommandSpec) -> String {
     if !c.api.is_empty() {
         out.push_str(&format!("Calls: {}\n", c.api.join(", ")));
     }
+    out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
 }
 

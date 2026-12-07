@@ -5,6 +5,7 @@
 mod client;
 mod cmd_market;
 mod commands;
+mod docs_cmd;
 mod help;
 mod keystore;
 mod watch;
@@ -199,10 +200,8 @@ async fn run() -> Result<(), CliError> {
     };
 
     match cmd.as_str() {
-        "version" => {
-            println!("bba 0.1.0 (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)");
-            Ok(())
-        }
+        "version" => docs_cmd::cmd_version(&mut opts, &mut parser),
+        "docs" => docs_cmd::cmd_docs(&mut opts, &mut parser),
         "guide" => {
             print!("{SKILL_MD}");
             Ok(())

@@ -3,6 +3,7 @@
 //!
 //! Licensed under `MIT OR Apache-2.0` as part of the open-source auditable BBA client stack.
 
+pub mod docs;
 pub mod domain;
 pub mod error;
 pub mod id;

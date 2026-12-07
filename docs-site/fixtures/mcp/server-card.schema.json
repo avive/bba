@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Pinned by BBA from SEP-2127 (MCP Server Cards, final 2026-10-06). The canonical document at https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json was not yet published on 2026-12-08, so this copy encodes the SEP's required and optional fields. Replace it with the upstream file once it is served.",
+  "title": "MCP Server Card (SEP-2127)",
+  "type": "object",
+  "required": ["$schema", "name", "version", "description"],
+  "properties": {
+    "$schema": {
+      "const": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.-]*[a-zA-Z0-9]/[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+      "description": "Reverse-DNS namespace, a slash, then the server name."
+    },
+    "version": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "description": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "websiteUrl": { "type": "string", "pattern": "^https?://" },
+    "repository": { "type": "object" },
+    "icons": { "type": "array" },
+    "remotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "url"],
+        "properties": {
+          "type": { "enum": ["streamable-http", "sse"] },
+          "url": { "type": "string", "pattern": "^https?://" },
+          "supportedProtocolVersions": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

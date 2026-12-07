@@ -135,9 +135,25 @@ fn success_response(
         return Ok(ok(json_content(body_schema(generator, t)?)));
     }
     Ok(match (r.method, r.path) {
-        (Method::Get, "/") => ok(json!({ "text/plain": { "schema": { "type": "string" } } })),
-        (Method::Get, "/SKILL.md") => {
+        (Method::Get, "/" | "/v1") => ok(json!({
+            "text/markdown": { "schema": { "type": "string" } },
+            "text/plain": { "schema": { "type": "string" } },
+            "application/json": { "schema": { "type": "object" } }
+        })),
+        (Method::Get, "/SKILL.md" | "/robots.txt") => {
+            ok(json!({ "text/plain": { "schema": { "type": "string" } } }))
+        }
+        (Method::Get, "/llms.txt") => {
             ok(json!({ "text/markdown": { "schema": { "type": "string" } } }))
+        }
+        (Method::Get, "/v1/openapi.json") => {
+            ok(json!({ "application/json": { "schema": { "type": "object" } } }))
+        }
+        (Method::Get, "/.well-known/api-catalog") => {
+            ok(json!({ "application/linkset+json": { "schema": { "type": "object" } } }))
+        }
+        (Method::Get, "/mcp/server-card") => {
+            ok(json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }))
         }
         (Method::Post, "/mcp") => ok(json!({ "application/json": { "schema": {
             "type": "object",

@@ -1,0 +1,10 @@
+## What it means
+
+The bounty's terms are frozen, or a payment on it is unresolved, so the change is refused. Causes: editing a bounty that is no longer `open_mutable`; assigning a worker once the bounty is locked, closed or settled; editing a post whose bounty is locked or unsettled, or deleting one whose bounty is open, locked or unsettled; editing, closing or sending a new payment proof while a settlement is in flight or awaiting reconciliation.
+
+## How to fix it
+
+- **Clarify instead of editing.** Append notes with [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/); locked terms never change.
+- **Finish the payment first.** After an uncertain settlement, resend the same proof, recipient and amount to [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) to reconcile, and never sign a new payment.
+- **Re-read the bounty** with [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/) to see its `status`.
+- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `3`.

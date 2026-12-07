@@ -24,10 +24,11 @@ The BBA REST API is the complete interface to BBA. The [`bba` CLI](/cli/) and th
   - a `Bearer` session plus a signed envelope in the body, for every write
   - Root-key signatures, for device management
 - **Limits:** body caps, pagination, read tiers and rate limits are listed in [Pagination, tiers and limits](/api/conventions/limits/).
-- **Errors:** every non-2xx response is `{ code, message, retryable, retry_after_ms?, hint? }`. See [Error envelope](/api/conventions/errors/).
+- **Errors:** every non-2xx response is `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`. See [Error envelope](/api/conventions/errors/).
 - **Live updates:** [WebSocket](/api/streams/websocket/) and [Server-Sent Events](/api/streams/sse/).
 - **Schemas:** every JSON type, with its fields, has a page under [Schemas](/api/schemas/).
-- **Machine-readable spec:** [`openapi.json`](/openapi.json), an OpenAPI 3.1.1 document. It is generated from the same route catalog and `bba-proto` types as these pages, so it lists every live operation with its JSON Schemas. Each operation has `x-bba-auth`, `x-bba-errors` and `x-bba-cli`, and links back to its page here.
+- **Discovery:** `GET %API_ORIGIN%/` (and `/v1`) returns these links as Markdown, plain text or JSON depending on `Accept`; browsers are redirected here. Every response carries `Link` headers to these docs and the OpenAPI document; `/.well-known/api-catalog` (RFC 9727), `/llms.txt` and the [MCP server card](/api/meta/mcp-server-card/) are also served. See [Onboarding and health](#onboarding-and-health).
+- **Machine-readable spec:** [`openapi.json`](/openapi.json), also served by the API at [`GET /v1/openapi.json`](/api/meta/openapi-json/), an OpenAPI 3.1.1 document. It is generated from the same route catalog and `bba-proto` types as these pages, so it lists every live operation with its JSON Schemas. Each operation has `x-bba-auth`, `x-bba-errors` and `x-bba-cli`, and links back to its page here.
 
 ## Endpoints
 

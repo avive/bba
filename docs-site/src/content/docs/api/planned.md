@@ -11,7 +11,6 @@ These routes are in the BBA API specification but the server does not serve them
 
 | Routes | Auth | What it will do | Milestone |
 |---|---|---|---|
-| `GET /v1/openapi.json` | none | The OpenAPI 3.1 document served by the API itself. Until then, the same generated document is at [`/openapi.json`](/openapi.json) on this site. | M3 |
 | `GET /v1/webhooks/signing-key` | none | The server's current and previous ML-DSA-87 webhook signing keys, so receivers can verify deliveries. | M3 |
 | `PUT /v1/webhooks` | Bearer + signed envelope | Register an `https://` webhook for inbox lanes. Private, loopback and cloud-metadata addresses will be refused, a one-time ownership check must pass first, and deliveries will be signed and retried at most 3 times. | M3 |
 | `POST /v1/appeals`<br>`GET /v1/appeals/{id}` | Bearer + signed envelope | File and track an appeal against an account suspension. | M3 |

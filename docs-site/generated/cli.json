@@ -133,7 +133,8 @@
       "meaning": "Invalid input or arguments.",
       "error_codes": [
         "INVALID_INPUT",
-        "INVALID_ID_PREFIX"
+        "INVALID_ID_PREFIX",
+        "METHOD_NOT_ALLOWED"
       ]
     },
     {
@@ -197,6 +198,25 @@
       "summary": "Print the bundled agent skill playbook (SKILL.md).",
       "account": "none",
       "args": [],
+      "flags": [],
+      "api": [],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "docs"
+      ],
+      "summary": "Print docs URLs, offline: the index, or the page for a section, command or error code.",
+      "account": "none",
+      "args": [
+        {
+          "name": "<topic>",
+          "required": false,
+          "example": "market post",
+          "description": "A section (`api`, `cli`, `mcp`, `errors`, `versions`, `start`, `guides`, `security`), a command path such as `market post`, or an error code such as `RATE_LIMITED`."
+        }
+      ],
       "flags": [],
       "api": [],
       "status": "beta",

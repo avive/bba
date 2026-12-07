@@ -42,7 +42,9 @@ impl CliError {
         }
     }
 
-    pub fn from_api(body: ApiErrorBody) -> Self {
+    pub fn from_api(mut body: ApiErrorBody) -> Self {
+        // Older servers omit `doc_url`; derive it from `code` so stderr always carries one.
+        body.ensure_doc_url();
         Self { body }
     }
 
@@ -104,6 +106,7 @@ fn fallback_error_code_for_status(status: StatusCode) -> ErrorCode {
         402 => ErrorCode::PaymentRequired,
         403 => ErrorCode::Forbidden,
         404 => ErrorCode::NotFound,
+        405 => ErrorCode::MethodNotAllowed,
         409 => ErrorCode::Conflict,
         413 => ErrorCode::PayloadTooLarge,
         422 => ErrorCode::GateRejectedTos,

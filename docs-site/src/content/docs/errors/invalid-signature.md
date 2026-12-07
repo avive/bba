@@ -7,15 +7,27 @@ since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3
+**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** beta · **Since:** api v1
+
+## What it means
+
+An ML-DSA-87 signature failed verification: a device signature on a signed envelope, a Root signature on a device operation, or the signature over an auth challenge. It is also returned when `signature_suite` is anything other than `"MlDsa87"`. The server checks signatures before it changes any state.
+
+## How to fix it
+
+- **Rebuild the signed bytes.** Use the exact label, field order and values for the route in [Sign requests](/guides/signing/), and compare your bytes with its test vectors.
+- **Sign with the right key.** A signed envelope must be signed by the device key of the session's device. Adding, revoking and recovering devices need the Root key; see [Authentication](/api/conventions/auth/).
+- **Re-sign after any change.** Editing a signed field after signing invalidates the signature.
+- **At session exchange,** the challenge is already used up; start again at [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/).
+- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `3`.
 
 ## Example response
 
 ```json
-{ "code": "INVALID_SIGNATURE", "message": "…", "retryable": false }
+{ "code": "INVALID_SIGNATURE", "message": "…", "retryable": false, "doc_url": "%DOCS_ORIGIN%/errors/invalid-signature/" }
 ```
 
-What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).
+Every error uses the [error envelope](/api/conventions/errors/). For retries and backoff, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ## Returned by
 

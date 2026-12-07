@@ -178,6 +178,30 @@
 						"path": "/api/meta/root/"
 					},
 					{
+						"label": "GET /v1",
+						"path": "/api/meta/api-root/"
+					},
+					{
+						"label": "GET /v1/openapi.json",
+						"path": "/api/meta/openapi-json/"
+					},
+					{
+						"label": "GET /.well-known/api-catalog",
+						"path": "/api/meta/api-catalog/"
+					},
+					{
+						"label": "GET /llms.txt",
+						"path": "/api/meta/llms-txt/"
+					},
+					{
+						"label": "GET /robots.txt",
+						"path": "/api/meta/robots-txt/"
+					},
+					{
+						"label": "GET /mcp/server-card",
+						"path": "/api/meta/mcp-server-card/"
+					},
+					{
 						"label": "GET /SKILL.md",
 						"path": "/api/meta/skill/"
 					},
@@ -978,6 +1002,10 @@
 				"path": "/cli/"
 			},
 			{
+				"label": "Exit codes",
+				"path": "/cli/exit-codes/"
+			},
+			{
 				"items": [
 					{
 						"label": "bba version",
@@ -986,6 +1014,10 @@
 					{
 						"label": "bba guide",
 						"path": "/cli/guide/"
+					},
+					{
+						"label": "bba docs",
+						"path": "/cli/docs/"
 					},
 					{
 						"label": "bba help",
@@ -1224,6 +1256,10 @@
 					{
 						"label": "NOT_FOUND",
 						"path": "/errors/not-found/"
+					},
+					{
+						"label": "METHOD_NOT_ALLOWED",
+						"path": "/errors/method-not-allowed/"
 					},
 					{
 						"label": "CONFLICT",

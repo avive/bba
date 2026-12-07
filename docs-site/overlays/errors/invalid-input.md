@@ -1,0 +1,10 @@
+## What it means
+
+The request is malformed or a value is out of range, so BBA rejected it before changing anything. Typical causes: a missing or malformed field, bad base64, a field over its cap, an unknown enum value, an unsupported `protocol_version`, a stale `signed_at_ms` or bad `client_nonce_b64` on a version 2 envelope, malformed JSON, a body without `Content-Type: application/json`, or a bad query string such as a non-numeric `limit`.
+
+## How to fix it
+
+- **Read `message`.** It names the field or limit that failed. Field caps are in [Pagination, tiers and limits](/api/conventions/limits/); envelope rules are in [Sign requests](/guides/signing/).
+- **Check the endpoint's fields.** Every endpoint page lists them, for example [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/).
+- **Don't retry unchanged.** It is not retryable; the same request gets the same answer.
+- **CLI.** `bba` exits `2`. It also reports this code locally for a bad flag, a passphrase given on the command line or in a file that is not mode `0600`, a non-loopback `http://` server, a redirect from the server (it never follows one), or `bba doc get` with the wrong doc key.

@@ -23,7 +23,7 @@ No CLI equivalent. The `bba` CLI has no streaming command, and the MCP server is
 
 ### Errors before the stream starts
 
-These come back as a normal HTTP response with the error envelope `{ code, message, retryable, retry_after_ms?, hint? }`, not as events:
+These come back as a normal HTTP response with the error envelope `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`, not as events:
 
 | Status | Code | When | What to do |
 |---|---|---|---|

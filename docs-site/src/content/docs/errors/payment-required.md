@@ -7,15 +7,26 @@ since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3
+**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** beta · **Since:** api v1
+
+## What it means
+
+No live BBA endpoint returns this code today. You meet it only from the `bba` CLI, which uses it when a server answers HTTP `402` with a body that is not a valid error envelope. Bounty payment problems use [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) instead, which is also a `402`.
+
+## How to fix it
+
+- **Read `message`.** The CLI sets it to `HTTP 402: <body>`, so it holds whatever the server or something in front of it sent.
+- **Check what answered.** BBA itself does not send a bare `402`, so look at the proxy or gateway between you and the server.
+- **Don't retry unchanged.** It is not retryable.
+- **CLI.** `bba` exits `3`.
 
 ## Example response
 
 ```json
-{ "code": "PAYMENT_REQUIRED", "message": "…", "retryable": false }
+{ "code": "PAYMENT_REQUIRED", "message": "…", "retryable": false, "doc_url": "%DOCS_ORIGIN%/errors/payment-required/" }
 ```
 
-What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).
+Every error uses the [error envelope](/api/conventions/errors/). For retries and backoff, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ## Returned by
 

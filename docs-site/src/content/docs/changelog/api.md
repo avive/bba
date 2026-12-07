@@ -6,6 +6,18 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — Discovery update (API v1, beta)
+
+- **Added:**
+  - `doc_url` on every error body, plus `Link: <doc_url>; rel="help"` on error responses.
+  - Error code `METHOD_NOT_ALLOWED` (405, not retryable, CLI exit `2`) for a known path called with the wrong method, with an `Allow` header. The closed set now has 33 codes.
+  - `GET /` and `GET /v1` negotiate Markdown, plain text or JSON onboarding (browsers get `302` to the docs).
+  - `GET /v1/openapi.json`, `GET /.well-known/api-catalog`, `GET /llms.txt`, `GET /robots.txt`, `GET /mcp/server-card`.
+  - `Link` headers (`service-doc`, `service-desc`) on every response.
+- **Changed:**
+  - Unknown paths still return `404 NOT_FOUND`, now with a `hint` naming the closest route. `/docs`, `/openapi.json`, `/swagger.json` and similar guesses redirect with `301`.
+  - `GET /v1/events/stream` documents only `since`; it never read `lane` or `limit`.
+
 ## 2026-12-07 — Cycle 4 update (API v1, beta)
 
 - **Added:**

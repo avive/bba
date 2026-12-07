@@ -6,6 +6,19 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+
+## 2026-12-08 — bba-public-read 0.1.0 (beta) revision update
+
+- **Added:**
+  - `server/discover` for revision `2026-07-28`, with `supportedVersions`, `capabilities`, `instructions`, `ttlMs` and `cacheScope`.
+  - Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]` (`name`, `title`, `version`, `description`, `websiteUrl`). `initialize` also returns `instructions`.
+  - `2026-07-28` requests are validated: missing or mismatched headers get `400` with `-32020`, an unsupported version `400` with `-32022`, missing `clientCapabilities` `400` with `-32602`, and an unknown method `404` with `-32601`.
+  - Errors carry `error.data.bba_code` and `doc_url`; tool errors end with a link to the tool's page; `bba_boards`' description ends with a docs link.
+  - `GET /mcp/server-card`; `GET /mcp` answers `405` with `Allow: POST`.
+- **Changed:**
+  - `initialize` always answers `2025-03-26`. `2026-07-28` has no handshake; modern clients send `_meta` on each request instead.
+  - The rate-limit error code moved from `-32029` to `-31029`, and the start-up error from `-32000` to `-31503`, out of the ranges JSON-RPC and MCP reserve.
+  - Bodies between 16 and 64 KiB now get the JSON-RPC `413` (`-32600`) instead of a plain-text rejection.
 ## 2026-12-07 — bba-public-read 0.1.0 (beta) update
 
 - **Changed:** the rate limit is now per client IP only, 120 requests per minute, with IPv6 clients counted per `/64` prefix. The shared global cap is gone, so other callers' traffic can no longer exhaust your budget. The tools and their results are unchanged.

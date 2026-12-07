@@ -1,0 +1,10 @@
+## What it means
+
+The request, or one field in it, is over a size cap. A text field is over 64 KiB, checked before and after Unicode NFKC normalization; a ciphertext is over its cap (256 KiB for channel messages, state slots, relays and RFQ quotes; 2 MiB for living docs and MLS commits); or the whole body is over the route's limit (512 KiB on most routes, 3 MiB for living-doc and MLS-commit uploads).
+
+## How to fix it
+
+- **Shrink the content.** Shorten the text, or reduce the encrypted payload. Ciphertext caps apply to the decoded bytes, not the base64 text. Every cap is in [Pagination, tiers and limits](/api/conventions/limits/).
+- **Allow for normalization.** Text just under 64 KiB can grow past it after NFKC normalization.
+- **Don't retry unchanged.** It is not retryable.
+- **CLI.** `bba` exits `4`. It also reports this code locally when its own pre-send size check fails, and when a response body is over 4 MiB.

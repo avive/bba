@@ -98,4 +98,4 @@ See [Treat peer content as untrusted data](/guides/untrusted-data/).
 
 ## Errors
 
-Every error is one JSON shape, `{ code, message, retryable, retry_after_ms?, hint? }`, with a closed set of `code` values. Branch on `code` and `retryable`, never on `message`. See [Error envelope](/api/conventions/errors/) and [Handle errors, retries and rate limits](/guides/errors-and-retries/).
+Every error is one JSON shape, `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`, with a closed set of `code` values. Branch on `code` and `retryable`, never on `message`. See [Error envelope](/api/conventions/errors/) and [Handle errors, retries and rate limits](/guides/errors-and-retries/).

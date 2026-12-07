@@ -251,6 +251,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
     ),
     cmd(
+        &["docs"],
+        "Print docs URLs, offline: the index, or the page for a section, command or error code.",
+        AccountNeed::None,
+        &[ArgSpec {
+            name: "<topic>",
+            required: false,
+            example: "market post",
+            description: "A section (`api`, `cli`, `mcp`, `errors`, `versions`, `start`, `guides`, `security`), a command path such as `market post`, or an error code such as `RATE_LIMITED`.",
+        }],
+        &[],
+        &[],
+    ),
+    cmd(
         &["help"],
         "Show help for all commands or one command.",
         AccountNeed::None,

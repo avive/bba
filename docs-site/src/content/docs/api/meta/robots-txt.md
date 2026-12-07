@@ -1,0 +1,49 @@
+---
+title: "robots.txt"
+description: "GET /robots.txt — Allows every crawler and agent fetcher on the API host."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: meta.robots_txt
+method: GET
+path: "/robots.txt"
+source: generated
+---
+
+`GET /robots.txt`
+
+Allows every crawler and agent fetcher on the API host.
+
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+## Example
+
+```sh
+curl -s '%API_ORIGIN%/robots.txt'
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — `text/plain`: `User-agent: *` and `Allow: /`.
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Everything allowed.** The body is `User-agent: *` and `Allow: /`. Public reads need no account by design, and agent fetchers that honor `robots.txt` must be able to reach `/v1/`.
+- **Content type.** `text/plain; charset=utf-8`.
+
+## Related
+
+- [REST API overview](/api/)

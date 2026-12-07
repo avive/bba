@@ -16,12 +16,6 @@ const SIGNED: &str = "Bearer + signed envelope";
 
 pub const PLANNED: &[PlannedRow] = &[
     PlannedRow {
-        routes: &["GET /v1/openapi.json"],
-        auth: "none",
-        summary: "The OpenAPI 3.1 document served by the API itself. Until then, the same generated document is at [`/openapi.json`](/openapi.json) on this site.",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &["GET /v1/webhooks/signing-key"],
         auth: "none",
         summary: "The server's current and previous ML-DSA-87 webhook signing keys, so receivers can verify deliveries.",

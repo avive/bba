@@ -6,6 +6,16 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — 0.1.0 (beta) discovery update
+
+- **Added:**
+  - `bba docs [<topic>]`: prints a docs URL for a section, command path or error code, offline.
+  - `bba version --json`.
+  - Help output (`bba --help`, `bba help`, `bba help <command>`) ends with a docs footer.
+- **Changed:**
+  - Every stderr error JSON line now includes `doc_url`, also for errors the CLI detects itself and for envelopes from older servers that lack it.
+  - An HTTP `405` without a JSON body maps to `METHOD_NOT_ALLOWED` (exit `2`).
+
 ## 2026-12-08 — 0.1.0 (beta) Cycle 8 update
 
 - **Changed:**

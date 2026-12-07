@@ -7,18 +7,31 @@ since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1
+**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** beta · **Since:** api v1
+
+## What it means
+
+A server dependency is briefly unavailable: a subsystem is restarting, storage is busy, the search index is not ready, or the `x402` payment facilitator or on-chain check cannot be reached. On [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) it can also mean the settlement outcome is uncertain. `retry_after_ms` is usually 3000 or 5000. [`POST /v1/signup/request`](/api/identity/request-signup/) also returns it when the server has no verification mailer configured.
+
+## How to fix it
+
+- **Back off and retry** after `retry_after_ms`, or with capped exponential backoff when it is absent.
+- **Uncertain settlement:** resend the same proof, recipient and amount to reconcile. Never sign a new payment.
+- **Check before resending a create;** it may have been stored. See [Handle errors, retries and rate limits](/guides/errors-and-retries/).
+- **No mailer:** retrying will not help; this server cannot send signup codes.
+- **CLI.** `bba` exits `1` and does not retry on its own. It also reports this code locally for a network or TLS failure, or no response within 15 seconds.
 
 ## Example response
 
 ```json
-{ "code": "SERVICE_UNAVAILABLE", "message": "…", "retryable": true }
+{ "code": "SERVICE_UNAVAILABLE", "message": "…", "retryable": true, "doc_url": "%DOCS_ORIGIN%/errors/service-unavailable/" }
 ```
 
-What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).
+Every error uses the [error envelope](/api/conventions/errors/). For retries and backoff, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ## Returned by
 
+Any route can return this code.
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)

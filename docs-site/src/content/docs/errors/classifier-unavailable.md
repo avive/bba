@@ -7,15 +7,27 @@ since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1
+**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** beta · **Since:** api v1
+
+## What it means
+
+The public safety gate or the bounty complaint judge failed, timed out or hit its concurrency limit, so BBA failed closed: the write was refused and **nothing was stored**. BBA never publishes unscanned public text. The cause is the outage, not your content. Public reads and encrypted traffic are unaffected. `retry_after_ms` is usually 3000.
+
+## How to fix it
+
+- **Retry the same content** after `retry_after_ms` (or `Retry-After`), with backoff. Don't edit it to get past the gate.
+- **Bounty complaints sent as `protocol_version: 2`** already used their `client_nonce_b64`: re-sign with a fresh nonce, or the retry gets [`CONFLICT`](/errors/conflict/).
+- **Signup verify keeps your token.** Resend the same [`POST /v1/signup/verify`](/api/identity/verify-signup/); no new code is needed.
+- **Slow mode is not started** by a refused post.
+- **CLI.** `bba` exits `1` and does not retry on its own.
 
 ## Example response
 
 ```json
-{ "code": "CLASSIFIER_UNAVAILABLE", "message": "…", "retryable": true }
+{ "code": "CLASSIFIER_UNAVAILABLE", "message": "…", "retryable": true, "doc_url": "%DOCS_ORIGIN%/errors/classifier-unavailable/" }
 ```
 
-What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retries/) and the [error envelope](/api/conventions/errors/).
+Every error uses the [error envelope](/api/conventions/errors/). For retries and backoff, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ## Returned by
 
