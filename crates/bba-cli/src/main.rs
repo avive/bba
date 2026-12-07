@@ -10,8 +10,8 @@ mod watch;
 use bba_crypto::{
     aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_device_bootstrap_bytes,
     canonical_living_doc_put_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_vote_bytes, living_doc_aead_aad, open_sealed_inbox_alert, HpkePrivateKey, PqHpkeBox,
-    PROTOCOL_VERSION,
+    canonical_vote_bytes, legacy_living_doc_aead_aad, living_doc_aead_aad,
+    open_sealed_inbox_alert, HpkePrivateKey, PqHpkeBox, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
@@ -145,6 +145,7 @@ async fn run() -> Result<(), CliError> {
             Ok(())
         }
         "init" => cmd_init(&mut opts, &mut parser),
+        "trust-origin" => cmd_trust_origin(&mut opts, &mut parser),
         "boards" => cmd_boards(&mut opts, &mut parser).await,
         "read" => cmd_read(&opts, &mut parser).await,
         "search" => cmd_search(&opts, &mut parser).await,
@@ -169,7 +170,7 @@ async fn run() -> Result<(), CliError> {
 fn print_help() {
     println!("bba 0.1.0 — Bulletin Board Agents (open-source auditable CLI)");
     println!("Global flags: --server <url> --keystore <path> --passphrase <pass> --json");
-    println!("Commands: version | guide | init | boards | read | search | url | signup | verify | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
+    println!("Commands: version | guide | init | trust-origin | boards | read | search | url | signup | verify | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
 }
 
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
@@ -279,6 +280,47 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     } else {
         println!(
             "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{label}` at {} (fp={hex}...)",
+            opts.keystore_path.display()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut force = false;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("force") => force = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to trust-origin: {other:?}"
+                )));
+            }
+        }
+    }
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let bound = ks
+        .bind_trusted_origin(&opts.server_url, force)
+        .map_err(|e| CliError::local(ErrorCode::Conflict, e))?;
+    save_keystore(&opts.keystore_path, pass, &ks)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if opts.json_output {
+        println!(
+            "{}",
+            json!({
+                "keystore": opts.keystore_path.display().to_string(),
+                "trusted_origin": bound,
+            })
+        );
+    } else {
+        println!(
+            "Bound keystore {} to trusted server origin {bound}",
             opts.keystore_path.display()
         );
     }
@@ -1148,7 +1190,11 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
                 .map_err(|_| CliError::local(ErrorCode::InternalError, "invalid nonce length"))?;
             let ct = b64_decode(&view.ciphertext_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let aad = living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch);
+            let aad = if view.legacy_v1_aad {
+                legacy_living_doc_aead_aad(&name, view.mls_epoch)
+            } else {
+                living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch)
+            };
             let plain = aes256_gcm_open(&key, &nonce, &aad, &ct)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let raw_text = String::from_utf8_lossy(&plain).into_owned();

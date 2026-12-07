@@ -4,7 +4,7 @@
 //! Shared identically between `bba-server` (Stage-0 pre-publish gate) and the
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization;
@@ -136,26 +136,135 @@ fn is_deceptive_control(ch: char) -> bool {
     )
 }
 
+/// Normalize a CommonMark reference label (trim, collapse ASCII whitespace runs to a single
+/// space, and lowercase) for matching shortcut reference images (`![label]`) against
+/// link reference definitions (`[label]: <url>`).
+fn normalize_ref_label(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_space = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+            in_space = false;
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// Check whether an HTML tag attribute span (between tag name and the first `<` or `>`)
+/// carries an external media attribute (`src`, `srcset`, or `href`). Stopping at `<` or `>`
+/// guarantees every byte in the input is scanned at most once across all tags.
+fn html_tag_has_media_attr(tail: &[u8]) -> bool {
+    let mut end = 0;
+    while end < tail.len() && tail[end] != b'>' && tail[end] != b'<' {
+        end += 1;
+    }
+    let span = &tail[..end];
+    const ATTRS: &[&[u8]] = &[b"src", b"href"];
+    for j in 0..span.len() {
+        let prev_ok = j == 0
+            || matches!(
+                span[j - 1],
+                b' ' | b'\t' | b'\n' | b'\r' | b'/' | b':' | b'"' | b'\''
+            );
+        if !prev_ok {
+            continue;
+        }
+        for &attr in ATTRS {
+            if span.len() >= j + attr.len() && span[j..j + attr.len()].eq_ignore_ascii_case(attr) {
+                let next = span.get(j + attr.len()).copied();
+                if matches!(next, Some(b'=' | b' ' | b'\t' | b'\n' | b'\r'))
+                    || (attr == b"src"
+                        && span.len() >= j + 6
+                        && span[j..j + 6].eq_ignore_ascii_case(b"srcset"))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Collect normalized CommonMark link reference definition labels (`[label]: ...`) in O(N).
+fn collect_ref_def_labels(s: &str) -> HashSet<String> {
+    let mut defs = HashSet::new();
+    for line in s.lines() {
+        // CommonMark allows up to 3 leading spaces before a link reference definition.
+        let lead_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if lead_spaces > 3 {
+            continue;
+        }
+        let rest = &line[lead_spaces..];
+        let Some(after_open) = rest.strip_prefix('[') else {
+            continue;
+        };
+        let bytes = after_open.as_bytes();
+        let mut idx = 0;
+        let mut escaped = false;
+        let mut closed_at = None;
+        while idx < bytes.len() && idx <= 1000 {
+            let b = bytes[idx];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'[' {
+                break;
+            } else if b == b']' {
+                closed_at = Some(idx);
+                break;
+            }
+            idx += 1;
+        }
+        if let Some(close_idx) = closed_at
+            && bytes.get(close_idx + 1) == Some(&b':')
+        {
+            let norm = normalize_ref_label(&after_open[..close_idx]);
+            if !norm.is_empty() {
+                defs.insert(norm);
+            }
+        }
+    }
+    defs
+}
+
 fn contains_markdown_image_embed(s: &str) -> bool {
     let bytes = s.as_bytes();
     // Single-pass O(N) stack scanner for Markdown image embeds (`![alt](url)`, nested
-    // `![alt [nested]](url)`, and reference-style `![alt][ref]` / `![alt] [ref]`).
-    // Every `![` pushes `true`, ordinary `[` pushes `false`, and each `]` pops at most once
-    // while advancing across trailing spaces/tabs that can never overlap another `]` scan.
-    let mut stack: Vec<bool> = Vec::new();
+    // `![alt [nested]](url)`, reference-style `![alt][ref]` / `![alt] [ref]`, and
+    // shortcut reference images `![label]` paired with a `[label]: <url>` definition).
+    // Every `![` pushes `(true, label_start, false)`, ordinary `[` pushes `(false, _, false)`,
+    // and each `]` pops at most once. Only leaf `![label]` spans (no nested brackets, <= 1000
+    // bytes) are eligible CommonMark shortcut labels, so spans are pairwise disjoint (strict O(N)).
+    let mut stack: Vec<(bool, usize, bool)> = Vec::new();
+    let mut shortcut_img_labels: HashSet<String> = HashSet::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'!' if bytes.get(i + 1) == Some(&b'[') => {
-                stack.push(true);
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((true, i + 2, false));
                 i += 2;
             }
             b'[' => {
-                stack.push(false);
+                if let Some(top) = stack.last_mut() {
+                    top.2 = true;
+                }
+                stack.push((false, i + 1, false));
                 i += 1;
             }
             b']' => {
-                if stack.pop() == Some(true) {
+                if let Some((true, start, nested)) = stack.pop() {
                     let mut k = i + 1;
                     while matches!(bytes.get(k), Some(b' ' | b'\t')) {
                         k += 1;
@@ -163,20 +272,42 @@ fn contains_markdown_image_embed(s: &str) -> bool {
                     if matches!(bytes.get(k), Some(b'(' | b'[')) {
                         return true;
                     }
+                    if !nested && i.saturating_sub(start) <= 1000 {
+                        let norm = normalize_ref_label(&s[start..i]);
+                        if !norm.is_empty() {
+                            shortcut_img_labels.insert(norm);
+                        }
+                    }
                 }
                 i += 1;
             }
             b'<' => {
-                const MEDIA_TAGS: &[&[u8]] = &[
+                const ALWAYS_MEDIA_TAGS: &[&[u8]] = &[
                     b"img", b"svg", b"picture", b"video", b"audio", b"iframe", b"object", b"embed",
                 ];
+                // HTML/SVG tags that overlap common programming generics (`Option<Image>`,
+                // `Stream<Source>`, `Result<Input, Error>`) are rejected when formatted as
+                // HTML tags with media attributes (`src`, `srcset`, `href`).
+                const ATTR_MEDIA_TAGS: &[&[u8]] = &[b"image", b"source", b"input"];
                 let tail = &bytes[i + 1..];
-                for &tag in MEDIA_TAGS {
+                for &tag in ALWAYS_MEDIA_TAGS {
                     if tail.len() >= tag.len()
                         && tail[..tag.len()].eq_ignore_ascii_case(tag)
                         && !tail
                             .get(tag.len())
-                            .is_some_and(u8::is_ascii_alphanumeric)
+                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                    {
+                        return true;
+                    }
+                }
+                for &tag in ATTR_MEDIA_TAGS {
+                    if tail.len() > tag.len()
+                        && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                        && matches!(
+                            tail[tag.len()],
+                            b' ' | b'\t' | b'\n' | b'\r' | b'/'
+                        )
+                        && html_tag_has_media_attr(&tail[tag.len()..])
                     {
                         return true;
                     }
@@ -186,6 +317,12 @@ fn contains_markdown_image_embed(s: &str) -> bool {
             _ => {
                 i += 1;
             }
+        }
+    }
+    if !shortcut_img_labels.is_empty() {
+        let ref_defs = collect_ref_def_labels(s);
+        if shortcut_img_labels.iter().any(|lbl| ref_defs.contains(lbl)) {
+            return true;
         }
     }
     false

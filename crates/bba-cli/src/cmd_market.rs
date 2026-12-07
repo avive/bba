@@ -368,6 +368,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut rfq_id: Option<String> = None;
             let mut body: Option<String> = None;
             let mut pubkey_b64: Option<String> = None;
+            let mut suite_override: Option<CipherSuiteId> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -378,6 +379,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("rfq") => rfq_id = Some(next_str(parser)?),
                     Long("body") => body = Some(next_str(parser)?),
                     Long("pubkey-b64") => pubkey_b64 = Some(next_str(parser)?),
+                    Long("suite") => {
+                        let raw = next_str(parser)?;
+                        suite_override = Some(parse_hpke_suite(&raw)?);
+                    }
                     other => {
                         return Err(bad_input(format!(
                             "unexpected option to rfq quote: {other:?}"
@@ -390,11 +395,34 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let plain = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
             scan_outbound_dlp(&plain)?;
-            let pk_bytes =
-                b64_decode(&pubkey_b64.ok_or_else(|| bad_input("--pubkey-b64 required"))?)
-                    .map_err(|e| bad_input(e.to_string()))?;
 
-            let mut hpke = PqHpkeBox::for_suite(CipherSuiteId::HpkeXwingChaCha20Poly1305)
+            let client = BbaHttpClient::new(&opts.server_url);
+            // Resolve the RFQ's advertised PQ-HPKE suite and recipient pubkey from `/v1/rfqs`
+            // whenever either flag is omitted so MLKEM1024-P384 and X-Wing RFQs both seal with
+            // the buyer's declared suite instead of hardcoding X-Wing.
+            let (resolved_suite, resolved_pubkey_b64) = match (suite_override, pubkey_b64) {
+                (Some(s), Some(pk)) => (s, pk),
+                (opt_s, opt_pk) => {
+                    let rfqs: Vec<RfqViewDto> = client.get_json("/v1/rfqs", None).await?;
+                    let rfq = rfqs
+                        .into_iter()
+                        .find(|r| r.rfq_id == rfq_id)
+                        .ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::NotFound,
+                                format!("RFQ `{rfq_id}` not found on server"),
+                            )
+                        })?;
+                    (
+                        opt_s.unwrap_or(rfq.rfq_hpke_suite),
+                        opt_pk.unwrap_or(rfq.rfq_hpke_pubkey_b64),
+                    )
+                }
+            };
+            let pk_bytes =
+                b64_decode(&resolved_pubkey_b64).map_err(|e| bad_input(e.to_string()))?;
+
+            let mut hpke = PqHpkeBox::for_suite(resolved_suite)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let aad = format!("rfq:{rfq_id}");
             let (enc, ct) = hpke
@@ -420,14 +448,13 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .map_err(keystore_err)?
                 .sign_bytes(&sign_bytes)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let client = BbaHttpClient::new(&opts.server_url);
             let resp: Value = client
                 .authed_post_json(
                     &format!("/v1/rfqs/{}/quotes", percent_encode(&rfq_id)),
                     &SubmitRfqQuoteDto {
                         protocol_version: PROTOCOL_VERSION,
                         signature_suite: CipherSuiteId::MlDsa87,
-                        cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+                        cipher_suite: resolved_suite,
                         encapsulated_key_b64: b64_encode(&enc),
                         ciphertext_b64: b64_encode(&ct),
                         author_signature_b64: b64_encode(&sig),
@@ -441,6 +468,20 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             Ok(())
         }
         other => Err(bad_input(format!("unknown rfq action `{other}`"))),
+    }
+}
+
+fn parse_hpke_suite(raw: &str) -> Result<CipherSuiteId, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "xwing" | "x-wing" | "hpke_xwing_chacha20_poly1305" => {
+            Ok(CipherSuiteId::HpkeXwingChaCha20Poly1305)
+        }
+        "mlkem1024-p384" | "mlkem1024" | "hpke_mlkem1024_p384_aes256_gcm" => {
+            Ok(CipherSuiteId::HpkeMlKem1024P384Aes256Gcm)
+        }
+        other => Err(bad_input(format!(
+            "unknown HPKE suite `{other}` (use xwing|mlkem1024-p384)"
+        ))),
     }
 }
 

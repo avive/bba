@@ -39,6 +39,11 @@ pub struct LocalKeystoreState {
     /// session so changing `--server` / `BBA_SERVER` never leaks credentials to another origin.
     #[serde(default)]
     session_origin: Option<String>,
+    /// Persistent trusted server origin (`scheme://host[:port]`) binding this keystore's
+    /// device identity independently of short-lived session state so expired or legacy
+    /// keystores never silently authenticate against an untrusted `--server` origin.
+    #[serde(default)]
+    trusted_origin: Option<String>,
 }
 
 impl Drop for LocalKeystoreState {
@@ -63,6 +68,7 @@ impl std::fmt::Debug for LocalKeystoreState {
             .field("has_session_token", &self.session_token.is_some())
             .field("session_expires_at_ms", &self.session_expires_at_ms)
             .field("session_origin", &self.session_origin)
+            .field("trusted_origin", &self.trusted_origin)
             .finish()
     }
 }
@@ -95,7 +101,59 @@ impl LocalKeystoreState {
             session_token: None,
             session_expires_at_ms: None,
             session_origin: None,
+            trusted_origin: None,
         })
+    }
+
+    /// Return the keystore's bound server origin, falling back to `session_origin` for
+    /// keystores persisted before `trusted_origin` was stored separately.
+    pub fn effective_trusted_origin(&self) -> Option<&str> {
+        self.trusted_origin
+            .as_deref()
+            .or(self.session_origin.as_deref())
+    }
+
+    /// Fail closed unless this keystore is explicitly bound to `server_url`'s normalized
+    /// origin. Prevents both cross-origin Bearer replay and silent Device ML-DSA-87
+    /// challenge signing against a different or untrusted `--server` / `BBA_SERVER`.
+    pub fn ensure_trusted_origin(&self, server_url: &str) -> Result<(), String> {
+        let target = normalize_server_origin(server_url);
+        let Some(bound) = self.effective_trusted_origin() else {
+            return Err(
+                "legacy keystore has no bound server origin; run `bba trust-origin --server <url>` to bind it explicitly"
+                    .into(),
+            );
+        };
+        if bound != target {
+            return Err(format!(
+                "refusing to authenticate keystore bound to `{bound}` against different server origin `{target}`"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Explicitly bind (or with `force = true`, rebind) this keystore's trusted server
+    /// origin and purge any cached session minted for another or unbound origin.
+    pub fn bind_trusted_origin(&mut self, server_url: &str, force: bool) -> Result<String, String> {
+        let target = normalize_server_origin(server_url);
+        if let Some(existing) = self.effective_trusted_origin()
+            && existing != target
+            && !force
+        {
+            return Err(format!(
+                "keystore is already bound to `{existing}`; pass --force to rebind to `{target}`"
+            ));
+        }
+        self.trusted_origin = Some(target.clone());
+        if self.session_origin.as_deref() != Some(target.as_str()) {
+            if let Some(old) = self.session_token.as_mut() {
+                old.zeroize();
+            }
+            self.session_token = None;
+            self.session_expires_at_ms = None;
+            self.session_origin = None;
+        }
+        Ok(target)
     }
 
     /// Persist a freshly minted Bearer session bound strictly to `server_url`'s normalized origin.
@@ -103,45 +161,47 @@ impl LocalKeystoreState {
         if let Some(old) = self.session_token.as_mut() {
             old.zeroize();
         }
+        let origin = normalize_server_origin(server_url);
         self.session_token = Some(token);
         self.session_expires_at_ms = Some(expires_at_ms);
-        self.session_origin = Some(normalize_server_origin(server_url));
+        self.session_origin = Some(origin.clone());
+        self.trusted_origin = Some(origin);
     }
 
-    /// Clear and zeroize any cached Bearer session token while preserving agent/device identity.
+    /// Clear and zeroize any cached Bearer session token while preserving agent/device
+    /// identity and the persistent `trusted_origin` server binding.
     pub fn clear_session(&mut self) {
+        if self.trusted_origin.is_none() {
+            self.trusted_origin = self.session_origin.take();
+        } else {
+            self.session_origin = None;
+        }
         if let Some(old) = self.session_token.as_mut() {
             old.zeroize();
         }
         self.session_token = None;
         self.session_expires_at_ms = None;
-        self.session_origin = None;
     }
 
-    /// Return the cached Bearer session token ONLY when it is explicitly bound to `server_url`'s
-    /// normalized origin and has more than 5 seconds of remaining lifetime.
+    /// Return the cached Bearer session token ONLY when this keystore is explicitly bound
+    /// to `server_url`'s normalized origin and the cached token has >5 s remaining lifetime.
     ///
-    /// - Returns `Err(...)` if a cached token is bound to a DIFFERENT origin (preventing cross-origin
-    ///   credential leakage when `--server` / `BBA_SERVER` changes).
-    /// - Returns `Ok(None)` if no session is cached, if the session is expired/near-expiry, OR if a
-    ///   legacy keystore lacks `session_origin` (forcing origin-bound re-authentication instead of
-    ///   blindly sending an unbound token).
+    /// - Returns `Err(...)` if the keystore is unbound (legacy) OR bound to a DIFFERENT
+    ///   origin (preventing both Bearer leakage and silent challenge re-auth to another origin).
+    /// - Returns `Ok(None)` when the keystore IS bound to `server_url` and simply needs
+    ///   a fresh device session via `/v1/auth/challenge`.
     pub fn valid_session_for_origin(
         &self,
         server_url: &str,
         now_ms: u64,
     ) -> Result<Option<&str>, String> {
+        self.ensure_trusted_origin(server_url)?;
         let Some(tok) = self.session_token.as_deref() else {
             return Ok(None);
         };
-        let Some(bound) = self.session_origin.as_deref() else {
-            return Ok(None);
-        };
         let target = normalize_server_origin(server_url);
-        if bound != target {
-            return Err(format!(
-                "refusing to send cached session token bound to `{bound}` to different server origin `{target}`"
-            ));
+        if self.session_origin.as_deref() != Some(target.as_str()) {
+            return Ok(None);
         }
         if self
             .session_expires_at_ms

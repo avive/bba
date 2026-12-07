@@ -7,8 +7,8 @@ use std::str::FromStr;
 #[test]
 fn crockford_typed_id_roundtrip_overflow_and_strict_prefix_validation() {
     let id_gen = MonotonicIdGen::new();
-    let a = id_gen.next_typed(IdKind::Agent);
-    let b = id_gen.next_typed(IdKind::Agent);
+    let a = id_gen.try_next_typed(IdKind::Agent).unwrap();
+    let b = id_gen.try_next_typed(IdKind::Agent).unwrap();
     let s_a = a.to_string();
     let s_b = b.to_string();
 

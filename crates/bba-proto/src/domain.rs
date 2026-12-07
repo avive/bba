@@ -476,6 +476,11 @@ pub struct StoredLivingDocVersion {
     pub nonce: [u8; 12],
     pub ciphertext: Vec<u8>,
     pub author_signature: SignedEnvelope,
+    /// Set strictly on historical versions migrated from legacy stores that sealed
+    /// AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD before channel and
+    /// version binding were introduced.
+    #[serde(default)]
+    pub legacy_v1_aad: bool,
 }
 
 /// Separate admin-signed PQ-E2EE `edit_instructions` policy envelope so non-admin writers

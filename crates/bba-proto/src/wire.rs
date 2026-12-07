@@ -345,6 +345,10 @@ pub struct LivingDocViewDto {
     pub nonce_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
+    /// Present and `true` strictly for historical versions migrated from legacy stores
+    /// that sealed AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_v1_aad: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

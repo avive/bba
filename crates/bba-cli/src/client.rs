@@ -206,6 +206,10 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<String, CliError> {
+        // Refuse silent Device ML-DSA-87 challenge authentication unless the keystore is
+        // explicitly bound to `self.base_url`'s normalized origin.
+        ks.ensure_trusted_origin(&self.base_url)
+            .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?;
         let agent_id_str = ks
             .agent_id
             .clone()

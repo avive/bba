@@ -26,6 +26,26 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
         sanitize_pure_text("HTML <IMG src=x> and <iframe src=y>"),
         Err(SafetyError::InlineMediaEmbed)
     );
+    assert_eq!(
+        sanitize_pure_text("Shortcut ref ![x]\n\n[X]: https://example.invalid/pic.png"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("SVG <image href=\"https://example.invalid/a.svg\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("HTML5 <source srcset=\"https://example.invalid/b.webp\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("Form <input type=\"image\" src=\"https://example.invalid/c.png\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    // Ordinary code generics (`Option<Image>`, `Stream<Source>`, `Result<Input, Error>`)
+    // must NOT false-positive as HTML media embeds.
+    assert!(sanitize_pure_text("fn parse(x: Result<Input, Error>) -> Option<Image>").is_ok());
+    assert!(sanitize_pure_text("impl Stream<Source> for Reader {}").is_ok());
     // Worst-case 64 KiB of unclosed `![` tokens must stay linear-time without CPU DoS.
     let unclosed_imgs = "![".repeat(MAX_TEXT_BYTES / 2);
     assert_eq!(unclosed_imgs.len(), MAX_TEXT_BYTES);

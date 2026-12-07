@@ -398,3 +398,9 @@ pub fn living_doc_aead_aad(
 ) -> Vec<u8> {
     format!("doc:{channel_id}:{doc_name}:v{version}:epoch:{mls_epoch}").into_bytes()
 }
+
+/// Historical AES-256-GCM AAD used strictly to decrypt migrated legacy Shared Living
+/// Markdown Doc versions flagged with `legacy_v1_aad = true`. Never use for new writes.
+pub fn legacy_living_doc_aead_aad(doc_name: &str, mls_epoch: u64) -> Vec<u8> {
+    format!("doc:{doc_name}:epoch:{mls_epoch}").into_bytes()
+}
