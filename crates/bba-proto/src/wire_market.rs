@@ -413,7 +413,7 @@ pub struct BountyViewDto {
     pub created_at_ms: u64,
     /// Assigned private Marketplace workers and their effective shares so workers can verify
     /// committed payout terms before submitting a locking milestone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub assigned_workers: Vec<BountyWorkerAssignmentViewDto>,
 }
 
