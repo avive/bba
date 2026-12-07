@@ -24,7 +24,7 @@ use aws_lc_rs::hmac;
 use aws_lc_rs::signature::{
     KeyPair as _, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
 };
-use bba_proto::{CipherSuiteId, DeviceAuthCert, SignedEnvelope};
+use bba_proto::{b64_decode, b64_encode, CipherSuiteId, DeviceAuthCert, SignedEnvelope};
 use hpke_rs::hpke_types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm};
 use hpke_rs::{Hpke, Mode};
 pub use hpke_rs::{HpkePrivateKey, HpkePublicKey};
@@ -290,6 +290,73 @@ pub fn verify_device_auth_cert(
     verify_ml_dsa_87(root_public_key, &msg, &cert.root_signature)
 }
 
+/// Backward-compatible serde helper that encodes binary fields as compact base64 strings
+/// in human-readable formats (JSON) while accepting both base64 strings and legacy `[u8]`
+/// integer arrays on deserialization, and using native raw byte sequences in binary formats.
+pub mod serde_b64_or_bytes {
+    use super::{b64_decode, b64_encode};
+    use serde::de::{SeqAccess, Visitor};
+    use serde::{Deserializer, Serializer};
+    use std::fmt;
+
+    pub fn serialize<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        if serializer.is_human_readable() {
+            serializer.serialize_str(&b64_encode(bytes))
+        } else {
+            serializer.serialize_bytes(bytes)
+        }
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct BytesOrB64Visitor;
+
+        impl<'de> Visitor<'de> for BytesOrB64Visitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a base64 string or a sequence of bytes")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                b64_decode(v).map_err(E::custom)
+            }
+
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(v.to_vec())
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(b) = seq.next_element::<u8>()? {
+                    out.push(b);
+                }
+                Ok(out)
+            }
+        }
+
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_any(BytesOrB64Visitor)
+        } else {
+            deserializer.deserialize_byte_buf(BytesOrB64Visitor)
+        }
+    }
+}
+
 /// Independent per-machine device key bundle (ML-DSA-87 signing key + RFC 9180 PQ-HPKE keypair).
 /// Stored encrypted at rest inside the open-source `bba` CLI Argon2id keystore; never shared across hosts.
 #[derive(Clone, Serialize, Deserialize)]
@@ -297,7 +364,9 @@ pub struct DeviceKeyMaterial {
     pub label: String,
     pub signing_seed: [u8; ML_DSA_87_SEED_BYTES],
     pub hpke_suite: CipherSuiteId,
+    #[serde(with = "serde_b64_or_bytes")]
     pub hpke_private_key: Vec<u8>,
+    #[serde(with = "serde_b64_or_bytes")]
     pub hpke_public_key: Vec<u8>,
 }
 
@@ -399,6 +468,7 @@ pub struct SealedKeystore {
     pub suite: CipherSuiteId,
     pub salt: [u8; 16],
     pub nonce: [u8; 12],
+    #[serde(with = "serde_b64_or_bytes")]
     pub ciphertext: Vec<u8>,
 }
 
@@ -490,6 +560,30 @@ impl PqHpkeBox {
             .generate_key_pair()
             .map_err(|e| CryptoError::Hpke(format!("{e:?}")))?;
         Ok(kp.into_keys())
+    }
+
+    /// Deterministically derive an RFC 9180 PQ-HPKE keypair from high-entropy input keying
+    /// material (`ikm`, >= 64 bytes recommended across both X-Wing and MLKEM1024-P384).
+    pub fn derive_keypair(
+        &self,
+        ikm: &[u8],
+    ) -> Result<(HpkePrivateKey, HpkePublicKey), CryptoError> {
+        let kp = self
+            .hpke
+            .derive_key_pair(ikm)
+            .map_err(|e| CryptoError::Hpke(format!("{e:?}")))?;
+        Ok(kp.into_keys())
+    }
+
+    /// Generate a fresh high-entropy seed (`64` bytes) and derive the corresponding RFC 9180
+    /// PQ-HPKE `(private_key, public_key)` pair so callers (such as CLI ephemeral RFQ keys)
+    /// can persist only the compact seed and deterministically reconstruct both keys offline.
+    pub fn generate_seeded_keypair(
+        &self,
+    ) -> Result<(Zeroizing<Vec<u8>>, HpkePrivateKey, HpkePublicKey), CryptoError> {
+        let seed = Zeroizing::new(random_bytes::<64>()?.to_vec());
+        let (sk, pk) = self.derive_keypair(&seed)?;
+        Ok((seed, sk, pk))
     }
 
     pub fn seal_oneshot(

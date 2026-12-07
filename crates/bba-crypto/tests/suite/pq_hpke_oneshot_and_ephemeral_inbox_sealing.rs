@@ -21,6 +21,20 @@ fn pq_hpke_oneshot_rfq_and_ephemeral_inbox_sealing() {
         assert!(box_hpke
             .open_oneshot(&enc, &sk, b"bba-rfq-quote-v1", b"rfq:9999", &ct)
             .is_err());
+
+        // Seeded deterministic keypair derivation must reconstruct identical `(sk, pk)` offline
+        // and decrypt quotes sealed to the derived public key.
+        let (seed, seeded_sk, seeded_pk) = box_hpke.generate_seeded_keypair().unwrap();
+        let (derived_sk, derived_pk) = box_hpke.derive_keypair(&seed).unwrap();
+        assert_eq!(seeded_sk.as_slice(), derived_sk.as_slice());
+        assert_eq!(seeded_pk.as_slice(), derived_pk.as_slice());
+        let (enc2, ct2) = box_hpke
+            .seal_oneshot(&seeded_pk, b"bba-rfq-quote-v1", b"rfq:9002", quote)
+            .unwrap();
+        let pt2 = box_hpke
+            .open_oneshot(&enc2, &derived_sk, b"bba-rfq-quote-v1", b"rfq:9002", &ct2)
+            .unwrap();
+        assert_eq!(pt2, quote);
     }
 
     // Ephemeral-RAM inbox alert sealing hides plaintext completely and decrypts cleanly.

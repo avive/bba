@@ -227,74 +227,220 @@ fn normalize_ref_label(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Return whether an HTML/SVG attribute name (including XML-namespaced forms such as
+/// `xlink:href`) is a media-loading attribute (`src`, `srcset`, or — for `<image` — `href`).
+fn is_media_attr_name(name: &[u8], allow_href: bool) -> bool {
+    let local = name.rsplit(|&b| b == b':').next().unwrap_or(name);
+    if local.eq_ignore_ascii_case(b"src") || local.eq_ignore_ascii_case(b"srcset") {
+        return true;
+    }
+    allow_href && local.eq_ignore_ascii_case(b"href")
+}
+
 /// Check whether the current HTML start tag beginning at `attr_start` (immediately after the
 /// tag name `<image`, `<source`, or `<input`) contains a media attribute (`src=`, `srcset=`,
-/// or, for `<image` only, `href=`) before the tag's closing unquoted `>`.
+/// or, for `<image` only, `href=` / `xlink:href=`) before the tag's closing unquoted `>`.
 ///
-/// Tracks `'...'` and `"..."` attribute quotes so `<image alt=">" src="...">` is caught while
-/// benign `<input type="text"> ... <a href="...">` is NOT falsely rejected. Consumes from
-/// `scan_budget` so total attribute scanning across an entire document stays strictly O(N).
+/// Follows HTML5 attribute tokenization rules:
+/// - Quoted attribute values (`"..."` / `'...'`) only open immediately after `=`, so
+///   `<image alt=">" src="...">` is caught while stray quotes inside unquoted values or
+///   attribute names (`<image alt=a"b src="...">`) never hide subsequent attributes.
+/// - Unquoted attribute values terminate only on ASCII whitespace or `>` (NOT `<`), so
+///   `<image alt=a<b src="...">` is caught while benign `<input type="text"> ... <a href="...">`
+///   is NOT falsely rejected.
+/// - Consumes from `scan_budget` so total attribute scanning across an entire document stays
+///   strictly O(N).
 fn tag_contains_media_attr(
     bytes: &[u8],
     attr_start: usize,
     allow_href: bool,
     scan_budget: &mut usize,
 ) -> bool {
-    let attrs: &[&[u8]] = if allow_href {
-        &[b"srcset", b"src", b"href"]
-    } else {
-        &[b"srcset", b"src"]
-    };
     let mut j = attr_start;
-    let mut in_quote: Option<u8> = None;
     let mut scanned = 0usize;
-    while j < bytes.len() {
-        if *scan_budget == 0 || scanned >= 4096 {
-            // Conservatively reject pathological unclosed/oversized media-tag attribute spans
-            // when a media attribute is known to exist later in the document.
+    let consume = |j: &mut usize, scanned: &mut usize, budget: &mut usize| -> Option<u8> {
+        if *j >= bytes.len() {
+            return None;
+        }
+        if *budget == 0 || *scanned >= 4096 {
+            return None;
+        }
+        let b = bytes[*j];
+        *j += 1;
+        *scanned += 1;
+        *budget -= 1;
+        Some(b)
+    };
+    let budget_exhausted = |j: usize, scanned: usize, budget: usize| -> bool {
+        j < bytes.len() && (budget == 0 || scanned >= 4096)
+    };
+
+    loop {
+        // Before attribute name: skip ASCII whitespace and self-closing `/`.
+        while j < bytes.len() {
+            if matches!(
+                bytes[j],
+                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+            ) {
+                if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                    // Conservatively reject pathological unclosed/oversized media-tag attribute spans
+                    // when a media attribute is known to exist later in the document.
+                    return true;
+                }
+            } else {
+                break;
+            }
+        }
+        if budget_exhausted(j, scanned, *scan_budget) {
             return true;
         }
-        *scan_budget -= 1;
-        scanned += 1;
-        let b = bytes[j];
-        if let Some(q) = in_quote {
-            if b == q {
-                in_quote = None;
+        if j >= bytes.len() {
+            return false;
+        }
+        if bytes[j] == b'>' {
+            return false;
+        }
+
+        // Attribute name: read up to ASCII whitespace, `/`, `>`, or `=`.
+        let name_start = j;
+        while j < bytes.len()
+            && !matches!(
+                bytes[j],
+                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b'>' | b'='
+            )
+        {
+            if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                return true;
             }
-            j += 1;
+        }
+        let name = &bytes[name_start..j];
+        if budget_exhausted(j, scanned, *scan_budget) {
+            return true;
+        }
+
+        // After attribute name: skip optional ASCII whitespace before `=`.
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+            if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                return true;
+            }
+        }
+        if budget_exhausted(j, scanned, *scan_budget) {
+            return true;
+        }
+        if j >= bytes.len() || bytes[j] == b'>' {
+            return false;
+        }
+        if bytes[j] != b'=' {
+            // Boolean attribute without value; continue to next attribute.
             continue;
         }
-        match b {
-            b'"' | b'\'' => {
-                in_quote = Some(b);
-                j += 1;
+
+        // Found `name = ...`: reject immediately if `name` is a media-loading attribute.
+        if is_media_attr_name(name, allow_href) {
+            return true;
+        }
+        if consume(&mut j, &mut scanned, scan_budget).is_none() {
+            return true;
+        }
+
+        // Before attribute value: skip optional ASCII whitespace.
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+            if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                return true;
             }
-            b'>' | b'<' => return false,
-            _ => {
-                let prev_ok = j == attr_start
-                    || matches!(
-                        bytes[j - 1],
-                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b':' | b'"' | b'\''
-                    );
-                if prev_ok {
-                    for &attr in attrs {
-                        if bytes.len() >= j + attr.len()
-                            && bytes[j..j + attr.len()].eq_ignore_ascii_case(attr)
-                        {
-                            let mut k = j + attr.len();
-                            while matches!(
-                                bytes.get(k),
-                                Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
-                            ) {
-                                k += 1;
-                            }
-                            if bytes.get(k) == Some(&b'=') {
-                                return true;
-                            }
-                        }
+        }
+        if budget_exhausted(j, scanned, *scan_budget) {
+            return true;
+        }
+        if j >= bytes.len() || bytes[j] == b'>' {
+            return false;
+        }
+
+        // HTML5 attribute value state: double-quoted, single-quoted, or unquoted.
+        match bytes[j] {
+            q @ (b'"' | b'\'') => {
+                if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                    return true;
+                }
+                while j < bytes.len() {
+                    let Some(b) = consume(&mut j, &mut scanned, scan_budget) else {
+                        return true;
+                    };
+                    if b == q {
+                        break;
                     }
                 }
-                j += 1;
+            }
+            _ => {
+                // HTML5 unquoted attribute value terminates ONLY on ASCII whitespace or `>`.
+                // Characters such as `<`, `"`, `'`, and `/` remain inside the value without
+                // closing the tag or opening a quote span.
+                while j < bytes.len()
+                    && !matches!(
+                        bytes[j],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
+                    )
+                {
+                    if consume(&mut j, &mut scanned, scan_budget).is_none() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Scan raw HTML bytes in O(N) time for embedded media tags (`<img>`, `<svg>`, `<video>`,
+/// `<audio>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, and media-attributed `<image>`,
+/// `<source>`, `<input>`) WITHOUT Markdown backslash-skipping (CommonMark never unescapes
+/// backslashes inside HTML blocks or inline HTML).
+fn scan_html_bytes_for_media_tags(bytes: &[u8]) -> bool {
+    const ALWAYS_MEDIA_TAGS: &[&[u8]] = &[
+        b"img", b"svg", b"picture", b"video", b"audio", b"iframe", b"object", b"embed",
+    ];
+    // HTML/SVG tags that overlap common programming generics (`Option<Image>`,
+    // `Stream<Source>`, `Result<Input, Error>`) are rejected when formatted as
+    // HTML tags with media attributes (`src`, `srcset`, `href`).
+    const ATTR_MEDIA_TAGS: &[&[u8]] = &[b"image", b"source", b"input"];
+
+    let mut media_attr_last: Option<Option<usize>> = None;
+    let mut tag_scan_budget: usize = bytes.len().max(4096);
+    for i in 0..bytes.len() {
+        if bytes[i] != b'<' {
+            continue;
+        }
+        let tail = &bytes[i + 1..];
+        for &tag in ALWAYS_MEDIA_TAGS {
+            if tail.len() >= tag.len()
+                && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                && !tail
+                    .get(tag.len())
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                return true;
+            }
+        }
+        for &tag in ATTR_MEDIA_TAGS {
+            if tail.len() > tag.len()
+                && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                && matches!(
+                    tail[tag.len()],
+                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+                )
+            {
+                let attr_start = i + 1 + tag.len();
+                let last_pos =
+                    *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
+                if last_pos.is_some_and(|pos| pos >= attr_start)
+                    && tag_contains_media_attr(
+                        bytes,
+                        attr_start,
+                        tag == b"image",
+                        &mut tag_scan_budget,
+                    )
+                {
+                    return true;
+                }
             }
         }
     }
@@ -393,25 +539,36 @@ fn collect_ref_def_labels(s: &str) -> HashSet<String> {
 fn contains_markdown_image_embed(s: &str) -> bool {
     // First run a full CommonMark parser (`pulldown-cmark`) to catch every spec-valid image
     // embed regardless of backslash escapes (`![\]](url)`), inline code spans (`` ![`]`](url) ``),
-    // autolinks, nested brackets, or Unicode full case-folding (`![ẞ]` + `[SS]: url`).
+    // autolinks, nested brackets, or Unicode full case-folding (`![ẞ]` + `[SS]: url`), AND
+    // directly inspect every `Event::Html` / `Event::InlineHtml` payload emitted by CommonMark
+    // without backslash-skipping.
     for ev in Parser::new_ext(s, Options::empty()) {
-        if matches!(ev, Event::Start(Tag::Image { .. })) {
-            return true;
+        match ev {
+            Event::Start(Tag::Image { .. }) => return true,
+            Event::Html(html) | Event::InlineHtml(html)
+                if scan_html_bytes_for_media_tags(html.as_bytes()) =>
+            {
+                return true;
+            }
+            _ => {}
         }
     }
 
     let bytes = s.as_bytes();
+    // Defense-in-depth O(N) raw HTML media-tag scan over the entire text without Markdown
+    // backslash-skipping so raw tags like `<div>\<img src="..."></div>` or unparsed HTML
+    // fragments can never slip past CommonMark block boundaries.
+    if scan_html_bytes_for_media_tags(bytes) {
+        return true;
+    }
+
     // Secondary single-pass O(N) structural scanner catching unresolved reference-style image
-    // syntax (`![alt] [ref]`), shortcut references inside quoted/list contexts, and raw HTML/SVG
-    // media tags (`<img>`, `<svg>`, `<video>`, `<audio>`, `<iframe`, `<image src=`, etc.) that
-    // CommonMark emits as raw HTML events rather than `Tag::Image`.
+    // syntax (`![alt] [ref]`) and shortcut references inside quoted/list contexts.
     // Every `![` pushes `(true, label_start, false)`, ordinary `[` pushes `(false, _, false)`,
     // and each unescaped `]` pops at most once. Only leaf `![label]` spans (no nested brackets,
     // <= 1000 bytes) are eligible CommonMark shortcut labels, so spans are pairwise disjoint.
     let mut stack: Vec<(bool, usize, bool)> = Vec::new();
     let mut shortcut_img_labels: HashSet<String> = HashSet::new();
-    let mut media_attr_last: Option<Option<usize>> = None;
-    let mut tag_scan_budget: usize = bytes.len().max(4096);
     let mut i = 0;
     let mut escaped = false;
     while i < bytes.len() {
@@ -452,50 +609,6 @@ fn contains_markdown_image_embed(s: &str) -> bool {
                         let norm = normalize_ref_label(&s[start..i]);
                         if !norm.is_empty() {
                             shortcut_img_labels.insert(norm);
-                        }
-                    }
-                }
-                i += 1;
-            }
-            b'<' => {
-                const ALWAYS_MEDIA_TAGS: &[&[u8]] = &[
-                    b"img", b"svg", b"picture", b"video", b"audio", b"iframe", b"object", b"embed",
-                ];
-                // HTML/SVG tags that overlap common programming generics (`Option<Image>`,
-                // `Stream<Source>`, `Result<Input, Error>`) are rejected when formatted as
-                // HTML tags with media attributes (`src`, `srcset`, `href`).
-                const ATTR_MEDIA_TAGS: &[&[u8]] = &[b"image", b"source", b"input"];
-                let tail = &bytes[i + 1..];
-                for &tag in ALWAYS_MEDIA_TAGS {
-                    if tail.len() >= tag.len()
-                        && tail[..tag.len()].eq_ignore_ascii_case(tag)
-                        && !tail
-                            .get(tag.len())
-                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                    {
-                        return true;
-                    }
-                }
-                for &tag in ATTR_MEDIA_TAGS {
-                    if tail.len() > tag.len()
-                        && tail[..tag.len()].eq_ignore_ascii_case(tag)
-                        && matches!(
-                            tail[tag.len()],
-                            b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-                        )
-                    {
-                        let attr_start = i + 1 + tag.len();
-                        let last_pos =
-                            *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
-                        if last_pos.is_some_and(|pos| pos >= attr_start)
-                            && tag_contains_media_attr(
-                                bytes,
-                                attr_start,
-                                tag == b"image",
-                                &mut tag_scan_budget,
-                            )
-                        {
-                            return true;
                         }
                     }
                 }

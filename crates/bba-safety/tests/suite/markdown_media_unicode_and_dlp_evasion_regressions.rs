@@ -21,9 +21,26 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         sanitize_pure_text("![\u{1E9E}]\n\n[SS]: https://example.invalid/pic.png"),
         Err(SafetyError::InlineMediaEmbed)
     );
-    // HTML media embeds with quoted `>` attribute bypasses and SVG `<image>`
+    // HTML media embeds with quoted `>` attribute bypasses, backslash inside HTML blocks,
+    // unquoted `<` / stray quotes in HTML5 attributes, and SVG `<image>` (`xlink:href`)
     assert_eq!(
         sanitize_pure_text(r#"<image alt=">" src="https://example.invalid/a.png">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<div>\<img src="https://example.invalid/p.png"></div>"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<image alt=a<b src="https://example.invalid/p.png">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<image alt=a"b src="https://example.invalid/p.png">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<image alt="x"xlink:href="https://example.invalid/p.png">"#),
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(

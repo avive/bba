@@ -402,3 +402,21 @@ pub struct CreateFlagDto {
     pub reason: String,
     pub signature_b64: String,
 }
+
+/// Authorized reviewed dismissal of a flagged target (`POST /v1/flags/{id}/resolve`),
+/// recording `flr:` and cancelling any pending `SpamCleanup24h` without deleting the document.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ResolveFlagDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub resolution: String,
+    #[serde(default)]
+    pub reason: String,
+    pub signature_b64: String,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+}

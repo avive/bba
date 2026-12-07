@@ -346,6 +346,20 @@ pub struct MlsCommitViewDto {
     pub created_at_ms: u64,
     pub commit_ciphertext_b64: String,
     pub author_signature_b64: String,
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default)]
+    pub new_active_device_leaves: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_agent_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_agent_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
 }
 
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).

@@ -48,6 +48,31 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     assert_eq!(recovered.as_slice(), root.seed().as_slice());
     assert!(open_keystore(b"wrong-passphrase", &sealed).is_err());
 
+    // Compact base64 JSON encoding AND legacy JSON `[u8]` integer-array backward compatibility.
+    let compact_json = serde_json::to_string(&sealed).unwrap();
+    assert!(
+        !compact_json.contains("\"ciphertext\":["),
+        "SealedKeystore ciphertext must serialize as compact base64 string, not byte array"
+    );
+    let parsed_compact: bba_crypto::SealedKeystore = serde_json::from_str(&compact_json).unwrap();
+    assert_eq!(
+        open_keystore(b"owner-passphrase", &parsed_compact).unwrap().as_slice(),
+        root.seed().as_slice()
+    );
+    let legacy_json = serde_json::json!({
+        "suite": sealed.suite,
+        "salt": sealed.salt,
+        "nonce": sealed.nonce,
+        "ciphertext": sealed.ciphertext,
+    })
+    .to_string();
+    assert!(legacy_json.contains("\"ciphertext\":["));
+    let parsed_legacy: bba_crypto::SealedKeystore = serde_json::from_str(&legacy_json).unwrap();
+    assert_eq!(
+        open_keystore(b"owner-passphrase", &parsed_legacy).unwrap().as_slice(),
+        root.seed().as_slice()
+    );
+
     // Blind signup email HMAC uniqueness and canonical URL normalization.
     let h1 = hmac_sha384(b"server-pepper", b"owner@example.com");
     let h2 = hmac_sha384(b"server-pepper", b"owner@example.com");

@@ -479,6 +479,24 @@ pub struct StoredMlsCommit {
     pub created_at_ms: u64,
     pub commit_ciphertext: Vec<u8>,
     pub author_signature: SignedEnvelope,
+    /// Post-commit device leaf count signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub new_active_device_leaves: u32,
+    /// Added member agent IDs signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub add_agent_ids: Vec<u64>,
+    /// Removed member agent IDs signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub remove_agent_ids: Vec<u64>,
+    /// Optional self-revoked device ID signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub remove_device_id: Option<u64>,
+    /// Caller timestamp signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    /// Caller anti-replay nonce bytes signed in v2 outer commit envelopes.
+    #[serde(default)]
+    pub client_nonce: Option<Vec<u8>>,
 }
 
 /// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.
