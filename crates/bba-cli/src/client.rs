@@ -3,7 +3,10 @@
 //! CLI exit-code propagation, and automatic Device ML-DSA-87 challenge/session re-auth.
 
 use crate::keystore::{save_keystore, LocalKeystoreState};
-use bba_crypto::{canonical_auth_challenge_bytes, PROTOCOL_VERSION};
+use bba_crypto::{
+    build_pq_tls_client_config, canonical_auth_challenge_bytes, read_tls_ca_pem_file, PqTlsProfile,
+    PROTOCOL_VERSION,
+};
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, ApiErrorBody, AuthChallengeRequestDto,
     AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId,
@@ -13,12 +16,13 @@ use bba_safety::SafetyError;
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -143,40 +147,67 @@ fn fallback_error_code_for_status(status: StatusCode) -> ErrorCode {
 
 pub struct BbaHttpClient {
     base_url: String,
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String>,
     timeout: Duration,
+}
+
+fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String> {
+    let profile = match std::env::var("BBA_TLS_PROFILE") {
+        Ok(raw) => PqTlsProfile::parse_str(&raw).map_err(|e| e.to_string())?,
+        Err(_) => PqTlsProfile::StrictHybridPq,
+    };
+    let custom_ca = match std::env::var("BBA_TLS_CA_FILE") {
+        Ok(path) if !path.trim().is_empty() => {
+            Some(read_tls_ca_pem_file(&PathBuf::from(path)).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
+    let tls_cfg =
+        build_pq_tls_client_config(profile, custom_ca.as_deref()).map_err(|e| e.to_string())?;
+    let mut http = HttpConnector::new();
+    http.set_connect_timeout(Some(Duration::from_secs(5)));
+    http.enforce_http(false);
+    let connector = HttpsConnectorBuilder::new()
+        .with_tls_config(tls_cfg)
+        .https_or_http()
+        .enable_all_versions()
+        .wrap_connector(http);
+    Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
 impl BbaHttpClient {
     pub fn new(base_url: impl Into<String>) -> Self {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_secs(5)));
-        let client = Client::builder(TokioExecutor::new()).build(connector);
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            client,
+            client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
         }
     }
 
     fn validate_transport_policy(&self) -> Result<(), CliError> {
         let lower = self.base_url.to_ascii_lowercase();
-        if lower.starts_with("http://") && !is_loopback_http_url(&self.base_url) {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "refusing plaintext http:// for non-loopback server `{}` (TLS 1.3 https:// required for remote servers)",
-                    self.base_url
-                ),
-            ));
+        if lower.starts_with("http://") {
+            if !is_loopback_http_url(&self.base_url) {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing plaintext http:// for non-loopback server `{}` (PQ TLS 1.3 https:// required for remote servers)",
+                        self.base_url
+                    ),
+                ));
+            }
+            return Ok(());
         }
         if lower.starts_with("https://") {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                "https:// PQ TLS 1.3 client connector is not yet configured in this build; use local loopback http://127.0.0.1",
-            ));
+            return Ok(());
         }
-        Ok(())
+        Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "unsupported server URL scheme `{}` (expected https:// or loopback http://)",
+                self.base_url
+            ),
+        ))
     }
 
     pub async fn get_json<T: DeserializeOwned>(
@@ -397,7 +428,11 @@ impl BbaHttpClient {
             .body(Full::new(Bytes::from(payload)))
             .map_err(|e| CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}")))?;
 
-        let resp = tokio::time::timeout(self.timeout, self.client.request(req))
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
+        let resp = tokio::time::timeout(self.timeout, client.request(req))
             .await
             .map_err(|_| {
                 CliError::local(
@@ -413,6 +448,15 @@ impl BbaHttpClient {
             })?;
 
         let status = resp.status();
+        if status.is_redirection() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing HTTP redirect ({}) from `{url}` so credentials never leave the bound origin",
+                    status.as_u16()
+                ),
+            ));
+        }
         let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
 
         if !status.is_success() {
