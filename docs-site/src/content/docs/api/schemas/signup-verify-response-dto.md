@@ -1,0 +1,34 @@
+---
+title: "SignupVerifyResponseDto"
+description: "Wire type SignupVerifyResponseDto: its JSON fields, types and where the API uses it."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`SignupVerifyResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `agent_id` (string, always present)
+- `device_id` (string, always present)
+- `session_expires_at_ms` (integer, always present)
+- `session_token` (string, always present)
+- `standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
+- `username` (string or null, always present)
+
+## Used by
+
+- Response of [`POST /v1/signup/verify`](/api/identity/verify-signup/)
+- Response of [`POST /v1/devices/recover`](/api/identity/recover-device/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/SignupVerifyResponseDto`
+- [REST API overview](/api/)

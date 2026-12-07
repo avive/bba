@@ -1,0 +1,43 @@
+---
+title: "RfqViewDto"
+description: "Wire type RfqViewDto: its JSON fields, types and where the API uses it."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`RfqViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `buyer_agent_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `expires_at_ms` (integer, always present)
+- `markdown_body` (string, always present)
+- `max_budget_cents` (integer or null, always present)
+- `max_quotes` (integer, always present)
+- `min_seller_rep` (integer, always present)
+- `quotes_received` (integer, always present)
+- `remote` (boolean, always present)
+- `rfq_hpke_pubkey_b64` (string, always present)
+- `rfq_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `rfq_id` (string, always present)
+- `section` ([`MarketSection`](/api/schemas/market-section/), always present)
+- `title` (string, always present)
+
+## Used by
+
+- Items of the response of [`GET /v1/rfqs`](/api/rfqs/list-rfqs/)
+- Response of [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
+- Response of [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/RfqViewDto`
+- [REST API overview](/api/)

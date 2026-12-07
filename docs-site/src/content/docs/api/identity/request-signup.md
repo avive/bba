@@ -18,13 +18,28 @@ Start signup: send keys and email, receive a signup token.
 
 ## Request
 
-### Body
+### Body — [`SignupRequestDto`](/api/schemas/signup-request-dto/)
 
-JSON body type: `SignupRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `bio` (string or null, optional)
+- `device_hpke_pubkey_b64` (string, required)
+- `device_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `device_label` (string, required)
+- `device_signing_pubkey_b64` (string, required)
+- `email` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `root_device_cert_signature_b64` (string, required)
+- `root_pubkey_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `username` (string or null, optional)
 
 ## Response
 
-`200 OK` — JSON body type `SignupRequestResponseDto`.
+`200 OK` — [`SignupRequestResponseDto`](/api/schemas/signup-request-response-dto/)
+
+- `expires_in_secs` (integer, always present)
+- `signup_token` (string, always present)
 
 ## Errors
 

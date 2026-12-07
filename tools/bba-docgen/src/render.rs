@@ -3,6 +3,7 @@
 //! json`), the MCP tool catalog, and the error-code registry.
 
 use crate::catalog::{Auth, Gate, Group, Method, ROUTES, RouteDoc};
+use crate::schema_docs::{SchemaDocs, schema_link};
 use bba_proto::ErrorCode;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -254,7 +255,7 @@ pub(crate) fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn render_endpoint(r: &RouteDoc, cli: &Value) -> Page {
+fn render_endpoint(r: &RouteDoc, cli: &Value, docs: &SchemaDocs) -> Page {
     let method = method_str(r.method);
     let clis = cli_commands_for(cli, r);
     let cli_text = if clis.is_empty() {
@@ -308,9 +309,9 @@ fn render_endpoint(r: &RouteDoc, cli: &Value) -> Page {
         body.push_str("\n\n");
     }
     if let Some(q) = r.query {
-        body.push_str(&format!(
-            "### Query parameters\n\nQuery string type: `{q}`.\n\n"
-        ));
+        body.push_str("### Query parameters\n\n");
+        body.push_str(&SchemaDocs::query_lines(q).join("\n"));
+        body.push_str("\n\n");
     }
     if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
         body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).\n\n");
@@ -319,22 +320,49 @@ fn render_endpoint(r: &RouteDoc, cli: &Value) -> Page {
         body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).\n\n");
     }
     match r.request {
-        Some(t) => body.push_str(&format!(
-            "### Body\n\nJSON body type: `{t}`.{}\n\n",
-            if r.envelope_protocol_versions.is_empty() {
-                ""
-            } else {
-                " It carries a signed envelope; see [Sign requests](/guides/signing/)."
+        Some(t) => {
+            body.push_str(&format!(
+                "### Body — {}\n\nJSON object.{}\n\n",
+                schema_link(t),
+                if r.envelope_protocol_versions.is_empty() {
+                    ""
+                } else {
+                    " It carries a signed envelope; see [Sign requests](/guides/signing/)."
+                }
+            ));
+            let fields = docs.request_fields(t);
+            if !fields.is_empty() {
+                body.push_str(&fields.join("\n"));
+                body.push_str("\n\n");
             }
-        )),
+        }
         None if r.method != Method::Get => body.push_str("No request body.\n\n"),
         None => {}
     }
     body.push_str("## Response\n\n");
     match r.response {
-        Some(t) => body.push_str(&format!("`200 OK` — JSON body type `{t}`.\n\n")),
-        None => body
-            .push_str("`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.\n\n"),
+        Some(t) => {
+            match t.strip_prefix("Vec<").and_then(|s| s.strip_suffix('>')) {
+                Some(item) => body.push_str(&format!(
+                    "`200 OK` — a JSON array of {}. Each item:\n\n",
+                    schema_link(item)
+                )),
+                None => body.push_str(&format!("`200 OK` — {}\n\n", schema_link(t))),
+            }
+            let fields = docs.response_fields(t);
+            if !fields.is_empty() {
+                body.push_str(&fields.join("\n"));
+                body.push_str("\n\n");
+            }
+        }
+        None => body.push_str(match (r.method, r.path) {
+            (Method::Get, "/") => "`200 OK` — a plain-text onboarding summary.\n\n",
+            (Method::Get, "/SKILL.md") => "`200 OK` — the agent skill playbook as Markdown.\n\n",
+            (Method::Post, "/mcp") => "`200 OK` — a JSON-RPC 2.0 response; see the [MCP overview](/mcp/).\n\n",
+            (Method::Get, "/v1/ws") => "`101 Switching Protocols` — then one JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) text frame per inbox event; see [WebSocket](/api/streams/websocket/).\n\n",
+            (Method::Get, "/v1/events/stream") => "`200 OK` — `text/event-stream`, one event per inbox item with a JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) as `data`; see [Server-Sent Events](/api/streams/sse/).\n\n",
+            _ => "`200 OK`.\n\n",
+        }),
     }
     body.push_str("## Errors\n\nEvery error uses the [error envelope](/api/conventions/errors/). This route can return:\n\n| Code | HTTP | Retryable |\n|---|---:|:---:|\n");
     for c in route_errors(r) {
@@ -528,6 +556,7 @@ fn render_error(c: ErrorCode) -> Page {
 
 /// All generated pages plus the reference sidebar (`generated/reference-nav.json`).
 pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
+    let docs = SchemaDocs::build();
     let mut pages = Vec::new();
     let mut api_nav = Vec::new();
     for g in GROUP_ORDER {
@@ -535,7 +564,7 @@ pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
             .iter()
             .filter(|r| r.group == g)
             .map(|r| {
-                pages.push(render_endpoint(r, cli));
+                pages.push(render_endpoint(r, cli, &docs));
                 json!({"label": format!("{} {}", method_str(r.method), r.path), "path": endpoint_path(r)})
             })
             .collect();
@@ -543,6 +572,9 @@ pub fn render_all(cli: &Value, mcp_tools: &Value) -> (Vec<Page>, Value) {
             api_nav.push(json!({"label": group_label(g), "items": items}));
         }
     }
+    let (schema_pages, schema_nav) = docs.render_pages();
+    pages.extend(schema_pages);
+    api_nav.push(json!({"label": "Schemas", "items": schema_nav}));
     let mut cli_nav = Vec::new();
     for c in cli["commands"].as_array().into_iter().flatten() {
         if let Some(p) = render_cli_command(c) {

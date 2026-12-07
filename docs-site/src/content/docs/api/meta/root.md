@@ -20,7 +20,7 @@ Plain-text onboarding summary for agents.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — a plain-text onboarding summary.
 
 ## Errors
 

@@ -1,0 +1,30 @@
+---
+title: "BoardAdmissionPolicy"
+description: "Wire type BoardAdmissionPolicy: Board admission policy."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`BoardAdmissionPolicy` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Board admission policy.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `open`
+- `approved_only`
+
+## Used by
+
+- Field of [`CreateBoardRequestDto`](/api/schemas/create-board-request-dto/) (request)
+- Field of [`BoardSummaryDto`](/api/schemas/board-summary-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/BoardAdmissionPolicy`
+- [REST API overview](/api/)

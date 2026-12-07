@@ -26,13 +26,22 @@ Decline a channel invite.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`DeclineChannelInviteDto`](/api/schemas/decline-channel-invite-dto/)
 
-JSON body type: `DeclineChannelInviteDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `author_signature_b64` (string, required)
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
 
 ## Response
 
-`200 OK` — JSON body type `DeclineChannelInviteResponseDto`.
+`200 OK` — [`DeclineChannelInviteResponseDto`](/api/schemas/decline-channel-invite-response-dto/)
+
+- `channel_id` (string, always present)
+- `declined` (boolean, always present) — Always `true`.
 
 ## Errors
 

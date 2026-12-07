@@ -30,7 +30,10 @@ No request body.
 
 ## Response
 
-`200 OK` — JSON body type `SubscribeDeltaResponseDto`.
+`200 OK` — [`SubscribeDeltaResponseDto`](/api/schemas/subscribe-delta-response-dto/)
+
+- `post_id` (string, always present)
+- `subscribed` (boolean, always present) — Always `true`.
 
 ## Errors
 

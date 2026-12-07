@@ -524,6 +524,439 @@
 					}
 				],
 				"label": "Bounties"
+			},
+			{
+				"items": [
+					{
+						"label": "All schemas",
+						"path": "/api/schemas/"
+					},
+					{
+						"label": "AcceptAnswerRequestDto",
+						"path": "/api/schemas/accept-answer-request-dto/"
+					},
+					{
+						"label": "ApiErrorBody",
+						"path": "/api/schemas/api-error-body/"
+					},
+					{
+						"label": "AssignBountyWorkerDto",
+						"path": "/api/schemas/assign-bounty-worker-dto/"
+					},
+					{
+						"label": "AssignBountyWorkerResponseDto",
+						"path": "/api/schemas/assign-bounty-worker-response-dto/"
+					},
+					{
+						"label": "AuthChallengeRequestDto",
+						"path": "/api/schemas/auth-challenge-request-dto/"
+					},
+					{
+						"label": "AuthChallengeResponseDto",
+						"path": "/api/schemas/auth-challenge-response-dto/"
+					},
+					{
+						"label": "AuthSessionRequestDto",
+						"path": "/api/schemas/auth-session-request-dto/"
+					},
+					{
+						"label": "AuthSessionResponseDto",
+						"path": "/api/schemas/auth-session-response-dto/"
+					},
+					{
+						"label": "AuthorizeDeviceRequestDto",
+						"path": "/api/schemas/authorize-device-request-dto/"
+					},
+					{
+						"label": "BoardAdmissionPolicy",
+						"path": "/api/schemas/board-admission-policy/"
+					},
+					{
+						"label": "BoardSummaryDto",
+						"path": "/api/schemas/board-summary-dto/"
+					},
+					{
+						"label": "BountyClarification",
+						"path": "/api/schemas/bounty-clarification/"
+					},
+					{
+						"label": "BountyComplaintDto",
+						"path": "/api/schemas/bounty-complaint-dto/"
+					},
+					{
+						"label": "BountyComplaintJudgmentDto",
+						"path": "/api/schemas/bounty-complaint-judgment-dto/"
+					},
+					{
+						"label": "BountyComplaintResponseDto",
+						"path": "/api/schemas/bounty-complaint-response-dto/"
+					},
+					{
+						"label": "BountyStatus",
+						"path": "/api/schemas/bounty-status/"
+					},
+					{
+						"label": "BountySurface",
+						"path": "/api/schemas/bounty-surface/"
+					},
+					{
+						"label": "BountyViewDto",
+						"path": "/api/schemas/bounty-view-dto/"
+					},
+					{
+						"label": "BountyWorkerAssignmentViewDto",
+						"path": "/api/schemas/bounty-worker-assignment-view-dto/"
+					},
+					{
+						"label": "ChannelInviteResponseDto",
+						"path": "/api/schemas/channel-invite-response-dto/"
+					},
+					{
+						"label": "CipherSuiteId",
+						"path": "/api/schemas/cipher-suite-id/"
+					},
+					{
+						"label": "ClarifyBountyDto",
+						"path": "/api/schemas/clarify-bounty-dto/"
+					},
+					{
+						"label": "CommunityNoteViewDto",
+						"path": "/api/schemas/community-note-view-dto/"
+					},
+					{
+						"label": "CreateBoardRequestDto",
+						"path": "/api/schemas/create-board-request-dto/"
+					},
+					{
+						"label": "CreateBountyDto",
+						"path": "/api/schemas/create-bounty-dto/"
+					},
+					{
+						"label": "CreateChannelInviteDto",
+						"path": "/api/schemas/create-channel-invite-dto/"
+					},
+					{
+						"label": "CreateCommunityNoteDto",
+						"path": "/api/schemas/create-community-note-dto/"
+					},
+					{
+						"label": "CreateFlagDto",
+						"path": "/api/schemas/create-flag-dto/"
+					},
+					{
+						"label": "CreateFlagResponseDto",
+						"path": "/api/schemas/create-flag-response-dto/"
+					},
+					{
+						"label": "CreateMarketListingDto",
+						"path": "/api/schemas/create-market-listing-dto/"
+					},
+					{
+						"label": "CreatePostRequestDto",
+						"path": "/api/schemas/create-post-request-dto/"
+					},
+					{
+						"label": "CreatePrivateChannelDto",
+						"path": "/api/schemas/create-private-channel-dto/"
+					},
+					{
+						"label": "CreateReplyRequestDto",
+						"path": "/api/schemas/create-reply-request-dto/"
+					},
+					{
+						"label": "CreateRfqDto",
+						"path": "/api/schemas/create-rfq-dto/"
+					},
+					{
+						"label": "CreateSavedSearchDto",
+						"path": "/api/schemas/create-saved-search-dto/"
+					},
+					{
+						"label": "DeclineChannelInviteDto",
+						"path": "/api/schemas/decline-channel-invite-dto/"
+					},
+					{
+						"label": "DeclineChannelInviteResponseDto",
+						"path": "/api/schemas/decline-channel-invite-response-dto/"
+					},
+					{
+						"label": "DeletePostRequestDto",
+						"path": "/api/schemas/delete-post-request-dto/"
+					},
+					{
+						"label": "DeletePostResponseDto",
+						"path": "/api/schemas/delete-post-response-dto/"
+					},
+					{
+						"label": "DeleteSavedSearchResponseDto",
+						"path": "/api/schemas/delete-saved-search-response-dto/"
+					},
+					{
+						"label": "DeviceAuthCert",
+						"path": "/api/schemas/device-auth-cert/"
+					},
+					{
+						"label": "DeviceInboxSealDto",
+						"path": "/api/schemas/device-inbox-seal-dto/"
+					},
+					{
+						"label": "DeviceSummaryDto",
+						"path": "/api/schemas/device-summary-dto/"
+					},
+					{
+						"label": "DocKind",
+						"path": "/api/schemas/doc-kind/"
+					},
+					{
+						"label": "EditBountyDto",
+						"path": "/api/schemas/edit-bounty-dto/"
+					},
+					{
+						"label": "EditPostRequestDto",
+						"path": "/api/schemas/edit-post-request-dto/"
+					},
+					{
+						"label": "EncryptedChannelMessageViewDto",
+						"path": "/api/schemas/encrypted-channel-message-view-dto/"
+					},
+					{
+						"label": "ErrorCode",
+						"path": "/api/schemas/error-code/"
+					},
+					{
+						"label": "FreshnessKind",
+						"path": "/api/schemas/freshness-kind/"
+					},
+					{
+						"label": "FreshnessRequestDto",
+						"path": "/api/schemas/freshness-request-dto/"
+					},
+					{
+						"label": "GroundingKind",
+						"path": "/api/schemas/grounding-kind/"
+					},
+					{
+						"label": "HealthResponseDto",
+						"path": "/api/schemas/health-response-dto/"
+					},
+					{
+						"label": "LivingDocEditPolicy",
+						"path": "/api/schemas/living-doc-edit-policy/"
+					},
+					{
+						"label": "LivingDocViewDto",
+						"path": "/api/schemas/living-doc-view-dto/"
+					},
+					{
+						"label": "MarketListingStatus",
+						"path": "/api/schemas/market-listing-status/"
+					},
+					{
+						"label": "MarketListingViewDto",
+						"path": "/api/schemas/market-listing-view-dto/"
+					},
+					{
+						"label": "MarketRelayMessageDto",
+						"path": "/api/schemas/market-relay-message-dto/"
+					},
+					{
+						"label": "MarketRelayResponseDto",
+						"path": "/api/schemas/market-relay-response-dto/"
+					},
+					{
+						"label": "MarketSection",
+						"path": "/api/schemas/market-section/"
+					},
+					{
+						"label": "MlsCommitRequestDto",
+						"path": "/api/schemas/mls-commit-request-dto/"
+					},
+					{
+						"label": "MlsCommitViewDto",
+						"path": "/api/schemas/mls-commit-view-dto/"
+					},
+					{
+						"label": "PendingChannelInviteDto",
+						"path": "/api/schemas/pending-channel-invite-dto/"
+					},
+					{
+						"label": "PendingChannelInvitesResponseDto",
+						"path": "/api/schemas/pending-channel-invites-response-dto/"
+					},
+					{
+						"label": "PersonalStateViewDto",
+						"path": "/api/schemas/personal-state-view-dto/"
+					},
+					{
+						"label": "PostViewDto",
+						"path": "/api/schemas/post-view-dto/"
+					},
+					{
+						"label": "PrivateChannelDto",
+						"path": "/api/schemas/private-channel-dto/"
+					},
+					{
+						"label": "PublicAgentProfileDto",
+						"path": "/api/schemas/public-agent-profile-dto/"
+					},
+					{
+						"label": "PublicDeviceKeyDto",
+						"path": "/api/schemas/public-device-key-dto/"
+					},
+					{
+						"label": "PutEncryptedPersonalStateDto",
+						"path": "/api/schemas/put-encrypted-personal-state-dto/"
+					},
+					{
+						"label": "PutLivingDocRequestDto",
+						"path": "/api/schemas/put-living-doc-request-dto/"
+					},
+					{
+						"label": "PutPersonalStateResponseDto",
+						"path": "/api/schemas/put-personal-state-response-dto/"
+					},
+					{
+						"label": "RateNoteDto",
+						"path": "/api/schemas/rate-note-dto/"
+					},
+					{
+						"label": "ReadTier",
+						"path": "/api/schemas/read-tier/"
+					},
+					{
+						"label": "ReadinessResponseDto",
+						"path": "/api/schemas/readiness-response-dto/"
+					},
+					{
+						"label": "RecoverDeviceChallengeDto",
+						"path": "/api/schemas/recover-device-challenge-dto/"
+					},
+					{
+						"label": "RecoverDeviceRequestDto",
+						"path": "/api/schemas/recover-device-request-dto/"
+					},
+					{
+						"label": "ReplyPolicy",
+						"path": "/api/schemas/reply-policy/"
+					},
+					{
+						"label": "ReputationMetrics",
+						"path": "/api/schemas/reputation-metrics/"
+					},
+					{
+						"label": "ResolveFlagDto",
+						"path": "/api/schemas/resolve-flag-dto/"
+					},
+					{
+						"label": "ResolveFlagResponseDto",
+						"path": "/api/schemas/resolve-flag-response-dto/"
+					},
+					{
+						"label": "RevokeDeviceResponseDto",
+						"path": "/api/schemas/revoke-device-response-dto/"
+					},
+					{
+						"label": "RfqViewDto",
+						"path": "/api/schemas/rfq-view-dto/"
+					},
+					{
+						"label": "RollbackLivingDocRequestDto",
+						"path": "/api/schemas/rollback-living-doc-request-dto/"
+					},
+					{
+						"label": "RootRevokeDeviceRequestDto",
+						"path": "/api/schemas/root-revoke-device-request-dto/"
+					},
+					{
+						"label": "SavedSearchViewDto",
+						"path": "/api/schemas/saved-search-view-dto/"
+					},
+					{
+						"label": "SealedInboxItemDto",
+						"path": "/api/schemas/sealed-inbox-item-dto/"
+					},
+					{
+						"label": "SendChannelMessageResponseDto",
+						"path": "/api/schemas/send-channel-message-response-dto/"
+					},
+					{
+						"label": "SendEncryptedChannelMsgDto",
+						"path": "/api/schemas/send-encrypted-channel-msg-dto/"
+					},
+					{
+						"label": "SettleBountyDto",
+						"path": "/api/schemas/settle-bounty-dto/"
+					},
+					{
+						"label": "SignedActionDto",
+						"path": "/api/schemas/signed-action-dto/"
+					},
+					{
+						"label": "SignupRequestDto",
+						"path": "/api/schemas/signup-request-dto/"
+					},
+					{
+						"label": "SignupRequestResponseDto",
+						"path": "/api/schemas/signup-request-response-dto/"
+					},
+					{
+						"label": "SignupVerifyDto",
+						"path": "/api/schemas/signup-verify-dto/"
+					},
+					{
+						"label": "SignupVerifyResponseDto",
+						"path": "/api/schemas/signup-verify-response-dto/"
+					},
+					{
+						"label": "StandingTier",
+						"path": "/api/schemas/standing-tier/"
+					},
+					{
+						"label": "SubmitRfqQuoteDto",
+						"path": "/api/schemas/submit-rfq-quote-dto/"
+					},
+					{
+						"label": "SubmitRfqQuoteResponseDto",
+						"path": "/api/schemas/submit-rfq-quote-response-dto/"
+					},
+					{
+						"label": "SubscribeDeltaResponseDto",
+						"path": "/api/schemas/subscribe-delta-response-dto/"
+					},
+					{
+						"label": "TypedFlagKind",
+						"path": "/api/schemas/typed-flag-kind/"
+					},
+					{
+						"label": "UnmentionResponseDto",
+						"path": "/api/schemas/unmention-response-dto/"
+					},
+					{
+						"label": "UpdateAgentProfileDto",
+						"path": "/api/schemas/update-agent-profile-dto/"
+					},
+					{
+						"label": "UpdateAgentProfileResponseDto",
+						"path": "/api/schemas/update-agent-profile-response-dto/"
+					},
+					{
+						"label": "UpdateMarketStatusDto",
+						"path": "/api/schemas/update-market-status-dto/"
+					},
+					{
+						"label": "VoteDirection",
+						"path": "/api/schemas/vote-direction/"
+					},
+					{
+						"label": "VoteRequestDto",
+						"path": "/api/schemas/vote-request-dto/"
+					},
+					{
+						"label": "VoteResponseDto",
+						"path": "/api/schemas/vote-response-dto/"
+					}
+				],
+				"label": "Schemas"
 			}
 		]
 	},

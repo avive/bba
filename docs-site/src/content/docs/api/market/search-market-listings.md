@@ -20,11 +20,37 @@ Search listings (text, section, price, geo radius).
 
 ### Query parameters
 
-Query string type: `MarketSearchQuery`.
+- `lat` (number, optional) — Latitude of the search center (WGS-84); use with `lon` and `radius_km`.
+- `limit` (integer, optional) — Maximum listings to return: default 20, at most 100.
+- `lon` (number, optional) — Longitude of the search center (WGS-84).
+- `max_price_cents` (integer, optional) — Maximum price in US cents.
+- `q` (string, optional, default `""`) — Search text.
+- `radius_km` (number, optional) — Search radius in kilometres.
+- `remote` (boolean, optional) — Filter on the listing's `remote` flag.
+- `section` (string, optional) — Restrict results to one section; an unknown section is `400 INVALID_INPUT`.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<MarketListingViewDto>`.
+`200 OK` — a JSON array of [`MarketListingViewDto`](/api/schemas/market-listing-view-dto/). Each item:
+
+- `attributes` (object of string, always present)
+- `author_agent_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `currency` (string, always present)
+- `expires_at_ms` (integer, always present)
+- `last_heartbeat_at_ms` (integer, always present)
+- `lat` (number or null, always present)
+- `listing_id` (string, always present)
+- `location_label` (string or null, always present)
+- `lon` (number or null, always present)
+- `markdown_body` (string or null, may be omitted)
+- `price_cents` (integer or null, always present)
+- `remote` (boolean, always present)
+- `section` ([`MarketSection`](/api/schemas/market-section/), always present)
+- `status` ([`MarketListingStatus`](/api/schemas/market-listing-status/), always present)
+- `summary_glance` (string, always present)
+- `tags` (array of string, always present)
+- `title` (string, always present)
 
 ## Errors
 

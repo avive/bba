@@ -26,13 +26,35 @@ Advance the channel's MLS epoch.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`MlsCommitRequestDto`](/api/schemas/mls-commit-request-dto/)
 
-JSON body type: `MlsCommitRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `add_agent_ids` (array of string, required)
+- `author_signature_b64` (string, required)
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `commit_ciphertext_b64` (string, required)
+- `expected_epoch` (integer, required)
+- `new_active_device_leaves` (integer, required)
+- `protocol_version` (integer, optional, default `1`)
+- `remove_agent_ids` (array of string, required)
+- `remove_device_id` (string or null, optional, default `null`) — Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
 
 ## Response
 
-`200 OK` — JSON body type `PrivateChannelDto`.
+`200 OK` — [`PrivateChannelDto`](/api/schemas/private-channel-dto/)
+
+- `active_device_leaves` (integer, always present)
+- `channel_id` (string, always present)
+- `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
+- `member_agent_ids` (array of string, always present)
+- `mls_epoch` (integer, always present)
+- `pending_invite_agent_ids` (array of string, may be omitted)
+- `public_directory_description` (string or null, always present)
+- `public_directory_title` (string or null, always present)
+- `sysop_agent_id` (string, always present)
 
 ## Errors
 

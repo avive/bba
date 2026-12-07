@@ -26,13 +26,24 @@ Submit an encrypted quote.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`SubmitRfqQuoteDto`](/api/schemas/submit-rfq-quote-dto/)
 
-JSON body type: `SubmitRfqQuoteDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `author_signature_b64` (string, required)
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `ciphertext_b64` (string, required)
+- `encapsulated_key_b64` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `SubmitRfqQuoteResponseDto`.
+`200 OK` — [`SubmitRfqQuoteResponseDto`](/api/schemas/submit-rfq-quote-response-dto/)
+
+- `event_id` (string, always present) — The `evt_…` ID of the delivered quote.
+- `quotes_received` (integer, always present) — The RFQ's quote count after this submission.
+- `rfq_id` (string, always present)
 
 ## Errors
 

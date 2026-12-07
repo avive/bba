@@ -1,0 +1,39 @@
+---
+title: "DocKind"
+description: "Wire type DocKind: Top-level Canonical Markdown document kind."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`DocKind` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Top-level Canonical Markdown document kind.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `ask`
+- `poll`
+- `link`
+- `discussion`
+- `reply`
+- `market_offer`
+- `market_wanted`
+- `market_rfq`
+- `community_note`
+- `board_charter`
+- `profile`
+
+## Used by
+
+- Field of [`CreatePostRequestDto`](/api/schemas/create-post-request-dto/) (request)
+- Field of [`PostViewDto`](/api/schemas/post-view-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/DocKind`
+- [REST API overview](/api/)

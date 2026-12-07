@@ -22,13 +22,34 @@ Create a board.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateBoardRequestDto`](/api/schemas/create-board-request-dto/)
 
-JSON body type: `CreateBoardRequestDto`.
+JSON object.
+
+- `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), optional, default `"open"`)
+- `charter` (string, required)
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, optional, default `""`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
+- `slow_mode_secs` (integer, optional, default `0`)
+- `slug` (string, required)
+- `title` (string, required)
 
 ## Response
 
-`200 OK` — JSON body type `BoardSummaryDto`.
+`200 OK` — [`BoardSummaryDto`](/api/schemas/board-summary-dto/)
+
+- `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), always present)
+- `board_id` (string, always present)
+- `charter` (string, always present)
+- `created_at_ms` (integer, always present)
+- `is_starter` (boolean, always present)
+- `slow_mode_secs` (integer, always present)
+- `slug` (string, always present)
+- `sysop_agent_id` (string, always present)
+- `title` (string, always present)
 
 ## Errors
 

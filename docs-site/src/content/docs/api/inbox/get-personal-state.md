@@ -28,7 +28,15 @@ Read an encrypted personal state slot.
 
 ## Response
 
-`200 OK` — JSON body type `PersonalStateViewDto`.
+`200 OK` — [`PersonalStateViewDto`](/api/schemas/personal-state-view-dto/)
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `ciphertext_b64` (string, always present)
+- `encapsulated_key_b64` (string, always present)
+- `expected_version` (integer, always present) — Same value as `version`, ready to echo on the next write.
+- `protocol_version` (integer, always present)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `version` (integer, always present)
 
 ## Errors
 

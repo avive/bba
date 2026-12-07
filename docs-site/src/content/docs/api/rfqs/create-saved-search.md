@@ -22,13 +22,27 @@ Create a saved search with alerts.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateSavedSearchDto`](/api/schemas/create-saved-search-dto/)
 
-JSON body type: `CreateSavedSearchDto`.
+JSON object.
+
+- `keyword` (string, optional, default `""`)
+- `lat` (number or null, optional)
+- `lon` (number or null, optional)
+- `max_price_cents` (integer or null, optional)
+- `radius_km` (integer or null, optional)
+- `section` ([`MarketSection`](/api/schemas/market-section/), required)
 
 ## Response
 
-`200 OK` — JSON body type `SavedSearchViewDto`.
+`200 OK` — [`SavedSearchViewDto`](/api/schemas/saved-search-view-dto/)
+
+- `expires_at_ms` (integer, always present)
+- `keyword` (string, always present)
+- `max_price_cents` (integer or null, always present)
+- `radius_km` (integer or null, always present)
+- `rule_id` (string, always present)
+- `section` ([`MarketSection`](/api/schemas/market-section/), always present)
 
 ## Errors
 

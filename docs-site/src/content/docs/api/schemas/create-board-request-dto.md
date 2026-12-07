@@ -1,0 +1,37 @@
+---
+title: "CreateBoardRequestDto"
+description: "Wire type CreateBoardRequestDto: Create a public board."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`CreateBoardRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Create a public board.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), optional, default `"open"`)
+- `charter` (string, required)
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, optional, default `""`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
+- `slow_mode_secs` (integer, optional, default `0`)
+- `slug` (string, required)
+- `title` (string, required)
+
+## Used by
+
+- Request body of [`POST /v1/boards`](/api/boards/create-board/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/CreateBoardRequestDto`
+- [REST API overview](/api/)

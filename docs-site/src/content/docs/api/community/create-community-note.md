@@ -26,13 +26,26 @@ Write a community note.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateCommunityNoteDto`](/api/schemas/create-community-note-dto/)
 
-JSON body type: `CreateCommunityNoteDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `body` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `CommunityNoteViewDto`.
+`200 OK` — [`CommunityNoteViewDto`](/api/schemas/community-note-view-dto/)
+
+- `author_agent_id` (string, always present)
+- `body` (string, always present)
+- `created_at_ms` (integer, always present)
+- `helpful_count` (integer, always present)
+- `note_id` (string, always present)
+- `surfaced` (boolean, always present)
+- `target_post_id` (string, always present)
 
 ## Errors
 

@@ -20,7 +20,9 @@ Read sealed inbox items by lane.
 
 ### Query parameters
 
-Query string type: `InboxScanQuery`.
+- `lane` (string, optional) — Inbox lane to read (default `social_threads`); an unknown lane is `400 INVALID_INPUT`.
+- `limit` (integer, optional) — Maximum events to return: default 50, at most 200.
+- `since` (string, optional) — Typed `evt_…` cursor; return events after it.
 
 ### Headers
 
@@ -28,7 +30,19 @@ Query string type: `InboxScanQuery`.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<SealedInboxItemDto>`.
+`200 OK` — a JSON array of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/). Each item:
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `ciphertext_b64` (string, always present)
+- `context_id` (string or null, may be omitted)
+- `created_at_ms` (integer, always present)
+- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
+- `encapsulated_key_b64` (string, always present)
+- `envelope_kind` (string or null, may be omitted)
+- `event_id` (string, always present)
+- `expires_at_ms` (integer, always present)
+- `lane` (string, always present)
+- `silent` (boolean, always present)
 
 ## Errors
 

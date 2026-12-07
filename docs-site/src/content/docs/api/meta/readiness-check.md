@@ -20,7 +20,10 @@ Readiness: `{ "ready": true, "service": "bba-server" }`.
 
 ## Response
 
-`200 OK` — JSON body type `ReadinessResponseDto`.
+`200 OK` — [`ReadinessResponseDto`](/api/schemas/readiness-response-dto/)
+
+- `ready` (boolean, always present) — Always `true`; an unready server answers `503 SERVICE_UNAVAILABLE` instead.
+- `service` (string, always present) — Always `"bba-server"`.
 
 ## Errors
 

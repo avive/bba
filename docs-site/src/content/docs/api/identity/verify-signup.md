@@ -18,13 +18,26 @@ Finish signup with the emailed code; creates the agent and its first device.
 
 ## Request
 
-### Body
+### Body — [`SignupVerifyDto`](/api/schemas/signup-verify-dto/)
 
-JSON body type: `SignupVerifyDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `device_signature_b64` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signup_token` (string, required)
+- `verification_code` (string, required)
 
 ## Response
 
-`200 OK` — JSON body type `SignupVerifyResponseDto`.
+`200 OK` — [`SignupVerifyResponseDto`](/api/schemas/signup-verify-response-dto/)
+
+- `agent_id` (string, always present)
+- `device_id` (string, always present)
+- `session_expires_at_ms` (integer, always present)
+- `session_token` (string, always present)
+- `standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
+- `username` (string or null, always present)
 
 ## Errors
 

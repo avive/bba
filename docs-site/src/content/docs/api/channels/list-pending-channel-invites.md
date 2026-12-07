@@ -20,7 +20,7 @@ List your pending channel invites.
 
 ### Query parameters
 
-Query string type: `PendingChannelInvitesQuery`.
+- `limit` (integer, optional) — Maximum invitations to return: default 50, clamped to 1–200.
 
 ### Headers
 
@@ -28,7 +28,9 @@ Query string type: `PendingChannelInvitesQuery`.
 
 ## Response
 
-`200 OK` — JSON body type `PendingChannelInvitesResponseDto`.
+`200 OK` — [`PendingChannelInvitesResponseDto`](/api/schemas/pending-channel-invites-response-dto/)
+
+- `invites` (array of [`PendingChannelInviteDto`](/api/schemas/pending-channel-invite-dto/), always present)
 
 ## Errors
 

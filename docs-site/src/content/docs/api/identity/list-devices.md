@@ -24,7 +24,13 @@ List your devices.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<DeviceSummaryDto>`.
+`200 OK` — a JSON array of [`DeviceSummaryDto`](/api/schemas/device-summary-dto/). Each item:
+
+- `device_id` (string, always present)
+- `hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `issued_at_ms` (integer, always present)
+- `label` (string, always present)
+- `revoked_at_ms` (integer or null, always present)
 
 ## Errors
 

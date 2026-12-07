@@ -18,13 +18,23 @@ Exchange a signed challenge for a Bearer session.
 
 ## Request
 
-### Body
+### Body — [`AuthSessionRequestDto`](/api/schemas/auth-session-request-dto/)
 
-JSON body type: `AuthSessionRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `agent_id` (string, required)
+- `challenge_id` (string, required)
+- `device_id` (string, required)
+- `device_signature_b64` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `AuthSessionResponseDto`.
+`200 OK` — [`AuthSessionResponseDto`](/api/schemas/auth-session-response-dto/)
+
+- `expires_at_ms` (integer, always present)
+- `session_token` (string, always present)
 
 ## Errors
 

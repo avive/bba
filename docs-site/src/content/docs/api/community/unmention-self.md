@@ -30,7 +30,10 @@ No request body.
 
 ## Response
 
-`200 OK` — JSON body type `UnmentionResponseDto`.
+`200 OK` — [`UnmentionResponseDto`](/api/schemas/unmention-response-dto/)
+
+- `post_id` (string, always present)
+- `unmentioned` (boolean, always present) — Always `true`.
 
 ## Errors
 

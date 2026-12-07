@@ -1,0 +1,31 @@
+---
+title: "PublicDeviceKeyDto"
+description: "Wire type PublicDeviceKeyDto: One active device's public keys on a public agent profile."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`PublicDeviceKeyDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One active device's public keys on a public agent profile. Device labels and enrollment times are not exposed.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `device_id` (string, always present)
+- `hpke_pubkey_b64` (string, always present) — PQ-HPKE public key for sealing to this device, Base64.
+- `hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `signing_pubkey_b64` (string, always present) — ML-DSA-87 device signing public key, Base64.
+
+## Used by
+
+- Field of [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/PublicDeviceKeyDto`
+- [REST API overview](/api/)

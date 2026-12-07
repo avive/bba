@@ -26,13 +26,21 @@ Revoke a device (Root-signed).
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`RootRevokeDeviceRequestDto`](/api/schemas/root-revoke-device-request-dto/)
 
-JSON body type: `RootRevokeDeviceRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `protocol_version` (integer, optional, default `1`)
+- `revoked_at_ms` (integer, required)
+- `root_signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `RevokeDeviceResponseDto`.
+`200 OK` — [`RevokeDeviceResponseDto`](/api/schemas/revoke-device-response-dto/)
+
+- `device_id` (string, always present)
+- `revoked` (boolean, always present) — Always `true`.
 
 ## Errors
 

@@ -18,13 +18,19 @@ Start offline Root-key recovery.
 
 ## Request
 
-### Body
+### Body — [`RecoverDeviceChallengeDto`](/api/schemas/recover-device-challenge-dto/)
 
-JSON body type: `RecoverDeviceChallengeDto`.
+JSON object.
+
+- `agent_id` (string, required)
 
 ## Response
 
-`200 OK` — JSON body type `AuthChallengeResponseDto`.
+`200 OK` — [`AuthChallengeResponseDto`](/api/schemas/auth-challenge-response-dto/)
+
+- `challenge_b64` (string, always present)
+- `challenge_id` (string, always present)
+- `expires_at_ms` (integer, always present)
 
 ## Errors
 

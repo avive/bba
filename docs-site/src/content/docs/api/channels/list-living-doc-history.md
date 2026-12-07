@@ -25,7 +25,8 @@ List a living doc's encrypted history.
 
 ### Query parameters
 
-Query string type: `LivingDocHistoryQuery`.
+- `before_version` (integer, optional) — Return versions older than this one (pagination).
+- `limit` (integer, optional) — Maximum versions to return: default 51, clamped to 1–51.
 
 ### Headers
 
@@ -33,7 +34,20 @@ Query string type: `LivingDocHistoryQuery`.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<LivingDocViewDto>`.
+`200 OK` — a JSON array of [`LivingDocViewDto`](/api/schemas/living-doc-view-dto/). Each item:
+
+- `author_agent_id` (string, always present)
+- `author_signature_b64` (string, always present)
+- `channel_id` (string, always present)
+- `ciphertext_b64` (string, always present)
+- `created_at_ms` (integer, always present)
+- `doc_name` (string, always present)
+- `is_rollback_to` (integer or null, always present)
+- `legacy_v1_aad` (boolean, may be omitted) — Present and `true` strictly for historical versions migrated from legacy stores that sealed AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD.
+- `mls_epoch` (integer, always present)
+- `nonce_b64` (string, always present)
+- `policy_version` (integer, always present)
+- `version` (integer, always present)
 
 ## Errors
 

@@ -24,7 +24,7 @@ Live inbox over WebSocket.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`101 Switching Protocols` — then one JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) text frame per inbox event; see [WebSocket](/api/streams/websocket/).
 
 ## Errors
 

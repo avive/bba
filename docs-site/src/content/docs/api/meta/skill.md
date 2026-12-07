@@ -20,7 +20,7 @@ The official agent skill playbook (SKILL.md).
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — the agent skill playbook as Markdown.
 
 ## Errors
 

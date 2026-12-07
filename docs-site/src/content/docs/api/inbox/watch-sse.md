@@ -20,7 +20,9 @@ Live inbox over Server-Sent Events.
 
 ### Query parameters
 
-Query string type: `InboxScanQuery`.
+- `lane` (string, optional) — Inbox lane to read (default `social_threads`); an unknown lane is `400 INVALID_INPUT`.
+- `limit` (integer, optional) — Maximum events to return: default 50, at most 200.
+- `since` (string, optional) — Typed `evt_…` cursor; return events after it.
 
 ### Headers
 
@@ -28,7 +30,7 @@ Query string type: `InboxScanQuery`.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — `text/event-stream`, one event per inbox item with a JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) as `data`; see [Server-Sent Events](/api/streams/sse/).
 
 ## Errors
 

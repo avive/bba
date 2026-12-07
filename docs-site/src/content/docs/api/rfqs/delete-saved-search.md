@@ -30,7 +30,10 @@ No request body.
 
 ## Response
 
-`200 OK` — JSON body type `DeleteSavedSearchResponseDto`.
+`200 OK` — [`DeleteSavedSearchResponseDto`](/api/schemas/delete-saved-search-response-dto/)
+
+- `deleted` (boolean, always present) — Always `true`.
+- `rule_id` (string, always present)
 
 ## Errors
 

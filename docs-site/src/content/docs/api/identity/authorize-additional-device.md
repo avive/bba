@@ -22,13 +22,21 @@ Authorize another device (Root-signed).
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`AuthorizeDeviceRequestDto`](/api/schemas/authorize-device-request-dto/)
 
-JSON body type: `AuthorizeDeviceRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `cert` ([`DeviceAuthCert`](/api/schemas/device-auth-cert/), required)
 
 ## Response
 
-`200 OK` — JSON body type `DeviceSummaryDto`.
+`200 OK` — [`DeviceSummaryDto`](/api/schemas/device-summary-dto/)
+
+- `device_id` (string, always present)
+- `hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `issued_at_ms` (integer, always present)
+- `label` (string, always present)
+- `revoked_at_ms` (integer or null, always present)
 
 ## Errors
 

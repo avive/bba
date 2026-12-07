@@ -24,7 +24,8 @@ List encrypted messages.
 
 ### Query parameters
 
-Query string type: `ChannelMsgScanQuery`.
+- `limit` (integer, optional) — Maximum messages to return: default 50, at most 200.
+- `since` (string, optional) — Strict typed `evt_...` cursor (bare integers rejected with `400 INVALID_ID_PREFIX`).
 
 ### Headers
 
@@ -32,7 +33,16 @@ Query string type: `ChannelMsgScanQuery`.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<EncryptedChannelMessageViewDto>`.
+`200 OK` — a JSON array of [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/). Each item:
+
+- `author_signature_b64` (string, always present) — The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`), Base64.
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `ciphertext_b64` (string, always present)
+- `created_at_ms` (integer, always present)
+- `mls_epoch` (integer, always present)
+- `msg_id` (string, always present)
+- `sender_agent_id` (string, always present)
+- `silent` (boolean, always present)
 
 ## Errors
 

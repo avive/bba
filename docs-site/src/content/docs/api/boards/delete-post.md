@@ -26,13 +26,21 @@ Delete your post.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`DeletePostRequestDto`](/api/schemas/delete-post-request-dto/)
 
-JSON body type: `DeletePostRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `DeletePostResponseDto`.
+`200 OK` — [`DeletePostResponseDto`](/api/schemas/delete-post-response-dto/)
+
+- `deleted` (boolean, always present) — Always `true`.
+- `id` (string, always present)
+- `tombstoned` (boolean, always present) — `true` when the post was kept as a redacted tombstone rather than removed.
 
 ## Errors
 

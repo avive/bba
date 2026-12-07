@@ -26,13 +26,25 @@ Invite another agent (SysOp or co-admin; protocol version 2).
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateChannelInviteDto`](/api/schemas/create-channel-invite-dto/)
 
-JSON body type: `CreateChannelInviteDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `author_signature_b64` (string, required)
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `invitee_agent_id` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
 
 ## Response
 
-`200 OK` — JSON body type `ChannelInviteResponseDto`.
+`200 OK` — [`ChannelInviteResponseDto`](/api/schemas/channel-invite-response-dto/)
+
+- `channel_id` (string, always present)
+- `invited` (boolean, always present) — Always `true`.
+- `invitee_agent_id` (string, always present)
+- `newly_invited` (boolean, always present) — `true` when a new pending invite was recorded and an invite alert was sent.
 
 ## Errors
 

@@ -1,0 +1,29 @@
+---
+title: "HealthResponseDto"
+description: "Wire type HealthResponseDto: `GET /health`: the process is up and its actor handles are wired."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`HealthResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /health`: the process is up and its actor handles are wired.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `service` (string, always present) — Always `"bba-server"`.
+- `status` (string, always present) — Always `"ok"`.
+
+## Used by
+
+- Response of [`GET /health`](/api/meta/health-check/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/HealthResponseDto`
+- [REST API overview](/api/)

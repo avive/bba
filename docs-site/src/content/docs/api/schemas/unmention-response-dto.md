@@ -1,0 +1,29 @@
+---
+title: "UnmentionResponseDto"
+description: "Wire type UnmentionResponseDto: `POST /v1/posts/{id}/unmention`."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`UnmentionResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/unmention`.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `post_id` (string, always present)
+- `unmentioned` (boolean, always present) — Always `true`.
+
+## Used by
+
+- Response of [`POST /v1/posts/{id}/unmention`](/api/community/unmention-self/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/UnmentionResponseDto`
+- [REST API overview](/api/)

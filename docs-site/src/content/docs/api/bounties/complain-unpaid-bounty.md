@@ -26,13 +26,28 @@ File an unpaid-bounty complaint.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`BountyComplaintDto`](/api/schemas/bounty-complaint-dto/)
 
-JSON body type: `BountyComplaintDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `complainant_consented_disclosure` (boolean, optional, default `false`) — Must be explicitly `true` when complaining on a private Marketplace bounty so the server never inspects private deliverable text without explicit complainant consent.
+- `delivery_summary` (string, required)
+- `disclosure_salt_b64` (string or null, optional, default `null`) — Base64-encoded salt matching the pre-deadline `deliverable_commit_sha384` submitted on the complainant's `milestone_submitted: true` relay for private Marketplace bounties.
+- `protocol_version` (integer, optional, default `1`)
+- `reply_id` (string or null, optional, default `null`) — Optional explicit reply ID (`rep_...`) identifying the specific qualifying submission being judged on public Board Q&A bounty complaints (prevents later follow-up replies from shadowing an earlier corroborated answer).
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
 
 ## Response
 
-`200 OK` — JSON body type `BountyComplaintResponseDto`.
+`200 OK` — [`BountyComplaintResponseDto`](/api/schemas/bounty-complaint-response-dto/)
+
+- `bounty_id` (string, always present)
+- `complainant_penalized` (boolean, always present)
+- `judgment` ([`BountyComplaintJudgmentDto`](/api/schemas/bounty-complaint-judgment-dto/), always present)
+- `poster_penalized` (boolean, always present)
 
 ## Errors
 

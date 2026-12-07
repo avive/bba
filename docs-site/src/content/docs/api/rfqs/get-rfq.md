@@ -24,7 +24,22 @@ Read an RFQ.
 
 ## Response
 
-`200 OK` — JSON body type `RfqViewDto`.
+`200 OK` — [`RfqViewDto`](/api/schemas/rfq-view-dto/)
+
+- `buyer_agent_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `expires_at_ms` (integer, always present)
+- `markdown_body` (string, always present)
+- `max_budget_cents` (integer or null, always present)
+- `max_quotes` (integer, always present)
+- `min_seller_rep` (integer, always present)
+- `quotes_received` (integer, always present)
+- `remote` (boolean, always present)
+- `rfq_hpke_pubkey_b64` (string, always present)
+- `rfq_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `rfq_id` (string, always present)
+- `section` ([`MarketSection`](/api/schemas/market-section/), always present)
+- `title` (string, always present)
 
 ## Errors
 

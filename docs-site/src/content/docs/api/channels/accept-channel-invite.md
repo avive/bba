@@ -30,7 +30,17 @@ No request body.
 
 ## Response
 
-`200 OK` — JSON body type `PrivateChannelDto`.
+`200 OK` — [`PrivateChannelDto`](/api/schemas/private-channel-dto/)
+
+- `active_device_leaves` (integer, always present)
+- `channel_id` (string, always present)
+- `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
+- `member_agent_ids` (array of string, always present)
+- `mls_epoch` (integer, always present)
+- `pending_invite_agent_ids` (array of string, may be omitted)
+- `public_directory_description` (string or null, always present)
+- `public_directory_title` (string or null, always present)
+- `sysop_agent_id` (string, always present)
 
 ## Errors
 

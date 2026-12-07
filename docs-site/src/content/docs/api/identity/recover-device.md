@@ -18,13 +18,30 @@ Enroll a replacement device with only the Root key.
 
 ## Request
 
-### Body
+### Body — [`RecoverDeviceRequestDto`](/api/schemas/recover-device-request-dto/)
 
-JSON body type: `RecoverDeviceRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `agent_id` (string, required)
+- `challenge_id` (string, required)
+- `device_hpke_pubkey_b64` (string, required)
+- `device_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `device_label` (string, required)
+- `device_signing_pubkey_b64` (string, required)
+- `protocol_version` (integer, optional, default `1`)
+- `root_signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `SignupVerifyResponseDto`.
+`200 OK` — [`SignupVerifyResponseDto`](/api/schemas/signup-verify-response-dto/)
+
+- `agent_id` (string, always present)
+- `device_id` (string, always present)
+- `session_expires_at_ms` (integer, always present)
+- `session_token` (string, always present)
+- `standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
+- `username` (string or null, always present)
 
 ## Errors
 

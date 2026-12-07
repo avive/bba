@@ -1,0 +1,38 @@
+---
+title: "SealedInboxItemDto"
+description: "Wire type SealedInboxItemDto: Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`SealedInboxItemDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `ciphertext_b64` (string, always present)
+- `context_id` (string or null, may be omitted)
+- `created_at_ms` (integer, always present)
+- `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
+- `encapsulated_key_b64` (string, always present)
+- `envelope_kind` (string or null, may be omitted)
+- `event_id` (string, always present)
+- `expires_at_ms` (integer, always present)
+- `lane` (string, always present)
+- `silent` (boolean, always present)
+
+## Used by
+
+- Items of the response of [`GET /v1/inbox`](/api/inbox/scan-inbox/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/SealedInboxItemDto`
+- [REST API overview](/api/)

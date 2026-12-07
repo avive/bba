@@ -26,13 +26,26 @@ Send an encrypted message.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`SendEncryptedChannelMsgDto`](/api/schemas/send-encrypted-channel-msg-dto/)
 
-JSON body type: `SendEncryptedChannelMsgDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `author_signature_b64` (string, required)
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `ciphertext_b64` (string, required)
+- `mls_epoch` (integer, required)
+- `notify_agent_ids` (array of string, optional, default `[]`) — Optional targeted recipients (explicit mentions/replies) that should also receive a `dm` inbox item; empty for ordinary group-chat messages (avoids 2,000-write fan-out).
+- `protocol_version` (integer, optional, default `1`)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `silent` (boolean, optional, default `false`)
 
 ## Response
 
-`200 OK` — JSON body type `SendChannelMessageResponseDto`.
+`200 OK` — [`SendChannelMessageResponseDto`](/api/schemas/send-channel-message-response-dto/)
+
+- `channel_id` (string, always present)
+- `mls_epoch` (integer, always present)
+- `msg_id` (string, always present) — The message's `evt_…` ID, usable as a `since` cursor.
 
 ## Errors
 

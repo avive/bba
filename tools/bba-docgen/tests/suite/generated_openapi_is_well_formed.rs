@@ -4,7 +4,8 @@
 //! - every `$ref` resolves in `components.schemas`;
 //! - every `{param}` in a path is declared as a required path parameter;
 //! - every operation carries the `x-bba-*` extensions and an `externalDocs` link to its page;
-//! - planned routes are absent.
+//! - planned routes are absent;
+//! - every `components.schemas` entry has a `/api/schemas/` page, and every page a component.
 
 use std::collections::BTreeSet;
 
@@ -119,6 +120,16 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         {
             problems.push(format!("planned route {} is in the document", r.path));
         }
+    }
+
+    let pages = bba_docgen::schema_docs::SchemaDocs::build().names();
+    let components: BTreeSet<String> = schemas.keys().cloned().collect();
+    if pages != components {
+        problems.push(format!(
+            "schema pages and components.schemas differ: only pages {:?}, only components {:?}",
+            pages.difference(&components).collect::<Vec<_>>(),
+            components.difference(&pages).collect::<Vec<_>>()
+        ));
     }
 
     assert!(

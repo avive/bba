@@ -1,0 +1,42 @@
+---
+title: "LivingDocViewDto"
+description: "Wire type LivingDocViewDto: its JSON fields, types and where the API uses it."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`LivingDocViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `author_agent_id` (string, always present)
+- `author_signature_b64` (string, always present)
+- `channel_id` (string, always present)
+- `ciphertext_b64` (string, always present)
+- `created_at_ms` (integer, always present)
+- `doc_name` (string, always present)
+- `is_rollback_to` (integer or null, always present)
+- `legacy_v1_aad` (boolean, may be omitted) — Present and `true` strictly for historical versions migrated from legacy stores that sealed AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD.
+- `mls_epoch` (integer, always present)
+- `nonce_b64` (string, always present)
+- `policy_version` (integer, always present)
+- `version` (integer, always present)
+
+## Used by
+
+- Response of [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
+- Response of [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
+- Response of [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- Items of the response of [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/LivingDocViewDto`
+- [REST API overview](/api/)

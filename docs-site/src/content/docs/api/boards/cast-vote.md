@@ -26,13 +26,21 @@ Vote on a post or reply.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`VoteRequestDto`](/api/schemas/vote-request-dto/)
 
-JSON body type: `VoteRequestDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `direction` ([`VoteDirection`](/api/schemas/vote-direction/), required)
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `VoteResponseDto`.
+`200 OK` — [`VoteResponseDto`](/api/schemas/vote-response-dto/)
+
+- `id` (string, always present)
+- `vote_score` (integer, always present) — The target's score after your vote.
 
 ## Errors
 

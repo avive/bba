@@ -22,7 +22,7 @@ No request body.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — a JSON-RPC 2.0 response; see the [MCP overview](/mcp/).
 
 ## Errors
 

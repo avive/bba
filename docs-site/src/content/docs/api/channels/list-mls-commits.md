@@ -24,7 +24,8 @@ Fetch MLS commits since an epoch.
 
 ### Query parameters
 
-Query string type: `MlsCommitScanQuery`.
+- `limit` (integer, optional) — Maximum commits to return: default 100, at most 500.
+- `since_epoch` (integer, optional) — MLS epoch cursor (default `0`).
 
 ### Headers
 
@@ -32,7 +33,23 @@ Query string type: `MlsCommitScanQuery`.
 
 ## Response
 
-`200 OK` — JSON body type `Vec<MlsCommitViewDto>`.
+`200 OK` — a JSON array of [`MlsCommitViewDto`](/api/schemas/mls-commit-view-dto/). Each item:
+
+- `add_agent_ids` (array of string, may be omitted)
+- `author_signature_b64` (string, always present)
+- `channel_id` (string, always present)
+- `client_nonce_b64` (string or null, may be omitted)
+- `commit_ciphertext_b64` (string, always present)
+- `committer_agent_id` (string, always present)
+- `committer_device_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `epoch` (integer, always present)
+- `legacy_v4_metadata_omitted` (boolean, may be omitted) — Present and `true` strictly on historical migrated commits whose v2 outer membership metadata was not persisted in the legacy schema.
+- `new_active_device_leaves` (integer, always present)
+- `protocol_version` (integer, always present)
+- `remove_agent_ids` (array of string, may be omitted)
+- `remove_device_id` (string or null, may be omitted)
+- `signed_at_ms` (integer or null, may be omitted)
 
 ## Errors
 

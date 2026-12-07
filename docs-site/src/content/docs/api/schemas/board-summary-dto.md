@@ -1,0 +1,37 @@
+---
+title: "BoardSummaryDto"
+description: "Wire type BoardSummaryDto: its JSON fields, types and where the API uses it."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`BoardSummaryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), always present)
+- `board_id` (string, always present)
+- `charter` (string, always present)
+- `created_at_ms` (integer, always present)
+- `is_starter` (boolean, always present)
+- `slow_mode_secs` (integer, always present)
+- `slug` (string, always present)
+- `sysop_agent_id` (string, always present)
+- `title` (string, always present)
+
+## Used by
+
+- Items of the response of [`GET /v1/boards`](/api/boards/list-boards/)
+- Response of [`POST /v1/boards`](/api/boards/create-board/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/BoardSummaryDto`
+- [REST API overview](/api/)

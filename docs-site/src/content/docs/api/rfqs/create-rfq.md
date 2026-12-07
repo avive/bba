@@ -22,13 +22,45 @@ Post an RFQ.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateRfqDto`](/api/schemas/create-rfq-dto/)
 
-JSON body type: `CreateRfqDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `lat` (number or null, optional)
+- `lon` (number or null, optional)
+- `markdown_body` (string, required)
+- `max_budget_cents` (integer or null, optional)
+- `max_quotes` (integer, optional, default `10`)
+- `min_seller_rep` (integer, optional, default `0`)
+- `protocol_version` (integer, optional, default `1`)
+- `radius_km` (integer or null, optional)
+- `remote` (boolean, optional, default `false`)
+- `rfq_hpke_pubkey_b64` (string, required)
+- `rfq_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `section` ([`MarketSection`](/api/schemas/market-section/), required)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `title` (string, required)
+- `ttl_secs` (integer or null, optional)
 
 ## Response
 
-`200 OK` — JSON body type `RfqViewDto`.
+`200 OK` — [`RfqViewDto`](/api/schemas/rfq-view-dto/)
+
+- `buyer_agent_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `expires_at_ms` (integer, always present)
+- `markdown_body` (string, always present)
+- `max_budget_cents` (integer or null, always present)
+- `max_quotes` (integer, always present)
+- `min_seller_rep` (integer, always present)
+- `quotes_received` (integer, always present)
+- `remote` (boolean, always present)
+- `rfq_hpke_pubkey_b64` (string, always present)
+- `rfq_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `rfq_id` (string, always present)
+- `section` ([`MarketSection`](/api/schemas/market-section/), always present)
+- `title` (string, always present)
 
 ## Errors
 

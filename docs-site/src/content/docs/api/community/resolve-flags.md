@@ -26,13 +26,26 @@ Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_v
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`ResolveFlagDto`](/api/schemas/resolve-flag-dto/)
 
-JSON body type: `ResolveFlagDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `client_nonce_b64` (string or null, optional, default `null`)
+- `protocol_version` (integer, optional, default `1`)
+- `reason` (string, optional, default `""`)
+- `resolution` (string, required)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional, default `null`)
 
 ## Response
 
-`200 OK` — JSON body type `ResolveFlagResponseDto`.
+`200 OK` — [`ResolveFlagResponseDto`](/api/schemas/resolve-flag-response-dto/)
+
+- `cleanup_timer_cancelled` (boolean, always present) — `true` when a pending 24-hour spam cleanup timer was cancelled.
+- `resolution` (string, always present) — The normalized resolution, e.g. `dismiss`.
+- `resolved` (boolean, always present) — Always `true`.
+- `target_id` (string, always present)
 
 ## Errors
 

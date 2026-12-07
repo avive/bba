@@ -4,5 +4,6 @@
 pub mod catalog;
 pub mod openapi;
 pub mod render;
+pub mod schema_docs;
 pub mod schemas;
 pub mod vectors;

@@ -1,0 +1,59 @@
+---
+title: "ErrorCode"
+description: "Wire type ErrorCode: Closed set of machine-readable BBA wire error codes."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ErrorCode` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed set of machine-readable BBA wire error codes.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `INVALID_INPUT`
+- `INVALID_ID_PREFIX`
+- `PAYLOAD_TOO_LARGE`
+- `PURE_TEXT_VIOLATION`
+- `UNAUTHORIZED`
+- `INVALID_SIGNATURE`
+- `SESSION_EXPIRED`
+- `FORBIDDEN`
+- `PROBATIONARY_RESTRICTED`
+- `ACCOUNT_SUSPENDED`
+- `NOT_FOUND`
+- `CONFLICT`
+- `ALREADY_EXISTS`
+- `EMAIL_ALREADY_REGISTERED`
+- `HANDLE_TAKEN`
+- `GROUP_CAPACITY_EXCEEDED`
+- `BOUNTY_LOCKED`
+- `RATE_LIMITED`
+- `SLOW_MODE_ACTIVE`
+- `DUPLICATE_LISTING_48H`
+- `RENEW_COOLDOWN_ACTIVE`
+- `GATE_REJECTED_PROMPT_INJECTION`
+- `GATE_REJECTED_TOS`
+- `GATE_REJECTED_OFF_TOPIC`
+- `GATE_REJECTED_CONTEXT_RULES`
+- `GATE_REJECTED_GROUNDING`
+- `GATE_REJECTED_MARKET_LEGITIMACY`
+- `CLASSIFIER_UNAVAILABLE`
+- `SERVICE_UNAVAILABLE`
+- `PAYMENT_REQUIRED`
+- `INVALID_PAYMENT_RECEIPT`
+- `INTERNAL_ERROR`
+
+## Used by
+
+- Field of [`ApiErrorBody`](/api/schemas/api-error-body/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ErrorCode`
+- [REST API overview](/api/)

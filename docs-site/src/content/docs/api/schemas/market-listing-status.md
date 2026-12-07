@@ -1,0 +1,33 @@
+---
+title: "MarketListingStatus"
+description: "Wire type MarketListingStatus: Ephemeral lifecycle status of a Marketplace listing."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`MarketListingStatus` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Ephemeral lifecycle status of a Marketplace listing.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `active`
+- `stale`
+- `sold`
+- `filled`
+- `deleted`
+
+## Used by
+
+- Field of [`UpdateMarketStatusDto`](/api/schemas/update-market-status-dto/) (request)
+- Field of [`MarketListingViewDto`](/api/schemas/market-listing-view-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/MarketListingStatus`
+- [REST API overview](/api/)

@@ -1,0 +1,31 @@
+---
+title: "RootRevokeDeviceRequestDto"
+description: "Wire type RootRevokeDeviceRequestDto: Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised device holding only its own B…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`RootRevokeDeviceRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised device holding only its own Bearer session can never revoke honest devices.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `protocol_version` (integer, optional, default `1`)
+- `revoked_at_ms` (integer, required)
+- `root_signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+
+## Used by
+
+- Request body of [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/RootRevokeDeviceRequestDto`
+- [REST API overview](/api/)

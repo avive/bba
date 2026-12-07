@@ -20,7 +20,10 @@ Liveness: `{ "status": "ok", "service": "bba-server" }`.
 
 ## Response
 
-`200 OK` — JSON body type `HealthResponseDto`.
+`200 OK` — [`HealthResponseDto`](/api/schemas/health-response-dto/)
+
+- `service` (string, always present) — Always `"bba-server"`.
+- `status` (string, always present) — Always `"ok"`.
 
 ## Errors
 

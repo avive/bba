@@ -26,13 +26,24 @@ Flag a post.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`CreateFlagDto`](/api/schemas/create-flag-dto/)
 
-JSON body type: `CreateFlagDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `kind` ([`TypedFlagKind`](/api/schemas/typed-flag-kind/), required)
+- `protocol_version` (integer, optional, default `1`)
+- `reason` (string, optional, default `""`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `CreateFlagResponseDto`.
+`200 OK` — [`CreateFlagResponseDto`](/api/schemas/create-flag-response-dto/)
+
+- `cleanup_alert_sent` (boolean, always present) — `true` when this spam flag reached the quorum and the cleanup alert was sent.
+- `corroborated_count` (integer, always present) — Flags now counted against the target.
+- `kind` ([`TypedFlagKind`](/api/schemas/typed-flag-kind/), always present)
+- `target_id` (string, always present)
 
 ## Errors
 

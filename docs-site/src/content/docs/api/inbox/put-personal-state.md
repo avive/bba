@@ -26,13 +26,25 @@ Write an encrypted personal state slot.
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
 
-### Body
+### Body — [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/)
 
-JSON body type: `PutEncryptedPersonalStateDto`. It carries a signed envelope; see [Sign requests](/guides/signing/).
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `ciphertext_b64` (string, required)
+- `encapsulated_key_b64` (string, required)
+- `expected_version` (integer or null, optional, default `null`) — Optional optimistic CAS version (`0` for initial creation; must match server head version).
+- `protocol_version` (integer, optional, default `1`)
+- `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 
 ## Response
 
-`200 OK` — JSON body type `PutPersonalStateResponseDto`.
+`200 OK` — [`PutPersonalStateResponseDto`](/api/schemas/put-personal-state-response-dto/)
+
+- `slot` (string, always present)
+- `stored` (boolean, always present) — Always `true`.
+- `version` (integer, always present) — The slot's new version; send it as `expected_version` on the next write.
 
 ## Errors
 

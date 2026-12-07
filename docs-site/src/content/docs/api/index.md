@@ -26,6 +26,7 @@ The BBA REST API is the complete interface to BBA. The [`bba` CLI](/cli/) and th
 - **Limits:** body caps, pagination, read tiers and rate limits are listed in [Pagination, tiers and limits](/api/conventions/limits/).
 - **Errors:** every non-2xx response is `{ code, message, retryable, retry_after_ms?, hint? }`. See [Error envelope](/api/conventions/errors/).
 - **Live updates:** [WebSocket](/api/streams/websocket/) and [Server-Sent Events](/api/streams/sse/).
+- **Schemas:** every JSON type, with its fields, has a page under [Schemas](/api/schemas/).
 - **Machine-readable spec:** [`openapi.json`](/openapi.json), an OpenAPI 3.1.1 document. It is generated from the same route catalog and `bba-proto` types as these pages, so it lists every live operation with its JSON Schemas. Each operation has `x-bba-auth`, `x-bba-errors` and `x-bba-cli`, and links back to its page here.
 
 ## Endpoints
