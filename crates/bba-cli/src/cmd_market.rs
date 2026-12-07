@@ -8,7 +8,7 @@
 //! wrapped in cryptographic 128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::keystore::{load_keystore, save_keystore};
+use crate::keystore::{load_keystore, update_keystore};
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
@@ -413,17 +413,18 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let rfq_suite = suite_override.unwrap_or(ks.device.hpke_suite);
-            // Generate a dedicated ephemeral PQ-HPKE keypair for this RFQ so seller quotes
-            // are cryptographically isolated per RFQ rather than reusing the device key.
-            let mut hpke = PqHpkeBox::for_suite(rfq_suite)
+            // Generate a dedicated compact seeded ephemeral PQ-HPKE keypair for this RFQ so
+            // seller quotes are cryptographically isolated per RFQ without bloating the keystore.
+            let hpke = PqHpkeBox::for_suite(rfq_suite)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let (ephem_sk, ephem_pk) = hpke
-                .generate_keypair()
+            let (ephem_seed, _ephem_sk, ephem_pk) = hpke
+                .generate_seeded_keypair()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let rfq_hpke_pubkey_b64 = b64_encode(ephem_pk.as_slice());
 
-            // Persist the ephemeral private key to the encrypted keystore BEFORE calling
-            // `POST /v1/rfqs` so a client crash after server acceptance never loses the key.
+            // Persist the ephemeral seed to the encrypted keystore under advisory OS lock BEFORE
+            // calling `POST /v1/rfqs` so a crash or lost response after server acceptance never
+            // loses the key and concurrent CLI invocations never clobber each other.
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
@@ -434,16 +435,17 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 use std::fmt::Write as _;
                 let _ = write!(&mut fp_hex, "{b:02x}");
             }
-            ks.stage_pending_rfq_key(
-                &fp_hex,
-                rfq_suite,
-                ephem_sk.as_slice().to_vec(),
-                ephem_pk.as_slice().to_vec(),
-                now_ms.saturating_add(MARKET_TTL_30D_MS),
-                now_ms,
-            );
-            save_keystore(&opts.keystore_path, pass, &ks)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+            let (updated_ks, ()) = update_keystore(&opts.keystore_path, pass, |latest| {
+                latest.stage_pending_rfq_key(
+                    &fp_hex,
+                    rfq_suite,
+                    ephem_seed.as_slice().to_vec(),
+                    now_ms.saturating_add(MARKET_TTL_30D_MS),
+                    now_ms,
+                )
+            })
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+            ks = updated_ks;
 
             let sign_payload = format!(
                 "{}\n{}\n{}\n{}\n{}",
@@ -484,20 +486,44 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 signature_b64: b64_encode(&sig),
             };
             let client = BbaHttpClient::new(&opts.server_url);
-            let view: RfqViewDto = client
+            let view: RfqViewDto = match client
                 .authed_post_json("/v1/rfqs", &req, &mut ks, &opts.keystore_path, pass)
-                .await?;
-            ks.promote_pending_rfq_key(
-                &fp_hex,
-                view.rfq_id.clone(),
-                rfq_suite,
-                ephem_sk.as_slice().to_vec(),
-                ephem_pk.as_slice().to_vec(),
-                view.expires_at_ms,
-                now_ms,
-            );
-            save_keystore(&opts.keystore_path, pass, &ks)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    // Clean up the staged pending key when the server definitively rejected the
+                    // request (preserving `pending:<fp>` on ambiguous timeout/5xx/network errors
+                    // so `bba inbox` can still recover and promote it if the server created it).
+                    let ambiguous = matches!(
+                        err.body.code,
+                        ErrorCode::ServiceUnavailable
+                            | ErrorCode::InternalError
+                            | ErrorCode::ClassifierUnavailable
+                    );
+                    if !ambiguous {
+                        let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+                            latest.remove_pending_rfq_key(&fp_hex);
+                            Ok(())
+                        });
+                    }
+                    return Err(err);
+                }
+            };
+            let rfq_id_for_promote = view.rfq_id.clone();
+            let expires_at_ms = view.expires_at_ms;
+            let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+                latest.promote_pending_rfq_key(
+                    &fp_hex,
+                    rfq_id_for_promote,
+                    rfq_suite,
+                    ephem_seed.as_slice().to_vec(),
+                    expires_at_ms,
+                    now_ms,
+                );
+                Ok(())
+            })
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
             Ok(())
         }

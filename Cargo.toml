@@ -103,6 +103,7 @@ getrandom = "=0.4.3"
 unicode-normalization = "=0.1.26"
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 lexopt = "=0.3.2"
+libc = "=0.2.191"
 
 [profile.release]
 panic = "unwind"

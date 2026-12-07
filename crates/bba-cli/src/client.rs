@@ -2,7 +2,7 @@
 //! explicit deadlines, bounded response reads, structured `ApiErrorBody` / deterministic
 //! CLI exit-code propagation, and automatic Device ML-DSA-87 challenge/session re-auth.
 
-use crate::keystore::{save_keystore, LocalKeystoreState};
+use crate::keystore::{update_keystore, LocalKeystoreState};
 use bba_crypto::{
     build_pq_tls_client_config, canonical_auth_challenge_bytes, read_tls_ca_pem_file, PqTlsProfile,
     PROTOCOL_VERSION,
@@ -308,9 +308,15 @@ impl BbaHttpClient {
             )
             .await?;
 
-        ks.set_session(&self.base_url, sess.session_token.clone(), sess.expires_at_ms);
-        save_keystore(ks_path, passphrase, ks)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        let origin = self.base_url.clone();
+        let token_for_save = sess.session_token.clone();
+        let exp = sess.expires_at_ms;
+        let (updated, ()) = update_keystore(ks_path, passphrase, |latest| {
+            latest.set_session(&origin, token_for_save, exp);
+            Ok(())
+        })
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        *ks = updated;
         Ok(sess.session_token)
     }
 
@@ -365,6 +371,18 @@ impl BbaHttpClient {
         passphrase: &[u8],
     ) -> Result<T, CliError> {
         self.authed_request_json(Method::PUT, path_and_query, Some(body), ks, ks_path, passphrase)
+            .await
+    }
+
+    pub async fn authed_patch_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json(Method::PATCH, path_and_query, Some(body), ks, ks_path, passphrase)
             .await
     }
 

@@ -8,8 +8,8 @@
 //! `create_new(true)` at `0o600` and `sync_all()` before atomic rename.
 
 use bba_crypto::{
-    open_keystore, random_bytes, seal_keystore, DeviceKeyMaterial, RootIdentity, SealedKeystore,
-    ML_DSA_87_SEED_BYTES,
+    open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes, DeviceKeyMaterial, PqHpkeBox,
+    RootIdentity, SealedKeystore, ML_DSA_87_SEED_BYTES,
 };
 use bba_proto::{format_typed_id, parse_typed_id, CipherSuiteId, IdKind};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ use zeroize::{Zeroize as _, Zeroizing};
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
 const MAX_KEY_FILE_BYTES: u64 = 512;
 const MAX_KEYSTORE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum retained active per-RFQ ephemeral PQ-HPKE keys after pruning expired entries.
+const MAX_RFQ_EPHEMERAL_KEYS: usize = 256;
 
 /// Normalize a typed `rfq_...` ID to canonical Crockford casing when valid so keystore lookups
 /// never miss due to lowercase/uppercase path differences.
@@ -33,20 +35,55 @@ fn canonicalize_rfq_key_id(rfq_id: &str) -> String {
     }
 }
 
-/// Per-RFQ ephemeral PQ-HPKE private key stored encrypted inside `LocalKeystoreState`
+/// Per-RFQ ephemeral PQ-HPKE key entry stored encrypted inside `LocalKeystoreState`
 /// so buyer CLI `bba rfq post` never reuses its long-lived device HPKE key across RFQs
 /// and `bba inbox` decrypts incoming masked quotes by `context_id` (`rfq_...`).
+///
+/// New entries persist only a compact base64 `key_seed` (64 bytes -> 88 chars) from which
+/// both the PQ-HPKE private and public keys are deterministically derived offline via
+/// RFC 9180 `DeriveKeyPair`, eliminating multi-kilobyte public/private key bloat while
+/// preserving full backward compatibility with legacy keystores storing raw key bytes.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EphemeralRfqKey {
     pub cipher_suite: CipherSuiteId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
+    pub key_seed: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
     pub private_key: Vec<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
     pub public_key: Vec<u8>,
     pub expires_at_ms: u64,
 }
 
+/// Resolved `(cipher_suite, private_key, public_key)` triple for an ephemeral RFQ PQ-HPKE key.
+pub type ResolvedRfqKeypair = (CipherSuiteId, Zeroizing<Vec<u8>>, Vec<u8>);
+
+impl EphemeralRfqKey {
+    /// Resolve `(cipher_suite, private_key, public_key)` from either a compact `key_seed`
+    /// or legacy stored raw key bytes.
+    pub fn resolve_keypair(&self) -> Result<ResolvedRfqKeypair, String> {
+        if !self.key_seed.is_empty() {
+            let hpke = PqHpkeBox::for_suite(self.cipher_suite).map_err(|e| e.to_string())?;
+            let (sk, pk) = hpke
+                .derive_keypair(&self.key_seed)
+                .map_err(|e| e.to_string())?;
+            return Ok((
+                self.cipher_suite,
+                Zeroizing::new(sk.as_slice().to_vec()),
+                pk.as_slice().to_vec(),
+            ));
+        }
+        Ok((
+            self.cipher_suite,
+            Zeroizing::new(self.private_key.clone()),
+            self.public_key.clone(),
+        ))
+    }
+}
+
 impl Drop for EphemeralRfqKey {
     fn drop(&mut self) {
+        self.key_seed.zeroize();
         self.private_key.zeroize();
     }
 }
@@ -55,6 +92,7 @@ impl std::fmt::Debug for EphemeralRfqKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EphemeralRfqKey")
             .field("cipher_suite", &self.cipher_suite)
+            .field("has_key_seed", &!self.key_seed.is_empty())
             .field("private_key", &"<redacted>")
             .field("expires_at_ms", &self.expires_at_ms)
             .finish()
@@ -156,99 +194,105 @@ impl LocalKeystoreState {
         })
     }
 
-    /// Persist a newly generated ephemeral RFQ private key BEFORE submitting `POST /v1/rfqs`
-    /// under `pending:<pubkey_fp_hex>` so a crash after the server accepts the RFQ never strands
-    /// encrypted seller quotes permanently undecryptable.
+    /// Persist a newly generated ephemeral RFQ seed BEFORE submitting `POST /v1/rfqs`
+    /// under `pending:<pubkey_fp_hex>` so a crash or lost response after the server accepts
+    /// the RFQ never strands encrypted seller quotes permanently undecryptable.
     pub fn stage_pending_rfq_key(
         &mut self,
         pubkey_fp_hex: &str,
         cipher_suite: CipherSuiteId,
-        private_key: Vec<u8>,
-        public_key: Vec<u8>,
+        key_seed: Vec<u8>,
         provisional_expires_at_ms: u64,
         now_ms: u64,
-    ) {
-        if self.rfq_ephemeral_keys.len() >= 128 {
-            self.rfq_ephemeral_keys
-                .retain(|_, v| v.expires_at_ms > now_ms);
+    ) -> Result<(), String> {
+        self.prune_expired_rfq_keys(now_ms);
+        let pending_key = format!("pending:{pubkey_fp_hex}");
+        if !self.rfq_ephemeral_keys.contains_key(&pending_key)
+            && self.rfq_ephemeral_keys.len() >= MAX_RFQ_EPHEMERAL_KEYS
+        {
+            return Err(format!(
+                "local keystore reached maximum active ephemeral RFQ key limit ({MAX_RFQ_EPHEMERAL_KEYS})"
+            ));
         }
         self.rfq_ephemeral_keys.insert(
-            format!("pending:{pubkey_fp_hex}"),
+            pending_key,
             EphemeralRfqKey {
                 cipher_suite,
-                private_key,
-                public_key,
+                key_seed,
+                private_key: Vec::new(),
+                public_key: Vec::new(),
                 expires_at_ms: provisional_expires_at_ms,
             },
         );
+        Ok(())
+    }
+
+    /// Delete a staged `pending:<pubkey_fp_hex>` entry when `POST /v1/rfqs` returns a
+    /// definitive non-retryable rejection so failed requests never accumulate stale entries.
+    pub fn remove_pending_rfq_key(&mut self, pubkey_fp_hex: &str) -> bool {
+        let pending_key = format!("pending:{pubkey_fp_hex}");
+        self.rfq_ephemeral_keys.remove(&pending_key).is_some()
     }
 
     /// Promote a staged `pending:<pubkey_fp_hex>` ephemeral RFQ key to its server-assigned
-    /// canonical `rfq_...` ID once `POST /v1/rfqs` succeeds.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "promotes staged ephemeral RFQ keypair metadata to its assigned canonical RFQ ID"
-    )]
+    /// canonical `rfq_...` ID once `POST /v1/rfqs` succeeds or when `bba inbox` recovers an
+    /// RFQ whose creation response was lost.
     pub fn promote_pending_rfq_key(
         &mut self,
         pubkey_fp_hex: &str,
         rfq_id: String,
         cipher_suite: CipherSuiteId,
-        fallback_private_key: Vec<u8>,
-        fallback_public_key: Vec<u8>,
+        fallback_seed: Vec<u8>,
         expires_at_ms: u64,
         now_ms: u64,
     ) {
+        self.prune_expired_rfq_keys(now_ms);
         let pending_key = format!("pending:{pubkey_fp_hex}");
-        let (sk, pk) = self
-            .rfq_ephemeral_keys
-            .remove(&pending_key)
-            .map(|k| (k.private_key.clone(), k.public_key.clone()))
-            .unwrap_or((fallback_private_key, fallback_public_key));
-        self.store_rfq_key(rfq_id, cipher_suite, sk, pk, expires_at_ms, now_ms);
-    }
-
-    /// Store a per-RFQ ephemeral PQ-HPKE private key keyed by canonical typed `rfq_...` ID,
-    /// pruning expired RFQ keys automatically when the map grows.
-    pub fn store_rfq_key(
-        &mut self,
-        rfq_id: String,
-        cipher_suite: CipherSuiteId,
-        private_key: Vec<u8>,
-        public_key: Vec<u8>,
-        expires_at_ms: u64,
-        now_ms: u64,
-    ) {
-        if self.rfq_ephemeral_keys.len() >= 128 {
-            self.rfq_ephemeral_keys
-                .retain(|_, v| v.expires_at_ms > now_ms);
-        }
-        let canonical_id = canonicalize_rfq_key_id(&rfq_id);
-        self.rfq_ephemeral_keys.insert(
-            canonical_id,
-            EphemeralRfqKey {
+        let entry = match self.rfq_ephemeral_keys.remove(&pending_key) {
+            Some(mut existing) => {
+                existing.expires_at_ms = expires_at_ms;
+                existing
+            }
+            None => EphemeralRfqKey {
                 cipher_suite,
-                private_key,
-                public_key,
+                key_seed: fallback_seed,
+                private_key: Vec::new(),
+                public_key: Vec::new(),
                 expires_at_ms,
             },
-        );
+        };
+        let canonical_id = canonicalize_rfq_key_id(&rfq_id);
+        self.rfq_ephemeral_keys.insert(canonical_id, entry);
+    }
+
+    /// Look up a staged `pending:<pubkey_fp_hex>` ephemeral RFQ entry (used by `bba inbox`
+    /// to recover and promote a key when `POST /v1/rfqs` succeeded on the server but the
+    /// response was lost before local promotion).
+    pub fn pending_rfq_keypair(
+        &self,
+        pubkey_fp_hex: &str,
+    ) -> Result<Option<ResolvedRfqKeypair>, String> {
+        let pending_key = format!("pending:{pubkey_fp_hex}");
+        self.rfq_ephemeral_keys
+            .get(&pending_key)
+            .map(EphemeralRfqKey::resolve_keypair)
+            .transpose()
+    }
+
+    fn prune_expired_rfq_keys(&mut self, now_ms: u64) {
+        self.rfq_ephemeral_keys
+            .retain(|_, v| v.expires_at_ms > now_ms);
     }
 
     /// Look up the ephemeral PQ-HPKE keypair for a specific `rfq_...` context ID,
     /// checking canonical Crockford casing first and raw string second for legacy entries.
-    pub fn rfq_keypair(&self, rfq_id: &str) -> Option<(CipherSuiteId, &[u8], &[u8])> {
+    pub fn rfq_keypair(&self, rfq_id: &str) -> Result<Option<ResolvedRfqKeypair>, String> {
         let canonical = canonicalize_rfq_key_id(rfq_id);
         self.rfq_ephemeral_keys
             .get(&canonical)
             .or_else(|| self.rfq_ephemeral_keys.get(rfq_id))
-            .map(|k| {
-                (
-                    k.cipher_suite,
-                    k.private_key.as_slice(),
-                    k.public_key.as_slice(),
-                )
-            })
+            .map(EphemeralRfqKey::resolve_keypair)
+            .transpose()
     }
 
     /// Return the keystore's bound server origin, falling back to `session_origin` for
@@ -388,94 +432,113 @@ impl LocalKeystoreState {
     }
 }
 
-/// Platform-specific `O_NOFOLLOW | O_NONBLOCK` flags closing symlink and FIFO open races
-/// without requiring unsafe code or extra FFI dependencies.
+/// Platform-accurate `O_NOFOLLOW | O_NONBLOCK` open flags via `libc` constants,
+/// closing symlink and FIFO open races across macOS, Linux (`x86_64` and `aarch64`),
+/// and BSD without unsafe code.
 #[cfg(unix)]
 fn apply_safe_secret_open_flags(opts: &mut OpenOptions) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        const O_NONBLOCK: i32 = 0x0004;
-        const O_NOFOLLOW: i32 = 0x0100;
-        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
-    }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        const O_NONBLOCK: i32 = 0x0800;
-        const O_NOFOLLOW: i32 = 0x20000;
-        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
-    }
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        const O_NONBLOCK: i32 = 0x0800;
-        const O_NOFOLLOW: i32 = 0x10000;
-        opts.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+    use std::os::unix::fs::OpenOptionsExt as _;
+    opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+}
+
+struct ReadSecretError {
+    not_found: bool,
+    message: String,
+}
+
+impl ReadSecretError {
+    fn other(message: String) -> Self {
+        Self {
+            not_found: false,
+            message,
+        }
     }
 }
 
 /// Open and read a regular `0o600` secret file (passphrase, key, or sealed keystore) into a
 /// bounded zeroizing byte buffer, refusing symlinks, FIFOs/directories, TOCTOU swaps, oversize
 /// files, and group/world-readable modes.
-fn read_regular_secret_bytes(
+fn read_regular_secret_bytes_typed(
     path: &Path,
     max_bytes: u64,
     label: &str,
-) -> Result<Zeroizing<Vec<u8>>, String> {
-    let link_meta = std::fs::symlink_metadata(path)
-        .map_err(|e| format!("stat {label} {}: {e}", path.display()))?;
+) -> Result<Zeroizing<Vec<u8>>, ReadSecretError> {
+    let link_meta = std::fs::symlink_metadata(path).map_err(|e| ReadSecretError {
+        not_found: e.kind() == std::io::ErrorKind::NotFound,
+        message: format!("stat {label} {}: {e}", path.display()),
+    })?;
     if link_meta.file_type().is_symlink() {
-        return Err(format!("refusing symlink {label} {}", path.display()));
+        return Err(ReadSecretError::other(format!(
+            "refusing symlink {label} {}",
+            path.display()
+        )));
     }
     if !link_meta.file_type().is_file() {
-        return Err(format!("{label} {} must be a regular file", path.display()));
+        return Err(ReadSecretError::other(format!(
+            "{label} {} must be a regular file",
+            path.display()
+        )));
     }
     let mut open_opts = OpenOptions::new();
     open_opts.read(true);
     #[cfg(unix)]
     apply_safe_secret_open_flags(&mut open_opts);
-    let file = open_opts
-        .open(path)
-        .map_err(|e| format!("open {label} {}: {e}", path.display()))?;
+    let file = open_opts.open(path).map_err(|e| ReadSecretError {
+        not_found: e.kind() == std::io::ErrorKind::NotFound,
+        message: format!("open {label} {}: {e}", path.display()),
+    })?;
     let meta = file
         .metadata()
-        .map_err(|e| format!("fstat {label} {}: {e}", path.display()))?;
+        .map_err(|e| ReadSecretError::other(format!("fstat {label} {}: {e}", path.display())))?;
     if !meta.file_type().is_file() {
-        return Err(format!("{label} {} must be a regular file", path.display()));
+        return Err(ReadSecretError::other(format!(
+            "{label} {} must be a regular file",
+            path.display()
+        )));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         if meta.dev() != link_meta.dev() || meta.ino() != link_meta.ino() {
-            return Err(format!("{label} {} changed during open", path.display()));
+            return Err(ReadSecretError::other(format!(
+                "{label} {} changed during open",
+                path.display()
+            )));
         }
         let mode = meta.permissions().mode() & 0o777;
         if mode & 0o177 != 0 {
-            return Err(format!(
+            return Err(ReadSecretError::other(format!(
                 "refusing insecure {label} {} (mode {:04o}; expected 0600)",
                 path.display(),
                 mode
-            ));
+            )));
         }
     }
     if meta.len() > max_bytes {
-        return Err(format!(
+        return Err(ReadSecretError::other(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
-        ));
+        )));
     }
     let mut buf = Zeroizing::new(Vec::new());
     file.take(max_bytes + 1)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("read {label} {}: {e}", path.display()))?;
+        .map_err(|e| ReadSecretError::other(format!("read {label} {}: {e}", path.display())))?;
     if buf.len() as u64 > max_bytes {
-        return Err(format!(
+        return Err(ReadSecretError::other(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
-        ));
+        )));
     }
     Ok(buf)
+}
+
+fn read_regular_secret_bytes(
+    path: &Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    read_regular_secret_bytes_typed(path, max_bytes, label).map_err(|e| e.message)
 }
 
 /// Load a headless keystore passphrase from a regular `0o600` file, refusing symlinks,
@@ -656,7 +719,13 @@ fn write_temp_keystore(
     );
     let sealed = seal_keystore(passphrase, &plain_json).map_err(|e| e.to_string())?;
     let encoded =
-        serde_json::to_vec_pretty(&sealed).map_err(|e| format!("serialize sealed keystore: {e}"))?;
+        serde_json::to_vec(&sealed).map_err(|e| format!("serialize sealed keystore: {e}"))?;
+    if encoded.len() as u64 > MAX_KEYSTORE_FILE_BYTES {
+        return Err(format!(
+            "refusing to write keystore exceeding maximum readable size ({} > {MAX_KEYSTORE_FILE_BYTES} bytes)",
+            encoded.len()
+        ));
+    }
 
     let rand_suffix = random_bytes::<8>().map_err(|e| e.to_string())?;
     let mut hex = String::with_capacity(16);
@@ -737,15 +806,27 @@ pub fn create_keystore_new(
     }
 }
 
-/// Atomically encrypt and save updates to an existing `LocalKeystoreState` via advisory OS lock,
-/// unpredictable `create_new` temp file at `0o600`, `sync_all`, atomic `rename`, and parent
-/// directory `sync_all`.
-pub fn save_keystore(
+fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
+    let raw = read_regular_secret_bytes_typed(path, MAX_KEYSTORE_FILE_BYTES, "keystore").map_err(
+        |e| {
+            if e.not_found {
+                format!("{} (run `bba init` first)", e.message)
+            } else {
+                e.message
+            }
+        },
+    )?;
+    let sealed: SealedKeystore =
+        serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
+    let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
+    serde_json::from_slice(&plain).map_err(|e| format!("parse keystore payload: {e}"))
+}
+
+fn save_keystore_unlocked(
     path: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
 ) -> Result<(), String> {
-    let _lock = acquire_keystore_lock(path)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -760,14 +841,41 @@ pub fn save_keystore(
     Ok(())
 }
 
+/// Atomically encrypt and save updates to an existing `LocalKeystoreState` via advisory OS lock,
+/// unpredictable `create_new` temp file at `0o600`, `sync_all`, atomic `rename`, and parent
+/// directory `sync_all`.
+pub fn save_keystore(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), String> {
+    let _lock = acquire_keystore_lock(path)?;
+    save_keystore_unlocked(path, passphrase, state)
+}
+
+/// Atomically perform a locked read-modify-write update on an existing encrypted keystore.
+///
+/// Holds the exclusive advisory OS lock across `load -> mutate -> seal -> atomic rename` so
+/// concurrent `bba` invocations (such as parallel `bba rfq post` staging keys alongside a
+/// Bearer session refresh) can never silently overwrite each other's persisted state.
+pub fn update_keystore<F, R>(
+    path: &Path,
+    passphrase: &[u8],
+    mutate: F,
+) -> Result<(LocalKeystoreState, R), String>
+where
+    F: FnOnce(&mut LocalKeystoreState) -> Result<R, String>,
+{
+    let _lock = acquire_keystore_lock(path)?;
+    let mut state = load_keystore_unlocked(path, passphrase)?;
+    let result = mutate(&mut state)?;
+    save_keystore_unlocked(path, passphrase, &state)?;
+    Ok((state, result))
+}
+
 /// Load and decrypt an existing `LocalKeystoreState` with bounded 4 MiB read, strict `0o600`
 /// regular-file checks, and advisory OS locking.
 pub fn load_keystore(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
     let _lock = acquire_keystore_lock(path)?;
-    let raw = read_regular_secret_bytes(path, MAX_KEYSTORE_FILE_BYTES, "keystore")
-        .map_err(|e| format!("{e} (run `bba init` first)"))?;
-    let sealed: SealedKeystore =
-        serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
-    let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
-    serde_json::from_slice(&plain).map_err(|e| format!("parse keystore payload: {e}"))
+    load_keystore_unlocked(path, passphrase)
 }

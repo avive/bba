@@ -1,0 +1,213 @@
+//! High-signal standalone `bba` CLI binary contract tests verifying compact base64 keystore
+//! serialization, safe error hints distinguishing missing vs. corrupt/oversize/insecure
+//! keystores (never suggesting `bba init` on non-missing files), local `bba profile set-wallet`
+//! validation exit codes, and `bba guide` matching-nonce untrusted-data fence documentation.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("bba-cli-{label}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn write_passphrase_file(dir: &Path) -> std::io::Result<PathBuf> {
+    let p = dir.join("pass.txt");
+    fs::write(&p, "strong-cli-test-passphrase\n")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(p)
+}
+
+#[test]
+fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence() {
+    let bin = env!("CARGO_BIN_EXE_bba");
+    let dir = temp_dir("guardrails").expect("create temp dir");
+    let pass_file = write_passphrase_file(&dir).expect("write pass file");
+    let ks_path = dir.join("keystore.json");
+
+    // 1. `bba guide` must document the exact `<bba-untrusted-data nonce="..." source="...">`
+    //    opening tag, matching `</bba-untrusted-data nonce="...">` closing tag, and matching-nonce rule.
+    let guide_out = Command::new(bin)
+        .arg("guide")
+        .output()
+        .expect("run bba guide");
+    assert!(guide_out.status.success());
+    let guide = String::from_utf8_lossy(&guide_out.stdout);
+    assert!(guide.contains(
+        r#"<bba-untrusted-data nonce="..." source="...">...</bba-untrusted-data nonce="...">"#
+    ));
+    assert!(guide.contains("closes ONLY on the exact matching nonce"));
+
+    // 2. Missing keystore MUST mention `bba init` in its error message.
+    let missing_out = Command::new(bin)
+        .args([
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "trust-origin",
+            "--server",
+            "http://127.0.0.1:8080",
+        ])
+        .output()
+        .expect("run trust-origin on missing keystore");
+    assert!(!missing_out.status.success());
+    let missing_err = String::from_utf8_lossy(&missing_out.stderr);
+    assert!(
+        missing_err.contains("bba init"),
+        "missing keystore should guide user to run bba init: {missing_err}"
+    );
+
+    // 3. `bba init` writes a compact base64-encoded keystore (no JSON byte array `[123, ...]`) at 0600.
+    let init_out = Command::new(bin)
+        .args([
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "init",
+            "--label",
+            "test-host",
+        ])
+        .output()
+        .expect("run bba init");
+    assert!(
+        init_out.status.success(),
+        "bba init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let raw_ks = fs::read_to_string(&ks_path).expect("read initialized keystore");
+    assert!(
+        !raw_ks.contains("\"ciphertext\":["),
+        "sealed keystore must use compact base64 string for ciphertext"
+    );
+    assert!(
+        !raw_ks.contains('\n'),
+        "sealed keystore must serialize compactly without pretty-print bloat"
+    );
+
+    // 4. Insecure permissions (0644) MUST fail WITHOUT telling the user to run `bba init`.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&ks_path, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+        let perm_out = Command::new(bin)
+            .args([
+                "--keystore",
+                ks_path.to_str().unwrap(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap(),
+                "trust-origin",
+                "--server",
+                "http://127.0.0.1:8080",
+            ])
+            .output()
+            .expect("run trust-origin on 0644 keystore");
+        assert!(!perm_out.status.success());
+        let perm_err = String::from_utf8_lossy(&perm_out.stderr);
+        assert!(perm_err.contains("0600"), "expected mode error: {perm_err}");
+        assert!(
+            !perm_err.contains("bba init"),
+            "insecure-mode keystore error must NEVER tell user to run bba init: {perm_err}"
+        );
+        fs::set_permissions(&ks_path, fs::Permissions::from_mode(0o600)).expect("restore 0600");
+    }
+
+    // 5. Oversize (> 4 MiB) keystore MUST fail WITHOUT telling the user to run `bba init`.
+    let big_ks = dir.join("oversize.json");
+    fs::write(&big_ks, vec![b' '; 4 * 1024 * 1024 + 64]).expect("write oversize file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&big_ks, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
+    }
+    let big_out = Command::new(bin)
+        .args([
+            "--keystore",
+            big_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "trust-origin",
+            "--server",
+            "http://127.0.0.1:8080",
+        ])
+        .output()
+        .expect("run trust-origin on oversize keystore");
+    assert!(!big_out.status.success());
+    let big_err = String::from_utf8_lossy(&big_out.stderr);
+    assert!(
+        big_err.contains("exceeds maximum size"),
+        "expected size error: {big_err}"
+    );
+    assert!(
+        !big_err.contains("bba init"),
+        "oversize keystore error must NEVER tell user to run bba init: {big_err}"
+    );
+
+    // 6. Origin-binding clash MUST exit with permanent code 3 (Forbidden), not retryable 1.
+    let bind1 = Command::new(bin)
+        .args([
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "trust-origin",
+            "--server",
+            "http://127.0.0.1:8080",
+        ])
+        .output()
+        .expect("bind first origin");
+    assert!(bind1.status.success());
+    let bind_clash = Command::new(bin)
+        .args([
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "trust-origin",
+            "--server",
+            "http://127.0.0.1:9090",
+        ])
+        .output()
+        .expect("bind conflicting origin");
+    assert_eq!(
+        bind_clash.status.code(),
+        Some(3),
+        "origin clash must exit with permanent code 3 (Forbidden): {}",
+        String::from_utf8_lossy(&bind_clash.stderr)
+    );
+
+    // 7. `bba profile set-wallet` rejects malformed EVM addresses locally with exit 2.
+    let bad_wallet = Command::new(bin)
+        .args([
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "profile",
+            "set-wallet",
+            "--address",
+            "not-an-evm-address",
+        ])
+        .output()
+        .expect("run bad profile set-wallet");
+    assert_eq!(
+        bad_wallet.status.code(),
+        Some(2),
+        "malformed wallet must fail locally with exit 2: {}",
+        String::from_utf8_lossy(&bad_wallet.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
