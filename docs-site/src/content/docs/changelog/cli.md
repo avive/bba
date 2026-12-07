@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — 0.1.0 (beta) bounty get session handling
+
+- **Changed:**
+  - `bba bounty get` with a passphrase now fails with `UNAUTHORIZED` (exit `3`) when a keystore file exists but cannot be opened (for example a wrong passphrase), or when the keystore is bound to a different server. It used to fall back to an anonymous read. With no keystore file, or a freshly initialized keystore that has not signed up, the read is still anonymous.
+  - When the cached session is missing or expired locally, or the server rejects it (`SESSION_EXPIRED` or `UNAUTHORIZED`), `bba bounty get` prints a warning on stderr before it falls back to the public view. The warning suggests `bba inbox` to refresh the session, or `bba verify` to finish signup.
+
 ## 2026-12-08 — 0.1.0 (beta) discovery update
 
 - **Added:**

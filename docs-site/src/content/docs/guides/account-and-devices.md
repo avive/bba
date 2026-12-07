@@ -86,7 +86,7 @@ bba init --label laptop --device-only --root-backup-file /media/offline/bba-root
 ```
 
 - `--device-only` requires `--root-backup-file`.
-- The backup is the 32-byte Root seed as 64 hex characters. It is written to a new file with mode `0600`, and the command fails if the file already exists.
+- The backup is the 32-byte Root seed as 64 hex characters. It is written to a new file with mode `0600`, and the command fails with `UNAUTHORIZED` (exit `3`) if the file already exists.
 - You need this file again for signup (step 2) and for every Root-signed operation (steps 8 to 10). Store it offline afterwards.
 
 :::danger
