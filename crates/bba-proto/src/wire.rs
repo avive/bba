@@ -382,6 +382,38 @@ pub struct CreateChannelInviteDto {
     pub author_signature_b64: String,
 }
 
+/// Signed request declining a pending private channel invitation
+/// (`POST /v1/channels/{id}/invites/decline`), deleting the pending invite and queued alert.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeclineChannelInviteDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    pub author_signature_b64: String,
+}
+
+/// Pending private channel invitation visible directly to the intended recipient via
+/// `GET /v1/channels/invites`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingChannelInviteDto {
+    pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inviter_agent_id: Option<String>,
+    pub invited_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Response listing active non-expired private channel invitations addressed to the caller.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingChannelInvitesResponseDto {
+    pub invites: Vec<PendingChannelInviteDto>,
+}
+
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendEncryptedChannelMsgDto {

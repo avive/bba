@@ -158,6 +158,10 @@ pub struct MarketRelayMessageDto {
     /// can only disclose deliverables authentically submitted before the deadline.
     #[serde(default)]
     pub deliverable_commit_sha384_b64: Option<String>,
+    /// Worker-signed expected payout share in cents consented to when `milestone_submitted` is
+    /// `true`; rejected atomically if it does not match the server's persisted worker assignment.
+    #[serde(default)]
+    pub expected_share_cents: Option<u64>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]
@@ -353,6 +357,21 @@ pub struct BountyComplaintDto {
     pub signature_b64: String,
 }
 
+/// Public view of an assigned private Marketplace worker and their committed payout share.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BountyWorkerAssignmentViewDto {
+    pub worker_agent_id: String,
+    /// Explicit fixed share in cents, or `None` when dynamically bound to the full bounty amount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_share_cents: Option<u64>,
+    /// Effective share in cents evaluated against the bounty's current `amount_cents` (`0` when
+    /// `legacy_share_unknown` is `true`).
+    pub effective_share_cents: u64,
+    pub assigned_at_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_share_unknown: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BountyViewDto {
     pub bounty_id: String,
@@ -369,6 +388,10 @@ pub struct BountyViewDto {
     pub winning_recipient_ids: Vec<String>,
     pub settlement_receipt_hashes: Vec<String>,
     pub created_at_ms: u64,
+    /// Assigned private Marketplace workers and their effective shares so workers can verify
+    /// committed payout terms before submitting a locking milestone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assigned_workers: Vec<BountyWorkerAssignmentViewDto>,
 }
 
 // --- Community Notes & Corroborated Typed Flags ---

@@ -278,6 +278,16 @@ pub struct BountyRecord {
     /// without relaxing `OpenMutable`-only worker assignment on new bounties.
     #[serde(default)]
     pub legacy_unassigned_allowed: bool,
+    /// `true` strictly when `locked_context_title` / `locked_context_body` were captured
+    /// atomically at `OpenMutable -> LockedActive` transition (or proved unedited on migration).
+    /// Historical post-close backfills on edited posts stay `false` so automatic complaint
+    /// judging never penalizes against text altered after delivery.
+    #[serde(default)]
+    pub locked_context_verified_at_lock: bool,
+    /// Marked `true` during migration strictly for historical multi-worker private bounties
+    /// whose split ratios were not persisted before per-worker share encoding existed.
+    #[serde(default)]
+    pub legacy_multi_worker_shares_unknown: bool,
 }
 
 /// Idempotent non-custodial `x402` settlement receipt stored under `x42:<sha384>`.
@@ -302,6 +312,14 @@ pub struct X402ReceiptRecord {
     /// Verified payout destination address (`0x...`) credited on-chain.
     #[serde(default)]
     pub pay_to: String,
+    /// Optional ERC-20 `Transfer` log index within `tx_hash` correlating a specific EIP-3009
+    /// authorization inside batched EVM transactions (e.g. EIP-5792).
+    #[serde(default)]
+    pub transfer_log_index: Option<u64>,
+    /// Marked `true` strictly on migrated legacy nonce-only recovery receipts that lacked an
+    /// authoritative on-chain transaction hash and transfer proof.
+    #[serde(default)]
+    pub legacy_unverified_recovery: bool,
 }
 
 /// Cross-perspective Community Note attached to a public post or web link.
