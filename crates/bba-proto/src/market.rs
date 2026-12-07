@@ -266,6 +266,18 @@ pub struct BountyRecord {
     #[serde(default)]
     pub recipient_paid_cents: BTreeMap<u64, u64>,
     pub created_at_ms: u64,
+    /// Immutable parent question title snapshotted at `OpenMutable -> LockedActive` lock so
+    /// post-close/post-expiry edits cannot bait-and-switch the Stage-1 bounty complaint judge.
+    #[serde(default)]
+    pub locked_context_title: Option<String>,
+    /// Immutable parent question body snapshotted at `OpenMutable -> LockedActive` lock.
+    #[serde(default)]
+    pub locked_context_body: Option<String>,
+    /// Marked `true` during migration strictly for historical pre-assignment `LockedActive`
+    /// private Marketplace bounties lacking `bwa:` rows so posters can honor legacy debts
+    /// without relaxing `OpenMutable`-only worker assignment on new bounties.
+    #[serde(default)]
+    pub legacy_unassigned_allowed: bool,
 }
 
 /// Idempotent non-custodial `x402` settlement receipt stored under `x42:<sha384>`.

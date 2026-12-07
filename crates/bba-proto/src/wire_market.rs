@@ -308,13 +308,21 @@ pub struct SettleBountyDto {
     pub signature_b64: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AssignBountyWorkerDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
     pub worker_agent_id: String,
+    /// Optional explicit pre-lock share in cents committed to this worker (`None` defaults to
+    /// the full `bounty.amount_cents`, reserving 100% for the single assigned worker).
+    #[serde(default)]
+    pub assigned_share_cents: Option<u64>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
 }
 

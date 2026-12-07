@@ -696,6 +696,32 @@ pub fn canonical_v2_envelope_bytes(
     out
 }
 
+/// Domain-separated v2 signing bytes for `POST /v1/bounties/{id}/assign` binding optional
+/// pre-lock per-worker share (`assigned_share_cents`) alongside replay-protected freshness.
+#[must_use]
+pub fn canonical_bounty_assign_v2_bytes(
+    suite: CipherSuiteId,
+    bounty_id: u64,
+    worker_agent_id: u64,
+    assigned_share_cents: Option<u64>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-bounty-assign-v2", 2, suite);
+    out.extend_from_slice(&bounty_id.to_be_bytes());
+    out.extend_from_slice(&worker_agent_id.to_be_bytes());
+    match assigned_share_cents {
+        Some(share) => {
+            out.push(1);
+            out.extend_from_slice(&share.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Inner sender-authentication signing bytes placed inside PQ-HPKE Base envelopes for masked
 /// Reverse RFQ quotes and 1:1 Marketplace listing relays so recipients can cryptographically
 /// verify sender identity against `/v1/agents/{sender_agent_id}` after decryption.
