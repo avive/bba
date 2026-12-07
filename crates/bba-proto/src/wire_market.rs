@@ -389,6 +389,11 @@ pub struct BountyWorkerAssignmentViewDto {
     /// Effective share in cents evaluated against the bounty's current `amount_cents`. When
     /// `legacy_share_unknown` is `true` it is `0`, or the poster's proposed share once one exists.
     pub effective_share_cents: u64,
+    /// Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification
+    /// on milestone submission (set for legacy `Proposed` shares and locked bilateral `bwp:`
+    /// amendments without disturbing the committed `assigned_share_cents`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_share_cents: Option<u64>,
     pub assigned_at_ms: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legacy_share_unknown: bool,

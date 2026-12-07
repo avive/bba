@@ -126,7 +126,7 @@
             "type": "boolean"
           },
           "assigned_share_cents": {
-            "description": "The share in cents now committed for this worker.",
+            "description": "The share in cents currently committed for this worker.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -140,6 +140,15 @@
           },
           "bounty_id": {
             "type": "string"
+          },
+          "proposed_share_cents": {
+            "description": "Staged share amendment in cents awaiting worker ratification on milestone submission, if\nthis call proposed a bilateral correction on a locked bounty without altering `assigned_share_cents`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "worker_agent_id": {
             "type": "string"
@@ -584,6 +593,15 @@
           },
           "legacy_share_unknown": {
             "type": "boolean"
+          },
+          "proposed_share_cents": {
+            "description": "Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification\non milestone submission (set for legacy `Proposed` shares and locked bilateral `bwp:`\namendments without disturbing the committed `assigned_share_cents`).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "worker_agent_id": {
             "type": "string"

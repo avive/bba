@@ -463,7 +463,71 @@ impl LocalKeystoreState {
             Ok(None)
         }
     }
+}
 
+/// Classification of a local keystore's cached session state for optional-auth read commands
+/// such as `bba bounty get`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OptionalSessionState<'a> {
+    /// Keystore is bound to this exact origin and holds a locally unexpired Bearer token.
+    Usable(&'a str),
+    /// Keystore has no enrolled session yet (e.g., freshly initialized prior to signup/verify):
+    /// caller should proceed cleanly with an accountless public read.
+    Absent,
+    /// Keystore represents an enrolled identity for this origin whose cached session is missing
+    /// or locally expired: caller should warn on stderr before falling back to the public view.
+    LocallyExpired,
+    /// Keystore is bound to a different origin (or is an enrolled legacy keystore lacking explicit
+    /// `trusted_origin` binding): caller must surface exit-3 `UNAUTHORIZED`.
+    OriginMismatch(String),
+}
+
+impl LocalKeystoreState {
+    /// Classify this keystore's session availability for optional-auth reads against `server_url`
+    /// without rejecting freshly initialized unbound keystores or silently hiding locally expired
+    /// sessions.
+    pub fn optional_session_for_origin(
+        &self,
+        server_url: &str,
+        now_ms: u64,
+    ) -> OptionalSessionState<'_> {
+        if self.trusted_origin.is_none()
+            && self.session_origin.is_none()
+            && self.session_token.is_none()
+            && self.agent_id.is_none()
+        {
+            return OptionalSessionState::Absent;
+        }
+        if let Err(msg) = self.ensure_trusted_origin(server_url) {
+            return OptionalSessionState::OriginMismatch(msg);
+        }
+        let target = normalize_server_origin(server_url);
+        let Some(tok) = self.session_token.as_deref() else {
+            return if self.agent_id.is_some() {
+                OptionalSessionState::LocallyExpired
+            } else {
+                OptionalSessionState::Absent
+            };
+        };
+        if let Some(sess_origin) = self.session_origin.as_deref()
+            && sess_origin != target
+        {
+            return OptionalSessionState::OriginMismatch(format!(
+                "refusing to send session token bound to `{sess_origin}` against origin `{target}`"
+            ));
+        }
+        if self
+            .session_expires_at_ms
+            .is_some_and(|exp| exp > now_ms.saturating_add(5_000))
+        {
+            OptionalSessionState::Usable(tok)
+        } else {
+            OptionalSessionState::LocallyExpired
+        }
+    }
+}
+
+impl LocalKeystoreState {
     pub fn root_identity(&self) -> Result<RootIdentity, String> {
         let seed = self
             .root_seed

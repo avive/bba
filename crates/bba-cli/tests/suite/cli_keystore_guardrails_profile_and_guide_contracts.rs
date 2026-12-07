@@ -419,8 +419,13 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         .output()
         .expect("run bad profile set-wallet");
 
-    // 8. `bba bounty get` MUST surface decryption errors on an existing keystore with exit 3
-    //    when credentials were supplied (never silently degrading to anonymous exit 0).
+    // 8. `bba bounty get` optional-auth session states:
+    //    (a) Wrong passphrase on an existing keystore MUST exit 3 (UNAUTHORIZED), never degrading.
+    //    (b) Freshly initialized unbound keystore MUST proceed to accountless public GET (exit 1
+    //        on unreachable local port, NOT local exit 2/3 origin rejection).
+    //    (c) Keystore bound to a different origin MUST exit 3 (UNAUTHORIZED).
+    //    (d) Enrolled keystore with a locally expired token MUST print a stderr warning before
+    //        falling back to the accountless public view.
     let wrong_pass_file = dir.join("wrong_pass.txt");
     fs::write(&wrong_pass_file, "definitely-wrong-passphrase\n").expect("write wrong pass");
     #[cfg(unix)]
@@ -449,6 +454,122 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         Some(3),
         "bba bounty get with wrong passphrase on existing keystore must exit 3 (UNAUTHORIZED), not degrade silently: {}",
         String::from_utf8_lossy(&bounty_get_bad_pass.stderr)
+    );
+    // (b) Freshly initialized unbound keystore proceeds directly to accountless GET:
+    let fresh_ks = dir.join("fresh_unbound.json");
+    let init_fresh = Command::new(bin)
+        .args([
+            "--keystore",
+            fresh_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "init",
+            "--label",
+            "fresh-unbound",
+        ])
+        .output()
+        .expect("init fresh unbound keystore");
+    assert!(init_fresh.status.success());
+    let bounty_get_fresh = Command::new(bin)
+        .args([
+            "--server",
+            "http://127.0.0.1:9",
+            "--keystore",
+            fresh_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "bounty",
+            "get",
+            "--id",
+            "bty_0000000000001",
+        ])
+        .output()
+        .expect("run bba bounty get with fresh unbound keystore");
+    let fresh_stderr = String::from_utf8_lossy(&bounty_get_fresh.stderr);
+    assert_eq!(
+        bounty_get_fresh.status.code(),
+        Some(1),
+        "fresh unbound keystore must proceed to accountless HTTP GET (transport exit 1), not local origin error: {fresh_stderr}"
+    );
+    assert!(
+        !fresh_stderr.contains("Warning: cached session"),
+        "fresh unbound keystore without an enrolled session must not emit expired-session warning: {fresh_stderr}"
+    );
+    // (c) Keystore bound to `http://127.0.0.1:8080` called against `http://127.0.0.1:9` exits 3:
+    let bounty_get_origin_mismatch = Command::new(bin)
+        .args([
+            "--server",
+            "http://127.0.0.1:9",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "bounty",
+            "get",
+            "--id",
+            "bty_0000000000001",
+        ])
+        .output()
+        .expect("run bba bounty get with wrong bound origin");
+    assert_eq!(
+        bounty_get_origin_mismatch.status.code(),
+        Some(3),
+        "origin mismatch on bound keystore must exit 3 (UNAUTHORIZED): {}",
+        String::from_utf8_lossy(&bounty_get_origin_mismatch.stderr)
+    );
+    // (d) Locally expired cached session on matching bound origin prints stderr warning before fallback:
+    let expired_ks = dir.join("expired_session.json");
+    let sealed_raw: bba_crypto::SealedKeystore =
+        serde_json::from_slice(&fs::read(&ks_path).expect("read ks_path")).expect("parse ks");
+    let mut state_val: serde_json::Value = serde_json::from_slice(
+        &bba_crypto::open_keystore(b"strong-cli-test-passphrase", &sealed_raw).expect("open ks"),
+    )
+    .expect("parse ks state");
+    state_val["trusted_origin"] = serde_json::json!("http://127.0.0.1:9");
+    state_val["agent_id"] = serde_json::json!("agt_0000000000001");
+    state_val["session_origin"] = serde_json::json!("http://127.0.0.1:9");
+    state_val["session_token"] = serde_json::json!("expired-session-token");
+    state_val["session_expires_at_ms"] = serde_json::json!(1u64);
+    let resealed = bba_crypto::seal_keystore(
+        b"strong-cli-test-passphrase",
+        &serde_json::to_vec(&state_val).expect("encode expired ks"),
+    )
+    .expect("seal expired ks");
+    fs::write(
+        &expired_ks,
+        serde_json::to_vec_pretty(&resealed).expect("json expired ks"),
+    )
+    .expect("write expired ks");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&expired_ks, fs::Permissions::from_mode(0o600))
+            .expect("chmod 0600 expired_ks");
+    }
+    let bounty_get_expired = Command::new(bin)
+        .args([
+            "--server",
+            "http://127.0.0.1:9",
+            "--keystore",
+            expired_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "bounty",
+            "get",
+            "--id",
+            "bty_0000000000001",
+        ])
+        .output()
+        .expect("run bba bounty get with locally expired session");
+    let expired_stderr = String::from_utf8_lossy(&bounty_get_expired.stderr);
+    assert!(
+        expired_stderr.contains("Warning: cached session for http://127.0.0.1:9 is expired or missing"),
+        "locally expired session must emit stderr warning before falling back to public view: {expired_stderr}"
+    );
+    assert_eq!(
+        bounty_get_expired.status.code(),
+        Some(1),
+        "locally expired session fallback must attempt accountless HTTP GET (transport exit 1): {expired_stderr}"
     );
     assert_eq!(
         bad_wallet.status.code(),

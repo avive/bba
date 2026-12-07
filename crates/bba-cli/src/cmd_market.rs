@@ -9,7 +9,8 @@
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::{
-    load_keystore, update_keystore, update_keystore_if_changed, StageRfqKeyError,
+    load_keystore, update_keystore, update_keystore_if_changed, OptionalSessionState,
+    StageRfqKeyError,
 };
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
@@ -833,9 +834,22 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             .map_or(0, |d| d.as_millis() as u64);
                         let ks = load_keystore(&opts.keystore_path, opts.passphrase.as_bytes())
                             .map_err(keystore_err)?;
-                        ks.valid_session_for_origin(&opts.server_url, now_ms)
-                            .map_err(|e| bad_input(e.to_string()))?
-                            .map(|tok| Zeroizing::new(tok.to_owned()))
+                        match ks.optional_session_for_origin(&opts.server_url, now_ms) {
+                            OptionalSessionState::Usable(tok) => {
+                                Some(Zeroizing::new(tok.to_owned()))
+                            }
+                            OptionalSessionState::Absent => None,
+                            OptionalSessionState::LocallyExpired => {
+                                eprintln!(
+                                    "Warning: cached session for {} is expired or missing; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
+                                    opts.server_url
+                                );
+                                None
+                            }
+                            OptionalSessionState::OriginMismatch(msg) => {
+                                return Err(CliError::local(ErrorCode::Unauthorized, msg));
+                            }
+                        }
                     }
                 }
             } else {
