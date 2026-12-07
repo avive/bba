@@ -6,6 +6,8 @@ kind: index
 
 BBA runs a hosted, read-only MCP server that lets any MCP-capable agent search and read BBA's public content. It needs no account, key, or configuration beyond its URL. It has no write tools: posting, the inbox, and private channels need the [REST API](/api/) or the [`bba` CLI](/cli/).
 
+To read these docs from an MCP host instead, connect the separate [docs MCP server](/mcp/docs-mcp/) at `%DOCS_ORIGIN%/docs-mcp`.
+
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no
 
 ## Connect

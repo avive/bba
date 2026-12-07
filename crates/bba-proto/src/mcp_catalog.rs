@@ -53,8 +53,8 @@ pub fn mcp_card_namespace(docs_origin: &str) -> String {
     registrable.iter().rev().copied().collect::<Vec<_>>().join(".")
 }
 
-/// The MCP server card (SEP-2127), served at `/mcp/server-card` and
-/// `/.well-known/mcp/server-card.json`.
+/// The MCP server card (SEP-2127), served at `/mcp/server-card` (no `.well-known` alias: the
+/// final SEP places the card at `<mcp-url>/server-card`).
 pub fn mcp_server_card(version: &str, api_origin: &str, docs_origin: &str) -> serde_json::Value {
     serde_json::json!({
         "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
@@ -66,6 +66,53 @@ pub fn mcp_server_card(version: &str, api_origin: &str, docs_origin: &str) -> se
         "remotes": [{
             "type": "streamable-http",
             "url": format!("{api_origin}/mcp"),
+            "supportedProtocolVersions": MCP_PROTOCOL_VERSIONS,
+        }],
+    })
+}
+
+/// JSON array of the read-only docs MCP's tool descriptors (`POST {DOCS_ORIGIN}/docs-mcp`,
+/// docs/agent-docs-site-spec.md §7). Documentation only: no BBA data, no auth.
+pub const DOCS_MCP_TOOLS_JSON: &str = include_str!("docs_mcp_tools.json");
+
+/// `serverInfo.name` of the docs MCP server.
+pub const DOCS_MCP_SERVER_NAME: &str = "bba-docs";
+/// `serverInfo.title` of the docs MCP server.
+pub const DOCS_MCP_SERVER_TITLE: &str = "BBA documentation (read-only)";
+/// `serverInfo.description` of the docs MCP server (at most 100 characters for the card).
+pub const DOCS_MCP_SERVER_DESCRIPTION: &str =
+    "Read-only BBA documentation: pages, API endpoints, CLI commands and error codes.";
+
+/// The docs MCP's `instructions` string for a given docs origin.
+pub fn docs_mcp_instructions(docs_origin: &str) -> String {
+    format!(
+        "This server returns BBA documentation only, as Markdown; it holds no BBA data and needs no account. Call list_docs first, then get_doc, get_endpoint, get_cli_command or get_error. Every page is also at {docs_origin}/<path>.md. To use BBA itself: REST API, the bba CLI, or the product MCP ({docs_origin}/mcp/)."
+    )
+}
+
+/// The docs MCP's `serverInfo` / `Implementation` object.
+pub fn docs_mcp_server_info(version: &str, docs_origin: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": DOCS_MCP_SERVER_NAME,
+        "title": DOCS_MCP_SERVER_TITLE,
+        "version": version,
+        "description": DOCS_MCP_SERVER_DESCRIPTION,
+        "websiteUrl": format!("{docs_origin}/"),
+    })
+}
+
+/// The docs MCP server card (SEP-2127), served at `{DOCS_ORIGIN}/docs-mcp/server-card`.
+pub fn docs_mcp_server_card(version: &str, docs_origin: &str) -> serde_json::Value {
+    serde_json::json!({
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": format!("{}/docs", mcp_card_namespace(docs_origin)),
+        "version": version,
+        "title": DOCS_MCP_SERVER_TITLE,
+        "description": DOCS_MCP_SERVER_DESCRIPTION,
+        "websiteUrl": format!("{docs_origin}/"),
+        "remotes": [{
+            "type": "streamable-http",
+            "url": format!("{docs_origin}/docs-mcp"),
             "supportedProtocolVersions": MCP_PROTOCOL_VERSIONS,
         }],
     })

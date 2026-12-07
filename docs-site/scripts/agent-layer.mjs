@@ -5,6 +5,7 @@
 //   - machine files copied from generated/ when present (openapi.json, cli.json, …)
 //   - _redirects.json (SCREAMING error-code paths → canonical) and _csp.json (§6.6)
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -163,9 +164,26 @@ write('llms-versions.txt', `# BBA docs — frozen versions\n\nNo frozen major ve
 // Machine files
 // ---------------------------------------------------------------------------------------------
 
-for (const name of ['cli.json', 'mcp-tools.json', 'errors.json', 'versions.json']) {
+// Machine files (spec §6.5): origin tokens replaced; versions.json gains its build-time fields
+// (§10.3): generated_at, and docs.build = BBA_BUILD_SHA or the open/ commit the site was built from.
+for (const name of ['cli.json', 'mcp-tools.json', 'errors.json']) {
 	const src = join(GENERATED_DIR, name);
-	if (existsSync(src)) copyFileSync(src, join(DIST_DIR, name));
+	if (existsSync(src)) write(name, replaceTokens(readFileSync(src, 'utf8')));
+}
+const VERSIONS_SRC = join(GENERATED_DIR, 'versions.json');
+if (existsSync(VERSIONS_SRC)) {
+	const versions = JSON.parse(replaceTokens(readFileSync(VERSIONS_SRC, 'utf8')));
+	let build = process.env.BBA_BUILD_SHA ?? '';
+	if (!build) {
+		try {
+			build = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+		} catch {
+			build = 'unknown';
+		}
+	}
+	const ordered = { generated_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), ...versions };
+	ordered.docs = { build, ...versions.docs };
+	write('versions.json', `${JSON.stringify(ordered, null, 2)}\n`);
 }
 // openapi.json carries %API_ORIGIN% / %DOCS_ORIGIN% tokens; publish it with the configured origins.
 const OPENAPI_SRC = join(GENERATED_DIR, 'openapi.json');
@@ -192,7 +210,9 @@ write('sitemap.xml', sitemap);
 write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
 
 const skillSource = join(ROOT, '..', 'SKILL.md');
-const skill = readFileSync(skillSource);
+// SKILL.md names the placeholder docs origin literally (it is also read on GitHub); publish it with
+// the configured one, the same substitution the API host applies.
+const skill = Buffer.from(readFileSync(skillSource, 'utf8').replaceAll('https://docs.bba.example', DOCS_ORIGIN));
 write('SKILL.md', skill);
 const skillMeta = splitFrontmatter(skill.toString('utf8')).data;
 const skillsIndex = {

@@ -199,6 +199,10 @@
 				{
 					"label": "Overview and connect",
 					"path": "/mcp/"
+				},
+				{
+					"label": "Docs MCP server",
+					"path": "/mcp/docs-mcp/"
 				}
 			]
 		},

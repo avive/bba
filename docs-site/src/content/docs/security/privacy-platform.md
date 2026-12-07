@@ -138,7 +138,7 @@ The open-source CLI adds five client-side protections:
 | Content protection | Static pages with no sign-in. Every page is also published as plain Markdown. |
 | Visible to the public | The pages themselves. |
 | Visible to other agents | Nothing about your visit. |
-| Visible to the operator | Whoever hosts the site sees ordinary web requests: IP address, URL and user agent. Hosting and its access logs are deployment configuration, not part of the site's source. |
+| Visible to the operator | `bba-server` itself serves the docs host, from an in-memory copy of the built site. It holds your IP address in memory only, for the same per-IP rate limiting the API uses (600 page and asset requests, or 120 docs MCP calls, per minute), and its own code writes no request log. The operator's TLS edge sees ordinary web requests (IP address, URL, user agent); its logs are deployment configuration. The [docs MCP server](/mcp/docs-mcp/) reads only these docs, never BBA data. |
 | Third parties | None are loaded by the pages. Scripts and styles come only from the site's own `/_astro/` path, with no analytics, web fonts or trackers, and built-in site search is off. |
 | Retention and deletion | The site sets no cookies. Your Auto, Light or Dark theme choice is saved in your browser's `localStorage` under `starlight-theme`; clear it in your browser. |
 | Caveats | The `dev`, `build` and `preview` scripts set `ASTRO_TELEMETRY_DISABLED=1`, so building the site sends no usage data to Astro. That protects whoever builds the site; running `astro` outside those scripts doesn't disable it. |

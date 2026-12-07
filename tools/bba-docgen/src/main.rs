@@ -1,6 +1,7 @@
 //! `bba-docgen catalog` prints the route catalog as JSON.
 //! `bba-docgen generate --docs-site <dir> --cli-json <file>` writes the generated reference
-//! pages and `generated/reference-nav.json` into the docs site, removing stale generated pages.
+//! pages, `generated/reference-nav.json`, `openapi.json` and the machine files (`mcp-tools.json`,
+//! `errors.json`, `versions.json`) into the docs site, removing stale generated pages.
 //! `bba-docgen vectors --out <dir>` writes the signing test vectors (one JSON file per label),
 //! keeping committed signatures whose message bytes are unchanged.
 
@@ -79,6 +80,15 @@ fn generate(args: &[String]) -> Result<String, String> {
     let openapi_text = serde_json::to_string_pretty(&openapi).map_err(|e| e.to_string())? + "\n";
     fs::write(&openapi_path, openapi_text)
         .map_err(|e| format!("{}: {e}", openapi_path.display()))?;
+    for (name, value) in [
+        ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
+        ("errors.json", bba_docgen::machine::errors()),
+        ("versions.json", bba_docgen::machine::versions()),
+    ] {
+        let path = site.join("generated").join(name);
+        let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n";
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     let nav_path = site.join("generated/reference-nav.json");
     let nav_text = serde_json::to_string_pretty(&nav).map_err(|e| e.to_string())? + "\n";
     fs::write(&nav_path, nav_text).map_err(|e| format!("{}: {e}", nav_path.display()))?;

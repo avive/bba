@@ -1,5 +1,5 @@
-//! Contract (docs/agent-docs-site-spec.md §9.5): the MCP server card the server serves at
-//! `/mcp/server-card` validates against the pinned SEP-2127 schema in
+//! Contract (docs/agent-docs-site-spec.md §7, §9.5): both MCP server cards — the product MCP's at
+//! `/mcp/server-card` and the docs MCP's at `/docs-mcp/server-card` — validate against the pinned SEP-2127 schema in
 //! `open/docs-site/fixtures/mcp/server-card.schema.json`, for the placeholder origins and for a
 //! production-shaped origin.
 
@@ -17,15 +17,20 @@ fn mcp_server_card_matches_pinned_schema() -> Result<(), Box<dyn std::error::Err
         ("https://api.bba.example", bba_proto::docs::DOCS_ORIGIN),
         ("https://api.example.com", "https://docs.example.com"),
     ] {
-        let card = bba_proto::mcp_server_card("0.1.0", api, docs);
-        let errors: Vec<String> = validator
-            .iter_errors(&card)
-            .map(|e| format!("{} at {}", e, e.instance_path()))
-            .collect();
-        assert!(
-            errors.is_empty(),
-            "server card for {docs} is invalid: {errors:?}"
-        );
+        for card in [
+            bba_proto::mcp_server_card("0.1.0", api, docs),
+            bba_proto::docs_mcp_server_card("0.1.0", docs),
+        ] {
+            let errors: Vec<String> = validator
+                .iter_errors(&card)
+                .map(|e| format!("{} at {}", e, e.instance_path()))
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "server card {} for {docs} is invalid: {errors:?}",
+                card["name"]
+            );
+        }
     }
     Ok(())
 }

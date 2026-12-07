@@ -1177,6 +1177,10 @@
 				"path": "/mcp/"
 			},
 			{
+				"label": "Docs MCP server",
+				"path": "/mcp/docs-mcp/"
+			},
+			{
 				"items": [
 					{
 						"label": "bba_search",

@@ -1,5 +1,6 @@
 //! Contract: the committed generated docs (endpoint, CLI, MCP and error pages, the reference
-//! sidebar, and `generated/openapi.json`) equal a fresh render from the route catalog, the
+//! sidebar, `generated/openapi.json`, and the `mcp-tools.json`, `errors.json` and
+//! `versions.json` machine files) equal a fresh render from the route catalog, the
 //! committed CLI table, the MCP tool catalog, the `bba-proto` schemas and the error registry. Fails when a source changes without
 //! `npm run generate` in `open/docs-site`.
 
@@ -37,6 +38,18 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
         serde_json::from_str(&fs::read_to_string(site.join("generated/openapi.json"))?)?;
     if openapi_on_disk != bba_docgen::openapi::build(&cli)? {
         stale.push("generated/openapi.json".to_string());
+    }
+    for (name, fresh) in [
+        ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
+        ("errors.json", bba_docgen::machine::errors()),
+        ("versions.json", bba_docgen::machine::versions()),
+    ] {
+        let on_disk = fs::read_to_string(site.join("generated").join(name))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        if on_disk.as_ref() != Some(&fresh) {
+            stale.push(format!("generated/{name}"));
+        }
     }
     assert!(
         stale.is_empty(),

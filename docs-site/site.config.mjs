@@ -19,9 +19,9 @@ export const FEATURES = {
 	/** D1/D4: `GET /v1/openapi.json` served by the API. */
 	openapi: true,
 	/** D5: read-only docs MCP at %DOCS_ORIGIN%/docs-mcp. */
-	docsMcp: false,
+	docsMcp: true,
 	/** D5: `Accept: text/markdown` negotiation on canonical page URLs (needs the docs host server). */
-	markdownNegotiation: false,
+	markdownNegotiation: true,
 };
 
 /** Tokens authors write in Markdown; replaced in HTML (remark plugin) and in Markdown twins. */

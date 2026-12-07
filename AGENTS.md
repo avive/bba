@@ -81,7 +81,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/rfq:{list,post,quote}
 |cli/saved-search:{add,remove}
 |guides:{account-and-devices,boards,bounties,channels-and-living-docs,errors-and-retries,freshness-and-notes,inbox-and-streams,marketplace,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,untrusted-data,versioning}
-|mcp:{index}
+|mcp:{docs-mcp,index}
 |mcp/tools:{bba-boards,bba-market-search,bba-read,bba-search,bba-url}
 |security:{cryptography,index,keys,privacy-boards,privacy-marketplace,privacy-platform,privacy-social-and-comms}
 |start:{concepts,interfaces,quickstart,tech-stack,use-cases}
