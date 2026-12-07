@@ -1,0 +1,36 @@
+/* BBA docs site styling on top of Starlight. Keep minimal: pure text, no imagery. */
+.bba-visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+.bba-index-directive {
+	margin: 0 0 0.5rem;
+	font-size: var(--sl-text-xs);
+	color: var(--sl-color-gray-3);
+	overflow-wrap: anywhere;
+}
+
+.bba-index-directive a {
+	color: inherit;
+}
+
+.bba-title-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem 1rem;
+}
+
+.bba-md-link {
+	font-size: var(--sl-text-sm);
+	white-space: nowrap;
+}

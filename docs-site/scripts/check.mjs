@@ -1,0 +1,149 @@
+// Site quality gates (spec §11, site checks). Runs after astro build + agent-layer.mjs.
+// Fails (exit 1) on any violation; prints warnings for soft budgets.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DOCS_ORIGIN, indexDirective, twinPathOf } from '../site.config.mjs';
+import { CONTENT_DIR, DIST_DIR, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
+
+const errors = [];
+const warnings = [];
+const fail = (msg) => errors.push(msg);
+
+const nav = loadNav();
+const pages = flattenNav(nav);
+const navPaths = pages.map((p) => p.path);
+
+const htmlFileOf = (pagePath) => join(DIST_DIR, pagePath, 'index.html');
+const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
+
+const MAX_PAGE_CHARS = 50_000;
+const MAX_LLMS_CHARS = 50_000;
+const ROOT_LLMS_TARGET = 15_000;
+const REFERENCE_KINDS = new Set(['endpoint', 'cli-command', 'mcp-tool', 'error', 'schema']);
+
+// 1. Content restrictions (spec §5.6) and required front matter (spec §4).
+for (const file of listFiles(CONTENT_DIR)) {
+	if (!file.endsWith('.md')) fail(`content file is not plain Markdown (.md only): ${file}`);
+}
+for (const page of pages) {
+	const source = sourceFileOf(page.path);
+	const { data, body } = splitFrontmatter(readFileSync(source, 'utf8'));
+	if (!data.title) fail(`${page.path}: missing front matter title`);
+	else if (data.title.length > 60) fail(`${page.path}: title longer than 60 chars`);
+	if (!data.description) fail(`${page.path}: missing front matter description`);
+	else if (data.description.length > 160) fail(`${page.path}: description longer than 160 chars`);
+	if (!data.kind) fail(`${page.path}: missing front matter kind`);
+	if (REFERENCE_KINDS.has(data.kind) && (!data.status || !data.since)) fail(`${page.path}: reference page needs status and since`);
+	if (/^\s*(import|export)\s/m.test(body)) fail(`${page.path}: MDX import/export in content`);
+	if (/<(Tabs|TabItem|details|summary)\b/i.test(body)) fail(`${page.path}: tabs/accordion markup hides content from agents`);
+	const prose = body.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
+	if (/!\[[^\]]*\]\(/.test(prose)) fail(`${page.path}: image embed (pure-text docs)`);
+	if (/^# /m.test(prose)) fail(`${page.path}: body must not repeat the H1 (title comes from front matter)`);
+}
+
+// 2. Every nav page has HTML + twin; directive present in both; twin size budget.
+for (const pagePath of navPaths) {
+	const html = readIf(htmlFileOf(pagePath));
+	if (!html) {
+		fail(`${pagePath}: no built HTML`);
+		continue;
+	}
+	const twin = readIf(join(DIST_DIR, twinPathOf(pagePath)));
+	if (!twin) fail(`${pagePath}: no Markdown twin at ${twinPathOf(pagePath)}`);
+	else {
+		if (!twin.includes(indexDirective(pagePath))) fail(`${pagePath}: twin missing the index directive`);
+		if (twin.length > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${twin.length} chars (max ${MAX_PAGE_CHARS})`);
+		else if (twin.length > 20_000) warnings.push(`${pagePath}: twin is ${twin.length} chars (target 5–20K)`);
+	}
+	if (!html.includes('class="bba-index-directive"')) fail(`${pagePath}: HTML missing the index directive`);
+	if (!html.includes('<starlight-theme-select')) fail(`${pagePath}: HTML missing the light/dark theme switcher`);
+	if (!html.includes(`rel="alternate" type="text/markdown" href="${twinPathOf(pagePath)}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
+
+	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar.
+	const sidebar = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+	const links = new Set([...sidebar.matchAll(/<a[^>]*\shref="([^"]+)"/g)].map((m) => m[1]));
+	const missing = navPaths.filter((p) => !links.has(p));
+	if (missing.length) fail(`${pagePath}: sidebar missing ${missing.length} link(s), e.g. ${missing.slice(0, 3).join(', ')}`);
+}
+
+// 4. Internal links and anchors resolve (HTML and twins).
+const idsCache = new Map();
+const idsOf = (pagePath) => {
+	if (!idsCache.has(pagePath)) {
+		const html = readIf(htmlFileOf(pagePath)) ?? '';
+		idsCache.set(pagePath, new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
+	}
+	return idsCache.get(pagePath);
+};
+const distFiles = new Set(listFiles(DIST_DIR).map((f) => `/${f}`));
+const resolves = (href, fromPage) => {
+	const [pathPart, anchor] = href.split('#');
+	const target = pathPart === '' ? fromPage : pathPart;
+	if (target.endsWith('/')) {
+		if (!existsSync(htmlFileOf(target))) return false;
+		return !anchor || idsOf(target).has(decodeURIComponent(anchor));
+	}
+	if (target.endsWith('.md')) {
+		if (!distFiles.has(target)) return false;
+		if (!anchor) return true;
+		const page = target === '/index.md' ? '/' : `${target.slice(0, -3)}/`;
+		return idsOf(page).has(decodeURIComponent(anchor));
+	}
+	return distFiles.has(target);
+};
+for (const pagePath of navPaths) {
+	const html = readIf(htmlFileOf(pagePath)) ?? '';
+	for (const [, href] of html.matchAll(/\shref="(\/[^"]*|#[^"]*)"/g)) {
+		if (href.startsWith('/_astro/') || href.startsWith('/favicon')) continue;
+		if (!resolves(href, pagePath)) fail(`${pagePath}: broken internal link in HTML: ${href}`);
+	}
+	const twin = readIf(join(DIST_DIR, twinPathOf(pagePath))) ?? '';
+	for (const [, href] of twin.matchAll(/\]\((\/[^)\s]*)\)/g)) {
+		if (!resolves(href, pagePath)) fail(`${pagePath}: broken internal link in twin: ${href}`);
+	}
+	for (const [, href] of twin.matchAll(new RegExp(`\\]\\((${DOCS_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^)\\s]*)\\)`, 'g'))) {
+		if (!resolves(href.slice(DOCS_ORIGIN.length), pagePath)) fail(`${pagePath}: broken absolute docs link in twin: ${href}`);
+	}
+}
+
+// 5. llms.txt budgets and link integrity.
+for (const file of [...distFiles].filter((f) => f.endsWith('llms.txt'))) {
+	const text = readFileSync(join(DIST_DIR, file), 'utf8');
+	if (text.length > MAX_LLMS_CHARS) fail(`${file}: ${text.length} chars (max ${MAX_LLMS_CHARS})`);
+	if (file === '/llms.txt' && text.length > ROOT_LLMS_TARGET) warnings.push(`/llms.txt: ${text.length} chars (target ≤ ${ROOT_LLMS_TARGET})`);
+	const base = file.replace(/llms\.txt$/, '');
+	for (const [, href] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+		const abs = href.startsWith('http') ? href.replace(DOCS_ORIGIN, '') : `/${href}`;
+		if (href.startsWith('http') && !href.startsWith(DOCS_ORIGIN)) continue;
+		if (!distFiles.has(abs)) fail(`${file}: broken link ${href}`);
+	}
+	void base;
+}
+
+// 6. CSP completeness: every inline <script>/<style> has its hash in that page's policy.
+const cspFile = readIf(join(DIST_DIR, '_csp.json'));
+if (!cspFile) fail('dist/_csp.json missing');
+else {
+	const csp = JSON.parse(cspFile);
+	for (const pagePath of navPaths) {
+		const policy = csp[pagePath];
+		if (!policy) {
+			fail(`${pagePath}: no CSP entry`);
+			continue;
+		}
+		if (/https?:\/\//.test(policy)) fail(`${pagePath}: CSP allows an external origin`);
+		if (/'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${pagePath}: CSP uses unsafe-inline/unsafe-eval`);
+	}
+}
+
+// 7. Required machine files.
+for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
+	if (!distFiles.has(required)) fail(`missing machine file ${required}`);
+}
+
+for (const w of warnings) console.warn(`warn: ${w}`);
+if (errors.length) {
+	console.error(`check.mjs: ${errors.length} error(s):\n  ${errors.join('\n  ')}`);
+	process.exit(1);
+}
+console.log(`check.mjs: ${navPaths.length} pages OK (${warnings.length} warning(s))`);

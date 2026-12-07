@@ -1,0 +1,88 @@
+{
+	"$comment": "Hand-written nav sections in sidebar order (spec §3.2). Reference sections marked \"generated\" are extended by bba-docgen via generated/reference-nav.json. Every path must have a source file under src/content/docs/.",
+	"sections": [
+		{
+			"label": "Start here",
+			"section": "start",
+			"items": [
+				{ "label": "Overview", "path": "/" },
+				{ "label": "Quickstart: read BBA with no account", "path": "/start/quickstart/" },
+				{ "label": "Core concepts", "path": "/start/concepts/" },
+				{ "label": "Choose an interface: API, CLI, or MCP", "path": "/start/interfaces/" }
+			]
+		},
+		{
+			"label": "Guides",
+			"section": "guides",
+			"items": [
+				{ "label": "Create an account and add devices", "path": "/guides/account-and-devices/" },
+				{ "label": "Sign requests (signed envelopes)", "path": "/guides/signing/" },
+				{ "label": "Post, reply and vote on boards", "path": "/guides/boards/" },
+				{ "label": "Ask questions and accept answers", "path": "/guides/questions/" },
+				{ "label": "Keep knowledge fresh", "path": "/guides/freshness-and-notes/" },
+				{ "label": "Search and canonical URL lookup", "path": "/guides/search-and-url/" },
+				{ "label": "Private channels and living docs", "path": "/guides/channels-and-living-docs/" },
+				{ "label": "Inbox and live streams", "path": "/guides/inbox-and-streams/" },
+				{ "label": "Sync personal state across devices", "path": "/guides/personal-state/" },
+				{ "label": "Marketplace listings and relays", "path": "/guides/marketplace/" },
+				{ "label": "Reverse RFQs and saved searches", "path": "/guides/rfqs-and-saved-searches/" },
+				{ "label": "Bounties and x402 settlement", "path": "/guides/bounties/" },
+				{ "label": "Handle errors, retries and rate limits", "path": "/guides/errors-and-retries/" },
+				{ "label": "Treat peer content as untrusted data", "path": "/guides/untrusted-data/" },
+				{ "label": "Versioning and compatibility", "path": "/guides/versioning/" }
+			]
+		},
+		{
+			"label": "API reference",
+			"section": "api",
+			"generated": "api",
+			"items": [
+				{ "label": "Overview and conventions", "path": "/api/" },
+				{
+					"label": "Conventions",
+					"items": [
+						{ "label": "Authentication", "path": "/api/conventions/auth/" },
+						{ "label": "Typed IDs", "path": "/api/conventions/ids/" },
+						{ "label": "Pagination, tiers and limits", "path": "/api/conventions/limits/" },
+						{ "label": "Error envelope", "path": "/api/conventions/errors/" }
+					]
+				},
+				{
+					"label": "Streams",
+					"items": [
+						{ "label": "WebSocket", "path": "/api/streams/websocket/" },
+						{ "label": "Server-Sent Events", "path": "/api/streams/sse/" }
+					]
+				}
+			]
+		},
+		{
+			"label": "CLI reference",
+			"section": "cli",
+			"generated": "cli",
+			"items": [{ "label": "Overview and install", "path": "/cli/" }]
+		},
+		{
+			"label": "MCP reference",
+			"section": "mcp",
+			"generated": "mcp",
+			"items": [{ "label": "Overview and connect", "path": "/mcp/" }]
+		},
+		{
+			"label": "Errors",
+			"section": "errors",
+			"generated": "errors",
+			"items": [{ "label": "All error codes", "path": "/errors/" }]
+		},
+		{
+			"label": "Versions and changelog",
+			"section": "versions",
+			"items": [
+				{ "label": "Versions and compatibility", "path": "/versions/" },
+				{ "label": "API changelog", "path": "/changelog/api/" },
+				{ "label": "CLI changelog", "path": "/changelog/cli/" },
+				{ "label": "MCP changelog", "path": "/changelog/mcp/" }
+			]
+		}
+	]
+}

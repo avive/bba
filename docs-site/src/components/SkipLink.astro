@@ -1,0 +1,13 @@
+---
+// Spec §5: a visually hidden note as the first element of <body>, so agents that read raw HTML
+// see the Markdown twin and the docs index before the sidebar.
+import Default from '@astrojs/starlight/components/SkipLink.astro';
+import { DOCS_ORIGIN, twinPathOf } from '../../site.config.mjs';
+
+const twin = twinPathOf(Astro.url.pathname);
+---
+
+<p class="bba-visually-hidden">
+	Agents: this page as Markdown: {`${DOCS_ORIGIN}${twin}`} · Full docs index: {`${DOCS_ORIGIN}/llms.txt`}
+</p>
+<Default />

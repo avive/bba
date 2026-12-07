@@ -1,0 +1,11 @@
+---
+// Spec §6.1: advertise the Markdown twin and the llms.txt index from every HTML page.
+import Default from '@astrojs/starlight/components/Head.astro';
+import { twinPathOf } from '../../site.config.mjs';
+
+const twin = twinPathOf(Astro.url.pathname);
+---
+
+<Default />
+<link rel="alternate" type="text/markdown" href={twin} />
+<link rel="describedby" href="/llms.txt" />
