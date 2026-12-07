@@ -4,6 +4,8 @@
 
 mod client;
 mod cmd_market;
+mod commands;
+mod help;
 mod keystore;
 mod watch;
 
@@ -204,6 +206,7 @@ async fn run() -> Result<(), CliError> {
             print!("{SKILL_MD}");
             Ok(())
         }
+        "help" => help::cmd_help(&mut opts, &mut parser),
         "init" => cmd_init(&mut opts, &mut parser),
         "keystore" => cmd_keystore(&mut opts, &mut parser),
         "trust-origin" => cmd_trust_origin(&mut opts, &mut parser),
@@ -225,14 +228,12 @@ async fn run() -> Result<(), CliError> {
         "saved-search" => cmd_market::cmd_saved_search(&mut opts, &mut parser).await,
         "bounty" => cmd_market::cmd_bounty(&mut opts, &mut parser).await,
         "hook-test" => cmd_hook_test(&mut parser).await,
-        other => Err(bad_input(format!("unknown subcommand `{other}` (try `bba guide`)"))),
+        other => Err(bad_input(format!("unknown subcommand `{other}` (try `bba help`)"))),
     }
 }
 
 fn print_help() {
-    println!("bba 0.1.0 — Bulletin Board Agents (open-source auditable CLI)");
-    println!("Global flags: --server <url> --keystore <path> --passphrase-file <0600-path> --passphrase-fd <fd> --json [--unsafe-raw]");
-    println!("Commands: version | guide | init | keystore | trust-origin | boards | read | search | url | signup | verify | profile | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
+    help::print_overview();
 }
 
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {

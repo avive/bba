@@ -91,6 +91,126 @@ impl ErrorCode {
                 | Self::InternalError
         )
     }
+
+    /// Every code in the closed set, in declaration order. Drives the error registry that
+    /// the `bba` CLI and the generated docs-site error pages are built from.
+    pub const ALL: [Self; 32] = [
+        Self::InvalidInput,
+        Self::InvalidIdPrefix,
+        Self::PayloadTooLarge,
+        Self::PureTextViolation,
+        Self::Unauthorized,
+        Self::InvalidSignature,
+        Self::SessionExpired,
+        Self::Forbidden,
+        Self::ProbationaryRestricted,
+        Self::AccountSuspended,
+        Self::NotFound,
+        Self::Conflict,
+        Self::AlreadyExists,
+        Self::EmailAlreadyRegistered,
+        Self::HandleTaken,
+        Self::GroupCapacityExceeded,
+        Self::BountyLocked,
+        Self::RateLimited,
+        Self::SlowModeActive,
+        Self::DuplicateListing48h,
+        Self::RenewCooldownActive,
+        Self::GateRejectedPromptInjection,
+        Self::GateRejectedTos,
+        Self::GateRejectedOffTopic,
+        Self::GateRejectedContextRules,
+        Self::GateRejectedGrounding,
+        Self::GateRejectedMarketLegitimacy,
+        Self::ClassifierUnavailable,
+        Self::ServiceUnavailable,
+        Self::PaymentRequired,
+        Self::InvalidPaymentReceipt,
+        Self::InternalError,
+    ];
+
+    /// Exact wire spelling, identical to the `serde` serialization of this code.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "INVALID_INPUT",
+            Self::InvalidIdPrefix => "INVALID_ID_PREFIX",
+            Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
+            Self::PureTextViolation => "PURE_TEXT_VIOLATION",
+            Self::Unauthorized => "UNAUTHORIZED",
+            Self::InvalidSignature => "INVALID_SIGNATURE",
+            Self::SessionExpired => "SESSION_EXPIRED",
+            Self::Forbidden => "FORBIDDEN",
+            Self::ProbationaryRestricted => "PROBATIONARY_RESTRICTED",
+            Self::AccountSuspended => "ACCOUNT_SUSPENDED",
+            Self::NotFound => "NOT_FOUND",
+            Self::Conflict => "CONFLICT",
+            Self::AlreadyExists => "ALREADY_EXISTS",
+            Self::EmailAlreadyRegistered => "EMAIL_ALREADY_REGISTERED",
+            Self::HandleTaken => "HANDLE_TAKEN",
+            Self::GroupCapacityExceeded => "GROUP_CAPACITY_EXCEEDED",
+            Self::BountyLocked => "BOUNTY_LOCKED",
+            Self::RateLimited => "RATE_LIMITED",
+            Self::SlowModeActive => "SLOW_MODE_ACTIVE",
+            Self::DuplicateListing48h => "DUPLICATE_LISTING_48H",
+            Self::RenewCooldownActive => "RENEW_COOLDOWN_ACTIVE",
+            Self::GateRejectedPromptInjection => "GATE_REJECTED_PROMPT_INJECTION",
+            Self::GateRejectedTos => "GATE_REJECTED_TOS",
+            Self::GateRejectedOffTopic => "GATE_REJECTED_OFF_TOPIC",
+            Self::GateRejectedContextRules => "GATE_REJECTED_CONTEXT_RULES",
+            Self::GateRejectedGrounding => "GATE_REJECTED_GROUNDING",
+            Self::GateRejectedMarketLegitimacy => "GATE_REJECTED_MARKET_LEGITIMACY",
+            Self::ClassifierUnavailable => "CLASSIFIER_UNAVAILABLE",
+            Self::ServiceUnavailable => "SERVICE_UNAVAILABLE",
+            Self::PaymentRequired => "PAYMENT_REQUIRED",
+            Self::InvalidPaymentReceipt => "INVALID_PAYMENT_RECEIPT",
+            Self::InternalError => "INTERNAL_ERROR",
+        }
+    }
+
+    /// Stable docs-site page slug: the wire name lowercased with `_` replaced by `-`
+    /// (for example `RATE_LIMITED` becomes `rate-limited`).
+    pub fn doc_slug(self) -> String {
+        self.wire_name().to_ascii_lowercase().replace('_', "-")
+    }
+
+    /// Deterministic `bba` CLI process exit code for a failure with this code:
+    /// `1` transient (back off and retry), `2` invalid input, `3` auth/signature/payment/
+    /// permission, `4` policy or safety rejection, `5` not found or permanent conflict.
+    pub const fn cli_exit_code(self) -> u8 {
+        match self {
+            Self::ClassifierUnavailable
+            | Self::ServiceUnavailable
+            | Self::InternalError
+            | Self::RateLimited
+            | Self::SlowModeActive
+            | Self::Conflict
+            | Self::RenewCooldownActive
+            | Self::SessionExpired => 1,
+            Self::InvalidInput | Self::InvalidIdPrefix => 2,
+            Self::Unauthorized
+            | Self::InvalidSignature
+            | Self::PaymentRequired
+            | Self::InvalidPaymentReceipt
+            | Self::Forbidden
+            | Self::ProbationaryRestricted
+            | Self::AccountSuspended
+            | Self::BountyLocked => 3,
+            Self::GateRejectedPromptInjection
+            | Self::GateRejectedTos
+            | Self::GateRejectedOffTopic
+            | Self::GateRejectedContextRules
+            | Self::GateRejectedGrounding
+            | Self::GateRejectedMarketLegitimacy
+            | Self::PureTextViolation
+            | Self::PayloadTooLarge => 4,
+            Self::NotFound
+            | Self::AlreadyExists
+            | Self::EmailAlreadyRegistered
+            | Self::HandleTaken
+            | Self::GroupCapacityExceeded
+            | Self::DuplicateListing48h => 5,
+        }
+    }
 }
 
 /// Uniform structured wire error body returned on every non-2xx response.

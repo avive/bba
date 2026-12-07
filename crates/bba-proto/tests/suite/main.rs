@@ -1,1 +1,2 @@
 mod crockford_typed_ids_and_closed_error_envelope;
+mod error_codes_serialize_to_their_documented_wire_spelling;

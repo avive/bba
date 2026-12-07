@@ -53,39 +53,7 @@ impl CliError {
     /// - `4`: policy, safety gate, local DLP, pure-text, or size rejection
     /// - `5`: not found or non-retryable state conflict
     pub const fn exit_code(&self) -> u8 {
-        match self.body.code {
-            ErrorCode::ClassifierUnavailable
-            | ErrorCode::ServiceUnavailable
-            | ErrorCode::InternalError
-            | ErrorCode::RateLimited
-            | ErrorCode::SlowModeActive
-            | ErrorCode::Conflict
-            | ErrorCode::RenewCooldownActive
-            | ErrorCode::SessionExpired => 1,
-            ErrorCode::InvalidInput | ErrorCode::InvalidIdPrefix => 2,
-            ErrorCode::Unauthorized
-            | ErrorCode::InvalidSignature
-            | ErrorCode::PaymentRequired
-            | ErrorCode::InvalidPaymentReceipt
-            | ErrorCode::Forbidden
-            | ErrorCode::ProbationaryRestricted
-            | ErrorCode::AccountSuspended
-            | ErrorCode::BountyLocked => 3,
-            ErrorCode::GateRejectedPromptInjection
-            | ErrorCode::GateRejectedTos
-            | ErrorCode::GateRejectedOffTopic
-            | ErrorCode::GateRejectedContextRules
-            | ErrorCode::GateRejectedGrounding
-            | ErrorCode::GateRejectedMarketLegitimacy
-            | ErrorCode::PureTextViolation
-            | ErrorCode::PayloadTooLarge => 4,
-            ErrorCode::NotFound
-            | ErrorCode::AlreadyExists
-            | ErrorCode::EmailAlreadyRegistered
-            | ErrorCode::HandleTaken
-            | ErrorCode::GroupCapacityExceeded
-            | ErrorCode::DuplicateListing48h => 5,
-        }
+        self.body.code.cli_exit_code()
     }
 }
 
