@@ -334,6 +334,43 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         );
     }
 
+    // 5e. `bba init --root-backup-file <existing>` must fail permanently with exit 3
+    //     (`UNAUTHORIZED`), NOT transient exit 1 (`INTERNAL_ERROR`), leaving backup untouched.
+    let backup_dir = dir.join("root-backup-exists");
+    fs::create_dir_all(&backup_dir).expect("mkdir root-backup-exists");
+    let existing_backup = backup_dir.join("root.key");
+    fs::write(&existing_backup, "existing-root-seed-sentinel\n").expect("write existing backup");
+    let backup_ks = backup_dir.join("device-only-keystore.json");
+    let init_existing_backup = Command::new(bin)
+        .args([
+            "--keystore",
+            backup_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "init",
+            "--device-only",
+            "--root-backup-file",
+            existing_backup.to_str().unwrap(),
+            "--label",
+            "backup-collision-host",
+        ])
+        .output()
+        .expect("run bba init with existing root backup file");
+    assert_eq!(
+        init_existing_backup.status.code(),
+        Some(3),
+        "bba init with pre-existing --root-backup-file must exit 3 (UNAUTHORIZED), not 1: {}",
+        String::from_utf8_lossy(&init_existing_backup.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&existing_backup).expect("read untouched backup"),
+        "existing-root-seed-sentinel\n"
+    );
+    assert!(
+        !backup_ks.exists(),
+        "failed root backup write must abort before creating the keystore"
+    );
+
     // 6. Origin-binding clash MUST exit with permanent code 3 (Forbidden), not retryable 1.
     let bind1 = Command::new(bin)
         .args([

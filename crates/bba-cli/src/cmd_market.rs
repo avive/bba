@@ -30,6 +30,7 @@ use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Result<MarketListingViewDto, CliError> {
     if unsafe_raw {
@@ -816,10 +817,42 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 }
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            let path = format!("/v1/bounties/{}", percent_encode(&bid));
+            // Attach the cached Bearer session only when the local keystore is already unlocked
+            // and holds a live session bound to this exact origin so posters and assigned workers
+            // receive privacy-scoped `assigned_workers` rows without breaking unauthenticated reads.
+            let optional_bearer: Option<Zeroizing<String>> = if !opts.passphrase.is_empty() {
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                load_keystore(&opts.keystore_path, opts.passphrase.as_bytes())
+                    .ok()
+                    .and_then(|ks| {
+                        ks.valid_session_for_origin(&opts.server_url, now_ms)
+                            .ok()
+                            .flatten()
+                            .map(|tok| Zeroizing::new(tok.to_owned()))
+                    })
+            } else {
+                None
+            };
             let client = BbaHttpClient::new(&opts.server_url);
-            let view: BountyViewDto = client
-                .get_json(&format!("/v1/bounties/{}", percent_encode(&bid)), None)
-                .await?;
+            let view: BountyViewDto = match client
+                .get_json(&path, optional_bearer.as_deref().map(String::as_str))
+                .await
+            {
+                Ok(v) => v,
+                Err(err)
+                    if optional_bearer.is_some()
+                        && matches!(
+                            err.body.code,
+                            ErrorCode::SessionExpired | ErrorCode::Unauthorized
+                        ) =>
+                {
+                    client.get_json(&path, None).await?
+                }
+                Err(err) => return Err(err),
+            };
             let framed = frame_bounty_view(view, opts.unsafe_raw)?;
             println!(
                 "{}",

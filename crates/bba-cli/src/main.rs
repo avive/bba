@@ -366,8 +366,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         .root_identity()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
     if let Some(ref backup_path) = root_backup_file {
-        write_root_backup_file(backup_path, root.seed())
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        write_root_backup_file(backup_path, root.seed()).map_err(keystore_err)?;
     }
     if device_only {
         state.root_seed = None;
