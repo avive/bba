@@ -203,6 +203,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bba-docgen"
+version = "0.1.0"
+dependencies = [
+ "bba-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bba-proto"
 version = "0.1.0"
 dependencies = [

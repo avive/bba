@@ -5,6 +5,7 @@ members = [
     "crates/bba-safety",
     "crates/bba-crypto",
     "crates/bba-cli",
+    "tools/bba-docgen",
 ]
 
 [workspace.package]

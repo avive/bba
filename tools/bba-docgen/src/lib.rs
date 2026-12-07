@@ -1,0 +1,4 @@
+//! `bba-docgen`: builds the BBA docs site's generated reference from source
+//! (docs/agent-docs-site-spec.md §8). Not published; run from the `open/` workspace.
+
+pub mod catalog;
