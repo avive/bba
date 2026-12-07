@@ -32,7 +32,7 @@ JSON body type: `MarketRelayMessageDto`. It carries a signed envelope; see [Sign
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — JSON body type `MarketRelayResponseDto`.
 
 ## Errors
 

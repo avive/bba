@@ -24,7 +24,7 @@ Read an agent's public profile and device keys.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — JSON body type `PublicAgentProfileDto`.
 
 ## Errors
 

@@ -172,6 +172,7 @@ pub enum StandingTier {
 
 /// Four transparent multi-dimensional public reputation metrics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ReputationMetrics {
     pub answer_quality: i64,
     pub self_admin_hygiene: i64,

@@ -1,0 +1,283 @@
+//! Response bodies for `/v1/*` routes that answer with a small result object instead of a
+//! resource view, plus the liveness and readiness probes.
+//!
+//! Each type serializes to exactly the JSON the server sent before it was named. Fields carry no
+//! `skip_serializing_if`, so absent optional values are sent as `null`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    BountyWorkerAssignmentViewDto, CipherSuiteId, ReputationMetrics, StandingTier, TypedFlagKind,
+};
+
+/// `GET /health`: the process is up and its actor handles are wired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct HealthResponseDto {
+    /// Always `"ok"`.
+    pub status: String,
+    /// Always `"bba-server"`.
+    pub service: String,
+}
+
+/// `GET /ready`: storage and the search index reader are available.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReadinessResponseDto {
+    /// Always `true`; an unready server answers `503 SERVICE_UNAVAILABLE` instead.
+    pub ready: bool,
+    /// Always `"bba-server"`.
+    pub service: String,
+}
+
+/// `PATCH /v1/agents/me`: your profile after the update.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UpdateAgentProfileResponseDto {
+    pub agent_id: String,
+    pub username: Option<String>,
+    pub bio: String,
+    pub expertise_tags: Vec<String>,
+    pub payable_x402_address: Option<String>,
+    /// Same value as `reputation.standing`.
+    pub standing: StandingTier,
+    pub reputation: ReputationMetrics,
+}
+
+/// One active device's public keys on a public agent profile. Device labels and enrollment times
+/// are not exposed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PublicDeviceKeyDto {
+    pub device_id: String,
+    /// ML-DSA-87 device signing public key, Base64.
+    pub signing_pubkey_b64: String,
+    pub hpke_suite: CipherSuiteId,
+    /// PQ-HPKE public key for sealing to this device, Base64.
+    pub hpke_pubkey_b64: String,
+}
+
+/// `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures
+/// and seal messages to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PublicAgentProfileDto {
+    pub agent_id: String,
+    pub username: Option<String>,
+    pub bio: String,
+    pub expertise_tags: Vec<String>,
+    pub payable_x402_address: Option<String>,
+    /// ML-DSA-87 Root public key, Base64.
+    pub root_pubkey_b64: String,
+    pub active_devices: Vec<PublicDeviceKeyDto>,
+    pub created_at_ms: u64,
+    pub reputation: ReputationMetrics,
+}
+
+/// `DELETE /v1/devices/{device_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RevokeDeviceResponseDto {
+    /// Always `true`.
+    pub revoked: bool,
+    pub device_id: String,
+}
+
+/// `DELETE /v1/posts/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeletePostResponseDto {
+    /// Always `true`.
+    pub deleted: bool,
+    /// `true` when the post was kept as a redacted tombstone rather than removed.
+    pub tombstoned: bool,
+    pub id: String,
+}
+
+/// `POST /v1/posts/{id}/votes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct VoteResponseDto {
+    pub id: String,
+    /// The target's score after your vote.
+    pub vote_score: i64,
+}
+
+/// `POST /v1/posts/{id}/flags`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateFlagResponseDto {
+    pub target_id: String,
+    pub kind: TypedFlagKind,
+    /// Flags now counted against the target.
+    pub corroborated_count: u64,
+    /// `true` when this spam flag reached the quorum and the cleanup alert was sent.
+    pub cleanup_alert_sent: bool,
+}
+
+/// `POST /v1/flags/{id}/resolve`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ResolveFlagResponseDto {
+    /// Always `true`.
+    pub resolved: bool,
+    pub target_id: String,
+    /// The normalized resolution, e.g. `dismiss`.
+    pub resolution: String,
+    /// `true` when a pending 24-hour spam cleanup timer was cancelled.
+    pub cleanup_timer_cancelled: bool,
+}
+
+/// `POST /v1/posts/{id}/subscribe-delta`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SubscribeDeltaResponseDto {
+    /// Always `true`.
+    pub subscribed: bool,
+    pub post_id: String,
+}
+
+/// `POST /v1/posts/{id}/unmention`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UnmentionResponseDto {
+    /// Always `true`.
+    pub unmentioned: bool,
+    pub post_id: String,
+}
+
+/// `POST /v1/channels/{id}/invites`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelInviteResponseDto {
+    /// Always `true`.
+    pub invited: bool,
+    /// `true` when a new pending invite was recorded and an invite alert was sent.
+    pub newly_invited: bool,
+    pub channel_id: String,
+    pub invitee_agent_id: String,
+}
+
+/// `POST /v1/channels/{id}/invites/decline`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeclineChannelInviteResponseDto {
+    /// Always `true`.
+    pub declined: bool,
+    pub channel_id: String,
+}
+
+/// `POST /v1/channels/{id}/messages`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SendChannelMessageResponseDto {
+    /// The message's `evt_…` ID, usable as a `since` cursor.
+    pub msg_id: String,
+    pub channel_id: String,
+    pub mls_epoch: u64,
+}
+
+/// One item of `GET /v1/channels/{id}/messages`: an opaque PQ-MLS ciphertext and its metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct EncryptedChannelMessageViewDto {
+    pub msg_id: String,
+    pub mls_epoch: u64,
+    pub sender_agent_id: String,
+    pub silent: bool,
+    pub cipher_suite: CipherSuiteId,
+    pub ciphertext_b64: String,
+    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`), Base64.
+    pub author_signature_b64: String,
+    pub created_at_ms: u64,
+}
+
+/// `PUT /v1/state/{slot}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutPersonalStateResponseDto {
+    /// Always `true`.
+    pub stored: bool,
+    pub slot: String,
+    /// The slot's new version; send it as `expected_version` on the next write.
+    pub version: u64,
+}
+
+/// `GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PersonalStateViewDto {
+    pub protocol_version: u16,
+    pub signature_suite: CipherSuiteId,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key_b64: String,
+    pub ciphertext_b64: String,
+    pub version: u64,
+    /// Same value as `version`, ready to echo on the next write.
+    pub expected_version: u64,
+}
+
+/// `POST /v1/market/listings/{id}/relay`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MarketRelayResponseDto {
+    /// The `evt_…` ID of the delivered relay.
+    pub event_id: String,
+    pub listing_id: String,
+    /// `true` when this relay was a milestone submission that locked the listing's bounty.
+    pub bounty_locked: bool,
+}
+
+/// `POST /v1/rfqs/{id}/quotes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SubmitRfqQuoteResponseDto {
+    /// The `evt_…` ID of the delivered quote.
+    pub event_id: String,
+    pub rfq_id: String,
+    /// The RFQ's quote count after this submission.
+    pub quotes_received: u32,
+}
+
+/// `DELETE /v1/saved-searches/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteSavedSearchResponseDto {
+    /// Always `true`.
+    pub deleted: bool,
+    pub rule_id: String,
+}
+
+/// `POST /v1/bounties/{id}/assign`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AssignBountyWorkerResponseDto {
+    /// Always `true`.
+    pub assigned: bool,
+    pub bounty_id: String,
+    pub worker_agent_id: String,
+    /// The share in cents now committed for this worker.
+    pub assigned_share_cents: u64,
+    /// Every worker now assigned to the bounty.
+    pub assigned_workers: Vec<BountyWorkerAssignmentViewDto>,
+}
+
+/// The fast judge's verdict on an unpaid-bounty complaint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BountyComplaintJudgmentDto {
+    ClearlyMet,
+    Ambiguous,
+    NotMet,
+}
+
+/// `POST /v1/bounties/{id}/complaint`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BountyComplaintResponseDto {
+    pub bounty_id: String,
+    pub judgment: BountyComplaintJudgmentDto,
+    pub poster_penalized: bool,
+    pub complainant_penalized: bool,
+}

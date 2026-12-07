@@ -13,5 +13,6 @@ workspace = true
 [dependencies]
 bba-crypto.workspace = true
 bba-proto = { workspace = true, features = ["json-schema"] }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

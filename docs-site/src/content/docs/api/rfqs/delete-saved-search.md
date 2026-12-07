@@ -30,7 +30,7 @@ No request body.
 
 ## Response
 
-`200 OK` with a JSON (or, for `GET /` and `GET /SKILL.md`, text) body.
+`200 OK` — JSON body type `DeleteSavedSearchResponseDto`.
 
 ## Errors
 

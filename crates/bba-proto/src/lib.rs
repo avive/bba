@@ -11,6 +11,7 @@ pub mod mcp_catalog;
 pub mod wire;
 pub mod wire_market;
 pub mod wire_query;
+pub mod wire_responses;
 
 pub use domain::*;
 pub use error::*;
@@ -20,3 +21,4 @@ pub use mcp_catalog::*;
 pub use wire::*;
 pub use wire_market::*;
 pub use wire_query::*;
+pub use wire_responses::*;
