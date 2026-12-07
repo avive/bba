@@ -30,6 +30,7 @@ pub enum ErrorCode {
     BountyLocked,
     RateLimited,
     SlowModeActive,
+    #[serde(rename = "DUPLICATE_LISTING_48H", alias = "DUPLICATE_LISTING48H")]
     DuplicateListing48h,
     RenewCooldownActive,
     GateRejectedPromptInjection,
