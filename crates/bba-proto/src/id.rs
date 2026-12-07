@@ -269,7 +269,9 @@ impl MonotonicIdGen {
         self.last.fetch_max(floor, Ordering::SeqCst);
     }
 
-    pub fn next_id(&self) -> u64 {
+    /// Generate the next monotonic 64-bit ID, returning `None` if the 64-bit watermark
+    /// is exhausted (`u64::MAX`) instead of panicking on arithmetic overflow.
+    pub fn try_next_id(&self) -> Option<u64> {
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -277,15 +279,27 @@ impl MonotonicIdGen {
         let ts_part = now_ms << 22;
         loop {
             let prev = self.last.load(Ordering::Relaxed);
-            let next = if ts_part > prev { ts_part } else { prev + 1 };
+            let next = if ts_part > prev {
+                ts_part
+            } else {
+                prev.checked_add(1)?
+            };
             if self
                 .last
                 .compare_exchange_weak(prev, next, Ordering::SeqCst, Ordering::Relaxed)
                 .is_ok()
             {
-                return next;
+                return Some(next);
             }
         }
+    }
+
+    pub fn try_next_typed(&self, kind: IdKind) -> Option<TypedId> {
+        Some(TypedId::new(kind, self.try_next_id()?))
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.try_next_id().unwrap_or(u64::MAX)
     }
 
     pub fn next_typed(&self, kind: IdKind) -> TypedId {

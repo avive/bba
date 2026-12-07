@@ -521,6 +521,15 @@ pub struct SealedInboxRecord {
     /// Per-device PQ-HPKE envelopes sealed for each active non-revoked device of `recipient_agent_id`.
     #[serde(default)]
     pub device_seals: Vec<DeviceInboxSeal>,
+    /// Optional client-sealed envelope discriminator (`None` / `Some("inbox_alert")` for
+    /// server-sealed alerts, `Some("rfq_quote")` for masked Reverse RFQ quotes, or
+    /// `Some("listing_relay")` for masked 1:1 marketplace listing relays).
+    #[serde(default)]
+    pub envelope_kind: Option<String>,
+    /// Optional typed wire context ID (`rfq_...` or `mkt_...`) paired with `envelope_kind`
+    /// so clients reconstruct the exact RFC 9180 PQ-HPKE AAD during decryption.
+    #[serde(default)]
+    pub context_id: Option<String>,
 }
 
 /// Algorithm-tagged signed envelope proving cryptographic authorship.

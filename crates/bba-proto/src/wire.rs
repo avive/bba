@@ -385,6 +385,10 @@ pub struct SealedInboxItemDto {
     pub ciphertext_b64: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub device_seals: Vec<DeviceInboxSealDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_id: Option<String>,
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`).

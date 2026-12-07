@@ -138,29 +138,57 @@ fn is_deceptive_control(ch: char) -> bool {
 
 fn contains_markdown_image_embed(s: &str) -> bool {
     let bytes = s.as_bytes();
+    // Single-pass O(N) stack scanner for Markdown image embeds (`![alt](url)`, nested
+    // `![alt [nested]](url)`, and reference-style `![alt][ref]` / `![alt] [ref]`).
+    // Every `![` pushes `true`, ordinary `[` pushes `false`, and each `]` pops at most once
+    // while advancing across trailing spaces/tabs that can never overlap another `]` scan.
+    let mut stack: Vec<bool> = Vec::new();
     let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'!' && bytes[i + 1] == b'[' {
-            // Track nested brackets so `![alt [nested]](url)` and reference-style
-            // `![alt][ref]` cannot bypass inline media embed detection.
-            let mut depth = 1usize;
-            let mut j = i + 2;
-            while j < bytes.len() && depth > 0 {
-                match bytes[j] {
-                    b'[' => depth += 1,
-                    b']' => depth -= 1,
-                    _ => {}
-                }
-                j += 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'!' if bytes.get(i + 1) == Some(&b'[') => {
+                stack.push(true);
+                i += 2;
             }
-            if depth == 0 && j < bytes.len() && (bytes[j] == b'(' || bytes[j] == b'[') {
-                return true;
+            b'[' => {
+                stack.push(false);
+                i += 1;
+            }
+            b']' => {
+                if stack.pop() == Some(true) {
+                    let mut k = i + 1;
+                    while matches!(bytes.get(k), Some(b' ' | b'\t')) {
+                        k += 1;
+                    }
+                    if matches!(bytes.get(k), Some(b'(' | b'[')) {
+                        return true;
+                    }
+                }
+                i += 1;
+            }
+            b'<' => {
+                const MEDIA_TAGS: &[&[u8]] = &[
+                    b"img", b"svg", b"picture", b"video", b"audio", b"iframe", b"object", b"embed",
+                ];
+                let tail = &bytes[i + 1..];
+                for &tag in MEDIA_TAGS {
+                    if tail.len() >= tag.len()
+                        && tail[..tag.len()].eq_ignore_ascii_case(tag)
+                        && !tail
+                            .get(tag.len())
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                    {
+                        return true;
+                    }
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
             }
         }
-        i += 1;
     }
-    let lower = s.to_ascii_lowercase();
-    lower.contains("<img") || lower.contains("<svg")
+    false
 }
 
 /// Deterministic outbound secret/API-key DLP scanner run locally by the open-source

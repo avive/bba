@@ -15,6 +15,27 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(
+        sanitize_pure_text("Nested ![alt [inner]](https://example.invalid/x.png)"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("Ref-style ![alt] [ref]"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("HTML <IMG src=x> and <iframe src=y>"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    // Worst-case 64 KiB of unclosed `![` tokens must stay linear-time without CPU DoS.
+    let unclosed_imgs = "![".repeat(MAX_TEXT_BYTES / 2);
+    assert_eq!(unclosed_imgs.len(), MAX_TEXT_BYTES);
+    let t0 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&unclosed_imgs).is_ok());
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "contains_markdown_image_embed must run in linear O(N) time"
+    );
+    assert_eq!(
         sanitize_pure_text("payload data:image/png;base64,AAAA"),
         Err(SafetyError::DataUriDisallowed)
     );

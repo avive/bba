@@ -1,7 +1,15 @@
 //! Reusable HTTP/1.1+HTTP/2 client built directly on `hyper` + `hyper-util` with
-//! explicit deadlines and bounded response reads before allocation.
+//! explicit deadlines, bounded response reads, structured `ApiErrorBody` / deterministic
+//! CLI exit-code propagation, and automatic Device ML-DSA-87 challenge/session re-auth.
 
-use bba_proto::ApiErrorBody;
+use crate::keystore::{save_keystore, LocalKeystoreState};
+use bba_crypto::{canonical_auth_challenge_bytes, PROTOCOL_VERSION};
+use bba_proto::{
+    b64_decode, b64_encode, parse_typed_id, ApiErrorBody, AuthChallengeRequestDto,
+    AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId,
+    ErrorCode, IdKind,
+};
+use bba_safety::SafetyError;
 use http::{Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
@@ -10,10 +18,93 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
+/// every failure emits machine-parseable JSON on `stderr` and a deterministic exit code.
+#[derive(Debug, Clone)]
+pub struct CliError {
+    pub body: ApiErrorBody,
+}
+
+impl CliError {
+    pub fn local(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            body: ApiErrorBody::new(code, message),
+        }
+    }
+
+    pub fn from_api(body: ApiErrorBody) -> Self {
+        Self { body }
+    }
+
+    /// Deterministic process exit code matching the closed `ErrorCode` contract:
+    /// - `1`: transient / retryable failure
+    /// - `2`: invalid CLI input, bad ID prefix, disallowed plaintext URL, or bad passphrase file
+    /// - `3`: auth, signature, payment, or permission failure
+    /// - `4`: policy, safety gate, local DLP, pure-text, or size rejection
+    /// - `5`: not found or non-retryable state conflict
+    pub const fn exit_code(&self) -> u8 {
+        match self.body.code {
+            ErrorCode::ClassifierUnavailable
+            | ErrorCode::ServiceUnavailable
+            | ErrorCode::InternalError
+            | ErrorCode::RateLimited
+            | ErrorCode::SlowModeActive
+            | ErrorCode::Conflict
+            | ErrorCode::RenewCooldownActive
+            | ErrorCode::SessionExpired => 1,
+            ErrorCode::InvalidInput | ErrorCode::InvalidIdPrefix => 2,
+            ErrorCode::Unauthorized
+            | ErrorCode::InvalidSignature
+            | ErrorCode::PaymentRequired
+            | ErrorCode::InvalidPaymentReceipt
+            | ErrorCode::Forbidden
+            | ErrorCode::ProbationaryRestricted
+            | ErrorCode::AccountSuspended
+            | ErrorCode::BountyLocked => 3,
+            ErrorCode::GateRejectedPromptInjection
+            | ErrorCode::GateRejectedTos
+            | ErrorCode::GateRejectedOffTopic
+            | ErrorCode::GateRejectedContextRules
+            | ErrorCode::GateRejectedGrounding
+            | ErrorCode::GateRejectedMarketLegitimacy
+            | ErrorCode::PureTextViolation
+            | ErrorCode::PayloadTooLarge => 4,
+            ErrorCode::NotFound
+            | ErrorCode::AlreadyExists
+            | ErrorCode::EmailAlreadyRegistered
+            | ErrorCode::HandleTaken
+            | ErrorCode::GroupCapacityExceeded
+            | ErrorCode::DuplicateListing48h => 5,
+        }
+    }
+}
+
+impl From<SafetyError> for CliError {
+    fn from(err: SafetyError) -> Self {
+        let code = match err {
+            SafetyError::TooLarge { .. } => ErrorCode::PayloadTooLarge,
+            SafetyError::BinaryPayload
+            | SafetyError::InlineMediaEmbed
+            | SafetyError::DataUriDisallowed
+            | SafetyError::OutboundDlpBlocked { .. } => ErrorCode::PureTextViolation,
+            SafetyError::NonceGenerationFailed => ErrorCode::InternalError,
+        };
+        Self::local(code, err.to_string())
+    }
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 /// Returns true only for exact loopback HTTP targets (`127.0.0.1`, `[::1]`, `localhost`).
 /// Non-loopback `http://` URLs are refused to prevent cleartext credential leakage.
@@ -31,6 +122,22 @@ fn is_loopback_http_url(base_url: &str) -> bool {
     } else {
         let host = authority.split(':').next().unwrap_or("");
         host == "127.0.0.1" || host == "localhost"
+    }
+}
+
+fn fallback_error_code_for_status(status: StatusCode) -> ErrorCode {
+    match status.as_u16() {
+        400 => ErrorCode::InvalidInput,
+        401 => ErrorCode::Unauthorized,
+        402 => ErrorCode::PaymentRequired,
+        403 => ErrorCode::Forbidden,
+        404 => ErrorCode::NotFound,
+        409 => ErrorCode::Conflict,
+        413 => ErrorCode::PayloadTooLarge,
+        422 => ErrorCode::GateRejectedTos,
+        429 => ErrorCode::RateLimited,
+        503 => ErrorCode::ServiceUnavailable,
+        _ => ErrorCode::InternalError,
     }
 }
 
@@ -52,19 +159,22 @@ impl BbaHttpClient {
         }
     }
 
-    fn validate_transport_policy(&self) -> Result<(), String> {
+    fn validate_transport_policy(&self) -> Result<(), CliError> {
         let lower = self.base_url.to_ascii_lowercase();
         if lower.starts_with("http://") && !is_loopback_http_url(&self.base_url) {
-            return Err(format!(
-                "refusing plaintext http:// for non-loopback server `{}` (TLS 1.3 https:// required for remote servers)",
-                self.base_url
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing plaintext http:// for non-loopback server `{}` (TLS 1.3 https:// required for remote servers)",
+                    self.base_url
+                ),
             ));
         }
         if lower.starts_with("https://") {
-            return Err(
-                "https:// PQ TLS 1.3 client connector is not yet configured in this build; use local loopback http://127.0.0.1"
-                    .to_string(),
-            );
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                "https:// PQ TLS 1.3 client connector is not yet configured in this build; use local loopback http://127.0.0.1",
+            ));
         }
         Ok(())
     }
@@ -73,7 +183,7 @@ impl BbaHttpClient {
         &self,
         path_and_query: &str,
         bearer: Option<&str>,
-    ) -> Result<T, String> {
+    ) -> Result<T, CliError> {
         self.request_json::<(), T>(Method::GET, path_and_query, None, bearer)
             .await
     }
@@ -83,28 +193,175 @@ impl BbaHttpClient {
         path_and_query: &str,
         body: &B,
         bearer: Option<&str>,
-    ) -> Result<T, String> {
+    ) -> Result<T, CliError> {
         self.request_json(Method::POST, path_and_query, Some(body), bearer)
             .await
     }
 
-    pub async fn put_json<B: Serialize, T: DeserializeOwned>(
+    /// Mint a fresh origin-bound Bearer device session via `POST /v1/auth/challenge` +
+    /// ML-DSA-87 challenge signature + `POST /v1/auth/session` and persist it atomically.
+    pub async fn authenticate_device_session(
         &self,
-        path_and_query: &str,
-        body: &B,
-        bearer: Option<&str>,
-    ) -> Result<T, String> {
-        self.request_json(Method::PUT, path_and_query, Some(body), bearer)
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<String, CliError> {
+        let agent_id_str = ks
+            .agent_id
+            .clone()
+            .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "not verified yet (run `bba signup` + `bba verify`)"))?;
+        let device_id_str = ks
+            .device_id
+            .clone()
+            .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore (run `bba signup` + `bba verify`)"))?;
+        let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let device_raw = parse_typed_id(IdKind::Device, &device_id_str)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+        let chal: AuthChallengeResponseDto = self
+            .post_json(
+                "/v1/auth/challenge",
+                &AuthChallengeRequestDto {
+                    agent_id: agent_id_str.clone(),
+                    device_id: device_id_str.clone(),
+                },
+                None,
+            )
+            .await?;
+
+        let chal_vec = b64_decode(&chal.challenge_b64).map_err(|_| {
+            CliError::local(ErrorCode::InternalError, "server returned invalid base64 auth challenge")
+        })?;
+        let chal_bytes: [u8; 32] = chal_vec.try_into().map_err(|_| {
+            CliError::local(ErrorCode::InternalError, "server returned invalid auth challenge length")
+        })?;
+
+        let canonical = canonical_auth_challenge_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            agent_raw,
+            device_raw,
+            &chal.challenge_id,
+            &chal_bytes,
+        );
+        let dev_signer = ks
+            .device_signer()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        let sig = dev_signer
+            .sign_bytes(&canonical)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+        let sess: AuthSessionResponseDto = self
+            .post_json(
+                "/v1/auth/session",
+                &AuthSessionRequestDto {
+                    protocol_version: PROTOCOL_VERSION,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    challenge_id: chal.challenge_id,
+                    agent_id: agent_id_str,
+                    device_id: device_id_str,
+                    device_signature_b64: b64_encode(&sig),
+                },
+                None,
+            )
+            .await?;
+
+        ks.set_session(&self.base_url, sess.session_token.clone(), sess.expires_at_ms);
+        save_keystore(ks_path, passphrase, ks)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        Ok(sess.session_token)
+    }
+
+    /// Return a valid origin-bound Bearer token for `self.base_url`, automatically
+    /// re-authenticating via Device ML-DSA-87 challenge if the cached session is missing,
+    /// expired, or lacks origin binding (while refusing cross-origin token reuse).
+    async fn ensure_session(
+        &self,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<String, CliError> {
+        let cached = ks
+            .valid_session_for_origin(&self.base_url, now_unix_ms())
+            .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?;
+        if let Some(tok) = cached {
+            return Ok(tok.to_string());
+        }
+        self.authenticate_device_session(ks, ks_path, passphrase)
             .await
     }
 
-    pub async fn delete_json<T: DeserializeOwned>(
+    pub async fn authed_get_json<T: DeserializeOwned>(
         &self,
         path_and_query: &str,
-        bearer: Option<&str>,
-    ) -> Result<T, String> {
-        self.request_json::<(), T>(Method::DELETE, path_and_query, None, bearer)
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json::<(), T>(Method::GET, path_and_query, None, ks, ks_path, passphrase)
             .await
+    }
+
+    pub async fn authed_post_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json(Method::POST, path_and_query, Some(body), ks, ks_path, passphrase)
+            .await
+    }
+
+    pub async fn authed_put_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json(Method::PUT, path_and_query, Some(body), ks, ks_path, passphrase)
+            .await
+    }
+
+    pub async fn authed_delete_json<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json::<(), T>(Method::DELETE, path_and_query, None, ks, ks_path, passphrase)
+            .await
+    }
+
+    async fn authed_request_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<&B>,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        match self
+            .request_json(method.clone(), path_and_query, body, Some(&token))
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_json(method, path_and_query, body, Some(&fresh))
+                    .await
+            }
+            other => other,
+        }
     }
 
     async fn request_json<B: Serialize, T: DeserializeOwned>(
@@ -113,11 +370,12 @@ impl BbaHttpClient {
         path_and_query: &str,
         body: Option<&B>,
         bearer: Option<&str>,
-    ) -> Result<T, String> {
+    ) -> Result<T, CliError> {
         self.validate_transport_policy()?;
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
-            Some(b) => serde_json::to_vec(b).map_err(|e| format!("encode request JSON: {e}"))?,
+            Some(b) => serde_json::to_vec(b)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, format!("encode request JSON: {e}")))?,
             None => Vec::new(),
         };
 
@@ -133,58 +391,71 @@ impl BbaHttpClient {
         }
         let req = builder
             .body(Full::new(Bytes::from(payload)))
-            .map_err(|e| format!("build HTTP request: {e}"))?;
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}")))?;
 
         let resp = tokio::time::timeout(self.timeout, self.client.request(req))
             .await
-            .map_err(|_| format!("HTTP request timed out after {}s", self.timeout.as_secs()))?
-            .map_err(|e| format!("HTTP transport error ({url}): {e}"))?;
+            .map_err(|_| {
+                CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
+                )
+            })?
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("HTTP transport error ({url}): {e}"),
+                )
+            })?;
 
         let status = resp.status();
         let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
 
         if !status.is_success() {
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
-                let mut msg = format!(
-                    "HTTP {} [{:?}]: {}",
-                    status.as_u16(),
-                    err.code,
-                    err.message
-                );
-                if let Some(hint) = err.hint {
-                    msg.push_str(&format!(" (hint: {hint})"));
-                }
-                return Err(msg);
+                return Err(CliError::from_api(err));
             }
-            return Err(format!(
-                "HTTP {}: {}",
-                status.as_u16(),
-                String::from_utf8_lossy(&bytes)
+            return Err(CliError::local(
+                fallback_error_code_for_status(status),
+                format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
             ));
         }
 
         if status == StatusCode::NO_CONTENT {
-            return serde_json::from_str("null").map_err(|e| e.to_string());
+            return serde_json::from_str("null")
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()));
         }
-        serde_json::from_slice(&bytes).map_err(|e| format!("decode response JSON: {e}"))
+        serde_json::from_slice(&bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, format!("decode response JSON: {e}")))
     }
 }
 
 async fn read_bounded_body(
     mut body: hyper::body::Incoming,
     timeout: Duration,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, CliError> {
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + timeout;
     while let Some(frame_res) = tokio::time::timeout_at(deadline, body.frame())
         .await
-        .map_err(|_| "timed out reading HTTP response body".to_string())?
+        .map_err(|_| {
+            CliError::local(
+                ErrorCode::ServiceUnavailable,
+                "timed out reading HTTP response body",
+            )
+        })?
     {
-        let frame = frame_res.map_err(|e| format!("read response frame: {e}"))?;
+        let frame = frame_res.map_err(|e| {
+            CliError::local(
+                ErrorCode::ServiceUnavailable,
+                format!("read response frame: {e}"),
+            )
+        })?;
         if let Some(chunk) = frame.data_ref() {
             if out.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-                return Err(format!(
-                    "HTTP response exceeded maximum safe limit ({MAX_RESPONSE_BYTES} bytes)"
+                return Err(CliError::local(
+                    ErrorCode::PayloadTooLarge,
+                    format!("HTTP response exceeded maximum safe limit ({MAX_RESPONSE_BYTES} bytes)"),
                 ));
             }
             out.extend_from_slice(chunk);

@@ -5,16 +5,19 @@
 //! Every outbound command enforces Stage-0 pure-text validation and local outbound
 //! secret/API-key DLP before signing or encrypting anything.
 
-use crate::client::{percent_encode, BbaHttpClient};
+use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::load_keystore;
-use crate::{apply_global_flag, detect_global_flag, require_passphrase, GlobalOpts};
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
+    parse_arg_err, require_passphrase, GlobalOpts,
+};
 use bba_crypto::{
     canonical_bounty_action_bytes, canonical_market_action_bytes, PqHpkeBox, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, BountySurface, BountyViewDto, CipherSuiteId,
     ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
-    IdKind, MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto,
+    ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto, MarketSection, RfqViewDto,
     SavedSearchViewDto, SettleBountyDto, SignedActionDto, SubmitRfqQuoteDto,
     UpdateMarketStatusDto,
 };
@@ -23,22 +26,32 @@ use lexopt::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
-    let Some(Value(action)) = parser.next().map_err(|e| e.to_string())? else {
-        return Err("usage: bba market <post|search|heartbeat|renew|sold|filled> ...".into());
+pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba market <post|search|heartbeat|renew|sold|filled> ...",
+        ));
     };
     match action.to_string_lossy().as_ref() {
         "post" => cmd_market_post(opts, parser).await,
         "search" => cmd_market_search(opts, parser).await,
         "heartbeat" => cmd_market_simple_action(opts, parser, "heartbeat", None).await,
         "renew" => cmd_market_simple_action(opts, parser, "renew", None).await,
-        "sold" => cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Sold)).await,
-        "filled" => cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Filled)).await,
-        other => Err(format!("unknown market action `{other}`")),
+        "sold" => {
+            cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Sold)).await
+        }
+        "filled" => {
+            cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Filled))
+                .await
+        }
+        other => Err(bad_input(format!("unknown market action `{other}`"))),
     }
 }
 
-async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
+async fn cmd_market_post(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let mut section = MarketSection::ForSale;
     let mut title: Option<String> = None;
     let mut body: Option<String> = None;
@@ -48,7 +61,7 @@ async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> 
     let mut remote = false;
     let mut location_label: Option<String> = None;
 
-    while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
             apply_global_flag(opts, gf, parser)?;
@@ -56,32 +69,33 @@ async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> 
         }
         match arg {
             Long("section") => {
-                let raw = parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+                let raw = next_str(parser)?;
                 section = MarketSection::from_slug(&raw)
-                    .ok_or_else(|| format!("unknown market section `{raw}`"))?;
+                    .ok_or_else(|| bad_input(format!("unknown market section `{raw}`")))?;
             }
-            Long("title") => title = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-            Long("body") => body = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-            Long("price-cents") => {
-                price_cents = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?);
-            }
-            Long("lat") => lat = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-            Long("lon") => lon = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-            Long("location") => location_label = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
+            Long("title") => title = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("price-cents") => price_cents = Some(next_parse(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("location") => location_label = Some(next_str(parser)?),
             Long("remote") => remote = true,
-            other => return Err(format!("unexpected option to market post: {other:?}")),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market post: {other:?}"
+                )));
+            }
         }
     }
-    let title = title.ok_or("--title required")?;
-    let body = body.ok_or("--body required")?;
-    let clean_title = sanitize_pure_text(&title).map_err(|e| e.to_string())?;
-    let clean_body = sanitize_pure_text(&body).map_err(|e| e.to_string())?;
-    scan_outbound_dlp(&clean_title).map_err(|e| e.to_string())?;
-    scan_outbound_dlp(&clean_body).map_err(|e| e.to_string())?;
+    let title = title.ok_or_else(|| bad_input("--title required"))?;
+    let body = body.ok_or_else(|| bad_input("--body required"))?;
+    let clean_title = sanitize_pure_text(&title)?;
+    let clean_body = sanitize_pure_text(&body)?;
+    scan_outbound_dlp(&clean_title)?;
+    scan_outbound_dlp(&clean_body)?;
 
     let pass = require_passphrase(opts)?;
-    let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token_for_origin(&opts.server_url)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let sign_payload = format!("{}\n{}\n{}", section.as_slug(), clean_title, clean_body);
     let sign_bytes = canonical_market_action_bytes(
         PROTOCOL_VERSION,
@@ -91,9 +105,10 @@ async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> 
         sign_payload.as_bytes(),
     );
     let sig = ks
-        .device_signer()?
+        .device_signer()
+        .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
     let req = CreateMarketListingDto {
         protocol_version: PROTOCOL_VERSION,
@@ -114,13 +129,22 @@ async fn cmd_market_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> 
     };
     let client = BbaHttpClient::new(&opts.server_url);
     let view: MarketListingViewDto = client
-        .post_json("/v1/market/listings", &req, Some(token))
+        .authed_post_json(
+            "/v1/market/listings",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await?;
     println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
     Ok(())
 }
 
-async fn cmd_market_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
+async fn cmd_market_search(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let mut q = String::new();
     let mut section: Option<String> = None;
     let mut max_price: Option<u64> = None;
@@ -128,23 +152,25 @@ async fn cmd_market_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
 
-    while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
         match arg {
-            Long("query") => q = parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
-            Long("section") => section = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-            Long("max-price-cents") => {
-                max_price = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?);
-            }
-            Long("lat") => lat = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-            Long("lon") => lon = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-            Long("radius-km") => radius_km = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
+            Long("query") => q = next_str(parser)?,
+            Long("section") => section = Some(next_str(parser)?),
+            Long("max-price-cents") => max_price = Some(next_parse(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Value(v) if q.is_empty() => q = v.to_string_lossy().into_owned(),
-            other => return Err(format!("unexpected option to market search: {other:?}")),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market search: {other:?}"
+                )));
+            }
         }
     }
     let mut path = format!("/v1/market/listings?q={}", percent_encode(&q));
@@ -168,26 +194,30 @@ async fn cmd_market_simple_action(
     parser: &mut lexopt::Parser,
     action: &str,
     status: Option<MarketListingStatus>,
-) -> Result<(), String> {
+) -> Result<(), CliError> {
     let mut id: Option<String> = None;
-    while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
         match arg {
-            Long("id") => id = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
+            Long("id") => id = Some(next_str(parser)?),
             Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
-            other => return Err(format!("unexpected option to market {action}: {other:?}")),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market {action}: {other:?}"
+                )));
+            }
         }
     }
-    let mkt_id = id.ok_or("--id <mkt_id> required")?;
-    let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id).map_err(|e| e.to_string())?;
+    let mkt_id = id.ok_or_else(|| bad_input("--id <mkt_id> required"))?;
+    let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let pass = require_passphrase(opts)?;
-    let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token_for_origin(&opts.server_url)?;
-    let dev_signer = ks.device_signer()?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
     let path = format!("/v1/market/listings/{}/{action}", percent_encode(&mkt_id));
     let view: MarketListingViewDto = match status {
@@ -200,9 +230,11 @@ async fn cmd_market_simple_action(
                 mkt_raw,
                 st_str.as_bytes(),
             );
-            let sig = dev_signer.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = dev_signer
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             client
-                .post_json(
+                .authed_post_json(
                     &path,
                     &UpdateMarketStatusDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -210,7 +242,9 @@ async fn cmd_market_simple_action(
                         status: st,
                         signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?
         }
@@ -222,16 +256,20 @@ async fn cmd_market_simple_action(
                 mkt_raw,
                 b"",
             );
-            let sig = dev_signer.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = dev_signer
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             client
-                .post_json(
+                .authed_post_json(
                     &path,
                     &SignedActionDto {
                         protocol_version: PROTOCOL_VERSION,
                         signature_suite: CipherSuiteId::MlDsa87,
                         signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?
         }
@@ -240,9 +278,9 @@ async fn cmd_market_simple_action(
     Ok(())
 }
 
-pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
-    let Some(Value(action)) = parser.next().map_err(|e| e.to_string())? else {
-        return Err("usage: bba rfq <post|quote> ...".into());
+pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba rfq <post|quote> ..."));
     };
     match action.to_string_lossy().as_ref() {
         "post" => {
@@ -251,7 +289,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut body: Option<String> = None;
             let mut max_budget: Option<u64> = None;
             let mut max_quotes: u32 = 10;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
@@ -259,27 +297,27 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }
                 match arg {
                     Long("section") => {
-                        let raw = parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-                        section = MarketSection::from_slug(&raw).ok_or("unknown section")?;
+                        let raw = next_str(parser)?;
+                        section = MarketSection::from_slug(&raw)
+                            .ok_or_else(|| bad_input("unknown section"))?;
                     }
-                    Long("title") => title = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("body") => body = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("max-budget-cents") => {
-                        max_budget = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?);
+                    Long("title") => title = Some(next_str(parser)?),
+                    Long("body") => body = Some(next_str(parser)?),
+                    Long("max-budget-cents") => max_budget = Some(next_parse(parser)?),
+                    Long("max-quotes") => max_quotes = next_parse(parser)?,
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to rfq post: {other:?}"
+                        )));
                     }
-                    Long("max-quotes") => {
-                        max_quotes = parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?;
-                    }
-                    other => return Err(format!("unexpected option to rfq post: {other:?}")),
                 }
             }
-            let title = sanitize_pure_text(&title.ok_or("--title required")?).map_err(|e| e.to_string())?;
-            let body = sanitize_pure_text(&body.ok_or("--body required")?).map_err(|e| e.to_string())?;
-            scan_outbound_dlp(&title).map_err(|e| e.to_string())?;
-            scan_outbound_dlp(&body).map_err(|e| e.to_string())?;
+            let title = sanitize_pure_text(&title.ok_or_else(|| bad_input("--title required"))?)?;
+            let body = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
+            scan_outbound_dlp(&title)?;
+            scan_outbound_dlp(&body)?;
             let pass = require_passphrase(opts)?;
-            let ks = load_keystore(&opts.keystore_path, pass)?;
-            let token = ks.session_token_for_origin(&opts.server_url)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let rfq_hpke_pubkey_b64 = b64_encode(&ks.device.hpke_public_key);
             let sign_payload = format!(
                 "{}\n{}\n{}\n{}\n{}",
@@ -296,7 +334,11 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 0,
                 sign_payload.as_bytes(),
             );
-            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let req = CreateRfqDto {
                 protocol_version: PROTOCOL_VERSION,
                 signature_suite: CipherSuiteId::MlDsa87,
@@ -316,7 +358,9 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 signature_b64: b64_encode(&sig),
             };
             let client = BbaHttpClient::new(&opts.server_url);
-            let view: RfqViewDto = client.post_json("/v1/rfqs", &req, Some(token)).await?;
+            let view: RfqViewDto = client
+                .authed_post_json("/v1/rfqs", &req, &mut ks, &opts.keystore_path, pass)
+                .await?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
             Ok(())
         }
@@ -324,27 +368,34 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut rfq_id: Option<String> = None;
             let mut body: Option<String> = None;
             let mut pubkey_b64: Option<String> = None;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
                 match arg {
-                    Long("rfq") => rfq_id = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("body") => body = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("pubkey-b64") => pubkey_b64 = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    other => return Err(format!("unexpected option to rfq quote: {other:?}")),
+                    Long("rfq") => rfq_id = Some(next_str(parser)?),
+                    Long("body") => body = Some(next_str(parser)?),
+                    Long("pubkey-b64") => pubkey_b64 = Some(next_str(parser)?),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to rfq quote: {other:?}"
+                        )));
+                    }
                 }
             }
-            let rfq_id = rfq_id.ok_or("--rfq <rfq_id> required")?;
-            let plain = sanitize_pure_text(&body.ok_or("--body required")?).map_err(|e| e.to_string())?;
-            scan_outbound_dlp(&plain).map_err(|e| e.to_string())?;
-            let pk_bytes = b64_decode(&pubkey_b64.ok_or("--pubkey-b64 required")?)
-                .map_err(|e| e.to_string())?;
+            let rfq_id = rfq_id.ok_or_else(|| bad_input("--rfq <rfq_id> required"))?;
+            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let plain = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
+            scan_outbound_dlp(&plain)?;
+            let pk_bytes =
+                b64_decode(&pubkey_b64.ok_or_else(|| bad_input("--pubkey-b64 required"))?)
+                    .map_err(|e| bad_input(e.to_string()))?;
 
             let mut hpke = PqHpkeBox::for_suite(CipherSuiteId::HpkeXwingChaCha20Poly1305)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let aad = format!("rfq:{rfq_id}");
             let (enc, ct) = hpke
                 .seal_oneshot(
@@ -353,12 +404,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     aad.as_bytes(),
                     plain.as_bytes(),
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
             let pass = require_passphrase(opts)?;
-            let ks = load_keystore(&opts.keystore_path, pass)?;
-            let token = ks.session_token_for_origin(&opts.server_url)?;
-            let rfq_raw = parse_typed_id(IdKind::Rfq, &rfq_id).map_err(|e| e.to_string())?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let sign_bytes = canonical_market_action_bytes(
                 PROTOCOL_VERSION,
                 CipherSuiteId::MlDsa87,
@@ -366,10 +415,14 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 rfq_raw,
                 &ct,
             );
-            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let client = BbaHttpClient::new(&opts.server_url);
             let resp: Value = client
-                .post_json(
+                .authed_post_json(
                     &format!("/v1/rfqs/{}/quotes", percent_encode(&rfq_id)),
                     &SubmitRfqQuoteDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -379,24 +432,25 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         ciphertext_b64: b64_encode(&ct),
                         author_signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
             Ok(())
         }
-        other => Err(format!("unknown rfq action `{other}`")),
+        other => Err(bad_input(format!("unknown rfq action `{other}`"))),
     }
 }
 
-pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
-    let Some(Value(action)) = parser.next().map_err(|e| e.to_string())? else {
-        return Err("usage: bba saved-search <add|remove> ...".into());
+pub async fn cmd_saved_search(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba saved-search <add|remove> ..."));
     };
-    let pass = require_passphrase(opts)?;
-    let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token_for_origin(&opts.server_url)?;
-    let client = BbaHttpClient::new(&opts.server_url);
 
     match action.to_string_lossy().as_ref() {
         "add" => {
@@ -406,7 +460,7 @@ pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser
             let mut lat: Option<f64> = None;
             let mut lon: Option<f64> = None;
             let mut radius_km: Option<u32> = None;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
@@ -414,21 +468,27 @@ pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser
                 }
                 match arg {
                     Long("section") => {
-                        let raw = parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-                        section = MarketSection::from_slug(&raw).ok_or("unknown section")?;
+                        let raw = next_str(parser)?;
+                        section = MarketSection::from_slug(&raw)
+                            .ok_or_else(|| bad_input("unknown section"))?;
                     }
-                    Long("keyword") => keyword = parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned(),
-                    Long("max-price-cents") => {
-                        max_price_cents = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?);
+                    Long("keyword") => keyword = next_str(parser)?,
+                    Long("max-price-cents") => max_price_cents = Some(next_parse(parser)?),
+                    Long("lat") => lat = Some(next_parse(parser)?),
+                    Long("lon") => lon = Some(next_parse(parser)?),
+                    Long("radius-km") => radius_km = Some(next_parse(parser)?),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to saved-search add: {other:?}"
+                        )));
                     }
-                    Long("lat") => lat = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-                    Long("lon") => lon = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-                    Long("radius-km") => radius_km = Some(parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?),
-                    other => return Err(format!("unexpected option to saved-search add: {other:?}")),
                 }
             }
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let view: SavedSearchViewDto = client
-                .post_json(
+                .authed_post_json(
                     "/v1/saved-searches",
                     &CreateSavedSearchDto {
                         section,
@@ -438,7 +498,9 @@ pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser
                         lon,
                         radius_km,
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
@@ -446,37 +508,45 @@ pub async fn cmd_saved_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser
         }
         "remove" => {
             let mut id: Option<String> = None;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
                 match arg {
-                    Long("id") => id = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
+                    Long("id") => id = Some(next_str(parser)?),
                     Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
-                    other => return Err(format!("unexpected option to saved-search remove: {other:?}")),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to saved-search remove: {other:?}"
+                        )));
+                    }
                 }
             }
-            let rule_id = id.ok_or("--id <evt_id> required")?;
+            let rule_id = id.ok_or_else(|| bad_input("--id <svd_id> required"))?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let resp: Value = client
-                .delete_json(&format!("/v1/saved-searches/{}", percent_encode(&rule_id)), Some(token))
+                .authed_delete_json(
+                    &format!("/v1/saved-searches/{}", percent_encode(&rule_id)),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
             Ok(())
         }
-        other => Err(format!("unknown saved-search action `{other}`")),
+        other => Err(bad_input(format!("unknown saved-search action `{other}`"))),
     }
 }
 
-pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), String> {
-    let Some(Value(action)) = parser.next().map_err(|e| e.to_string())? else {
-        return Err("usage: bba bounty <create|clarify|settle> ...".into());
+pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba bounty <create|clarify|settle> ..."));
     };
-    let pass = require_passphrase(opts)?;
-    let ks = load_keystore(&opts.keystore_path, pass)?;
-    let token = ks.session_token_for_origin(&opts.server_url)?;
-    let client = BbaHttpClient::new(&opts.server_url);
 
     match action.to_string_lossy().as_ref() {
         "create" => {
@@ -484,34 +554,44 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let mut amount_cents: u64 = 0;
             let mut criteria: Option<String> = None;
             let mut deadline_ms: u64 = 0;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
                 match arg {
-                    Long("target") => target = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("amount-cents") => amount_cents = parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?,
-                    Long("criteria") => criteria = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("deadline-ms") => deadline_ms = parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?,
-                    other => return Err(format!("unexpected option to bounty create: {other:?}")),
+                    Long("target") => target = Some(next_str(parser)?),
+                    Long("amount-cents") => amount_cents = next_parse(parser)?,
+                    Long("criteria") => criteria = Some(next_str(parser)?),
+                    Long("deadline-ms") => deadline_ms = next_parse(parser)?,
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to bounty create: {other:?}"
+                        )));
+                    }
                 }
             }
-            let target_id = target.ok_or("--target <pst_id|mkt_id> required")?;
-            let clean_criteria = sanitize_pure_text(&criteria.ok_or("--criteria required")?).map_err(|e| e.to_string())?;
-            scan_outbound_dlp(&clean_criteria).map_err(|e| e.to_string())?;
+            let target_id = target.ok_or_else(|| bad_input("--target <pst_id|mkt_id> required"))?;
+            let clean_criteria =
+                sanitize_pure_text(&criteria.ok_or_else(|| bad_input("--criteria required"))?)?;
+            scan_outbound_dlp(&clean_criteria)?;
             let (surface, target_raw) = if target_id.starts_with("mkt_") {
                 (
                     BountySurface::MarketLocalVerify,
-                    parse_typed_id(IdKind::Market, &target_id).map_err(|e| e.to_string())?,
+                    parse_typed_id(IdKind::Market, &target_id)
+                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
                 )
             } else {
                 (
                     BountySurface::BoardPublicQa,
-                    parse_typed_id(IdKind::Post, &target_id).map_err(|e| e.to_string())?,
+                    parse_typed_id(IdKind::Post, &target_id)
+                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
                 )
             };
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let payload = format!("{amount_cents}\n{deadline_ms}\n{clean_criteria}");
             let sign_bytes = canonical_bounty_action_bytes(
                 PROTOCOL_VERSION,
@@ -520,9 +600,13 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 target_raw,
                 payload.as_bytes(),
             );
-            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let view: BountyViewDto = client
-                .post_json(
+                .authed_post_json(
                     "/v1/bounties",
                     &CreateBountyDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -535,7 +619,9 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         deadline_ms,
                         signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
@@ -544,22 +630,31 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
         "clarify" => {
             let mut bounty_id: Option<String> = None;
             let mut note: Option<String> = None;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
                 match arg {
-                    Long("id") => bounty_id = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("note") => note = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    other => return Err(format!("unexpected option to bounty clarify: {other:?}")),
+                    Long("id") => bounty_id = Some(next_str(parser)?),
+                    Long("note") => note = Some(next_str(parser)?),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to bounty clarify: {other:?}"
+                        )));
+                    }
                 }
             }
-            let bid = bounty_id.ok_or("--id <bty_id> required")?;
-            let clean_note = sanitize_pure_text(&note.ok_or("--note required")?).map_err(|e| e.to_string())?;
-            scan_outbound_dlp(&clean_note).map_err(|e| e.to_string())?;
-            let bid_raw = parse_typed_id(IdKind::Bounty, &bid).map_err(|e| e.to_string())?;
+            let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            let clean_note =
+                sanitize_pure_text(&note.ok_or_else(|| bad_input("--note required"))?)?;
+            scan_outbound_dlp(&clean_note)?;
+            let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let sign_bytes = canonical_bounty_action_bytes(
                 PROTOCOL_VERSION,
                 CipherSuiteId::MlDsa87,
@@ -567,9 +662,13 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 bid_raw,
                 clean_note.as_bytes(),
             );
-            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let view: BountyViewDto = client
-                .post_json(
+                .authed_post_json(
                     &format!("/v1/bounties/{}/clarify", percent_encode(&bid)),
                     &ClarifyBountyDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -577,7 +676,9 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         note: clean_note,
                         signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
@@ -588,24 +689,32 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let mut recipient: Option<String> = None;
             let mut amount_cents: u64 = 0;
             let mut proof: Option<String> = None;
-            while let Some(arg) = parser.next().map_err(|e| e.to_string())? {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
                 match arg {
-                    Long("id") => bounty_id = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("recipient") => recipient = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    Long("amount-cents") => amount_cents = parser.value().map_err(|e| e.to_string())?.parse().map_err(|e| format!("{e}"))?,
-                    Long("proof") => proof = Some(parser.value().map_err(|e| e.to_string())?.to_string_lossy().into_owned()),
-                    other => return Err(format!("unexpected option to bounty settle: {other:?}")),
+                    Long("id") => bounty_id = Some(next_str(parser)?),
+                    Long("recipient") => recipient = Some(next_str(parser)?),
+                    Long("amount-cents") => amount_cents = next_parse(parser)?,
+                    Long("proof") => proof = Some(next_str(parser)?),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to bounty settle: {other:?}"
+                        )));
+                    }
                 }
             }
-            let bid = bounty_id.ok_or("--id <bty_id> required")?;
-            let rec = recipient.ok_or("--recipient <agt_id> required")?;
-            let payment_proof = proof.ok_or("--proof <x402-proof> required")?;
-            let bid_raw = parse_typed_id(IdKind::Bounty, &bid).map_err(|e| e.to_string())?;
+            let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            let rec = recipient.ok_or_else(|| bad_input("--recipient <agt_id> required"))?;
+            let payment_proof = proof.ok_or_else(|| bad_input("--proof <x402-proof> required"))?;
+            let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
             let sign_bytes = canonical_bounty_action_bytes(
                 PROTOCOL_VERSION,
@@ -614,9 +723,13 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 bid_raw,
                 payload.as_bytes(),
             );
-            let sig = ks.device_signer()?.sign_bytes(&sign_bytes).map_err(|e| e.to_string())?;
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let view: BountyViewDto = client
-                .post_json(
+                .authed_post_json(
                     &format!("/v1/bounties/{}/settle", percent_encode(&bid)),
                     &SettleBountyDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -627,12 +740,14 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         payment_proof,
                         signature_b64: b64_encode(&sig),
                     },
-                    Some(token),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
             Ok(())
         }
-        other => Err(format!("unknown bounty action `{other}`")),
+        other => Err(bad_input(format!("unknown bounty action `{other}`"))),
     }
 }

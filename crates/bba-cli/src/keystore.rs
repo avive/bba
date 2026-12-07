@@ -32,13 +32,13 @@ pub struct LocalKeystoreState {
     #[serde(default)]
     pub username: Option<String>,
     #[serde(default)]
-    pub session_token: Option<String>,
+    session_token: Option<String>,
     #[serde(default)]
-    pub session_expires_at_ms: Option<u64>,
+    session_expires_at_ms: Option<u64>,
     /// Normalized issuing server origin (`scheme://host[:port]`) binding the cached Bearer
     /// session so changing `--server` / `BBA_SERVER` never leaks credentials to another origin.
     #[serde(default)]
-    pub session_origin: Option<String>,
+    session_origin: Option<String>,
 }
 
 impl Drop for LocalKeystoreState {
@@ -98,21 +98,59 @@ impl LocalKeystoreState {
         })
     }
 
-    /// Return the cached Bearer session token ONLY if it belongs to `server_url`'s origin.
-    pub fn session_token_for_origin(&self, server_url: &str) -> Result<&str, String> {
-        let tok = self
-            .session_token
-            .as_deref()
-            .ok_or_else(|| "not verified yet (run `bba signup` + `bba verify`)".to_string())?;
-        if let Some(bound) = self.session_origin.as_deref() {
-            let target = normalize_server_origin(server_url);
-            if bound != target {
-                return Err(format!(
-                    "refusing to send cached session token bound to `{bound}` to different server origin `{target}`"
-                ));
-            }
+    /// Persist a freshly minted Bearer session bound strictly to `server_url`'s normalized origin.
+    pub fn set_session(&mut self, server_url: &str, token: String, expires_at_ms: u64) {
+        if let Some(old) = self.session_token.as_mut() {
+            old.zeroize();
         }
-        Ok(tok)
+        self.session_token = Some(token);
+        self.session_expires_at_ms = Some(expires_at_ms);
+        self.session_origin = Some(normalize_server_origin(server_url));
+    }
+
+    /// Clear and zeroize any cached Bearer session token while preserving agent/device identity.
+    pub fn clear_session(&mut self) {
+        if let Some(old) = self.session_token.as_mut() {
+            old.zeroize();
+        }
+        self.session_token = None;
+        self.session_expires_at_ms = None;
+        self.session_origin = None;
+    }
+
+    /// Return the cached Bearer session token ONLY when it is explicitly bound to `server_url`'s
+    /// normalized origin and has more than 5 seconds of remaining lifetime.
+    ///
+    /// - Returns `Err(...)` if a cached token is bound to a DIFFERENT origin (preventing cross-origin
+    ///   credential leakage when `--server` / `BBA_SERVER` changes).
+    /// - Returns `Ok(None)` if no session is cached, if the session is expired/near-expiry, OR if a
+    ///   legacy keystore lacks `session_origin` (forcing origin-bound re-authentication instead of
+    ///   blindly sending an unbound token).
+    pub fn valid_session_for_origin(
+        &self,
+        server_url: &str,
+        now_ms: u64,
+    ) -> Result<Option<&str>, String> {
+        let Some(tok) = self.session_token.as_deref() else {
+            return Ok(None);
+        };
+        let Some(bound) = self.session_origin.as_deref() else {
+            return Ok(None);
+        };
+        let target = normalize_server_origin(server_url);
+        if bound != target {
+            return Err(format!(
+                "refusing to send cached session token bound to `{bound}` to different server origin `{target}`"
+            ));
+        }
+        if self
+            .session_expires_at_ms
+            .is_some_and(|exp| exp > now_ms.saturating_add(5_000))
+        {
+            Ok(Some(tok))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn root_identity(&self) -> Result<RootIdentity, String> {
