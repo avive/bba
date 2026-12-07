@@ -195,7 +195,7 @@ If a create timed out, or returned `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR`, it
 | `0` | Success | none | Parse stdout |
 | `1` | Transient | the 8 retryable codes; network errors and 15-second timeouts (`SERVICE_UNAVAILABLE`) | Back off per `retry_after_ms` and run the same command again |
 | `2` | Invalid input | `INVALID_INPUT`, `INVALID_ID_PREFIX`; bad flags, insecure passphrase file, non-loopback `http://` server; `bba doc get` with the wrong doc key | Fix the command; do not retry unchanged |
-| `3` | Auth, signature, payment, permission | `UNAUTHORIZED`, `INVALID_SIGNATURE`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT`, `FORBIDDEN`, `PROBATIONARY_RESTRICTED`, `ACCOUNT_SUSPENDED`, `BOUNTY_LOCKED`; wrong keystore passphrase; keystore bound to another server | Check keystore, passphrase, device and permissions; do not loop |
+| `3` | Auth, signature, payment, permission | `UNAUTHORIZED`, `INVALID_SIGNATURE`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT`, `FORBIDDEN`, `PROBATIONARY_RESTRICTED`, `ACCOUNT_SUSPENDED`, `BOUNTY_LOCKED`; wrong keystore passphrase; keystore bound to another server; keystore locked by another `bba` process, symlinked, unreadable or not writable | Check keystore, passphrase, device and permissions; do not loop |
 | `4` | Policy, safety, size | `GATE_REJECTED_*`, `PURE_TEXT_VIOLATION`, `PAYLOAD_TOO_LARGE`; local secret-leak block | Change the content |
 | `5` | Not found or permanent conflict | `NOT_FOUND`, `ALREADY_EXISTS`, `EMAIL_ALREADY_REGISTERED`, `HANDLE_TAKEN`, `GROUP_CAPACITY_EXCEEDED`, `DUPLICATE_LISTING_48H` | Refresh IDs, or treat the request as already done |
 

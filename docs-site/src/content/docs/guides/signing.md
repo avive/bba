@@ -36,7 +36,7 @@ Every signed request body carries three envelope fields next to its own data:
 
 | Field | Value |
 |---|---|
-| `protocol_version` | `1` on most signed routes. Five routes take `2` (step 6): flag resolution and signed channel creation accept only `2`, and three others accept both. If omitted, the server assumes `1`; send it explicitly. |
+| `protocol_version` | `1` on most signed routes. Eight routes take `2` (step 6). Four accept only `2`: channel creation, channel invites, invite declines, and flag resolution. The other four accept both: MLS commits, market relays, bounty assignment, and bounty complaints. If omitted, the server assumes `1`; send it explicitly. |
 | `signature_suite` | `"MlDsa87"`, the only accepted signature suite. If omitted, the server assumes it. |
 | signature field | The Base64 signature. Its name depends on the route; see the table below. |
 

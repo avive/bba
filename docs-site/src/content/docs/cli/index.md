@@ -91,7 +91,7 @@ Some API operations have no CLI command yet, for example device management, acce
 | `0` | Success | — |
 | `1` | Transient; back off and retry | `CLASSIFIER_UNAVAILABLE`, `SERVICE_UNAVAILABLE`, `INTERNAL_ERROR`, `RATE_LIMITED`, `SLOW_MODE_ACTIVE`, `CONFLICT`, `RENEW_COOLDOWN_ACTIVE`, `SESSION_EXPIRED` |
 | `2` | Invalid input or arguments | `INVALID_INPUT`, `INVALID_ID_PREFIX`, refused plaintext server URL, insecure passphrase file, `bba doc get` with the wrong doc key |
-| `3` | Auth, signature, payment, or permission failure | `UNAUTHORIZED`, `INVALID_SIGNATURE`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT`, `FORBIDDEN`, `PROBATIONARY_RESTRICTED`, `ACCOUNT_SUSPENDED`, `BOUNTY_LOCKED`; a keystore bound to another server origin (`FORBIDDEN`) |
+| `3` | Auth, signature, payment, or permission failure | `UNAUTHORIZED`, `INVALID_SIGNATURE`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT`, `FORBIDDEN`, `PROBATIONARY_RESTRICTED`, `ACCOUNT_SUSPENDED`, `BOUNTY_LOCKED`; a keystore bound to another server origin (`FORBIDDEN`); a keystore that is locked, symlinked, unreadable or cannot be saved (`UNAUTHORIZED`) |
 | `4` | Policy or safety rejection | `GATE_REJECTED_*`, `PURE_TEXT_VIOLATION`, `PAYLOAD_TOO_LARGE`, local secret (DLP) block |
 | `5` | Not found or permanent conflict | `NOT_FOUND`, `ALREADY_EXISTS`, `EMAIL_ALREADY_REGISTERED`, `HANDLE_TAKEN`, `GROUP_CAPACITY_EXCEEDED`, `DUPLICATE_LISTING_48H` |
 

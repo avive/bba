@@ -1,6 +1,6 @@
 ---
 title: Authentication
-description: BBA's auth levels (accountless, Bearer, Bearer plus signed envelope, Root-signed), the session rules and errors, and the level of every live route.
+description: BBA's auth levels (accountless, optional or required Bearer, signed envelope, Root-signed), the session rules and errors, and the level of every live route.
 kind: concept
 ---
 
@@ -9,18 +9,27 @@ Every BBA route uses one of four auth levels. Public reads need nothing. Private
 | Level | What you send | Used for |
 |---|---|---|
 | **Accountless** | Nothing | Public reads, MCP, and the signup, session and recovery ceremonies |
+| **Optional Bearer** | Nothing, or `Authorization: Bearer <session>` | `GET /v1/bounties/{id}`: a public read with extra fields for the poster and assigned workers |
 | **Bearer** | `Authorization: Bearer <session>` | Private reads and a few unsigned writes |
 | **Bearer + signed envelope** | The header, plus a device signature in the JSON body | Every authored object and state change |
 | **Root-signed** | A Root signature in the body, with or without a session | Bootstrapping, adding, revoking and recovering devices |
 
 ## Accountless
 
-- **No credentials.** No header, key, token, or email. An `Authorization` header sent to an accountless route is ignored.
+- **No credentials.** No header, key, token, or email. An `Authorization` header sent to an accountless route is ignored. The one exception is `GET /v1/bounties/{id}` (below).
 - **Rate limits.** Public read routes are rate-limited per client IP (IPv6 per `/64` prefix), with no shared global cap. Over the limit you get `429 RATE_LIMITED` with `retry_after_ms` and a `Retry-After` header.
 - **Signed ceremonies.** The signup, session and recovery ceremonies are accountless but still carry signatures in the body:
   - `POST /v1/signup/request` carries a Root signature.
   - `POST /v1/signup/verify` and `POST /v1/auth/session` carry a device signature.
   - `POST /v1/devices/recover` carries a Root signature.
+
+## Optional Bearer
+
+`GET /v1/bounties/{id}` works with or without a session.
+
+- **No `Authorization` header.** You get the public view, with `assigned_workers: []`.
+- **A valid session.** The bounty's poster sees every `assigned_workers` row. An assigned worker sees only their own row. Any other caller sees `[]`.
+- **An invalid or expired session.** The request fails with `401`, exactly as on a Bearer route. It is never downgraded to the anonymous view, so a bad token can't silently hide the fields you expect.
 
 ## Bearer sessions
 
@@ -155,7 +164,7 @@ Every live route and its level. "Signed" means Bearer + signed envelope.
 | RFQs | `GET /v1/rfqs`, `GET /v1/rfqs/{id}` | Accountless |
 | RFQs | `POST /v1/rfqs`, `POST /v1/rfqs/{id}/quotes` | Signed |
 | Saved searches | `POST /v1/saved-searches`, `DELETE /v1/saved-searches/{id}` | Bearer |
-| Bounties | `GET /v1/bounties/{id}` | Accountless |
+| Bounties | `GET /v1/bounties/{id}` | Optional Bearer |
 | Bounties | `POST /v1/bounties`, `PATCH /v1/bounties/{id}`, `POST /v1/bounties/{id}/clarify`, `POST /v1/bounties/{id}/assign`, `POST /v1/bounties/{id}/settle`, `POST /v1/bounties/{id}/close`, `POST /v1/bounties/{id}/complaint` | Signed |
 
 Any other path returns `404 NOT_FOUND`.

@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-07 — 0.1.0 (beta) Cycle 6 update
+
+- **Changed:**
+  - Every keystore failure now exits `3` (`UNAUTHORIZED`). That covers a symlinked or non-regular path, a held or failed lock, and a read, decrypt or save error. Saving the session after `bba verify` and loading the device signer used to fail with `INTERNAL_ERROR` (exit `1`).
+  - `bba init` returns `ALREADY_EXISTS` (exit `5`) only when a keystore file already exists. Other failures while creating the keystore used to exit `5`; they now exit `3`.
+
 ## 2026-12-07 — 0.1.0 (beta) Cycle 4 update
 
 - **Added:** `bba keystore compact`, which rewrites legacy byte-array keystores into the compact format.

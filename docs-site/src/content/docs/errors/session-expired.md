@@ -66,6 +66,7 @@ What to do: see [Handle errors, retries and rate limits](/guides/errors-and-retr
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
+- [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)
 - [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/)
 - [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)

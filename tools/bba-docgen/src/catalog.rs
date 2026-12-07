@@ -40,6 +40,9 @@ pub enum Group {
 pub enum Auth {
     /// No account, key, token, or email.
     Accountless,
+    /// Readable without a session; a Bearer session, if sent, must be valid and reveals
+    /// caller-scoped fields (server extractor `OptionalAuthAgent`).
+    OptionalBearer,
     /// `Authorization: Bearer` device session only.
     Bearer,
     /// Bearer session plus a device ML-DSA-87 signed envelope in the body.
@@ -1404,7 +1407,7 @@ pub const ROUTES: &[RouteDoc] = &[
         group: Group::Bounties,
         title: "Read a bounty",
         summary: "Read a bounty",
-        auth: Auth::Accountless,
+        auth: Auth::OptionalBearer,
         envelope_protocol_versions: &[],
         request: None,
         query: None,

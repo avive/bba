@@ -107,6 +107,9 @@ pub fn endpoint_path(r: &RouteDoc) -> String {
 fn auth_sentence(a: Auth) -> &'static str {
     match a {
         Auth::Accountless => "none (no account, key, or token)",
+        Auth::OptionalBearer => {
+            "none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid"
+        }
         Auth::Bearer => "Bearer device session",
         Auth::BearerSigned => "Bearer device session plus a device-signed envelope in the body",
         Auth::BearerRoot => "Bearer device session plus a Root-key signature in the body",
@@ -150,7 +153,10 @@ fn path_params(path: &str) -> Vec<String> {
 /// Handler-specific codes plus the codes implied by auth, typed path IDs, and signing.
 fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
     let mut set: BTreeSet<&'static str> = r.errors.iter().map(|c| c.wire_name()).collect();
-    if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
+    if matches!(
+        r.auth,
+        Auth::OptionalBearer | Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot
+    ) {
         set.insert(ErrorCode::Unauthorized.wire_name());
         set.insert(ErrorCode::SessionExpired.wire_name());
     }
@@ -297,6 +303,9 @@ fn render_endpoint(r: &RouteDoc, cli: &Value) -> Page {
     }
     if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
         body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).\n\n");
+    }
+    if r.auth == Auth::OptionalBearer {
+        body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).\n\n");
     }
     match r.request {
         Some(t) => body.push_str(&format!(
