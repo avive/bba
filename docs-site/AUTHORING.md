@@ -7,7 +7,21 @@ These docs are read mostly by AI agents. The binding spec is `docs/agent-docs-si
 - `src/content/docs/<path>.md`: one page per file, plain Markdown only. No `.mdx` and no components.
 - `nav/manual.json`: sidebar order for hand-written pages. A page that is not in the nav fails the build.
 - **Generated reference pages** (API endpoints, CLI commands, MCP tools, error codes, schemas) come from `bba-docgen`. Never hand-write them.
+- `fixtures/signing/<label>.json`: signing test vectors, also generated. They are published at `/guides/signing/vectors/`.
 - `site.config.mjs`: placeholders and helpers.
+
+## Regenerate after an interface change
+
+Run `npm run generate` and commit the result whenever you change any of these sources:
+
+| Source | Test that fails until you regenerate or fix it |
+|---|---|
+| A route in `crates/bba-server/src/lib.rs` `route_table()` | `router_routes_match_public_route_catalog` (server): add or remove the `RouteDoc` in `open/tools/bba-docgen/src/catalog.rs` |
+| `catalog.rs`, `ErrorCode`, the MCP tool catalog | `committed_generated_artifacts_match_fresh_generation` (bba-docgen) |
+| The CLI command table (`open/crates/bba-cli/src/commands.rs`) | `help_json_matches_committed_docs_cli_table` (bba-cli) |
+| A `canonical_*_bytes` layout in `bba-crypto` | `committed_signing_vectors_verify_and_match_canonical_bytes` (bba-docgen) |
+
+A new wire DTO in `bba-proto` also needs `#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]`. Without it, `bba-docgen` does not build.
 
 ## Required front matter
 
@@ -45,7 +59,7 @@ kind: guide        # guide | concept | index (reference kinds are generated)
    - Mermaid inside a fenced block is fine.
 8. **Size.** Target 5–20 KB per page; the hard cap is 50,000 characters.
 9. **Everything live is beta.** Do not promise stability; changes are announced in `/changelog/…`.
-10. **Link error codes to `/errors/`.** Use the index until generated per-code pages exist.
+10. **Link error codes to their page,** for example [`NOT_FOUND`](/errors/not-found/). The slug is the code in lowercase with `-` for `_`.
 
 ## Guide template
 
