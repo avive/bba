@@ -586,6 +586,100 @@ pub fn canonical_bounty_complaint_v2_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for public Board Q&A unpaid bounty
+/// complaints that explicitly bind a specific qualifying `reply_id` (`rep_...`) alongside
+/// `delivery_summary` and freshness `(signed_at_ms, client_nonce)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds explicit reply_id, disclosure flags, summary, and freshness nonce"
+)]
+pub fn canonical_bounty_complaint_v2_with_reply_bytes(
+    suite: CipherSuiteId,
+    bounty_id: u64,
+    reply_id: u64,
+    complainant_consented_disclosure: bool,
+    disclosure_salt: Option<&[u8]>,
+    delivery_summary: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-bounty-complaint-reply-v2", 2, suite);
+    out.extend_from_slice(&bounty_id.to_be_bytes());
+    out.extend_from_slice(&reply_id.to_be_bytes());
+    out.push(u8::from(complainant_consented_disclosure));
+    out.push(u8::from(disclosure_salt.is_some()));
+    if let Some(salt) = disclosure_salt {
+        push_lp(&mut out, salt);
+    }
+    push_lp(&mut out, delivery_summary.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for private channel creation
+/// binding `invited_agent_ids`, `doc_edit_policy`, optional public directory card fields,
+/// `slow_mode_secs`, `auto_delete_ttl_ms`, and freshness `(signed_at_ms, client_nonce)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every security-relevant channel creation parameter including edit policy and directory card"
+)]
+pub fn canonical_channel_create_v2_bytes(
+    suite: CipherSuiteId,
+    invited_agent_ids: &[u64],
+    doc_edit_policy: bba_proto::LivingDocEditPolicy,
+    public_directory_title: Option<&str>,
+    public_directory_description: Option<&str>,
+    slow_mode_secs: u32,
+    auto_delete_ttl_ms: Option<u64>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-create-full-v2", 2, suite);
+    out.extend_from_slice(&(invited_agent_ids.len() as u32).to_be_bytes());
+    for &id in invited_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    let policy_code: u8 = match doc_edit_policy {
+        bba_proto::LivingDocEditPolicy::AdminsOnly => 0,
+        bba_proto::LivingDocEditPolicy::AllMembers => 1,
+    };
+    out.push(policy_code);
+    out.push(u8::from(public_directory_title.is_some()));
+    if let Some(title) = public_directory_title {
+        push_lp(&mut out, title.as_bytes());
+    }
+    out.push(u8::from(public_directory_description.is_some()));
+    if let Some(desc) = public_directory_description {
+        push_lp(&mut out, desc.as_bytes());
+    }
+    out.extend_from_slice(&slow_mode_secs.to_be_bytes());
+    out.push(u8::from(auto_delete_ttl_ms.is_some()));
+    if let Some(ttl) = auto_delete_ttl_ms {
+        out.extend_from_slice(&ttl.to_be_bytes());
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for inviting an agent to an
+/// existing private PQ-MLS channel (`POST /v1/channels/{id}/invites`).
+pub fn canonical_channel_invite_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    invitee_agent_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-invite-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&invitee_agent_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Generic `protocol_version = 2` canonical signing envelope over domain label, freshness
 /// timestamp, 128-bit client nonce, and canonical length-prefixed payload bytes.
 pub fn canonical_v2_envelope_bytes(

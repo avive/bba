@@ -333,6 +333,11 @@ pub struct BountyComplaintDto {
     /// the complainant's `milestone_submitted: true` relay for private Marketplace bounties.
     #[serde(default)]
     pub disclosure_salt_b64: Option<String>,
+    /// Optional explicit reply ID (`rep_...`) identifying the specific qualifying submission
+    /// being judged on public Board Q&A bounty complaints (prevents later follow-up replies
+    /// from shadowing an earlier corroborated answer).
+    #[serde(default)]
+    pub reply_id: Option<String>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]

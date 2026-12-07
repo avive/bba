@@ -360,6 +360,26 @@ pub struct MlsCommitViewDto {
     pub signed_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
+    /// Present and `true` strictly on historical migrated commits whose v2 outer membership
+    /// metadata was not persisted in the legacy schema.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legacy_v4_metadata_omitted: bool,
+}
+
+/// Signed request inviting an agent to an existing private PQ-MLS channel
+/// (`POST /v1/channels/{id}/invites`). Invitee must still explicitly accept before MLS Add.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CreateChannelInviteDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub invitee_agent_id: String,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    pub author_signature_b64: String,
 }
 
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).

@@ -497,6 +497,11 @@ pub struct StoredMlsCommit {
     /// Caller anti-replay nonce bytes signed in v2 outer commit envelopes.
     #[serde(default)]
     pub client_nonce: Option<Vec<u8>>,
+    /// Set strictly on historical commits migrated from legacy stores where v2 membership
+    /// fields (`add_agent_ids`, `remove_agent_ids`, `remove_device_id`, freshness) were not
+    /// persisted, so clients know historical outer metadata is unavailable rather than empty.
+    #[serde(default)]
+    pub legacy_v4_metadata_omitted: bool,
 }
 
 /// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.

@@ -261,6 +261,10 @@ pub struct BountyRecord {
     pub winning_recipient_ids: Vec<u64>,
     #[serde(default)]
     pub settlement_receipt_hashes: Vec<String>,
+    /// Cumulative verified `x402` payout cents credited per recipient agent ID so private
+    /// Marketplace bounties cannot evade unpaid complaints via a 1-cent token split.
+    #[serde(default)]
+    pub recipient_paid_cents: BTreeMap<u64, u64>,
     pub created_at_ms: u64,
 }
 
@@ -274,6 +278,18 @@ pub struct X402ReceiptRecord {
     pub amount_cents: u64,
     pub asset: String,
     pub verified_at_ms: u64,
+    /// Authoritative on-chain transaction hash returned by the x402 facilitator or reconciler.
+    #[serde(default)]
+    pub tx_hash: String,
+    /// CAIP-2 settlement network identifier (e.g. `eip155:8453`).
+    #[serde(default)]
+    pub network: String,
+    /// Verified payer address (`0x...`) returned by the facilitator or parsed from EIP-3009.
+    #[serde(default)]
+    pub payer: String,
+    /// Verified payout destination address (`0x...`) credited on-chain.
+    #[serde(default)]
+    pub pay_to: String,
 }
 
 /// Cross-perspective Community Note attached to a public post or web link.
