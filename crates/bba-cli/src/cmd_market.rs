@@ -8,7 +8,9 @@
 //! wrapped in cryptographic 128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::keystore::{load_keystore, update_keystore};
+use crate::keystore::{
+    load_keystore, update_keystore, update_keystore_if_changed, StageRfqKeyError,
+};
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
@@ -435,16 +437,23 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 use std::fmt::Write as _;
                 let _ = write!(&mut fp_hex, "{b:02x}");
             }
-            let (updated_ks, ()) = update_keystore(&opts.keystore_path, pass, |latest| {
-                latest.stage_pending_rfq_key(
-                    &fp_hex,
-                    rfq_suite,
-                    ephem_seed.as_slice().to_vec(),
-                    now_ms.saturating_add(MARKET_TTL_30D_MS),
-                    now_ms,
-                )
-            })
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+            let (updated_ks, stage_res) =
+                update_keystore_if_changed(&opts.keystore_path, pass, |latest| {
+                    match latest.stage_pending_rfq_key(
+                        &fp_hex,
+                        rfq_suite,
+                        ephem_seed.as_slice().to_vec(),
+                        now_ms.saturating_add(MARKET_TTL_30D_MS),
+                        now_ms,
+                    ) {
+                        Ok(()) => Ok((true, Ok(()))),
+                        Err(err) => Ok((false, Err(err))),
+                    }
+                })
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+            if let Err(StageRfqKeyError::CapacityExceeded(msg)) = stage_res {
+                return Err(CliError::local(ErrorCode::InvalidInput, msg));
+            }
             ks = updated_ks;
 
             let sign_payload = format!(

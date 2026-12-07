@@ -17,13 +17,25 @@ use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use zeroize::{Zeroize as _, Zeroizing};
 
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
 const MAX_KEY_FILE_BYTES: u64 = 512;
 const MAX_KEYSTORE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Bounded maximum file size accepted strictly by `bba keystore compact` when migrating
+/// legacy JSON byte-array keystores that grew past the 4 MiB runtime ceiling.
+const MAX_LEGACY_KEYSTORE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum wall-clock wait when acquiring the sibling keystore advisory OS lock.
+const KEYSTORE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum retained active per-RFQ ephemeral PQ-HPKE keys after pruning expired entries.
 const MAX_RFQ_EPHEMERAL_KEYS: usize = 256;
+
+/// Typed error returned when staging a new ephemeral RFQ key exceeds the local keystore cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageRfqKeyError {
+    CapacityExceeded(String),
+}
 
 /// Normalize a typed `rfq_...` ID to canonical Crockford casing when valid so keystore lookups
 /// never miss due to lowercase/uppercase path differences.
@@ -59,6 +71,13 @@ pub struct EphemeralRfqKey {
 pub type ResolvedRfqKeypair = (CipherSuiteId, Zeroizing<Vec<u8>>, Vec<u8>);
 
 impl EphemeralRfqKey {
+    /// Returns `true` when this entry carries usable private key material (either a compact
+    /// deterministic seed or legacy raw private key bytes).
+    #[must_use]
+    pub fn has_usable_key_material(&self) -> bool {
+        !self.key_seed.is_empty() || !self.private_key.is_empty()
+    }
+
     /// Resolve `(cipher_suite, private_key, public_key)` from either a compact `key_seed`
     /// or legacy stored raw key bytes.
     pub fn resolve_keypair(&self) -> Result<ResolvedRfqKeypair, String> {
@@ -204,15 +223,15 @@ impl LocalKeystoreState {
         key_seed: Vec<u8>,
         provisional_expires_at_ms: u64,
         now_ms: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), StageRfqKeyError> {
         self.prune_expired_rfq_keys(now_ms);
         let pending_key = format!("pending:{pubkey_fp_hex}");
         if !self.rfq_ephemeral_keys.contains_key(&pending_key)
             && self.rfq_ephemeral_keys.len() >= MAX_RFQ_EPHEMERAL_KEYS
         {
-            return Err(format!(
+            return Err(StageRfqKeyError::CapacityExceeded(format!(
                 "local keystore reached maximum active ephemeral RFQ key limit ({MAX_RFQ_EPHEMERAL_KEYS})"
-            ));
+            )));
         }
         self.rfq_ephemeral_keys.insert(
             pending_key,
@@ -234,9 +253,13 @@ impl LocalKeystoreState {
         self.rfq_ephemeral_keys.remove(&pending_key).is_some()
     }
 
-    /// Promote a staged `pending:<pubkey_fp_hex>` ephemeral RFQ key to its server-assigned
-    /// canonical `rfq_...` ID once `POST /v1/rfqs` succeeds or when `bba inbox` recovers an
-    /// RFQ whose creation response was lost.
+    /// Idempotently promote a staged `pending:<pubkey_fp_hex>` ephemeral RFQ key to its
+    /// server-assigned canonical `rfq_...` ID once `POST /v1/rfqs` succeeds or when `bba inbox`
+    /// recovers an RFQ whose creation response was lost.
+    ///
+    /// Preserves any already-promoted canonical key carrying usable key material and NEVER
+    /// inserts an empty fallback entry, preventing concurrent readers from clobbering keys.
+    /// Returns `true` when the keystore state was modified and should be persisted.
     pub fn promote_pending_rfq_key(
         &mut self,
         pubkey_fp_hex: &str,
@@ -245,24 +268,43 @@ impl LocalKeystoreState {
         fallback_seed: Vec<u8>,
         expires_at_ms: u64,
         now_ms: u64,
-    ) {
+    ) -> bool {
+        let before_len = self.rfq_ephemeral_keys.len();
         self.prune_expired_rfq_keys(now_ms);
+        let pruned = self.rfq_ephemeral_keys.len() != before_len;
         let pending_key = format!("pending:{pubkey_fp_hex}");
-        let entry = match self.rfq_ephemeral_keys.remove(&pending_key) {
-            Some(mut existing) => {
+        let canonical_id = canonicalize_rfq_key_id(&rfq_id);
+
+        if let Some(mut pending) = self.rfq_ephemeral_keys.remove(&pending_key)
+            && pending.has_usable_key_material()
+        {
+            pending.expires_at_ms = pending.expires_at_ms.max(expires_at_ms);
+            self.rfq_ephemeral_keys.insert(canonical_id, pending);
+            return true;
+        }
+        if let Some(existing) = self.rfq_ephemeral_keys.get_mut(&canonical_id)
+            && existing.has_usable_key_material()
+        {
+            if expires_at_ms > existing.expires_at_ms {
                 existing.expires_at_ms = expires_at_ms;
-                existing
+                return true;
             }
-            None => EphemeralRfqKey {
+            return pruned;
+        }
+        if fallback_seed.is_empty() {
+            return pruned;
+        }
+        self.rfq_ephemeral_keys.insert(
+            canonical_id,
+            EphemeralRfqKey {
                 cipher_suite,
                 key_seed: fallback_seed,
                 private_key: Vec::new(),
                 public_key: Vec::new(),
                 expires_at_ms,
             },
-        };
-        let canonical_id = canonicalize_rfq_key_id(&rfq_id);
-        self.rfq_ephemeral_keys.insert(canonical_id, entry);
+        );
+        true
     }
 
     /// Look up a staged `pending:<pubkey_fp_hex>` ephemeral RFQ entry (used by `bba inbox`
@@ -443,6 +485,7 @@ fn apply_safe_secret_open_flags(opts: &mut OpenOptions) {
 
 struct ReadSecretError {
     not_found: bool,
+    oversized: bool,
     message: String,
 }
 
@@ -450,6 +493,15 @@ impl ReadSecretError {
     fn other(message: String) -> Self {
         Self {
             not_found: false,
+            oversized: false,
+            message,
+        }
+    }
+
+    fn oversized(message: String) -> Self {
+        Self {
+            not_found: false,
+            oversized: true,
             message,
         }
     }
@@ -465,6 +517,7 @@ fn read_regular_secret_bytes_typed(
 ) -> Result<Zeroizing<Vec<u8>>, ReadSecretError> {
     let link_meta = std::fs::symlink_metadata(path).map_err(|e| ReadSecretError {
         not_found: e.kind() == std::io::ErrorKind::NotFound,
+        oversized: false,
         message: format!("stat {label} {}: {e}", path.display()),
     })?;
     if link_meta.file_type().is_symlink() {
@@ -485,6 +538,7 @@ fn read_regular_secret_bytes_typed(
     apply_safe_secret_open_flags(&mut open_opts);
     let file = open_opts.open(path).map_err(|e| ReadSecretError {
         not_found: e.kind() == std::io::ErrorKind::NotFound,
+        oversized: false,
         message: format!("open {label} {}: {e}", path.display()),
     })?;
     let meta = file
@@ -515,7 +569,7 @@ fn read_regular_secret_bytes_typed(
         }
     }
     if meta.len() > max_bytes {
-        return Err(ReadSecretError::other(format!(
+        return Err(ReadSecretError::oversized(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         )));
@@ -525,7 +579,7 @@ fn read_regular_secret_bytes_typed(
         .read_to_end(&mut buf)
         .map_err(|e| ReadSecretError::other(format!("read {label} {}: {e}", path.display())))?;
     if buf.len() as u64 > max_bytes {
-        return Err(ReadSecretError::other(format!(
+        return Err(ReadSecretError::oversized(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         )));
@@ -682,7 +736,8 @@ fn ensure_private_parent_dir(parent: &Path) -> Result<(), String> {
 }
 
 /// Acquire an exclusive advisory OS lock on sibling `.bba-keystore.lock` to serialize
-/// concurrent CLI processes mutating the same keystore (session refreshes, ephemeral RFQ keys).
+/// concurrent CLI processes mutating the same keystore (session refreshes, ephemeral RFQ keys),
+/// refusing symlinks/non-regular files and enforcing a bounded acquisition timeout.
 fn acquire_keystore_lock(path: &Path) -> Result<File, String> {
     let parent = path
         .parent()
@@ -690,19 +745,77 @@ fn acquire_keystore_lock(path: &Path) -> Result<File, String> {
         .unwrap_or_else(|| Path::new("."));
     ensure_private_parent_dir(parent)?;
     let lock_path = parent.join(".bba-keystore.lock");
+    match std::fs::symlink_metadata(&lock_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing symlink keystore lock {}",
+                    lock_path.display()
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!(
+                    "keystore lock {} must be a regular file",
+                    lock_path.display()
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!("stat keystore lock {}: {e}", lock_path.display()));
+        }
+    }
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
+        apply_safe_secret_open_flags(&mut opts);
     }
     let file = opts
         .open(&lock_path)
         .map_err(|e| format!("open keystore lock {}: {e}", lock_path.display()))?;
-    file.lock()
-        .map_err(|e| format!("lock keystore {}: {e}", lock_path.display()))?;
-    Ok(file)
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("fstat keystore lock {}: {e}", lock_path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "keystore lock {} must be a regular file",
+            lock_path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o177 != 0 {
+            return Err(format!(
+                "refusing insecure keystore lock {} (mode {:04o}; expected 0600)",
+                lock_path.display(),
+                mode
+            ));
+        }
+    }
+    let deadline = Instant::now() + KEYSTORE_LOCK_TIMEOUT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "timed out after {}s waiting for keystore lock {}",
+                        KEYSTORE_LOCK_TIMEOUT.as_secs(),
+                        lock_path.display()
+                    ));
+                }
+                std::thread::park_timeout(Duration::from_millis(5));
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(format!("lock keystore {}: {e}", lock_path.display()));
+            }
+        }
+    }
 }
 
 /// Helper writing a sealed keystore into an unpredictable sibling temp file created
@@ -806,20 +919,113 @@ pub fn create_keystore_new(
     }
 }
 
-fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
-    let raw = read_regular_secret_bytes_typed(path, MAX_KEYSTORE_FILE_BYTES, "keystore").map_err(
-        |e| {
-            if e.not_found {
-                format!("{} (run `bba init` first)", e.message)
-            } else {
+fn load_keystore_unlocked_with_cap(
+    path: &Path,
+    passphrase: &[u8],
+    max_bytes: u64,
+) -> Result<LocalKeystoreState, String> {
+    let raw = read_regular_secret_bytes_typed(path, max_bytes, "keystore").map_err(|e| {
+        if e.not_found {
+            format!("{} (run `bba init` first)", e.message)
+        } else if e.oversized && max_bytes == MAX_KEYSTORE_FILE_BYTES {
+            format!(
+                "{} (if created by an older CLI version, run `bba keystore compact` to safely migrate and compact it)",
                 e.message
-            }
-        },
-    )?;
+            )
+        } else {
+            e.message
+        }
+    })?;
     let sealed: SealedKeystore =
         serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
     let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
     serde_json::from_slice(&plain).map_err(|e| format!("parse keystore payload: {e}"))
+}
+
+fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
+    load_keystore_unlocked_with_cap(path, passphrase, MAX_KEYSTORE_FILE_BYTES)
+}
+
+/// Summary returned by [`compact_legacy_keystore`] after verifying and replacing an oversized
+/// legacy keystore file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactKeystoreReport {
+    pub original_bytes: u64,
+    pub compacted_bytes: u64,
+    pub pruned_expired_rfq_keys: usize,
+    pub retained_rfq_keys: usize,
+}
+
+/// Explicitly recover and compact an oversized legacy keystore (up to 64 MiB) written before
+/// compact base64 encoding was introduced.
+///
+/// Decodes and decrypts the original under the exclusive keystore lock, prunes expired RFQ
+/// keys, writes the compacted keystore to an unpredictable `0o600` temp file, decrypts and
+/// verifies the temp file matches the original identity and active RFQ keys, and only then
+/// atomically replaces the original file.
+pub fn compact_legacy_keystore(
+    path: &Path,
+    passphrase: &[u8],
+    now_ms: u64,
+) -> Result<CompactKeystoreReport, String> {
+    let _lock = acquire_keystore_lock(path)?;
+    let original_bytes = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("stat keystore {}: {e}", path.display()))?
+        .len();
+    let mut state = load_keystore_unlocked_with_cap(path, passphrase, MAX_LEGACY_KEYSTORE_FILE_BYTES)?;
+    let before_rfq = state.rfq_ephemeral_keys.len();
+    state.prune_expired_rfq_keys(now_ms);
+    let after_rfq = state.rfq_ephemeral_keys.len();
+    let pruned = before_rfq.saturating_sub(after_rfq);
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let tmp_path = write_temp_keystore(parent, passphrase, &state)?;
+    let compacted_bytes = std::fs::metadata(&tmp_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    // Verify the freshly sealed temp file decrypts cleanly and preserves identity + active RFQ keys
+    // BEFORE replacing the original file.
+    let verified = match load_keystore_unlocked(&tmp_path, passphrase) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!(
+                "compacted keystore failed read-back verification (original left untouched): {e}"
+            ));
+        }
+    };
+    if verified.root_seed != state.root_seed
+        || verified.agent_id != state.agent_id
+        || verified.device_id != state.device_id
+        || verified.device.signing_seed != state.device.signing_seed
+        || verified.device.hpke_public_key != state.device.hpke_public_key
+        || verified.rfq_ephemeral_keys.len() != state.rfq_ephemeral_keys.len()
+        || !verified
+            .rfq_ephemeral_keys
+            .keys()
+            .eq(state.rfq_ephemeral_keys.keys())
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(
+            "compacted keystore verification mismatch (original left untouched)".into(),
+        );
+    }
+
+    std::fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("rename compacted keystore into place: {e}")
+    })?;
+    sync_parent_dir(parent);
+    Ok(CompactKeystoreReport {
+        original_bytes,
+        compacted_bytes,
+        pruned_expired_rfq_keys: pruned,
+        retained_rfq_keys: after_rfq,
+    })
 }
 
 fn save_keystore_unlocked(
@@ -853,6 +1059,25 @@ pub fn save_keystore(
     save_keystore_unlocked(path, passphrase, state)
 }
 
+/// Atomically perform a locked read-modify-write update on an existing encrypted keystore,
+/// skipping the disk rewrite when `mutate` reports `changed == false`.
+pub fn update_keystore_if_changed<F, R>(
+    path: &Path,
+    passphrase: &[u8],
+    mutate: F,
+) -> Result<(LocalKeystoreState, R), String>
+where
+    F: FnOnce(&mut LocalKeystoreState) -> Result<(bool, R), String>,
+{
+    let _lock = acquire_keystore_lock(path)?;
+    let mut state = load_keystore_unlocked(path, passphrase)?;
+    let (changed, result) = mutate(&mut state)?;
+    if changed {
+        save_keystore_unlocked(path, passphrase, &state)?;
+    }
+    Ok((state, result))
+}
+
 /// Atomically perform a locked read-modify-write update on an existing encrypted keystore.
 ///
 /// Holds the exclusive advisory OS lock across `load -> mutate -> seal -> atomic rename` so
@@ -866,11 +1091,10 @@ pub fn update_keystore<F, R>(
 where
     F: FnOnce(&mut LocalKeystoreState) -> Result<R, String>,
 {
-    let _lock = acquire_keystore_lock(path)?;
-    let mut state = load_keystore_unlocked(path, passphrase)?;
-    let result = mutate(&mut state)?;
-    save_keystore_unlocked(path, passphrase, &state)?;
-    Ok((state, result))
+    update_keystore_if_changed(path, passphrase, |state| {
+        let res = mutate(state)?;
+        Ok((true, res))
+    })
 }
 
 /// Load and decrypt an existing `LocalKeystoreState` with bounded 4 MiB read, strict `0o600`

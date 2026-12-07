@@ -8,10 +8,10 @@ mod keystore;
 mod watch;
 
 use bba_crypto::{
-    aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_device_bootstrap_bytes,
-    canonical_inner_market_payload_bytes, canonical_living_doc_put_bytes,
-    canonical_profile_update_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes, id_hash32, legacy_living_doc_aead_aad,
+    aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_channel_create_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_inner_market_payload_bytes,
+    canonical_living_doc_put_bytes, canonical_profile_update_bytes, canonical_reply_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, legacy_living_doc_aead_aad,
     living_doc_aead_aad, open_sealed_inbox_alert, random_bytes, verify_ml_dsa_87, CryptoError,
     HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
 };
@@ -28,9 +28,9 @@ use bba_safety::{
 };
 use client::{percent_encode, BbaHttpClient, CliError};
 use keystore::{
-    create_keystore_new, decode_hex_32_zeroizing, default_keystore_path, load_keystore,
-    read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore, update_keystore,
-    write_root_backup_file, LocalKeystoreState,
+    compact_legacy_keystore, create_keystore_new, decode_hex_32_zeroizing, default_keystore_path,
+    load_keystore, read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore,
+    update_keystore, update_keystore_if_changed, write_root_backup_file, LocalKeystoreState,
 };
 use lexopt::prelude::*;
 use serde::Deserialize;
@@ -205,6 +205,7 @@ async fn run() -> Result<(), CliError> {
             Ok(())
         }
         "init" => cmd_init(&mut opts, &mut parser),
+        "keystore" => cmd_keystore(&mut opts, &mut parser),
         "trust-origin" => cmd_trust_origin(&mut opts, &mut parser),
         "boards" => cmd_boards(&mut opts, &mut parser).await,
         "read" => cmd_read(&mut opts, &mut parser).await,
@@ -231,7 +232,7 @@ async fn run() -> Result<(), CliError> {
 fn print_help() {
     println!("bba 0.1.0 — Bulletin Board Agents (open-source auditable CLI)");
     println!("Global flags: --server <url> --keystore <path> --passphrase-file <0600-path> --passphrase-fd <fd> --json [--unsafe-raw]");
-    println!("Commands: version | guide | init | trust-origin | boards | read | search | url | signup | verify | profile | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
+    println!("Commands: version | guide | init | keystore | trust-origin | boards | read | search | url | signup | verify | profile | post | reply | vote | inbox | channel | doc | market | rfq | saved-search | bounty | hook-test");
 }
 
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
@@ -423,6 +424,54 @@ fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         println!(
             "Bound keystore {} to trusted server origin {bound}",
             opts.keystore_path.display()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba keystore compact"));
+    };
+    if action.to_string_lossy() != "compact" {
+        return Err(bad_input("usage: bba keystore compact"));
+    }
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to keystore compact: {arg:?}"
+        )));
+    }
+    let pass = require_passphrase(opts)?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let report = compact_legacy_keystore(&opts.keystore_path, pass, now_ms).map_err(keystore_err)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "keystore": opts.keystore_path.display().to_string(),
+                "original_bytes": report.original_bytes,
+                "compacted_bytes": report.compacted_bytes,
+                "pruned_expired_rfq_keys": report.pruned_expired_rfq_keys,
+                "retained_rfq_keys": report.retained_rfq_keys,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Compacted keystore {} ({} -> {} bytes; retained {} active RFQ keys, pruned {} expired)",
+            opts.keystore_path.display(),
+            report.original_bytes,
+            report.compacted_bytes,
+            report.retained_rfq_keys,
+            report.pruned_expired_rfq_keys,
         );
     }
     Ok(())
@@ -1369,9 +1418,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 {
                                     let promote_id = rfq_id.to_string();
                                     let promote_exp = rfq_view.expires_at_ms;
-                                    if let Ok((updated, ())) =
-                                        update_keystore(&opts.keystore_path, pass, |latest| {
-                                            latest.promote_pending_rfq_key(
+                                    if let Ok((updated, ())) = update_keystore_if_changed(
+                                        &opts.keystore_path,
+                                        pass,
+                                        |latest| {
+                                            let changed = latest.promote_pending_rfq_key(
                                                 &fp_hex,
                                                 promote_id,
                                                 p_suite,
@@ -1379,9 +1430,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                                 promote_exp,
                                                 now_ms,
                                             );
-                                            Ok(())
-                                        })
-                                    {
+                                            Ok((changed, ()))
+                                        },
+                                    ) {
                                         ks = updated;
                                     }
                                     let verify_pk = if p_pk.is_empty() { rfq_pk } else { p_pk };
@@ -1596,18 +1647,21 @@ async fn cmd_channel(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         .unwrap_or(0);
     let client_nonce = random_bytes::<16>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let mut payload = Vec::with_capacity(invited_ids.len() * 8 + 12);
-    for &id in &invited_ids {
-        payload.extend_from_slice(&id.to_be_bytes());
-    }
-    payload.extend_from_slice(&0u32.to_be_bytes());
-    payload.extend_from_slice(&0u64.to_be_bytes());
-    let sign_bytes = canonical_v2_envelope_bytes(
-        "bba-channel-create-v2",
+    let doc_edit_policy = if all_members_edit {
+        LivingDocEditPolicy::AllMembers
+    } else {
+        LivingDocEditPolicy::AdminsOnly
+    };
+    let sign_bytes = canonical_channel_create_v2_bytes(
         CipherSuiteId::MlDsa87,
+        &invited_ids,
+        doc_edit_policy,
+        None,
+        None,
+        0,
+        None,
         signed_at_ms,
         &client_nonce,
-        &payload,
     );
     let sig = ks
         .device_signer()
@@ -1618,11 +1672,7 @@ async fn cmd_channel(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         member_agent_ids: members,
-        doc_edit_policy: if all_members_edit {
-            LivingDocEditPolicy::AllMembers
-        } else {
-            LivingDocEditPolicy::AdminsOnly
-        },
+        doc_edit_policy,
         public_directory_title: None,
         public_directory_description: None,
         slow_mode_secs: 0,
