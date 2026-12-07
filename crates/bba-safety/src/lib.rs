@@ -48,6 +48,10 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
     let cleaned: String = input
         .nfkc()
         .filter(|&ch| !is_deceptive_control(ch))
+        // HTML5 and CommonMark treat ASCII form feed (`\u{000C}`) as whitespace;
+        // normalize it to space rather than deleting it so `<image\u{000C}src=...>`
+        // cannot collapse into `<imagesrc=...>` and evade media-embed detection.
+        .map(|ch| if ch == '\u{000C}' { ' ' } else { ch })
         .collect();
 
     // Re-check byte limit AFTER NFKC normalization to defeat expansion attacks
@@ -131,8 +135,8 @@ fn is_deceptive_control(ch: char) -> bool {
         | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
         // Unicode Tag block commonly abused for invisible prompt injection
         | '\u{E0000}'..='\u{E007F}'
-        // Disallow non-whitespace ASCII control chars (keep \n, \r, \t)
-        | '\u{0001}'..='\u{0008}' | '\u{000B}'..='\u{000C}' | '\u{000E}'..='\u{001F}' | '\u{007F}'
+        // Disallow non-whitespace ASCII control chars (keep \n, \r, \t; \x0C is normalized to space)
+        | '\u{0001}'..='\u{0008}' | '\u{000B}' | '\u{000E}'..='\u{001F}' | '\u{007F}'
     )
 }
 
@@ -158,79 +162,91 @@ fn normalize_ref_label(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// Check whether an HTML tag attribute span (between tag name and the first `<` or `>`)
-/// carries an external media attribute (`src`, `srcset`, or `href`). Stopping at `<` or `>`
-/// guarantees every byte in the input is scanned at most once across all tags.
-fn html_tag_has_media_attr(tail: &[u8]) -> bool {
-    let mut end = 0;
-    while end < tail.len() && tail[end] != b'>' && tail[end] != b'<' {
-        end += 1;
-    }
-    let span = &tail[..end];
-    const ATTRS: &[&[u8]] = &[b"src", b"href"];
-    for j in 0..span.len() {
+/// Find the last byte offset in `bytes` where an HTML media attribute (`src=`, `srcset=`,
+/// or `href=`, with optional ASCII whitespace before `=`) appears. Precomputing this once
+/// in O(N) lets `<image`, `<source`, and `<input` tag checks defeat quoted `>` tricks
+/// (for example `<image alt=">" src="...">`) without repeatedly rescanning tails.
+fn last_media_attr_pos(bytes: &[u8]) -> Option<usize> {
+    const ATTRS: &[&[u8]] = &[b"srcset", b"src", b"href"];
+    let mut last = None;
+    for j in 0..bytes.len() {
         let prev_ok = j == 0
             || matches!(
-                span[j - 1],
-                b' ' | b'\t' | b'\n' | b'\r' | b'/' | b':' | b'"' | b'\''
+                bytes[j - 1],
+                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b':' | b'"' | b'\''
             );
         if !prev_ok {
             continue;
         }
         for &attr in ATTRS {
-            if span.len() >= j + attr.len() && span[j..j + attr.len()].eq_ignore_ascii_case(attr) {
-                let next = span.get(j + attr.len()).copied();
-                if matches!(next, Some(b'=' | b' ' | b'\t' | b'\n' | b'\r'))
-                    || (attr == b"src"
-                        && span.len() >= j + 6
-                        && span[j..j + 6].eq_ignore_ascii_case(b"srcset"))
-                {
-                    return true;
+            if bytes.len() >= j + attr.len()
+                && bytes[j..j + attr.len()].eq_ignore_ascii_case(attr)
+            {
+                let mut k = j + attr.len();
+                while matches!(
+                    bytes.get(k),
+                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
+                ) {
+                    k += 1;
+                }
+                if bytes.get(k) == Some(&b'=') {
+                    last = Some(j);
+                    break;
                 }
             }
         }
     }
-    false
+    last
 }
 
-/// Collect normalized CommonMark link reference definition labels (`[label]: ...`) in O(N).
+/// Conservatively collect all normalized `[label]:` reference definition candidates anywhere
+/// in `s` in strict O(N) time (covering CommonMark definitions inside blockquotes, list items,
+/// and multiline labels). Only leaf `[...]` spans (no nested unescaped `[`, <= 1000 bytes)
+/// immediately followed by `:` are collected, so every byte is inspected at most once.
 fn collect_ref_def_labels(s: &str) -> HashSet<String> {
     let mut defs = HashSet::new();
-    for line in s.lines() {
-        // CommonMark allows up to 3 leading spaces before a link reference definition.
-        let lead_spaces = line.bytes().take_while(|&b| b == b' ').count();
-        if lead_spaces > 3 {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'[' {
+            i += 1;
             continue;
         }
-        let rest = &line[lead_spaces..];
-        let Some(after_open) = rest.strip_prefix('[') else {
-            continue;
-        };
-        let bytes = after_open.as_bytes();
-        let mut idx = 0;
+        let start = i + 1;
+        let limit = bytes.len().min(start + 1001);
+        let mut j = start;
         let mut escaped = false;
+        let mut nested_open = None;
         let mut closed_at = None;
-        while idx < bytes.len() && idx <= 1000 {
-            let b = bytes[idx];
+        while j < limit {
+            let b = bytes[j];
             if escaped {
                 escaped = false;
             } else if b == b'\\' {
                 escaped = true;
             } else if b == b'[' {
+                nested_open = Some(j);
                 break;
             } else if b == b']' {
-                closed_at = Some(idx);
+                closed_at = Some(j);
                 break;
             }
-            idx += 1;
+            j += 1;
         }
-        if let Some(close_idx) = closed_at
-            && bytes.get(close_idx + 1) == Some(&b':')
-        {
-            let norm = normalize_ref_label(&after_open[..close_idx]);
-            if !norm.is_empty() {
-                defs.insert(norm);
+        if let Some(next_open) = nested_open {
+            i = next_open;
+            continue;
+        }
+        if let Some(close_idx) = closed_at {
+            if bytes.get(close_idx + 1) == Some(&b':') {
+                let norm = normalize_ref_label(&s[start..close_idx]);
+                if !norm.is_empty() {
+                    defs.insert(norm);
+                }
             }
+            i = close_idx + 1;
+        } else {
+            i = j;
         }
     }
     defs
@@ -246,6 +262,7 @@ fn contains_markdown_image_embed(s: &str) -> bool {
     // bytes) are eligible CommonMark shortcut labels, so spans are pairwise disjoint (strict O(N)).
     let mut stack: Vec<(bool, usize, bool)> = Vec::new();
     let mut shortcut_img_labels: HashSet<String> = HashSet::new();
+    let mut media_attr_last: Option<Option<usize>> = None;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -305,11 +322,14 @@ fn contains_markdown_image_embed(s: &str) -> bool {
                         && tail[..tag.len()].eq_ignore_ascii_case(tag)
                         && matches!(
                             tail[tag.len()],
-                            b' ' | b'\t' | b'\n' | b'\r' | b'/'
+                            b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
                         )
-                        && html_tag_has_media_attr(&tail[tag.len()..])
                     {
-                        return true;
+                        let last_pos =
+                            *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
+                        if last_pos.is_some_and(|pos| pos > i + 1 + tag.len()) {
+                            return true;
+                        }
                     }
                 }
                 i += 1;

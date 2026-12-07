@@ -6,7 +6,7 @@
 //! secret/API-key DLP before signing or encrypting anything.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::keystore::load_keystore;
+use crate::keystore::{load_keystore, save_keystore};
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
     parse_arg_err, require_passphrase, GlobalOpts,
@@ -289,6 +289,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut body: Option<String> = None;
             let mut max_budget: Option<u64> = None;
             let mut max_quotes: u32 = 10;
+            let mut suite_override: Option<CipherSuiteId> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -305,6 +306,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("body") => body = Some(next_str(parser)?),
                     Long("max-budget-cents") => max_budget = Some(next_parse(parser)?),
                     Long("max-quotes") => max_quotes = next_parse(parser)?,
+                    Long("suite") => {
+                        let raw = next_str(parser)?;
+                        suite_override = Some(parse_hpke_suite(&raw)?);
+                    }
                     other => {
                         return Err(bad_input(format!(
                             "unexpected option to rfq post: {other:?}"
@@ -318,13 +323,21 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             scan_outbound_dlp(&body)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let rfq_hpke_pubkey_b64 = b64_encode(&ks.device.hpke_public_key);
+            let rfq_suite = suite_override.unwrap_or(ks.device.hpke_suite);
+            // Generate a dedicated ephemeral PQ-HPKE keypair for this RFQ so seller quotes
+            // are cryptographically isolated per RFQ rather than reusing the device key.
+            let mut hpke = PqHpkeBox::for_suite(rfq_suite)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let (ephem_sk, ephem_pk) = hpke
+                .generate_keypair()
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let rfq_hpke_pubkey_b64 = b64_encode(ephem_pk.as_slice());
             let sign_payload = format!(
                 "{}\n{}\n{}\n{}\n{}",
                 section.as_slug(),
                 title,
                 body,
-                ks.device.hpke_suite as u16,
+                rfq_suite as u16,
                 rfq_hpke_pubkey_b64
             );
             let sign_bytes = canonical_market_action_bytes(
@@ -352,7 +365,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 radius_km: None,
                 min_seller_rep: 0,
                 max_quotes,
-                rfq_hpke_suite: ks.device.hpke_suite,
+                rfq_hpke_suite: rfq_suite,
                 rfq_hpke_pubkey_b64,
                 ttl_secs: None,
                 signature_b64: b64_encode(&sig),
@@ -361,6 +374,19 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let view: RfqViewDto = client
                 .authed_post_json("/v1/rfqs", &req, &mut ks, &opts.keystore_path, pass)
                 .await?;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            ks.store_rfq_key(
+                view.rfq_id.clone(),
+                rfq_suite,
+                ephem_sk.as_slice().to_vec(),
+                view.expires_at_ms,
+                now_ms,
+            );
+            save_keystore(&opts.keystore_path, pass, &ks)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
             println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
             Ok(())
         }
@@ -397,22 +423,15 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             scan_outbound_dlp(&plain)?;
 
             let client = BbaHttpClient::new(&opts.server_url);
-            // Resolve the RFQ's advertised PQ-HPKE suite and recipient pubkey from `/v1/rfqs`
-            // whenever either flag is omitted so MLKEM1024-P384 and X-Wing RFQs both seal with
-            // the buyer's declared suite instead of hardcoding X-Wing.
+            // Resolve the RFQ's advertised PQ-HPKE suite and recipient pubkey via exact O(1)
+            // lookup (`GET /v1/rfqs/{id}`) whenever either flag is omitted so older active RFQs
+            // beyond the newest-50 listing window still resolve cleanly.
             let (resolved_suite, resolved_pubkey_b64) = match (suite_override, pubkey_b64) {
                 (Some(s), Some(pk)) => (s, pk),
                 (opt_s, opt_pk) => {
-                    let rfqs: Vec<RfqViewDto> = client.get_json("/v1/rfqs", None).await?;
-                    let rfq = rfqs
-                        .into_iter()
-                        .find(|r| r.rfq_id == rfq_id)
-                        .ok_or_else(|| {
-                            CliError::local(
-                                ErrorCode::NotFound,
-                                format!("RFQ `{rfq_id}` not found on server"),
-                            )
-                        })?;
+                    let rfq: RfqViewDto = client
+                        .get_json(&format!("/v1/rfqs/{}", percent_encode(&rfq_id)), None)
+                        .await?;
                     (
                         opt_s.unwrap_or(rfq.rfq_hpke_suite),
                         opt_pk.unwrap_or(rfq.rfq_hpke_pubkey_b64),

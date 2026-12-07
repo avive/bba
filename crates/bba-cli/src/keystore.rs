@@ -11,12 +11,39 @@ use bba_crypto::{
 };
 use bba_proto::CipherSuiteId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize as _, Zeroizing};
 
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
+
+/// Per-RFQ ephemeral PQ-HPKE private key stored encrypted inside `LocalKeystoreState`
+/// so buyer CLI `bba rfq post` never reuses its long-lived device HPKE key across RFQs
+/// and `bba inbox` decrypts incoming masked quotes by `context_id` (`rfq_...`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct EphemeralRfqKey {
+    pub cipher_suite: CipherSuiteId,
+    pub private_key: Vec<u8>,
+    pub expires_at_ms: u64,
+}
+
+impl Drop for EphemeralRfqKey {
+    fn drop(&mut self) {
+        self.private_key.zeroize();
+    }
+}
+
+impl std::fmt::Debug for EphemeralRfqKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EphemeralRfqKey")
+            .field("cipher_suite", &self.cipher_suite)
+            .field("private_key", &"<redacted>")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
@@ -44,6 +71,9 @@ pub struct LocalKeystoreState {
     /// keystores never silently authenticate against an untrusted `--server` origin.
     #[serde(default)]
     trusted_origin: Option<String>,
+    /// Per-RFQ ephemeral PQ-HPKE private keys keyed by typed `rfq_...` ID.
+    #[serde(default)]
+    rfq_ephemeral_keys: BTreeMap<String, EphemeralRfqKey>,
 }
 
 impl Drop for LocalKeystoreState {
@@ -54,6 +84,7 @@ impl Drop for LocalKeystoreState {
         if let Some(tok) = self.session_token.as_mut() {
             tok.zeroize();
         }
+        self.rfq_ephemeral_keys.clear();
     }
 }
 
@@ -69,6 +100,7 @@ impl std::fmt::Debug for LocalKeystoreState {
             .field("session_expires_at_ms", &self.session_expires_at_ms)
             .field("session_origin", &self.session_origin)
             .field("trusted_origin", &self.trusted_origin)
+            .field("rfq_ephemeral_key_count", &self.rfq_ephemeral_keys.len())
             .finish()
     }
 }
@@ -102,7 +134,39 @@ impl LocalKeystoreState {
             session_expires_at_ms: None,
             session_origin: None,
             trusted_origin: None,
+            rfq_ephemeral_keys: BTreeMap::new(),
         })
+    }
+
+    /// Store a per-RFQ ephemeral PQ-HPKE private key keyed by typed `rfq_...` ID,
+    /// pruning expired RFQ keys automatically when the map grows.
+    pub fn store_rfq_key(
+        &mut self,
+        rfq_id: String,
+        cipher_suite: CipherSuiteId,
+        private_key: Vec<u8>,
+        expires_at_ms: u64,
+        now_ms: u64,
+    ) {
+        if self.rfq_ephemeral_keys.len() >= 128 {
+            self.rfq_ephemeral_keys
+                .retain(|_, v| v.expires_at_ms > now_ms);
+        }
+        self.rfq_ephemeral_keys.insert(
+            rfq_id,
+            EphemeralRfqKey {
+                cipher_suite,
+                private_key,
+                expires_at_ms,
+            },
+        );
+    }
+
+    /// Look up the ephemeral PQ-HPKE private key for a specific `rfq_...` context ID.
+    pub fn rfq_private_key(&self, rfq_id: &str) -> Option<(CipherSuiteId, &[u8])> {
+        self.rfq_ephemeral_keys
+            .get(rfq_id)
+            .map(|k| (k.cipher_suite, k.private_key.as_slice()))
     }
 
     /// Return the keystore's bound server origin, falling back to `session_origin` for
@@ -156,7 +220,22 @@ impl LocalKeystoreState {
         Ok(target)
     }
 
+    /// Verify that a keystore is either unbound (initial setup) or already bound to
+    /// `server_url`'s normalized origin, refusing silent rebinding during `bba signup` / `bba verify`.
+    pub fn ensure_can_bind_origin(&self, server_url: &str) -> Result<(), String> {
+        let target = normalize_server_origin(server_url);
+        if let Some(existing) = self.effective_trusted_origin()
+            && existing != target
+        {
+            return Err(format!(
+                "keystore is already bound to `{existing}`; run `bba trust-origin --server {server_url} --force` before rebinding to `{target}`"
+            ));
+        }
+        Ok(())
+    }
+
     /// Persist a freshly minted Bearer session bound strictly to `server_url`'s normalized origin.
+    /// Sets `trusted_origin` only when unbound; callers must never silently rebind an already-bound origin.
     pub fn set_session(&mut self, server_url: &str, token: String, expires_at_ms: u64) {
         if let Some(old) = self.session_token.as_mut() {
             old.zeroize();
@@ -165,7 +244,9 @@ impl LocalKeystoreState {
         self.session_token = Some(token);
         self.session_expires_at_ms = Some(expires_at_ms);
         self.session_origin = Some(origin.clone());
-        self.trusted_origin = Some(origin);
+        if self.trusted_origin.is_none() {
+            self.trusted_origin = Some(origin);
+        }
     }
 
     /// Clear and zeroize any cached Bearer session token while preserving agent/device

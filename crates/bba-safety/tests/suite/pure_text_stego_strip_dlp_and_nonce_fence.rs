@@ -31,7 +31,27 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(
+        sanitize_pure_text("![x]\n\n> [x]: https://example.invalid/p.png"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("![x]\n\n- [x]: https://example.invalid/p.png"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("![foo bar]\n\n[foo\nbar]: https://example.invalid/p.png"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
         sanitize_pure_text("SVG <image href=\"https://example.invalid/a.svg\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("<image alt=\">\" src=\"https://example.invalid/p.png\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("<image\u{000C}src=\"https://example.invalid/p.png\">"),
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(
@@ -40,6 +60,10 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
     );
     assert_eq!(
         sanitize_pure_text("Form <input type=\"image\" src=\"https://example.invalid/c.png\">"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text("<input type=\"image\" alt=\">\" src=\"https://example.invalid/p.png\">"),
         Err(SafetyError::InlineMediaEmbed)
     );
     // Ordinary code generics (`Option<Image>`, `Stream<Source>`, `Result<Input, Error>`)

@@ -527,6 +527,8 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .ok_or_else(|| bad_input("usage: bba signup --email <email> [--username <handle>]"))?;
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    ks.ensure_can_bind_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Conflict, e))?;
     let root = ks.root_identity().map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
 
@@ -591,6 +593,8 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <6-digit-code>"))?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    ks.ensure_can_bind_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Conflict, e))?;
 
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let verify_bytes = canonical_signup_verify_bytes(
@@ -936,10 +940,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             let open_res = match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
                 (Some("rfq_quote"), Some(rfq_id)) => {
                     let aad = format!("rfq:{rfq_id}");
-                    PqHpkeBox::for_suite(suite).and_then(|hpke| {
+                    // Prefer the dedicated per-RFQ ephemeral PQ-HPKE private key stored in the
+                    // encrypted keystore when this CLI created the RFQ, falling back to the
+                    // device HPKE key only for legacy RFQs created prior to ephemeral RFQ keys.
+                    let (key_suite, sk_bytes) = ks
+                        .rfq_private_key(rfq_id)
+                        .unwrap_or((suite, ks.device.hpke_private_key.as_slice()));
+                    let use_suite = if key_suite == suite { key_suite } else { suite };
+                    PqHpkeBox::for_suite(use_suite).and_then(|hpke| {
                         hpke.open_oneshot(
                             &enc,
-                            &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
+                            &HpkePrivateKey::new(sk_bytes.to_vec()),
                             b"bba-rfq-quote-v1",
                             aad.as_bytes(),
                             &ct,
