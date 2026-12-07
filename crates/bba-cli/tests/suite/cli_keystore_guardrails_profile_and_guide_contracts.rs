@@ -241,6 +241,97 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             sym_err.contains("symlink"),
             "expected symlink lockfile refusal: {sym_err}"
         );
+        assert_eq!(
+            sym_out.status.code(),
+            Some(3),
+            "symlink lockfile refusal on trust-origin must exit with code 3: {sym_err}"
+        );
+
+        // 5d. `bba init` exit code classification:
+        //     - pre-existing regular keystore exits 5 (`ALREADY_EXISTS`)
+        //     - symlink lockfile on `bba init` (non-force) exits 3 (`UNAUTHORIZED`), NOT 5
+        //     - symlink lockfile on `bba init --force` exits 3 (`UNAUTHORIZED`), NOT 1
+        //     - symlink keystore target on `bba init` exits 3 (`UNAUTHORIZED`), NOT 5
+        let exists_out = Command::new(bin)
+            .args([
+                "--keystore",
+                ks_path.to_str().unwrap(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap(),
+                "init",
+                "--label",
+                "dup-host",
+            ])
+            .output()
+            .expect("run bba init on existing keystore");
+        assert_eq!(
+            exists_out.status.code(),
+            Some(5),
+            "bba init on existing regular keystore must exit 5 (ALREADY_EXISTS): {}",
+            String::from_utf8_lossy(&exists_out.stderr)
+        );
+        let fresh_sym_ks = sym_dir.join("fresh-keystore.json");
+        let init_symlock_out = Command::new(bin)
+            .args([
+                "--keystore",
+                fresh_sym_ks.to_str().unwrap(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap(),
+                "init",
+                "--label",
+                "symlock-host",
+            ])
+            .output()
+            .expect("run bba init with symlink lockfile");
+        assert_eq!(
+            init_symlock_out.status.code(),
+            Some(3),
+            "bba init with symlink lockfile must exit 3 (UNAUTHORIZED), not 5: {}",
+            String::from_utf8_lossy(&init_symlock_out.stderr)
+        );
+        let init_force_symlock_out = Command::new(bin)
+            .args([
+                "--keystore",
+                fresh_sym_ks.to_str().unwrap(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap(),
+                "init",
+                "--force",
+                "--label",
+                "symlock-force-host",
+            ])
+            .output()
+            .expect("run bba init --force with symlink lockfile");
+        assert_eq!(
+            init_force_symlock_out.status.code(),
+            Some(3),
+            "bba init --force with symlink lockfile must exit 3 (UNAUTHORIZED), not 1: {}",
+            String::from_utf8_lossy(&init_force_symlock_out.stderr)
+        );
+        let sym_target_dir = dir.join("sym-target-test");
+        fs::create_dir_all(&sym_target_dir).expect("mkdir sym-target-test");
+        let sym_target_ks = sym_target_dir.join("keystore.json");
+        let decoy2 = sym_target_dir.join("decoy2.txt");
+        fs::write(&decoy2, "do-not-overwrite").expect("write decoy2");
+        std::os::unix::fs::symlink(&decoy2, &sym_target_ks).expect("create symlink keystore");
+        let init_symtarget_out = Command::new(bin)
+            .args([
+                "--keystore",
+                sym_target_ks.to_str().unwrap(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap(),
+                "init",
+                "--label",
+                "symtarget-host",
+            ])
+            .output()
+            .expect("run bba init on symlink keystore path");
+        assert_eq!(
+            init_symtarget_out.status.code(),
+            Some(3),
+            "bba init on symlink keystore path must exit 3 (UNAUTHORIZED), not 5: {}",
+            String::from_utf8_lossy(&init_symtarget_out.stderr)
+        );
     }
 
     // 6. Origin-binding clash MUST exit with permanent code 3 (Forbidden), not retryable 1.

@@ -882,6 +882,14 @@ fn sync_parent_dir(parent: &Path) {
     }
 }
 
+/// Typed error distinguishing a pre-existing keystore file (exit code 5 / `ALREADY_EXISTS`)
+/// from local keystore lock, permission, symlink, or I/O failures (exit code 3 / `UNAUTHORIZED`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateKeystoreError {
+    AlreadyExists(String),
+    Other(String),
+}
+
 /// Atomically create a brand-new keystore WITHOUT replacing any existing file.
 ///
 /// Used by `bba init` so accidentally re-running setup can never overwrite and permanently
@@ -890,19 +898,41 @@ pub fn create_keystore_new(
     path: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
-) -> Result<(), String> {
-    let _lock = acquire_keystore_lock(path)?;
-    if path.exists() {
-        return Err(format!(
-            "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
-            path.display()
-        ));
+) -> Result<(), CreateKeystoreError> {
+    let _lock = acquire_keystore_lock(path).map_err(CreateKeystoreError::Other)?;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(CreateKeystoreError::Other(format!(
+                    "refusing symlink keystore path {}",
+                    path.display()
+                )));
+            }
+            if !meta.file_type().is_file() {
+                return Err(CreateKeystoreError::Other(format!(
+                    "keystore path {} must be a regular file",
+                    path.display()
+                )));
+            }
+            return Err(CreateKeystoreError::AlreadyExists(format!(
+                "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+                path.display()
+            )));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(CreateKeystoreError::Other(format!(
+                "stat keystore path {}: {e}",
+                path.display()
+            )));
+        }
     }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let tmp_path = write_temp_keystore(parent, passphrase, state)?;
+    let tmp_path = write_temp_keystore(parent, passphrase, state)
+        .map_err(CreateKeystoreError::Other)?;
 
     // `hard_link` atomically fails with `AlreadyExists` if another process created `path`
     // concurrently — unlike `rename`, it NEVER silently replaces an existing keystore.
@@ -913,11 +943,29 @@ pub fn create_keystore_new(
             sync_parent_dir(parent);
             Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
-            "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
-            path.display()
-        )),
-        Err(e) => Err(format!("link new keystore into place: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.file_type().is_symlink() {
+                    return Err(CreateKeystoreError::Other(format!(
+                        "refusing symlink keystore path {}",
+                        path.display()
+                    )));
+                }
+                if !meta.file_type().is_file() {
+                    return Err(CreateKeystoreError::Other(format!(
+                        "keystore path {} must be a regular file",
+                        path.display()
+                    )));
+                }
+            }
+            Err(CreateKeystoreError::AlreadyExists(format!(
+                "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+                path.display()
+            )))
+        }
+        Err(e) => Err(CreateKeystoreError::Other(format!(
+            "link new keystore into place: {e}"
+        ))),
     }
 }
 

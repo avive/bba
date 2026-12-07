@@ -32,7 +32,8 @@ use client::{percent_encode, BbaHttpClient, CliError};
 use keystore::{
     compact_legacy_keystore, create_keystore_new, decode_hex_32_zeroizing, default_keystore_path,
     load_keystore, read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore,
-    update_keystore, update_keystore_if_changed, write_root_backup_file, LocalKeystoreState,
+    update_keystore, update_keystore_if_changed, write_root_backup_file, CreateKeystoreError,
+    LocalKeystoreState,
 };
 use lexopt::prelude::*;
 use serde::Deserialize;
@@ -327,14 +328,37 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         ));
     }
     let pass = require_passphrase(opts)?;
-    if !force && opts.keystore_path.exists() {
-        return Err(CliError::local(
-            ErrorCode::AlreadyExists,
-            format!(
-                "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
-                opts.keystore_path.display()
-            ),
-        ));
+    if !force {
+        match std::fs::symlink_metadata(&opts.keystore_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(keystore_err(format!(
+                        "refusing symlink keystore path {}",
+                        opts.keystore_path.display()
+                    )));
+                }
+                if !meta.file_type().is_file() {
+                    return Err(keystore_err(format!(
+                        "keystore path {} must be a regular file",
+                        opts.keystore_path.display()
+                    )));
+                }
+                return Err(CliError::local(
+                    ErrorCode::AlreadyExists,
+                    format!(
+                        "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+                        opts.keystore_path.display()
+                    ),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(keystore_err(format!(
+                    "stat keystore path {}: {e}",
+                    opts.keystore_path.display()
+                )));
+            }
+        }
     }
     let mut state = LocalKeystoreState::generate(&clean_label)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
@@ -349,11 +373,14 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         state.root_seed = None;
     }
     if force {
-        save_keystore(&opts.keystore_path, pass, &state)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        save_keystore(&opts.keystore_path, pass, &state).map_err(keystore_err)?;
     } else {
-        create_keystore_new(&opts.keystore_path, pass, &state)
-            .map_err(|e| CliError::local(ErrorCode::AlreadyExists, e))?;
+        create_keystore_new(&opts.keystore_path, pass, &state).map_err(|e| match e {
+            CreateKeystoreError::AlreadyExists(msg) => {
+                CliError::local(ErrorCode::AlreadyExists, msg)
+            }
+            CreateKeystoreError::Other(msg) => keystore_err(msg),
+        })?;
     }
 
     let hash = root.agent_id_hash();

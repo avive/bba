@@ -254,9 +254,7 @@ impl BbaHttpClient {
             &chal.challenge_id,
             &chal_bytes,
         );
-        let dev_signer = ks
-            .device_signer()
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        let dev_signer = ks.device_signer().map_err(crate::keystore_err)?;
         let sig = dev_signer
             .sign_bytes(&canonical)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -283,7 +281,7 @@ impl BbaHttpClient {
             latest.set_session(&origin, token_for_save, exp);
             Ok(())
         })
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+        .map_err(crate::keystore_err)?;
         *ks = updated;
         Ok(sess.session_token)
     }
