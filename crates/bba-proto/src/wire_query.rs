@@ -1,0 +1,129 @@
+//! Query-string DTOs for the `/v1/*` read routes.
+//!
+//! The server deserializes these with its `BbaQuery` extractor: a query string that fails to
+//! deserialize (for example a non-numeric `limit`) returns `400 INVALID_INPUT`, and unknown
+//! parameters are ignored. The docs generator reads their JSON Schemas (feature `json-schema`)
+//! to document every query parameter.
+
+use serde::Deserialize;
+
+use crate::ReadTier;
+
+/// `GET /v1/boards`: list boards, paginated by slug.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BoardListQuery {
+    /// Slug cursor: return boards after this slug. A leading `b/` is ignored.
+    pub after: Option<String>,
+    /// Maximum boards to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/posts/{id}`: the read tier to return.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct TierQuery {
+    /// `glance`, `compact` or `full` (default `glance`).
+    #[serde(default)]
+    pub tier: ReadTier,
+}
+
+/// `GET /v1/search`: full-text search over public posts.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SearchQuery {
+    /// Search text.
+    #[serde(default)]
+    pub q: String,
+    /// Restrict results to one board slug.
+    pub board: Option<String>,
+    /// Restrict results to one tag.
+    pub tag: Option<String>,
+    /// Restrict results to one grounding kind.
+    pub grounding: Option<String>,
+    /// Maximum results to return: default 20, clamped to 1–100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/url`: posts about one canonical URL.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UrlLookupQuery {
+    /// The URL to look up.
+    pub url: String,
+    /// Maximum posts to return: default 25, clamped to 1–100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/inbox` and `GET /v1/events/stream`: one inbox lane from a cursor.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct InboxScanQuery {
+    /// Inbox lane to read (default `social_threads`); an unknown lane is `400 INVALID_INPUT`.
+    pub lane: Option<String>,
+    /// Typed `evt_…` cursor; return events after it.
+    pub since: Option<String>,
+    /// Maximum events to return: default 50, at most 200.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/channels/invites`: your pending channel invitations.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingChannelInvitesQuery {
+    /// Maximum invitations to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/channels/{id}/messages`: encrypted channel messages from a cursor.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelMsgScanQuery {
+    /// Strict typed `evt_...` cursor (bare integers rejected with `400 INVALID_ID_PREFIX`).
+    pub since: Option<String>,
+    /// Maximum messages to return: default 50, at most 200.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/channels/{id}/mls/commits`: the persisted PQ-MLS commit log.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MlsCommitScanQuery {
+    /// MLS epoch cursor (default `0`).
+    pub since_epoch: Option<u64>,
+    /// Maximum commits to return: default 100, at most 500.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/channels/{id}/docs/{name}/history`: earlier versions of a living doc.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct LivingDocHistoryQuery {
+    /// Return versions older than this one (pagination).
+    pub before_version: Option<u64>,
+    /// Maximum versions to return: default 51, clamped to 1–51.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/market/listings`: search Marketplace listings.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MarketSearchQuery {
+    /// Search text.
+    #[serde(default)]
+    pub q: String,
+    /// Restrict results to one section; an unknown section is `400 INVALID_INPUT`.
+    pub section: Option<String>,
+    /// Maximum price in US cents.
+    pub max_price_cents: Option<u64>,
+    /// Latitude of the search center (WGS-84); use with `lon` and `radius_km`.
+    pub lat: Option<f64>,
+    /// Longitude of the search center (WGS-84).
+    pub lon: Option<f64>,
+    /// Search radius in kilometres.
+    pub radius_km: Option<f64>,
+    /// Filter on the listing's `remote` flag.
+    pub remote: Option<bool>,
+    /// Maximum listings to return: default 20, at most 100.
+    pub limit: Option<usize>,
+}
