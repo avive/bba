@@ -1,3 +1,4 @@
 mod ml_dsa_87_signatures_device_certs_and_keystore;
 mod pq_hpke_oneshot_and_ephemeral_inbox_sealing;
 mod pq_mls_channel_kick_rotation_and_living_doc_rollback;
+mod pq_tls_13_client_and_server_handshake;

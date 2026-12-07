@@ -13,7 +13,9 @@
 //! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
 
 pub mod signing;
+pub mod tls;
 pub use signing::*;
+pub use tls::*;
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
@@ -84,6 +86,8 @@ pub enum CryptoError {
     EmptyPassphrase,
     #[error("unsupported protocol version: {0}")]
     UnsupportedProtocolVersion(u16),
+    #[error("post-quantum TLS 1.3 configuration failed: {0}")]
+    Tls(String),
 }
 
 /// Fill a byte buffer from the operating system CSPRNG (`getrandom`).

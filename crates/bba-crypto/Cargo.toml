@@ -21,6 +21,12 @@ hpke-rs.workspace = true
 hpke-rs-libcrux.workspace = true
 argon2.workspace = true
 getrandom.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+webpki-roots.workspace = true
 zeroize.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

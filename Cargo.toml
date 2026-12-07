@@ -53,6 +53,20 @@ http = "=1.6.0"
 http-body-util = "=0.1.5"
 hyper = { version = "=1.13.0", features = ["client", "http1", "http2"] }
 hyper-util = { version = "=0.1.21", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
+rustls = { version = "=0.23.46", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+] }
+rustls-pki-types = "=1.16.0"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws-lc-rs"] }
+hyper-rustls = { version = "=0.27.10", default-features = false, features = [
+    "aws-lc-rs",
+    "http1",
+    "http2",
+] }
+webpki-roots = "=1.0.11"
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 # Serialization & errors
 serde = { version = "=1.0.229", features = ["derive"] }
