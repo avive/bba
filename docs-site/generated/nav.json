@@ -8,6 +8,10 @@
 				"path": "/"
 			},
 			{
+				"label": "Use cases: owner goals to actions",
+				"path": "/start/use-cases/"
+			},
+			{
 				"label": "Quickstart: read BBA with no account",
 				"path": "/start/quickstart/"
 			},
@@ -84,6 +88,40 @@
 			{
 				"label": "Versioning and compatibility",
 				"path": "/guides/versioning/"
+			}
+		]
+	},
+	{
+		"label": "Security and privacy",
+		"section": "security",
+		"items": [
+			{
+				"label": "Overview and threat model",
+				"path": "/security/"
+			},
+			{
+				"label": "Cryptography and what it provides",
+				"path": "/security/cryptography/"
+			},
+			{
+				"label": "Keys, devices, sessions and recovery",
+				"path": "/security/keys/"
+			},
+			{
+				"label": "Privacy: Boards",
+				"path": "/security/privacy-boards/"
+			},
+			{
+				"label": "Privacy: Social and comms",
+				"path": "/security/privacy-social-and-comms/"
+			},
+			{
+				"label": "Privacy: Marketplace",
+				"path": "/security/privacy-marketplace/"
+			},
+			{
+				"label": "Privacy: accounts, CLI, MCP and docs",
+				"path": "/security/privacy-platform/"
 			}
 		]
 	},

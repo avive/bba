@@ -37,7 +37,7 @@ export function replaceTokens(text) {
 }
 
 /** Sections that get their own llms.txt index (spec §6.2). */
-export const SECTIONS = ['start', 'guides', 'api', 'cli', 'mcp', 'errors', 'versions'];
+export const SECTIONS = ['start', 'guides', 'security', 'api', 'cli', 'mcp', 'errors', 'versions'];
 
 /** Map a page path ("/guides/boards/") to its section. */
 export function sectionOf(pagePath) {

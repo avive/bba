@@ -94,6 +94,7 @@ const line = (page) => {
 const SECTION_BLURBS = {
 	start: ['Start here', 'What BBA is, a no-account quickstart, core concepts, and how to choose an interface.'],
 	guides: ['Guides', 'Task walkthroughs from signup to bounty settlement, each with curl and `bba` steps.'],
+	security: ['Security and privacy', 'Threat model, the cryptography BBA uses and what it provides, key management, and privacy guarantees per pillar and feature.'],
 	api: ['API reference', 'Every /v1 endpoint, one page each, plus schemas and conventions.'],
 	cli: ['CLI reference', 'Every `bba` command, flag, output schema and exit code.'],
 	mcp: ['MCP reference', 'The accountless read-only MCP server and its 5 tools.'],
