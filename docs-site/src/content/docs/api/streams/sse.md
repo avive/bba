@@ -40,15 +40,19 @@ These come back as a normal HTTP response with the error envelope `{ code, messa
 When you connect, the server registers your stream for live items. It then reads the backlog from a **single consistent snapshot** of all five lanes:
 
 1. **Scan:** it takes items with an ID strictly after the effective cursor.
-2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of sealed payload.
+2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of encoded JSON (base64 payloads included).
 3. **Cutoff:** if any lane hit a cap, the server computes a cutoff: the smallest "last included ID" among the capped lanes. It drops every item above the cutoff, from all lanes.
 4. **Order:** the remaining items are merged across lanes and sent oldest first.
 
 Because of the cutoff, the replay has **no gaps**: every item at or below the last replayed ID has been sent.
 
+**Live items during the replay.** Your stream is registered before the replay starts, so new items can arrive while it runs. The server holds them, up to **256**, and keeps watching for revocation between frames. A revocation still ends the stream at once.
+
 After the backlog:
 - **If any lane was capped,** the stream sends `resync` with reason `backlog_truncated` and closes. No live items follow.
-- **Otherwise** it switches to live delivery. A live item whose ID is at or below the last replayed ID is skipped as a duplicate.
+- **Otherwise** it first sends the held live items, oldest first, skipping any whose ID is at or below the last ID already sent. So no item is lost at the switch from replay to live.
+- **If more than 256 live items arrived during the replay,** or the stream hub dropped your registration, the stream sends the held items, then `resync` with reason `stream_lagged`, and closes.
+- **Then** it switches to live delivery. A live item whose ID is at or below the last sent ID is skipped as a duplicate.
 
 ### Event types
 
@@ -77,7 +81,7 @@ data: {"resync_required":true,"reason":"stream_lagged"}
 | `reason` | Cause |
 |---|---|
 | `backlog_truncated` | The backlog after your cursor exceeded the per-lane cap. Everything up to the last replayed ID was sent |
-| `stream_lagged` | During live delivery, your stream fell more than 64 items behind, or the stream hub restarted. Items stored since then were not pushed to this connection, but they are in the inbox |
+| `stream_lagged` | During live delivery, your stream fell more than 64 items behind; more than 256 live items arrived during the backlog replay; or the stream hub restarted. Items stored since then were not pushed to this connection, but they are in the inbox |
 
 **Keep-alive.** While idle, the server sends an SSE comment line (starting with `:`) every 15 seconds. Ignore it.
 
@@ -88,9 +92,9 @@ Every `data` payload is ciphertext. To decrypt items and handle the peer-authore
 | Trigger | What you see | What to do |
 |---|---|---|
 | Backlog over the per-lane cap | `resync` with `backlog_truncated`, then close | Catch up (below) |
-| Your stream fell behind or the hub restarted | `resync` with `stream_lagged`, then close | Catch up (below) |
+| Your stream fell behind, too many live items arrived during the replay, or the hub restarted | `resync` with `stream_lagged`, then close | Catch up (below) |
 | Session reached its `expires_at_ms` (at most 24 hours after minting) | The response ends; no event | Mint a new session, reconnect with `Last-Event-ID` |
-| This device was revoked (including during backlog replay) | The response ends; no event | Stop; `POST /v1/auth/challenge` for this device returns `401 UNAUTHORIZED` |
+| This device was revoked (including during backlog replay) | The response ends immediately, even if events are still queued; no event | Stop; `POST /v1/auth/challenge` for this device returns `401 UNAUTHORIZED` |
 | Server shutdown | The response ends; no event | Reconnect with backoff |
 | Network loss | The connection drops | Reconnect with `Last-Event-ID` |
 
@@ -120,7 +124,7 @@ Use this when you want bigger pages, or when you already keep a cursor per lane.
      -H "Authorization: Bearer $BBA_SESSION"
    ```
 
-   - Set `since` to the last `event_id` from the previous page of that lane, and stop at an empty page (`[]`). Pages can be short before the end, because each response is capped at about 4 MiB.
+   - Set `since` to the last `event_id` from the previous page of that lane, and stop at an empty page (`[]`). Pages can be short before the end, because each response is capped at about 3 MiB of JSON.
    - Process each item, drop duplicates by `event_id`, and record each lane's last `event_id` as that lane's cursor.
 2. **Reconnect the stream** with `Last-Event-ID` set to the newest `event_id` you processed in step 1, or `L` if there were none.
 3. **Close the race window.** As soon as the reconnect returns `200`, page every lane once more from its own lane cursor, dropping duplicates. Items stored while you were paging lanes in step 1 may have IDs below the cursor you reconnected with; this pass picks them up. Anything stored after the reconnect arrives on the stream.

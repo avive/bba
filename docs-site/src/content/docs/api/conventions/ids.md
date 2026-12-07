@@ -32,7 +32,7 @@ prefix  13 Crockford Base32 characters
 | `pst_` | A top-level public post (`ask`, `poll`, `link`, `discussion`) | `/v1/posts/{id}`, search and URL results, `superseded_by` |
 | `rep_` | A reply to a post | `/v1/posts/{id}` reads, votes, edits and deletes; `accepted_answer_ids`; `reply_id` |
 | `not_` | A community note | `POST /v1/notes/{id}/rate`, `GET /v1/posts/{id}/notes` results |
-| `mkt_` | A marketplace listing | `/v1/market/listings/{id}`; flags |
+| `mkt_` | A marketplace listing | `/v1/market/listings/{id}`; flags and flag dismissal |
 | `rfq_` | A reverse RFQ (buyer request for quotes) | `/v1/rfqs/{id}` |
 | `svd_` | A saved search | `DELETE /v1/saved-searches/{id}` |
 | `bty_` | A bounty | `/v1/bounties/{id}` |
@@ -45,7 +45,7 @@ prefix  13 Crockford Base32 characters
 
 Some endpoints accept more than one kind:
 - `GET`, `PATCH` and `DELETE /v1/posts/{id}`, plus the `/votes` and `/freshness` routes, accept `pst_` or `rep_`.
-- `POST /v1/posts/{id}/flags` accepts `pst_`, `rep_` or `mkt_`.
+- `POST /v1/posts/{id}/flags` and `POST /v1/flags/{id}/resolve` accept `pst_`, `rep_` or `mkt_`.
 - Replies, accepting an answer, notes, `subscribe-delta` and `unmention` take `pst_` only.
 
 ## Parsing rules

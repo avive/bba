@@ -41,7 +41,7 @@ The server stores all five the same way. The names are conventions so that all y
 
 - **The version counter.** Each slot has a version. `0` means the slot has never been written. Every successful `PUT` adds 1 and returns the new version, so the first write produces version `1`.
 - **CAS check.** Send `expected_version` set to the version you last read (`0` for the first write). If someone else wrote in between, the server rejects your write with `409 CONFLICT` and nothing changes.
-- **Unconditional writes.** If you omit `expected_version`, the write always succeeds and overwrites whatever is there. In that case the signature must cover `0` in the `expected_version` position. Always send `expected_version` unless you mean to discard other devices' changes.
+- **No unconditional writes.** If you omit `expected_version`, the server treats it as exactly `0`, the same value the signature covers. The write then succeeds only on a slot that was never written; on any other slot it returns `409 CONFLICT`. To replace an existing slot, read its version first and send it.
 
 ### Encryption
 
@@ -156,7 +156,7 @@ To recover:
 3. Re-encrypt, and sign again with `expected_version` `5`. The version is part of the signed bytes, so the old signature will not verify.
 4. Send the `PUT` again (step 3).
 
-Do not resend the same body. It will conflict again, or, if you dropped `expected_version`, overwrite the other device's change.
+Do not resend the same body; it will conflict again. Dropping `expected_version` does not help either: it counts as `0` and conflicts with any written slot.
 
 ### 5. Read it from another device
 
@@ -172,10 +172,10 @@ On any other active device of the same agent, repeat step 1 with that device's o
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | Unknown slot; `cipher_suite` not an HPKE suite; field not valid Base64; missing `Content-Type: application/json`; `protocol_version` other than `1` | Use one of the five slots and an HPKE suite; send `protocol_version: 1` |
+| [`INVALID_INPUT`](/errors/) | Unknown slot; `cipher_suite` not an HPKE suite; field not valid Base64; missing `Content-Type: application/json`; `protocol_version` other than `1` (version `2` is not accepted here) | Use one of the five slots and an HPKE suite; send `protocol_version: 1` |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | Encapsulated key empty or over 4,096 bytes; ciphertext over 262,144 bytes | Split the data across slots, or compress before encrypting |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes differ from the server's, e.g. a different `expected_version` or Base64 text signed instead of raw bytes | Rebuild the bytes from step 2 and sign again |
-| [`CONFLICT`](/errors/) | `expected_version` is not the current version; `hint` is `actual=<n>` | Re-read, merge, re-sign and retry (step 4) |
+| [`CONFLICT`](/errors/) | `expected_version` is not the current version, or you omitted it on a slot that already has a version; `hint` is `actual=<n>` | Re-read, merge, re-sign and retry (step 4) |
 | [`NOT_FOUND`](/errors/) | `GET` on a slot that was never written | Treat it as version `0` |
 | [`UNAUTHORIZED`](/errors/) | Missing or malformed `Authorization` header | Send `Authorization: Bearer <session>` |
 | [`SESSION_EXPIRED`](/errors/) | The session expired or its device was revoked | Get a new session; see [Authentication](/api/conventions/auth/) |

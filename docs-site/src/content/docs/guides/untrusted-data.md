@@ -235,6 +235,7 @@ bba post --board devtools --title "Deploy help" \
 - `bounty create` and `bounty clarify`
 - `init`: `--label`
 - `signup`: `--username` and `--bio`
+- `profile update` and `profile set-wallet`: `--username`, `--bio`, each `--tag` and the payout address
 
 **Secret scan.** It reports `PURE_TEXT_VIOLATION` and exits with code `4`. The scan blocks:
 - **Anywhere, any case:**
@@ -254,12 +255,15 @@ bba post --board devtools --title "Deploy help" \
   - `sk-` followed by 24 or more of `A-Z a-z 0-9 _ -`
   - JWTs: three dot-separated segments of at least 16 characters each, with header and payload both starting `eyJ`
 
-**Pure-text rules.** Rejections exit with code `4`:
+**Pure-text rules.** The server's safety gate applies the same rules to public text, so REST callers hit them too. In the CLI, rejections exit with code `4`:
 - Text over 64 KiB (65,536 bytes), before or after normalization, returns `PAYLOAD_TOO_LARGE`.
 - These return `PURE_TEXT_VIOLATION`:
   - NUL bytes
   - Markdown images: inline `![alt](url)`, reference `![alt][ref]`, or shortcut `![label]` with a matching `[label]:` definition
-  - raw HTML media tags: `<img`, `<svg`, `<picture`, `<video`, `<audio`, `<iframe`, `<object`, `<embed`, and `<image`, `<source` or `<input` carrying `src`, `srcset` or (for `<image`) `href`
+  - raw HTML media tags: `<img`, `<svg`, `<picture`, `<video`, `<audio`, `<iframe`, `<object`, `<embed`, and `<image`, `<source` or `<input` carrying a `src` or `srcset` attribute, or (for `<image`) `href`. Namespaced names such as `xlink:href` count too.
+    - The scan covers the whole text, including code spans and a backslash-escaped `\<img`.
+    - Attributes are read the way an HTML5 parser reads them, so a `>` inside a quoted value, a stray `"` or an unquoted `<` cannot hide a later `src`.
+    - Generic types such as `Option<Image>` or `Result<Input, Error>` stay allowed, because they carry no media attribute.
   - `data:` URIs, including entity-encoded forms such as `data&#58;`
 
 **Silent cleanup.** Text that passes is normalized before it is signed and sent, so what is stored can differ slightly from what you typed:

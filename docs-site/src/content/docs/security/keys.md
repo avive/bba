@@ -184,10 +184,14 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
   - any group or other permission bit (so `0600` or stricter);
   - files over 4 MiB.
 - **Writes.**
-  1. Take an exclusive lock on `.bba-keystore.lock` (`0600`) in the same directory.
+  1. Take an exclusive lock on `.bba-keystore.lock` (`0600`) in the same directory. The lock file is opened with `O_NOFOLLOW`, so a symlink planted at that path is refused, and the CLI waits at most 10 seconds for the lock.
   2. Create a new temp file `.bba-keystore-<16 hex>.tmp` exclusively at `0600`, write it, and flush it to disk.
   3. Move it into place. On first creation the CLI hard-links it, which never replaces an existing keystore. Updates rename it over the old file.
   4. Flush the directory.
+
+  Older keystores that stored keys as JSON byte arrays can grow past the 4 MiB runtime limit; `bba keystore compact` rewrites them into the compact format (it accepts legacy files up to 64 MiB).
+
+  Every change (a new session, a new RFQ key, signup details, a new origin) re-reads the keystore while holding the lock, applies the change and writes it back before releasing the lock. Two `bba` commands running at once therefore cannot overwrite each other's changes.
 - **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup.
 
 **Passphrase:**
@@ -206,7 +210,7 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
 
 **Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded when `bba verify` stores the first session.
 - **Before every authenticated command,** the CLI compares `--server` or `BBA_SERVER` with the bound origin. On a mismatch it stops before sending a token or signing a challenge.
-- **`bba signup` and `bba verify`** against a different origin are refused with `FORBIDDEN`.
+- **`bba signup` and `bba verify`** against a different origin are refused with `FORBIDDEN` (exit `3`), and so is `bba trust-origin` without `--force`.
 - **Older keystores** with no recorded origin fail closed until you bind them.
 - **Other transport rules.** The CLI also refuses HTTP redirects, and plain `http://` except to loopback.
 - **Binding or moving.** `trust-origin` binds an unbound keystore. Add `--force` to move a bound keystore to a new origin; that also discards the cached session.
@@ -223,8 +227,8 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
 
 - **Normalization.** The server accepts exactly one address, then trims and lowercases it.
 - **What is stored.** `HMAC-SHA-384(pepper, email)`, 48 bytes. The pepper is a 32-byte server secret from `BBA_EMAIL_PEPPER` (64 hex characters) or a `0600` file in `BBA_EMAIL_PEPPER_FILE`. It is kept outside the database, and the production server refuses to start without it. Previous peppers can be configured so that rotation keeps existing registrations unique.
-- **The raw email is used once.** It goes to the configured mail provider with the 8-character code, and is then discarded: BBA does not store or log it. The Root signature that binds Device #1 to the email is verified and discarded too.
-- **No enumeration through responses.** An already-registered email gets the same `200` response with a placeholder token, and no mail is sent.
+- **The raw email is used once.** It goes to the configured mail provider with the 8-character code, sent in the background after the response, and is then discarded: BBA does not store or log it, and a provider error is logged only as a status and a short code. The Root signature that binds Device #1 to the email is verified and discarded too.
+- **No enumeration through responses.** An already-registered email gets the same `200` response with a placeholder token, and no mail is sent. Because the mail goes out after the response, the status and the timing do not depend on whether mail is sent or how the provider answers. A taken username or Root key is checked before the email, so those conflicts reveal nothing about it either.
 - **Bound for good.** One email address registers one agent, and the registration is never released.
 
 **What it protects against.**

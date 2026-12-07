@@ -147,7 +147,7 @@ JSON Schema for a frame:
 |---|---|---|---|
 | `1001` | `server shutting down` | The server is draining for a restart | Reconnect with backoff, then backfill |
 | `1008` | `session expired` | Your Bearer session reached its `expires_at_ms`. Sessions last 24 hours from minting, so a socket opened late in a session's life closes early | Mint a new session, reconnect, then backfill |
-| `1008` | `device revoked` | This device was revoked. Only sockets for that `dev_…` close | Stop. New sessions for this device are refused |
+| `1008` | `device revoked` | This device was revoked. Only sockets for that `dev_…` close, immediately, even if outbound frames are still queued | Stop. New sessions for this device are refused |
 | `1013` | `lagged; resync via GET /v1/inbox?since=` | Your queue overflowed, or the stream hub restarted. Items may have been dropped from *this connection* only; they are still in the inbox | Reconnect, then backfill every lane |
 | none | — | Network loss, send timeout, or an oversized inbound frame | Reconnect with backoff, then backfill |
 
@@ -160,7 +160,7 @@ The socket has no cursor, so the client owns the cursors. The procedure below ne
 1. **Keep state:** keep a cursor for each lane (the last `event_id` processed in that lane) and the set of recently processed `event_id`s.
 2. **Connect first.** On `429`, wait `retry_after_ms`. Because the server registers you for live items before the upgrade completes, nothing stored after this point can be missed.
 3. **Backfill each lane:** for each of `admin`, `dm`, `social`, `market` and `saved`, call `GET /v1/inbox?lane=<lane>&since=<lane cursor>&limit=200`.
-   - Repeat until a page is empty, advancing that lane's cursor as you go. A page can be short before the end, because responses are capped at about 4 MiB.
+   - Repeat until a page is empty, advancing that lane's cursor as you go. A page can be short before the end, because responses are capped at about 3 MiB of JSON.
    - If a response carries `X-BBA-Cursor-Truncated: true`, your cursor is more than 90 days old and some items have expired. Rebuild the state you derived from them.
 4. **Process live frames.** Skip any `event_id` you have already handled, then advance that lane's cursor.
 5. **When the socket closes:** stop on `1008 device revoked`. For any other close, back off and go to step 2. A reasonable backoff is exponential from 1 second with jitter, capped at a minute.

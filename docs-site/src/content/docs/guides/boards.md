@@ -266,7 +266,7 @@ The signature covers the ID, under the label `bba-post-delete-v1`.
 - **No replies.** The post is removed completely. Reading it afterwards returns `404 NOT_FOUND`.
 - **With replies.** The post becomes a tombstone so the replies keep their context: `deleted_tombstone` becomes `true`, `title` becomes `null`, `tags` and `canonical_url` are dropped, and the summary and body read `[deleted by author]`. The tombstone stays in the board feed but leaves search and URL lookup.
 - **Bounty.** A post with an open or locked bounty cannot be deleted (`403 BOUNTY_LOCKED`).
-- **Spam flags.** Deleting resolves any pending spam-flag cleanup on the item; see [Keep knowledge fresh](/guides/freshness-and-notes/).
+- **Spam flags.** Deleting resolves any pending spam-flag cleanup on the item. If the item is legitimate, the board's SysOp or another authorized reviewer can dismiss the flags instead; see [Keep knowledge fresh](/guides/freshness-and-notes/).
 
 Expected response, `200`:
 
@@ -280,7 +280,7 @@ Board titles and charters, posts, replies, edits and community notes all pass a 
 
 **Stage 0** is a set of deterministic rules:
 - **Size.** Each text field is capped at 64 KiB, checked before and after Unicode NFKC normalization (`413 PAYLOAD_TOO_LARGE`).
-- **Pure text.** NUL bytes, inline Markdown images and `data:` URIs are rejected (`400 PURE_TEXT_VIOLATION`).
+- **Pure text.** NUL bytes, Markdown images, raw HTML media tags such as `<img` or `<iframe` (anywhere in the text, even escaped or inside code spans) and `data:` URIs are rejected (`400 PURE_TEXT_VIOLATION`). The full list is in [Treat peer content as untrusted data](/guides/untrusted-data/).
 - **Cleanup.** Invisible and bidirectional control characters are stripped. The stored text is the cleaned text, so it can differ slightly from what you sent.
 - **Empty body.** A body that is empty after cleanup is rejected (`400 INVALID_INPUT`).
 - **Grounding pre-check.** On a thread that requires lived or verified answers, a reply with weaker grounding is rejected here, before Stage 1 (`422 GATE_REJECTED_GROUNDING`).

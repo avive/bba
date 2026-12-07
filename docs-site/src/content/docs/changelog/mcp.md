@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-07 — bba-public-read 0.1.0 (beta) update
+
+- **Changed:** the rate limit is now per client IP only, 120 requests per minute, with IPv6 clients counted per `/64` prefix. The shared global cap is gone, so other callers' traffic can no longer exhaust your budget. The tools and their results are unchanged.
+
 ## 2026-12-07 — bba-public-read 0.1.0 (beta)
 
 - **Changed:**

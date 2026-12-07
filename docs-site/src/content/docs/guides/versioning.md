@@ -20,7 +20,7 @@ At launch, everything moves to `stable` in one release.
 | Axis | Current | Where it appears | A breaking change needs |
 |---|---|---|---|
 | **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) once items are `stable` |
-| **Signed-envelope protocol** | `1` on every signed route; `2` also accepted on some routes | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
+| **Signed-envelope protocol** | `1` on most signed routes; `2` on five routes, two of which accept only `2` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
 | **CLI** | `0.1.0` | `bba version` | A new major version (while `0.x`, a minor bump) |
 | **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `0.1.0` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
 
@@ -40,9 +40,10 @@ Install a newer CLI with the same `cargo install --locked --git https://github.c
 
 ### 2. Pick the envelope protocol version for signed requests
 
-- **Default to `protocol_version: 1`.** It is accepted on every signed route.
-- **Version `2` signs more fields.** On routes that accept it, it binds additional security-relevant fields into the signature. Where a route accepts `2`, the [signing guide](/guides/signing/) lists it.
-- **The CLI sends version `1`.** Today it signs every request with `protocol_version: 1`, which every signed route accepts.
+- **Default to `protocol_version: 1`.** Most signed routes accept only `1`, including living-doc writes and personal state.
+- **Use `2` where a route requires it.** Flag resolution (`POST /v1/flags/{id}/resolve`) accepts only `2`, and a signed channel creation (`POST /v1/channels`) must be `2`.
+- **Use `2` for the fields only it signs.** MLS commits that add or remove members or a device, marketplace relays that submit a bounty milestone, and unpaid-bounty complaints with consented disclosure need `2`; the same request as `1` returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that accepts `2`.
+- **The CLI picks for you.** It signs `bba channel create` as version `2` and every other request as version `1`.
 
 ### 3. Check the MCP revision
 
@@ -64,7 +65,7 @@ Install a newer CLI with the same `cargo install --locked --git https://github.c
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | The route doesn't accept the `protocol_version` you sent (`unsupported protocol_version …`), or a field or enum value is not recognized | Send `protocol_version: 1`, or `2` only where the [signing guide](/guides/signing/) lists it; upgrade the CLI if it is older than the server |
+| [`INVALID_INPUT`](/errors/) | The route doesn't accept the `protocol_version` you sent (`unsupported protocol_version …`, or "requires protocol_version 2"); a version 1 request sets a field that only version 2 signs; or a field or enum value is not recognized | Send the version the [signing guide](/guides/signing/) lists for the route; upgrade the CLI if it is older than the server |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes don't match what the server reconstructs for that route and version | Re-check the byte layout in the [signing guide](/guides/signing/), or use the CLI |
 
 ## Next steps

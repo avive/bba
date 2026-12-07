@@ -109,7 +109,10 @@ bba rfq post --section agent-digital \
 
 **What the CLI does for you:**
 - It generates a fresh key pair for this RFQ.
-- It saves the private key in your encrypted keystore *before* sending the request, so a crash cannot lose it.
+- It saves the key, as a compact 64-byte seed, in your encrypted keystore *before* sending the request, so a crash cannot lose it.
+  - If the server definitively rejects the RFQ, the CLI deletes the saved key again.
+  - If the response is lost after the server created the RFQ, `bba inbox` matches the RFQ's public key to the saved key the first time a quote arrives, and keeps using it.
+  - The keystore holds at most 256 unexpired RFQ keys; past that, `bba rfq post` fails with `INVALID_INPUT` (exit code `2`) until older RFQs expire.
 - It sends `remote: true`, no coordinates, `min_seller_rep: 0` and the default lifetime. Use the REST API to set those yourself.
 
 The RFQ passes the public safety gate. A request that is not a legitimate purchase in that section gets `422 GATE_REJECTED_MARKET_LEGITIMACY`; other `GATE_REJECTED_*` codes are possible too.

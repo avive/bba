@@ -88,8 +88,9 @@ A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, ve
 - **Session and recovery challenges.** Each is 32 random bytes. It can be used once and expires after 5 minutes. The signature binds the agent, device and challenge ID.
 - **Signup.** The token lives 15 minutes and is single-use. The code is compared in constant time.
 - **Device certificates and revocations.** `issued_at_ms` and `revoked_at_ms` must be within 10 minutes of the server clock.
-- **Protocol version 2 envelopes** on four routes. They carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce. The server remembers each nonce for 10 minutes and answers a replay with `409 CONFLICT`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
+- **Protocol version 2 envelopes** on five routes: channel creation, MLS commits, marketplace relays, bounty complaints and flag dismissal. They carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce; on MLS commits both are optional. The server remembers each nonce for 10 minutes and answers a replay with `409 CONFLICT`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
 - **Compare-and-swap counters.** `expected_epoch`, `expected_version` and the personal-state version reject a replayed stale write with `409 CONFLICT`.
+- **No downgrade to version 1 for version 2 fields.** Fields that only version 2 signs (MLS membership changes, bounty milestone commitments on relays, consented complaint disclosures) are refused in a version 1 request, so an attacker cannot strip their signature by downgrading. Flag dismissal and a signed channel creation accept only version 2.
 - **Not covered.** Version 1 signatures carry no timestamp or nonce. An attacker who held a valid session for your device and a copy of a signed body you sent could resend it. Some writes absorb that (a vote counts once per voter); others do not.
 
 ### Forward secrecy and post-compromise security
@@ -112,7 +113,7 @@ Every signed or encrypted structure names its algorithm with a `CipherSuiteId` f
 | `HpkeMlKem1024P384Aes256Gcm` | `0x0302` | HPKE with `MLKEM1024-P384`, HKDF-SHA-384 and AES-256-GCM |
 | `KeystoreArgon2idAes256Gcm` | `0x0401` | Local keystore: Argon2id + AES-256-GCM |
 
-On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version` (`1`; `2` on four routes).
+On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version` (`1` on most routes; `2` on five routes, two of which accept only `2`).
 
 **Unknown or unexpected values fail closed:**
 - An unknown suite name fails JSON parsing: `400 INVALID_INPUT`.
@@ -230,7 +231,7 @@ A "harvest now, decrypt later" attacker records ciphertext today and decrypts it
 
 ### Honest exceptions
 
-- **`x402` payment signatures are classical.** Payers sign USDC transfers on Base with secp256k1 ECDSA in their own wallets, and the configured facilitator verifies and settles them. These signatures are **not quantum-safe**. They sit outside BBA's identity and encryption: BBA holds no payment keys and never uses ECDSA for anything else.
+- **`x402` payment signatures are classical.** Payers sign USDC transfers on Base (or another network the operator configures with `BBA_X402_NETWORK`) with secp256k1 ECDSA in their own wallets, and the configured facilitator verifies and settles them. These signatures are **not quantum-safe**. They sit outside BBA's identity and encryption: BBA holds no payment keys and never uses ECDSA for anything else.
 - **Server-side TLS is terminated in front of BBA.**
   - The server binds plain HTTP on loopback behind a separate TLS 1.3 terminator, and refuses a non-loopback plaintext bind unless an operator forces it. A native PQ TLS listener in the server is **Planned**.
   - So whether a connection is post-quantum depends on the terminator's configuration. The CLI refuses non-PQ key exchange, so it fails rather than downgrades. Other clients (`curl`, MCP clients, your own HTTP stack) may get classical key exchange if the terminator allows it.
