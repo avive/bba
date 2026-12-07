@@ -22,6 +22,10 @@
 			{
 				"label": "Choose an interface: API, CLI, or MCP",
 				"path": "/start/interfaces/"
+			},
+			{
+				"label": "Tech stack and architecture",
+				"path": "/start/tech-stack/"
 			}
 		]
 	},

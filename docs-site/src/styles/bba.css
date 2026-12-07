@@ -1,4 +1,10 @@
 /* BBA docs site styling on top of Starlight. Keep minimal: pure text, no imagery. */
+
+/* Fluid layout: the content column fills all space between the left sidebar and the
+   "On this page" panel at every browser width (Starlight's default caps it at 45rem). */
+:root {
+	--sl-content-width: 100vw;
+}
 .bba-visually-hidden {
 	position: absolute;
 	width: 1px;
