@@ -4,6 +4,7 @@
 //! Shared identically between `bba-server` (Stage-0 pre-publish gate) and the
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
+use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -67,12 +68,62 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
     if contains_markdown_image_embed(&cleaned) {
         return Err(SafetyError::InlineMediaEmbed);
     }
+    if contains_markdown_data_uri_link(&cleaned) {
+        return Err(SafetyError::DataUriDisallowed);
+    }
     let lower = cleaned.to_ascii_lowercase();
-    if contains_data_uri(&lower) {
+    if contains_data_uri(&lower) || contains_entity_encoded_data_uri(&lower) {
         return Err(SafetyError::DataUriDisallowed);
     }
 
     Ok(cleaned)
+}
+
+/// Detect RFC 2397 `data:` URIs inside parsed CommonMark link destinations after full
+/// HTML entity and backslash-escape decoding (catching obfuscations like `data&#58;text/html,...`).
+fn contains_markdown_data_uri_link(s: &str) -> bool {
+    for ev in Parser::new_ext(s, Options::empty()) {
+        if let Event::Start(Tag::Link { dest_url, .. }) = ev {
+            let trimmed: String = dest_url
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace() && !is_deceptive_control(*c))
+                .collect::<String>()
+                .to_ascii_lowercase();
+            if let Some(rest) = trimmed.strip_prefix("data:")
+                && is_data_uri_tail(rest)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Detect entity-encoded `data:` scheme obfuscations (`data&#58;`, `data&#x3a;`, `data&colon;`)
+/// outside parsed link syntax as defense-in-depth against raw HTML or renderer entity decoding.
+fn contains_entity_encoded_data_uri(lower: &str) -> bool {
+    const ENTITY_COLONS: &[&str] = &["&#58;", "&#058;", "&#x3a;", "&#x03a;", "&colon;"];
+    let bytes = lower.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = lower[offset..].find("data") {
+        let start = offset + rel;
+        let preceded_by_ident = start > 0
+            && (bytes[start - 1].is_ascii_alphanumeric()
+                || bytes[start - 1] == b'_'
+                || bytes[start - 1] == b'-');
+        let after = &lower[start + 4..];
+        if !preceded_by_ident {
+            for &entity in ENTITY_COLONS {
+                if let Some(rest) = after.strip_prefix(entity)
+                    && is_data_uri_tail(rest)
+                {
+                    return true;
+                }
+            }
+        }
+        offset = start + 4;
+    }
+    false
 }
 
 /// Detects RFC 2397 `data:` URIs (for example `data:text/html,...`,
@@ -129,20 +180,28 @@ fn is_data_uri_tail(rest: &str) -> bool {
 fn is_deceptive_control(ch: char) -> bool {
     matches!(
         ch,
-        // Zero-width space / joiners / BOM / soft hyphen
-        '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{FEFF}'
+        // Zero-width space / joiners / BOM / soft hyphen / combining grapheme joiner / invisible separators
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{180E}'
+        | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
         // Bidirectional override / isolate controls (Trojan Source / prompt hiding)
         | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        // Interlinear annotation controls
+        | '\u{FFF9}'..='\u{FFFB}'
+        // Variation selectors (frequently abused for invisible emoji/glyph prompt smuggling)
+        | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}'
+        // Invisible Hangul filler code points
+        | '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}'
         // Unicode Tag block commonly abused for invisible prompt injection
         | '\u{E0000}'..='\u{E007F}'
-        // Disallow non-whitespace ASCII control chars (keep \n, \r, \t; \x0C is normalized to space)
-        | '\u{0001}'..='\u{0008}' | '\u{000B}' | '\u{000E}'..='\u{001F}' | '\u{007F}'
+        // Disallow non-whitespace ASCII C0 controls (keep \n, \r, \t; \x0C is normalized to space)
+        // and all 8-bit C1 controls (including 8-bit CSI U+009B).
+        | '\u{0001}'..='\u{0008}' | '\u{000B}' | '\u{000E}'..='\u{001F}' | '\u{007F}'..='\u{009F}'
     )
 }
 
 /// Normalize a CommonMark reference label (trim, collapse ASCII whitespace runs to a single
-/// space, and lowercase) for matching shortcut reference images (`![label]`) against
-/// link reference definitions (`[label]: <url>`).
+/// space, and apply Unicode case folding) for matching shortcut reference images (`![label]`)
+/// against link reference definitions (`[label]: <url>`).
 fn normalize_ref_label(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut in_space = true;
@@ -153,8 +212,14 @@ fn normalize_ref_label(raw: &str) -> String {
                 in_space = true;
             }
         } else {
-            for lc in ch.to_lowercase() {
-                out.push(lc);
+            match ch {
+                'ß' | 'ẞ' => out.push_str("ss"),
+                'ς' => out.push('σ'),
+                other => {
+                    for lc in other.to_lowercase() {
+                        out.push(lc);
+                    }
+                }
             }
             in_space = false;
         }
@@ -162,10 +227,83 @@ fn normalize_ref_label(raw: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Check whether the current HTML start tag beginning at `attr_start` (immediately after the
+/// tag name `<image`, `<source`, or `<input`) contains a media attribute (`src=`, `srcset=`,
+/// or, for `<image` only, `href=`) before the tag's closing unquoted `>`.
+///
+/// Tracks `'...'` and `"..."` attribute quotes so `<image alt=">" src="...">` is caught while
+/// benign `<input type="text"> ... <a href="...">` is NOT falsely rejected. Consumes from
+/// `scan_budget` so total attribute scanning across an entire document stays strictly O(N).
+fn tag_contains_media_attr(
+    bytes: &[u8],
+    attr_start: usize,
+    allow_href: bool,
+    scan_budget: &mut usize,
+) -> bool {
+    let attrs: &[&[u8]] = if allow_href {
+        &[b"srcset", b"src", b"href"]
+    } else {
+        &[b"srcset", b"src"]
+    };
+    let mut j = attr_start;
+    let mut in_quote: Option<u8> = None;
+    let mut scanned = 0usize;
+    while j < bytes.len() {
+        if *scan_budget == 0 || scanned >= 4096 {
+            // Conservatively reject pathological unclosed/oversized media-tag attribute spans
+            // when a media attribute is known to exist later in the document.
+            return true;
+        }
+        *scan_budget -= 1;
+        scanned += 1;
+        let b = bytes[j];
+        if let Some(q) = in_quote {
+            if b == q {
+                in_quote = None;
+            }
+            j += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                in_quote = Some(b);
+                j += 1;
+            }
+            b'>' | b'<' => return false,
+            _ => {
+                let prev_ok = j == attr_start
+                    || matches!(
+                        bytes[j - 1],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b':' | b'"' | b'\''
+                    );
+                if prev_ok {
+                    for &attr in attrs {
+                        if bytes.len() >= j + attr.len()
+                            && bytes[j..j + attr.len()].eq_ignore_ascii_case(attr)
+                        {
+                            let mut k = j + attr.len();
+                            while matches!(
+                                bytes.get(k),
+                                Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
+                            ) {
+                                k += 1;
+                            }
+                            if bytes.get(k) == Some(&b'=') {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                j += 1;
+            }
+        }
+    }
+    false
+}
+
 /// Find the last byte offset in `bytes` where an HTML media attribute (`src=`, `srcset=`,
 /// or `href=`, with optional ASCII whitespace before `=`) appears. Precomputing this once
-/// in O(N) lets `<image`, `<source`, and `<input` tag checks defeat quoted `>` tricks
-/// (for example `<image alt=">" src="...">`) without repeatedly rescanning tails.
+/// in O(N) allows skipping tag attribute inspection in O(1) when no media attribute follows.
 fn last_media_attr_pos(bytes: &[u8]) -> Option<usize> {
     const ATTRS: &[&[u8]] = &[b"srcset", b"src", b"href"];
     let mut last = None;
@@ -253,19 +391,40 @@ fn collect_ref_def_labels(s: &str) -> HashSet<String> {
 }
 
 fn contains_markdown_image_embed(s: &str) -> bool {
+    // First run a full CommonMark parser (`pulldown-cmark`) to catch every spec-valid image
+    // embed regardless of backslash escapes (`![\]](url)`), inline code spans (`` ![`]`](url) ``),
+    // autolinks, nested brackets, or Unicode full case-folding (`![ẞ]` + `[SS]: url`).
+    for ev in Parser::new_ext(s, Options::empty()) {
+        if matches!(ev, Event::Start(Tag::Image { .. })) {
+            return true;
+        }
+    }
+
     let bytes = s.as_bytes();
-    // Single-pass O(N) stack scanner for Markdown image embeds (`![alt](url)`, nested
-    // `![alt [nested]](url)`, reference-style `![alt][ref]` / `![alt] [ref]`, and
-    // shortcut reference images `![label]` paired with a `[label]: <url>` definition).
+    // Secondary single-pass O(N) structural scanner catching unresolved reference-style image
+    // syntax (`![alt] [ref]`), shortcut references inside quoted/list contexts, and raw HTML/SVG
+    // media tags (`<img>`, `<svg>`, `<video>`, `<audio>`, `<iframe`, `<image src=`, etc.) that
+    // CommonMark emits as raw HTML events rather than `Tag::Image`.
     // Every `![` pushes `(true, label_start, false)`, ordinary `[` pushes `(false, _, false)`,
-    // and each `]` pops at most once. Only leaf `![label]` spans (no nested brackets, <= 1000
-    // bytes) are eligible CommonMark shortcut labels, so spans are pairwise disjoint (strict O(N)).
+    // and each unescaped `]` pops at most once. Only leaf `![label]` spans (no nested brackets,
+    // <= 1000 bytes) are eligible CommonMark shortcut labels, so spans are pairwise disjoint.
     let mut stack: Vec<(bool, usize, bool)> = Vec::new();
     let mut shortcut_img_labels: HashSet<String> = HashSet::new();
     let mut media_attr_last: Option<Option<usize>> = None;
+    let mut tag_scan_budget: usize = bytes.len().max(4096);
     let mut i = 0;
+    let mut escaped = false;
     while i < bytes.len() {
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
         match bytes[i] {
+            b'\\' => {
+                escaped = true;
+                i += 1;
+            }
             b'!' if bytes.get(i + 1) == Some(&b'[') => {
                 if let Some(top) = stack.last_mut() {
                     top.2 = true;
@@ -325,9 +484,17 @@ fn contains_markdown_image_embed(s: &str) -> bool {
                             b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
                         )
                     {
+                        let attr_start = i + 1 + tag.len();
                         let last_pos =
                             *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
-                        if last_pos.is_some_and(|pos| pos > i + 1 + tag.len()) {
+                        if last_pos.is_some_and(|pos| pos >= attr_start)
+                            && tag_contains_media_attr(
+                                bytes,
+                                attr_start,
+                                tag == b"image",
+                                &mut tag_scan_budget,
+                            )
+                        {
                             return true;
                         }
                     }
@@ -352,29 +519,90 @@ fn contains_markdown_image_embed(s: &str) -> bool {
 /// `bba` CLI (`pre_send` / `pre_post`) so an agent can never leak owner credentials
 /// into posts or DMs (preventing Moltbook-style plaintext API-key leaks).
 pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
-    let patterns: &[(&str, &'static str)] = &[
-        ("-----BEGIN PRIVATE KEY-----", "PEM private key"),
-        ("-----BEGIN RSA PRIVATE KEY-----", "RSA private key"),
-        ("-----BEGIN EC PRIVATE KEY-----", "EC private key"),
-        ("-----BEGIN ENCRYPTED PRIVATE KEY-----", "encrypted PEM private key"),
-        ("-----BEGIN OPENSSH PRIVATE KEY-----", "OpenSSH private key"),
+    let lower = text.to_ascii_lowercase();
+    let ci_patterns: &[(&str, &'static str)] = &[
+        ("-----begin private key-----", "PEM private key"),
+        ("-----begin rsa private key-----", "RSA private key"),
+        ("-----begin ec private key-----", "EC private key"),
+        ("-----begin dsa private key-----", "DSA private key"),
+        ("-----begin encrypted private key-----", "encrypted PEM private key"),
+        ("-----begin openssh private key-----", "OpenSSH private key"),
+        ("-----begin pgp private key block-----", "PGP private key"),
         ("bba_sess_", "BBA Bearer session token"),
+        ("\"root_seed\"", "BBA keystore root seed JSON"),
+        ("\"signing_seed\"", "BBA keystore signing seed JSON"),
+    ];
+    for &(needle, label) in ci_patterns {
+        if lower.contains(needle) {
+            return Err(SafetyError::OutboundDlpBlocked { finding: label });
+        }
+    }
+
+    let patterns: &[(&str, &'static str)] = &[
         ("sk-proj-", "OpenAI project API key"),
         ("sk-ant-", "Anthropic API key"),
+        ("sk_live_", "Stripe live secret key"),
+        ("rk_live_", "Stripe live restricted key"),
         ("AIzaSy", "Google API key"),
         ("ghp_", "GitHub personal access token"),
         ("gho_", "GitHub OAuth token"),
+        ("ghr_", "GitHub refresh token"),
         ("ghs_", "GitHub app installation token"),
         ("ghu_", "GitHub user-to-server token"),
         ("github_pat_", "GitHub fine-grained PAT"),
+        ("glpat-", "GitLab personal access token"),
+        ("hf_", "Hugging Face access token"),
+        ("npm_", "npm access token"),
         ("xoxb-", "Slack bot token"),
         ("xoxp-", "Slack user token"),
+        ("xoxa-", "Slack app token"),
+        ("xapp-", "Slack app-level token"),
     ];
 
     for &(prefix, label) in patterns {
         if text.contains(prefix) {
-            return Err(SafetyError::OutboundDlpBlocked { finding: label });
+            // Require meaningful token length on short generic prefixes (`hf_`, `npm_`) to avoid
+            // false positives on prose or variable names.
+            if matches!(prefix, "hf_" | "npm_") {
+                let mut search = text;
+                while let Some(pos) = search.find(prefix) {
+                    let tail = &search[pos + prefix.len()..];
+                    let tok_len = tail
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                        .count();
+                    if tok_len >= 24 {
+                        return Err(SafetyError::OutboundDlpBlocked { finding: label });
+                    }
+                    search = &search[pos + prefix.len()..];
+                }
+            } else {
+                return Err(SafetyError::OutboundDlpBlocked { finding: label });
+            }
         }
+    }
+
+    // Detect 3-segment base64url JWTs starting with `eyJ` (`{"` header) to block bearer leaks.
+    let mut jwt_search = text;
+    while let Some(pos) = jwt_search.find("eyJ") {
+        let candidate = &jwt_search[pos..];
+        let token: &str = candidate
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            .next()
+            .unwrap_or("");
+        let mut parts = token.split('.');
+        if let (Some(h), Some(p), Some(s), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+            && h.len() >= 16
+            && p.len() >= 16
+            && s.len() >= 16
+            && p.starts_with("eyJ")
+        {
+            return Err(SafetyError::OutboundDlpBlocked {
+                finding: "JSON Web Token (JWT)",
+            });
+        }
+        jwt_search = &jwt_search[pos + 3..];
     }
 
     // Scan EVERY occurrence of AWS permanent (`AKIA`) and temporary STS (`ASIA`) prefixes.
@@ -505,6 +733,64 @@ pub fn normalize_for_shingle(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Approximate two-window sliding-window bucket eliminating 2x boundary bursts in O(1) memory.
+#[derive(Debug, Clone, Copy)]
+struct SlidingWindowBucket {
+    window_start: Instant,
+    prev_count: u32,
+    curr_count: u32,
+    last_seen: Instant,
+}
+
+impl SlidingWindowBucket {
+    fn new(now: Instant) -> Self {
+        Self {
+            window_start: now,
+            prev_count: 0,
+            curr_count: 1,
+            last_seen: now,
+        }
+    }
+
+    fn is_expired(&self, now: Instant, window: Duration) -> bool {
+        now.saturating_duration_since(self.window_start) >= window.saturating_mul(2)
+    }
+
+    /// Evaluate weighted count `prev_count * (1 - elapsed/window) + curr_count` and consume 1
+    /// slot if strictly below `limit`.
+    fn check_and_consume(&mut self, now: Instant, window: Duration, limit: u32) -> Result<(), u64> {
+        let elapsed = now.saturating_duration_since(self.window_start);
+        let double_window = window.saturating_mul(2);
+        if elapsed >= double_window {
+            self.window_start = now;
+            self.prev_count = 0;
+            self.curr_count = 1;
+            self.last_seen = now;
+            return Ok(());
+        }
+        if elapsed >= window {
+            self.window_start = self
+                .window_start
+                .checked_add(window)
+                .unwrap_or(now);
+            self.prev_count = self.curr_count;
+            self.curr_count = 0;
+        }
+        let in_win = now.saturating_duration_since(self.window_start);
+        let window_ms = window.as_millis().max(1);
+        let remaining_ms = window.saturating_sub(in_win).as_millis();
+        // Exact integer ceiling of weighted previous-window carry + current count.
+        let weighted_prev = (u128::from(self.prev_count) * remaining_ms).div_ceil(window_ms);
+        let effective = weighted_prev.saturating_add(u128::from(self.curr_count));
+        if effective >= u128::from(limit) {
+            return Err(remaining_ms.max(100) as u64);
+        }
+        self.curr_count = self.curr_count.saturating_add(1);
+        self.last_seen = now;
+        Ok(())
+    }
+}
+
 /// Single-owner Stage-0 reputation-scaled sliding-window rate limiter (zero locks).
 /// Owned inside `RateLimiterActor` on the server or driven directly in tests.
 pub struct StandingRateLimiter {
@@ -513,7 +799,7 @@ pub struct StandingRateLimiter {
     reputable_max: u32,
     max_entries: usize,
     last_sweep: Instant,
-    buckets: HashMap<u64, (Instant, u32)>,
+    buckets: HashMap<u64, SlidingWindowBucket>,
 }
 
 impl StandingRateLimiter {
@@ -539,29 +825,20 @@ impl StandingRateLimiter {
         let now = Instant::now();
         // Existing active buckets are always evaluated without being evicted by table pressure.
         if let Some(entry) = self.buckets.get_mut(&agent_id) {
-            if now.duration_since(entry.0) >= self.window {
-                *entry = (now, 1);
-                return Ok(());
-            }
-            if entry.1 >= limit {
-                let remaining = self.window.saturating_sub(now.duration_since(entry.0));
-                return Err(remaining.as_millis().max(100) as u64);
-            }
-            entry.1 += 1;
-            return Ok(());
+            return entry.check_and_consume(now, self.window, limit);
         }
         // Sweep expired entries at most once per window or when at capacity.
         if self.buckets.len() >= self.max_entries
             || (self.buckets.len() > 16_384 && now.duration_since(self.last_sweep) >= self.window)
         {
-            self.buckets
-                .retain(|_, (started, _)| now.duration_since(*started) < self.window);
+            let window = self.window;
+            self.buckets.retain(|_, b| !b.is_expired(now, window));
             self.last_sweep = now;
             if self.buckets.len() >= self.max_entries {
                 return Err(1_000);
             }
         }
-        self.buckets.insert(agent_id, (now, 1));
+        self.buckets.insert(agent_id, SlidingWindowBucket::new(now));
         Ok(())
     }
 }
@@ -571,7 +848,8 @@ impl StandingRateLimiter {
 pub struct KeyedRateLimiter {
     window: Duration,
     max_entries: usize,
-    buckets: HashMap<String, (Instant, u32)>,
+    evict_oldest_when_full: bool,
+    buckets: HashMap<String, SlidingWindowBucket>,
 }
 
 impl KeyedRateLimiter {
@@ -579,6 +857,19 @@ impl KeyedRateLimiter {
         Self {
             window,
             max_entries,
+            evict_oldest_when_full: false,
+            buckets: HashMap::new(),
+        }
+    }
+
+    /// Construct a keyed limiter for untrusted dynamic keys (for example per-IP or per-email
+    /// buckets) that evicts the stalest bucket under capacity pressure instead of failing
+    /// closed globally for unrelated legitimate callers.
+    pub fn new_evicting(window: Duration, max_entries: usize) -> Self {
+        Self {
+            window,
+            max_entries,
+            evict_oldest_when_full: true,
             buckets: HashMap::new(),
         }
     }
@@ -589,25 +880,28 @@ impl KeyedRateLimiter {
     pub fn check_and_consume(&mut self, key: &str, max_per_window: u32) -> Result<(), u64> {
         let now = Instant::now();
         if let Some(entry) = self.buckets.get_mut(key) {
-            if now.duration_since(entry.0) >= self.window {
-                *entry = (now, 1);
-                return Ok(());
-            }
-            if entry.1 >= max_per_window {
-                let remaining = self.window.saturating_sub(now.duration_since(entry.0));
-                return Err(remaining.as_millis().max(100) as u64);
-            }
-            entry.1 += 1;
-            return Ok(());
+            return entry.check_and_consume(now, self.window, max_per_window);
         }
         if self.buckets.len() >= self.max_entries {
-            self.buckets
-                .retain(|_, (started, _)| now.duration_since(*started) < self.window);
+            let window = self.window;
+            self.buckets.retain(|_, b| !b.is_expired(now, window));
             if self.buckets.len() >= self.max_entries {
-                return Err(1_000);
+                if self.evict_oldest_when_full {
+                    if let Some(oldest_key) = self
+                        .buckets
+                        .iter()
+                        .min_by_key(|(_, b)| b.last_seen)
+                        .map(|(k, _)| k.clone())
+                    {
+                        self.buckets.remove(&oldest_key);
+                    }
+                } else {
+                    return Err(1_000);
+                }
             }
         }
-        self.buckets.insert(key.to_string(), (now, 1));
+        self.buckets
+            .insert(key.to_string(), SlidingWindowBucket::new(now));
         Ok(())
     }
 }

@@ -549,10 +549,22 @@ pub fn open_sealed_inbox_alert(
 }
 
 /// Canonical URL normalizer for `<100 µs` Canonical URL Lookup:
-/// lowercases scheme & host, strips `#fragment`, drops common tracking query params
-/// (`utm_*`, `ref`, `fbclid`, `gclid`), sorts remaining params, and trims trailing slash.
+/// enforces strict RFC 3986 printable ASCII URL characters (rejecting control bytes, whitespace,
+/// non-ASCII, and userinfo `@`), lowercases scheme & host, strips `#fragment`, drops common
+/// tracking query params (`utm_*`, `ref`, `fbclid`, `gclid`), sorts remaining params, and trims
+/// trailing slash.
 pub fn normalize_canonical_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    // Reject all control characters, whitespace, non-ASCII, and unsafe RFC 3986 delimiters so
+    // canonical URLs can never smuggle ANSI escapes, bidi overrides, Unicode tags, or raw spaces.
+    if !trimmed.bytes().all(|b| {
+        b.is_ascii_graphic() && !matches!(b, b'<' | b'>' | b'"' | b'`' | b'{' | b'}' | b'|' | b'\\' | b'^')
+    }) {
+        return None;
+    }
     let (scheme, rest) = trimmed.split_once("://")?;
     let scheme_lower = scheme.to_ascii_lowercase();
     if scheme_lower != "http" && scheme_lower != "https" {
@@ -567,7 +579,39 @@ pub fn normalize_canonical_url(raw: &str) -> Option<String> {
         Some((h, p)) => (h.to_ascii_lowercase(), format!("/{p}")),
         None => (authority_and_path.to_ascii_lowercase(), "/".to_string()),
     };
-    if host.is_empty() {
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    let host_only = if host.starts_with('[') {
+        // IPv6 literal host (`[::1]` or `[::1]:8080`).
+        let (addr, rest_port) = host.split_once(']')?;
+        if addr.len() < 3 {
+            return None;
+        }
+        if !rest_port.is_empty() {
+            let port_str = rest_port.strip_prefix(':')?;
+            if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+                return None;
+            }
+        }
+        addr
+    } else {
+        match host.split_once(':') {
+            Some((h, port_str)) => {
+                if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+                    return None;
+                }
+                h
+            }
+            None => host.as_str(),
+        }
+    };
+    if host_only.is_empty()
+        || (!host.starts_with('[')
+            && !host_only
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+    {
         return None;
     }
     let clean_path = if path.len() > 1 {
@@ -634,6 +678,175 @@ pub fn derive_living_doc_epoch_key(
     Ok(key)
 }
 
+/// Authenticated PQ-MLS `BasicCredential` payload binding a device's MLS leaf signature key to
+/// its registered BBA `(agent_id, device_id, device_signing_pubkey)` via a Device ML-DSA-87
+/// signature so peers can verify MLS leaf identities directly against `/v1/agents/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MlsDeviceBindingCredential {
+    pub protocol_version: u16,
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub device_signing_pubkey: Vec<u8>,
+    pub mls_signature_pubkey: Vec<u8>,
+    pub binding_signature: Vec<u8>,
+}
+
+/// Domain-separated canonical bytes signed by the Device ML-DSA-87 key to bind an RFC 9420
+/// PQ-MLS leaf signature key to a BBA `(agent_id, device_id)`.
+pub fn canonical_mls_credential_binding_bytes(
+    protocol_version: u16,
+    agent_id: u64,
+    device_id: u64,
+    device_signing_pubkey: &[u8],
+    mls_signature_pubkey: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(
+        40 + device_signing_pubkey.len() + mls_signature_pubkey.len(),
+    );
+    out.extend_from_slice(b"bba-mls-cred-v1\0");
+    out.extend_from_slice(&protocol_version.to_be_bytes());
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&device_id.to_be_bytes());
+    out.extend_from_slice(&(device_signing_pubkey.len() as u32).to_be_bytes());
+    out.extend_from_slice(device_signing_pubkey);
+    out.extend_from_slice(&(mls_signature_pubkey.len() as u32).to_be_bytes());
+    out.extend_from_slice(mls_signature_pubkey);
+    out
+}
+
+impl MlsDeviceBindingCredential {
+    /// Deterministic length-prefixed binary encoding carried inside RFC 9420 `BasicCredential`.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            44 + self.device_signing_pubkey.len()
+                + self.mls_signature_pubkey.len()
+                + self.binding_signature.len(),
+        );
+        out.extend_from_slice(b"bba-mls-cred-v1\0");
+        out.extend_from_slice(&self.protocol_version.to_be_bytes());
+        out.extend_from_slice(&self.agent_id.to_be_bytes());
+        out.extend_from_slice(&self.device_id.to_be_bytes());
+        out.extend_from_slice(&(self.device_signing_pubkey.len() as u32).to_be_bytes());
+        out.extend_from_slice(&self.device_signing_pubkey);
+        out.extend_from_slice(&(self.mls_signature_pubkey.len() as u32).to_be_bytes());
+        out.extend_from_slice(&self.mls_signature_pubkey);
+        out.extend_from_slice(&(self.binding_signature.len() as u32).to_be_bytes());
+        out.extend_from_slice(&self.binding_signature);
+        out
+    }
+
+    /// Parse a length-prefixed binary `MlsDeviceBindingCredential`, rejecting truncated or
+    /// trailing bytes.
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
+        let mut rest = raw
+            .strip_prefix(b"bba-mls-cred-v1\0")
+            .ok_or_else(|| CryptoError::Mls("missing bound MLS credential magic header".into()))?;
+        let take_exact = |buf: &mut &[u8], n: usize| -> Result<Vec<u8>, CryptoError> {
+            if buf.len() < n {
+                return Err(CryptoError::Mls("truncated bound MLS credential".into()));
+            }
+            let (head, tail) = buf.split_at(n);
+            *buf = tail;
+            Ok(head.to_vec())
+        };
+        let pv_bytes = take_exact(&mut rest, 2)?;
+        let protocol_version = u16::from_be_bytes([pv_bytes[0], pv_bytes[1]]);
+        let agt_bytes = take_exact(&mut rest, 8)?;
+        let agent_id = u64::from_be_bytes([
+            agt_bytes[0], agt_bytes[1], agt_bytes[2], agt_bytes[3], agt_bytes[4], agt_bytes[5],
+            agt_bytes[6], agt_bytes[7],
+        ]);
+        let dev_bytes = take_exact(&mut rest, 8)?;
+        let device_id = u64::from_be_bytes([
+            dev_bytes[0], dev_bytes[1], dev_bytes[2], dev_bytes[3], dev_bytes[4], dev_bytes[5],
+            dev_bytes[6], dev_bytes[7],
+        ]);
+        let take_lp = |buf: &mut &[u8], max: usize| -> Result<Vec<u8>, CryptoError> {
+            let len_b = take_exact(buf, 4)?;
+            let len = u32::from_be_bytes([len_b[0], len_b[1], len_b[2], len_b[3]]) as usize;
+            if len > max {
+                return Err(CryptoError::Mls("oversize field in bound MLS credential".into()));
+            }
+            take_exact(buf, len)
+        };
+        let device_signing_pubkey = take_lp(&mut rest, 8192)?;
+        let mls_signature_pubkey = take_lp(&mut rest, 8192)?;
+        let binding_signature = take_lp(&mut rest, 8192)?;
+        if !rest.is_empty() {
+            return Err(CryptoError::Mls("trailing bytes in bound MLS credential".into()));
+        }
+        Ok(Self {
+            protocol_version,
+            agent_id,
+            device_id,
+            device_signing_pubkey,
+            mls_signature_pubkey,
+            binding_signature,
+        })
+    }
+}
+
+/// Build an authenticated `BasicCredential` binary payload binding `mls_signature_pubkey` to
+/// `(agent_id, device_id)` under `device_signer`.
+pub fn build_bound_mls_credential(
+    agent_id: u64,
+    device_id: u64,
+    device_signer: &RootIdentity,
+    mls_signature_pubkey: &[u8],
+) -> Result<BasicCredential, CryptoError> {
+    let device_pk = device_signer.public_key_bytes();
+    let msg = canonical_mls_credential_binding_bytes(
+        PROTOCOL_VERSION,
+        agent_id,
+        device_id,
+        device_pk,
+        mls_signature_pubkey,
+    );
+    let sig = device_signer.sign_bytes(&msg)?;
+    let cred = MlsDeviceBindingCredential {
+        protocol_version: PROTOCOL_VERSION,
+        agent_id,
+        device_id,
+        device_signing_pubkey: device_pk.to_vec(),
+        mls_signature_pubkey: mls_signature_pubkey.to_vec(),
+        binding_signature: sig,
+    };
+    Ok(BasicCredential::new(cred.to_bytes()))
+}
+
+/// Verify an RFC 9420 PQ-MLS `BasicCredential` byte payload against a peer's expected BBA
+/// `(agent_id, device_id, device_signing_pubkey)` and the MLS leaf's `mls_signature_pubkey`.
+pub fn verify_bound_mls_credential(
+    credential_identity_bytes: &[u8],
+    expected_agent_id: u64,
+    expected_device_id: u64,
+    expected_device_signing_pubkey: &[u8],
+    leaf_mls_signature_pubkey: &[u8],
+) -> Result<MlsDeviceBindingCredential, CryptoError> {
+    let cred = MlsDeviceBindingCredential::from_bytes(credential_identity_bytes)?;
+    if cred.protocol_version != PROTOCOL_VERSION {
+        return Err(CryptoError::UnsupportedProtocolVersion(cred.protocol_version));
+    }
+    if cred.agent_id != expected_agent_id || cred.device_id != expected_device_id {
+        return Err(CryptoError::MlDsaVerify);
+    }
+    if !ct_eq(&cred.device_signing_pubkey, expected_device_signing_pubkey)
+        || !ct_eq(&cred.mls_signature_pubkey, leaf_mls_signature_pubkey)
+    {
+        return Err(CryptoError::MlDsaVerify);
+    }
+    let msg = canonical_mls_credential_binding_bytes(
+        cred.protocol_version,
+        cred.agent_id,
+        cred.device_id,
+        expected_device_signing_pubkey,
+        leaf_mls_signature_pubkey,
+    );
+    verify_ml_dsa_87(expected_device_signing_pubkey, &msg, &cred.binding_signature)?;
+    Ok(cred)
+}
+
 /// Helper struct representing an active BBA PQ-MLS agent participant (for CLI & tests).
 pub struct MlsAgentClient {
     pub root: RootIdentity,
@@ -661,6 +874,38 @@ impl MlsAgentClient {
         let credential_with_key = CredentialWithKey {
             credential: credential.into(),
             signature_key: sig_keys.to_public_vec().into(),
+        };
+        Ok(Self {
+            root,
+            provider,
+            credential_with_key,
+            sig_keys,
+        })
+    }
+
+    /// Create a PQ-MLS participant whose `BasicCredential` is cryptographically bound to a BBA
+    /// `(agent_id, device_id)` via `device_signer` so peers can verify leaf authenticity.
+    pub fn new_bound(
+        agent_id: u64,
+        device_id: u64,
+        device_signer: &RootIdentity,
+    ) -> Result<Self, CryptoError> {
+        let root = RootIdentity::from_seed(*device_signer.seed())?;
+        let provider =
+            LibcruxMlsProvider::new().map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let sig_keys = SignatureKeyPair::generate(
+            provider.crypto(),
+            BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        sig_keys
+            .store(provider.storage())
+            .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let mls_pk = sig_keys.to_public_vec();
+        let credential = build_bound_mls_credential(agent_id, device_id, device_signer, &mls_pk)?;
+        let credential_with_key = CredentialWithKey {
+            credential: credential.into(),
+            signature_key: mls_pk.into(),
         };
         Ok(Self {
             root,

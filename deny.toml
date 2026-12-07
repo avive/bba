@@ -23,6 +23,7 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 deny = [
     { name = "rusqlite", reason = "BBA client/protocol carries zero SQL/SQLite dependencies." },
     { name = "libsqlite3-sys", reason = "BBA client/protocol carries zero SQL/SQLite dependencies." },

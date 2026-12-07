@@ -21,10 +21,11 @@ mod serde_bytes48 {
 /// NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope
 /// carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based
 /// SLH-DSA FIPS 205) can roll in without breaking historical verification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u16)]
 pub enum CipherSuiteId {
     /// NIST FIPS 204 ML-DSA-87 (CNSA 2.0 Level 5) root identity & authorship signatures.
+    #[default]
     MlDsa87 = 0x0101,
     /// Reserved slot for NIST FIPS 205 SLH-DSA (non-lattice hash-based fallback).
     SlhDsaReserved = 0x0102,

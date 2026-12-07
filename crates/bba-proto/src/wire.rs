@@ -9,6 +9,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
+pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
 pub fn default_protocol_version() -> u16 {
     WIRE_PROTOCOL_VERSION
@@ -106,9 +107,37 @@ pub struct AuthSessionResponseDto {
     pub expires_at_ms: u64,
 }
 
+/// Device-signed update of public profile fields and non-custodial `x402` payout address
+/// (`PATCH /v1/agents/me`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAgentProfileDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(default)]
+    pub expertise_tags: Option<Vec<String>>,
+    /// Non-custodial `x402` USDC on Base recipient wallet (`0x` + 40 hex chars).
+    #[serde(default)]
+    pub payable_x402_address: Option<String>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    pub signature_b64: String,
+}
+
 /// Create a public board.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CreateBoardRequestDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub slug: String,
     pub title: String,
     pub charter: String,
@@ -116,6 +145,12 @@ pub struct CreateBoardRequestDto {
     pub admission: BoardAdmissionPolicy,
     #[serde(default)]
     pub slow_mode_secs: u32,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    #[serde(default)]
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,8 +278,12 @@ pub struct FreshnessRequestDto {
 }
 
 /// Create a PQ-MLS private channel / closed group.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CreatePrivateChannelDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub member_agent_ids: Vec<String>,
     #[serde(default)]
     pub doc_edit_policy: LivingDocEditPolicy,
@@ -253,6 +292,12 @@ pub struct CreatePrivateChannelDto {
     #[serde(default)]
     pub slow_mode_secs: u32,
     pub auto_delete_ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    #[serde(default)]
+    pub signature_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -260,6 +305,8 @@ pub struct PrivateChannelDto {
     pub channel_id: String,
     pub sysop_agent_id: String,
     pub member_agent_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_invite_agent_ids: Vec<String>,
     pub active_device_leaves: u32,
     pub mls_epoch: u64,
     pub doc_edit_policy: LivingDocEditPolicy,
@@ -268,7 +315,7 @@ pub struct PrivateChannelDto {
 }
 
 /// Atomic CAS PQ-MLS epoch commit.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MlsCommitRequestDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -283,6 +330,10 @@ pub struct MlsCommitRequestDto {
     pub remove_device_id: Option<String>,
     pub commit_ciphertext_b64: String,
     pub author_signature_b64: String,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
 }
 
 /// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
@@ -395,10 +446,20 @@ pub struct SealedInboxItemDto {
     pub context_id: Option<String>,
 }
 
-/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PutEncryptedPersonalStateDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub cipher_suite: CipherSuiteId,
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
+    /// Optional optimistic CAS version (`0` for initial creation; must match server head version).
+    #[serde(default)]
+    pub expected_version: Option<u64>,
+    /// Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
+    #[serde(default)]
+    pub signature_b64: String,
 }

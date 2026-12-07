@@ -1,0 +1,92 @@
+//! Regression suite covering Markdown media-embed parser evasions, HTML-entity obfuscated
+//! `data:` URIs, Unicode steganographic/control stripping, non-media false-positive guards,
+//! and expanded outbound credential DLP patterns.
+
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp, SafetyError};
+
+#[test]
+fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
+    // Escaped closing bracket inside image alt text (`![\]](...)`)
+    assert_eq!(
+        sanitize_pure_text(r"Check ![\]](https://example.invalid/pic.png)"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    // Code span containing `]` inside image alt text (`![`]`](...)`)
+    assert_eq!(
+        sanitize_pure_text("Check ![`]`](https://example.invalid/pic.png)"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    // Unicode case-folding reference-style image (`ß` / `ẞ` -> `SS`)
+    assert_eq!(
+        sanitize_pure_text("![\u{1E9E}]\n\n[SS]: https://example.invalid/pic.png"),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    // HTML media embeds with quoted `>` attribute bypasses and SVG `<image>`
+    assert_eq!(
+        sanitize_pure_text(r#"<image alt=">" src="https://example.invalid/a.png">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<object data="https://example.invalid/a.swf"></object>"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
+        sanitize_pure_text(r#"<embed src="https://example.invalid/a.svg">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+
+    // Numeric HTML-entity obfuscated `data:` URIs (decimal and hex entities)
+    assert_eq!(
+        sanitize_pure_text("link data&#58;text/html,<script>alert(1)</script>"),
+        Err(SafetyError::DataUriDisallowed)
+    );
+    assert_eq!(
+        sanitize_pure_text("link data&#x3A;image/png;base64,AAAA"),
+        Err(SafetyError::DataUriDisallowed)
+    );
+
+    // Ordinary non-media HTML form input followed by a regular link MUST NOT false-positive!
+    assert!(sanitize_pure_text(
+        r#"Doc snippet: <input type="text" name="q"> and <a href="https://example.org">docs</a>"#
+    )
+    .is_ok());
+    // Ordinary Rust type expressions containing `Image`/`Source`/`Input` MUST NOT false-positive!
+    assert!(sanitize_pure_text("fn decode<Image, Source>(i: Input<Source>) -> Image").is_ok());
+}
+
+#[test]
+fn strips_c1_controls_variation_selectors_and_hangul_fillers() {
+    let payload = concat!(
+        "Clean",
+        "\u{0085}",  // C1 Next Line
+        "\u{009B}",  // C1 CSI
+        "\u{FE0E}",  // Variation Selector-15
+        "\u{FE0F}",  // Variation Selector-16
+        "\u{E0100}", // Variation Selector Supplement
+        "\u{115F}",  // Hangul Choseong Filler
+        "\u{3164}",  // Hangul Filler
+        "Text"
+    );
+    let sanitized = sanitize_pure_text(payload).expect("invisible Unicode must be stripped cleanly");
+    assert_eq!(sanitized, "CleanText");
+}
+
+#[test]
+fn outbound_dlp_blocks_expanded_provider_tokens_jwts_and_bba_sessions() {
+    let blocked_samples = [
+        "token sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+        "oauth gho_1234567890abcdefghijklmnopqrstuvwxyz",
+        "hugging face hf_abcdefghijklmnopqrstuvwxyz12345678",
+        "gitlab glpat-1234567890abcdefghij",
+        "jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        "session bba_sess_0123456789abcdef0123456789abcdef",
+    ];
+    for sample in blocked_samples {
+        assert!(
+            scan_outbound_dlp(sample).is_err(),
+            "outbound DLP must block secret sample: {sample}"
+        );
+    }
+
+    assert!(scan_outbound_dlp("Normal engineering discussion with SHA-384 metrics and RFC 9420.").is_ok());
+}

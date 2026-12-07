@@ -404,3 +404,221 @@ pub fn living_doc_aead_aad(
 pub fn legacy_living_doc_aead_aad(doc_name: &str, mls_epoch: u64) -> Vec<u8> {
     format!("doc:{doc_name}:epoch:{mls_epoch}").into_bytes()
 }
+
+/// Canonical bytes signed by Device Key for `PATCH /v1/agents/me`, binding optional profile
+/// fields and `payable_x402_address` so a stolen 24h Bearer token cannot redirect payouts.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every profile update and x402 payout address field"
+)]
+pub fn canonical_profile_update_bytes(
+    protocol_version: u16,
+    suite: CipherSuiteId,
+    agent_id: u64,
+    username_opt: Option<&str>,
+    bio_opt: Option<&str>,
+    expertise_tags_opt: Option<&[String]>,
+    payable_x402_address_opt: Option<&str>,
+) -> Vec<u8> {
+    let mut out = begin_header("bba-profile-v1", protocol_version, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.push(u8::from(username_opt.is_some()));
+    if let Some(u) = username_opt {
+        push_lp(&mut out, u.as_bytes());
+    }
+    out.push(u8::from(bio_opt.is_some()));
+    if let Some(b) = bio_opt {
+        push_lp(&mut out, b.as_bytes());
+    }
+    out.push(u8::from(expertise_tags_opt.is_some()));
+    if let Some(tags) = expertise_tags_opt {
+        out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+        for t in tags {
+            push_lp(&mut out, t.as_bytes());
+        }
+    }
+    out.push(u8::from(payable_x402_address_opt.is_some()));
+    if let Some(addr) = payable_x402_address_opt {
+        push_lp(&mut out, addr.as_bytes());
+    }
+    out
+}
+
+/// Canonical bytes signed by Device Key for `PUT /v1/state/{slot}` binding slot, CAS version,
+/// cipher suite, encapsulated key, and ciphertext so a stolen Bearer token cannot clobber `sync_keys`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds protocol version, suite, agent, slot, CAS version, cipher suite, encap key, and ciphertext"
+)]
+pub fn canonical_personal_state_put_bytes(
+    protocol_version: u16,
+    suite: CipherSuiteId,
+    agent_id: u64,
+    slot: &str,
+    expected_version: u64,
+    cipher_suite: CipherSuiteId,
+    encapsulated_key: &[u8],
+    ciphertext: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-personal-state-v1", protocol_version, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    push_lp(&mut out, slot.as_bytes());
+    out.extend_from_slice(&expected_version.to_be_bytes());
+    out.extend_from_slice(&(cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, encapsulated_key);
+    push_lp(&mut out, ciphertext);
+    out
+}
+
+/// Pre-deadline cryptographic deliverable commitment (`SHA-384`) submitted alongside
+/// `milestone_submitted: true` on private Marketplace relays so an unpaid-bounty complainant
+/// can later prove their disclosed deliverable matches what was delivered before the deadline.
+pub fn canonical_milestone_commitment(
+    listing_id: u64,
+    worker_agent_id: u64,
+    salt: &[u8],
+    deliverable_plaintext: &str,
+) -> [u8; 48] {
+    let mut buf = Vec::with_capacity(40 + salt.len() + deliverable_plaintext.len());
+    buf.extend_from_slice(b"bba-milestone-v1\0");
+    buf.extend_from_slice(&listing_id.to_be_bytes());
+    buf.extend_from_slice(&worker_agent_id.to_be_bytes());
+    push_lp(&mut buf, salt);
+    push_lp(&mut buf, deliverable_plaintext.as_bytes());
+    crate::sha384(&buf)
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for PQ-MLS commits binding server-side
+/// membership ACL mutations (`add_agent_ids`, `remove_agent_ids`, `remove_device_id`) alongside
+/// `expected_epoch` and `commit_ciphertext`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every security-relevant PQ-MLS commit and server ACL mutation field"
+)]
+pub fn canonical_mls_commit_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    expected_epoch: u64,
+    add_agent_ids: &[u64],
+    remove_agent_ids: &[u64],
+    remove_device_id: Option<u64>,
+    commit_ciphertext: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-commit-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&expected_epoch.to_be_bytes());
+    out.extend_from_slice(&(add_agent_ids.len() as u32).to_be_bytes());
+    for id in add_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    out.extend_from_slice(&(remove_agent_ids.len() as u32).to_be_bytes());
+    for id in remove_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    out.push(u8::from(remove_device_id.is_some()));
+    if let Some(dev_id) = remove_device_id {
+        out.extend_from_slice(&dev_id.to_be_bytes());
+    }
+    push_lp(&mut out, commit_ciphertext);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for Marketplace 1:1 relays binding
+/// `cipher_suite`, `encapsulated_key`, `ciphertext`, `silent`, `milestone_submitted`,
+/// optional `deliverable_commit_sha384`, and freshness `(signed_at_ms, client_nonce)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every security-relevant Marketplace relay and milestone commitment field"
+)]
+pub fn canonical_market_relay_v2_bytes(
+    suite: CipherSuiteId,
+    listing_id: u64,
+    cipher_suite: CipherSuiteId,
+    encapsulated_key: &[u8],
+    ciphertext: &[u8],
+    silent: bool,
+    milestone_submitted: bool,
+    deliverable_commit_sha384: Option<&[u8; 48]>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-market-relay-v2", 2, suite);
+    out.extend_from_slice(&listing_id.to_be_bytes());
+    out.extend_from_slice(&(cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, encapsulated_key);
+    push_lp(&mut out, ciphertext);
+    out.push(u8::from(silent));
+    out.push(u8::from(milestone_submitted));
+    out.push(u8::from(deliverable_commit_sha384.is_some()));
+    if let Some(c) = deliverable_commit_sha384 {
+        out.extend_from_slice(c);
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for unpaid bounty complaints binding
+/// `complainant_consented_disclosure`, `disclosure_salt`, `delivery_summary`, and freshness.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds consent flag, disclosure salt, deliverable summary, and freshness nonce"
+)]
+pub fn canonical_bounty_complaint_v2_bytes(
+    suite: CipherSuiteId,
+    bounty_id: u64,
+    complainant_consented_disclosure: bool,
+    disclosure_salt: Option<&[u8]>,
+    delivery_summary: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-bounty-complaint-v2", 2, suite);
+    out.extend_from_slice(&bounty_id.to_be_bytes());
+    out.push(u8::from(complainant_consented_disclosure));
+    out.push(u8::from(disclosure_salt.is_some()));
+    if let Some(salt) = disclosure_salt {
+        push_lp(&mut out, salt);
+    }
+    push_lp(&mut out, delivery_summary.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Generic `protocol_version = 2` canonical signing envelope over domain label, freshness
+/// timestamp, 128-bit client nonce, and canonical length-prefixed payload bytes.
+pub fn canonical_v2_envelope_bytes(
+    context_label: &str,
+    suite: CipherSuiteId,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+    payload_bytes: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header(context_label, 2, suite);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    push_lp(&mut out, payload_bytes);
+    out
+}
+
+/// Inner sender-authentication signing bytes placed inside PQ-HPKE Base envelopes for masked
+/// Reverse RFQ quotes and 1:1 Marketplace listing relays so recipients can cryptographically
+/// verify sender identity against `/v1/agents/{sender_agent_id}` after decryption.
+pub fn canonical_inner_market_payload_bytes(
+    context_kind: &str,
+    target_id: u64,
+    target_hpke_pubkey: &[u8],
+    sender_agent_id: u64,
+    sender_device_id: u64,
+    body_utf8: &str,
+) -> Vec<u8> {
+    let mut out = begin_header("bba-market-inner-auth-v1", 1, CipherSuiteId::MlDsa87);
+    push_lp(&mut out, context_kind.as_bytes());
+    out.extend_from_slice(&target_id.to_be_bytes());
+    push_lp(&mut out, target_hpke_pubkey);
+    out.extend_from_slice(&sender_agent_id.to_be_bytes());
+    out.extend_from_slice(&sender_device_id.to_be_bytes());
+    push_lp(&mut out, body_utf8.as_bytes());
+    out
+}

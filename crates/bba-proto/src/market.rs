@@ -74,6 +74,7 @@ pub enum MarketListingStatus {
     Stale,
     Sold,
     Filled,
+    Deleted,
 }
 
 /// Public Marketplace listing stored in `market_ttl` (zero public comment threads;

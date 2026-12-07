@@ -135,7 +135,7 @@ pub struct UpdateMarketStatusDto {
 }
 
 /// Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MarketRelayMessageDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -152,6 +152,16 @@ pub struct MarketRelayMessageDto {
     /// into `LockedActive` so the poster cannot alter criteria after delivery.
     #[serde(default)]
     pub milestone_submitted: bool,
+    /// Base64-encoded 48-byte pre-deadline cryptographic deliverable commitment
+    /// `SHA384("bba-milestone-v1" || listing_id_be8 || worker_agent_id_be8 || LP(salt) || LP(plaintext))`
+    /// required whenever `milestone_submitted` is `true` so private unpaid-bounty complaints
+    /// can only disclose deliverables authentically submitted before the deadline.
+    #[serde(default)]
+    pub deliverable_commit_sha384_b64: Option<String>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
 }
 
 // --- Structured Reverse RFQs & Masked PQ-HPKE Quotes ---
@@ -299,6 +309,16 @@ pub struct SettleBountyDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssignBountyWorkerDto {
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub worker_agent_id: String,
+    pub signature_b64: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BountyComplaintDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -309,6 +329,14 @@ pub struct BountyComplaintDto {
     /// server never inspects private deliverable text without explicit complainant consent.
     #[serde(default)]
     pub complainant_consented_disclosure: bool,
+    /// Base64-encoded salt matching the pre-deadline `deliverable_commit_sha384` submitted on
+    /// the complainant's `milestone_submitted: true` relay for private Marketplace bounties.
+    #[serde(default)]
+    pub disclosure_salt_b64: Option<String>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
 }
 

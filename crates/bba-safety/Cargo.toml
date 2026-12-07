@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 unicode-normalization.workspace = true
+pulldown-cmark.workspace = true
 getrandom.workspace = true
 thiserror.workspace = true
