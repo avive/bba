@@ -50,6 +50,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/replies/{rep_id}/remove`](/api/boards/remove-reply/)
 - [`POST /v1/posts/{id}/accept`](/api/boards/accept-answer/)
 - [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
+- [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)

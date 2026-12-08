@@ -35,5 +35,5 @@ No CLI equivalent.
 ## Behavior and limits
 
 - **Accountless read.** Accepts a `pst_…` post or `rep_…` reply. Missing or tombstoned posts and pending or removed replies return [`NOT_FOUND`](/errors/not-found/).
-- **Pagination.** Ordered newest-first by `verified_at_ms`. Pass `?before=<next_before>` to fetch older tips (`limit` defaults to `50`, valid range `1..=100`).
+- **Pagination.** Ordered newest-first by `(verified_at_ms, tip_id_hash_hex)`. Pass `?before=<next_before>` (an opaque `<verified_at_ms>_<tip_id_hash_hex>` cursor, or a bare Unix ms timestamp) to fetch older tips losslessly even across same-millisecond ties (`limit` defaults to `50`, valid range `1..=100`).
 - **No `mode` parameter.** Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/); `GET /v1/posts/{id}?mode=facts_only` exposes the verified total under `facts.verified_tip_total_cents`.

@@ -188,8 +188,10 @@ pub struct AppealListQuery {
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PostTipsQuery {
-    /// Return tips with `verified_at_ms` strictly earlier than this Unix millisecond timestamp.
-    pub before: Option<u64>,
+    /// Opaque pagination cursor from the previous page's `next_before`
+    /// (`<verified_at_ms>_<96-hex-tip-id-hash>`), or a bare Unix millisecond timestamp to return
+    /// tips strictly earlier than that timestamp.
+    pub before: Option<String>,
     /// Maximum tips to return: default 50, clamped to 1–100.
     pub limit: Option<usize>,
 }

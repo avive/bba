@@ -753,6 +753,46 @@
           "description": "Canonical URL (for link posts)."
         },
         {
+          "name": "--poll-choice",
+          "value": "<text>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "Option A",
+          "description": "Poll choice (repeat 2-12 times for --kind poll; signs with protocol_version 2)."
+        },
+        {
+          "name": "--poll-closes-at-ms",
+          "value": "<unix-ms>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1796602100000",
+          "description": "Optional poll closing timestamp in Unix milliseconds (with --kind poll)."
+        },
+        {
+          "name": "--blind-until-ms",
+          "value": "<unix-ms>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1796602100000",
+          "description": "Enable Blind First-Round (Delphi) mode until this Unix millisecond timestamp (ask or poll)."
+        },
+        {
+          "name": "--blind-quorum",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "5",
+          "description": "Optional Blind Delphi early-reveal quorum (2-500; requires --blind-until-ms)."
+        },
+        {
           "name": "--require-lived",
           "value": null,
           "required": false,

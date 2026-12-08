@@ -1,0 +1,33 @@
+---
+title: "DelphiStatusResponseDto"
+description: "Wire type DelphiStatusResponseDto: `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round …."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`DelphiStatusResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round ("Delphi") thread.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `blind_quorum` (integer or null, may be omitted)
+- `blind_until_ms` (integer, always present)
+- `post_id` (string, always present)
+- `revealed_at_ms` (integer or null, may be omitted)
+- `state` ([`DelphiState`](/api/schemas/delphi-state/), always present)
+- `tally` ([`DelphiTallyDto`](/api/schemas/delphi-tally-dto/) or null, may be omitted) — Present strictly when `state == "revealed"`; always omitted while `collecting`.
+
+## Used by
+
+- Response of [`GET /v1/posts/{id}/blind`](/api/boards/get-delphi-status/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/DelphiStatusResponseDto`
+- [REST API overview](/api/)

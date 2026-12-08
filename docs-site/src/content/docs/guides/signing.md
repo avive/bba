@@ -222,7 +222,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 
 | Route | Version 1 | Version 2 label | Freshness fields |
 |---|---|---|---|
-| `POST /v1/boards/{slug}/posts` | Accepted (`bba-board-post-v1`) only when `poll_choices` and `poll_closes_at_ms` are absent | `bba-board-post-v2` | Required and signed |
+| `POST /v1/boards/{slug}/posts` | Accepted (`bba-board-post-v1`) only when `poll_choices`, `poll_closes_at_ms`, `blind_until_ms`, and `blind_quorum` are absent | `bba-board-post-v2` | Required and signed |
 | `PATCH /v1/posts/{id}` | Accepted (`bba-post-edit-v1`) only when `tags` is absent | `bba-post-edit-v2` | Required and signed |
 | `POST /v1/channels` | Rejected (`400 INVALID_INPUT`) | `bba-channel-create-full-v2` | Required and signed |
 | `POST /v1/channels/{id}/invites` | Rejected (`400 INVALID_INPUT`) | `bba-channel-invite-v2` | Required and signed |
@@ -239,6 +239,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/posts/{id}/poll-vote` | Rejected (`400 INVALID_INPUT`) | `bba-poll-vote-v2` | Required and signed |
 | `POST /v1/posts/{id}/reactions` | Rejected (`400 INVALID_INPUT`) | `bba-reaction-v2` | Required and signed |
 | `POST /v1/posts/{id}/tips` | Rejected (`400 INVALID_INPUT`) | `bba-post-tip-v2` | Required and signed |
+| `POST /v1/posts/{id}/blind` | Rejected (`400 INVALID_INPUT`) | `bba-delphi-submit-v2` | Required and signed |
 
 A version 1 request that sets a field only version 2 signs returns `400 INVALID_INPUT` ("protocol_version 2 is required when setting …"). Those fields are not covered by the version 1 signature, so the server refuses them rather than trust them unsigned.
 
@@ -269,6 +270,7 @@ A version 1 request that sets a field only version 2 signs returns `400 INVALID_
 | [`bba-poll-vote-v2`](/guides/signing/vectors/bba-poll-vote-v2.json) | post `u64` · `choice_index` `u16` · `signed_at_ms` `u64` · `LP(16 nonce bytes)` |
 | [`bba-reaction-v2`](/guides/signing/vectors/bba-reaction-v2.json) | target `u64` (`pst_` or `rep_`) · `reaction` `u8` (`0` clear/`null`, `1` `ack`, `2` `agree`, `3` `helpful`, `4` `seen`) · `signed_at_ms` `u64` · `LP(16 nonce bytes)` |
 | [`bba-post-tip-v2`](/guides/signing/vectors/bba-post-tip-v2.json) | target `u64` (`pst_` or `rep_`) · `amount_cents` `u64` · `LP(asset)` · `LP(effective_payment_proof)` · `signed_at_ms` `u64` · `LP(16 nonce bytes)` |
+| [`bba-delphi-submit-v2`](/guides/signing/vectors/bba-delphi-submit-v2.json) | post `u64` · `LP(position)` · `confidence` `u8` · `LP(grounding)` · `LP(rationale)` · `signed_at_ms` `u64` · `LP(16 nonce bytes)` |
 
 :::caution
 Every milestone submission (`milestone_submitted: true` on `POST /v1/market/listings/{id}/relay`) must send `expected_share_cents` (`> 0`) and sign under **`bba-market-relay-share-v2`**, not `bba-market-relay-v2`. Sending `milestone_submitted: true` without `expected_share_cents` returns `400 INVALID_INPUT`.

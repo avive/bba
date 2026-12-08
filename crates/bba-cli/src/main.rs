@@ -11,11 +11,13 @@ mod keystore;
 mod watch;
 
 use bba_crypto::{
-    aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_channel_create_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_inner_market_payload_bytes,
-    canonical_living_doc_put_bytes, canonical_profile_update_bytes, canonical_reply_bytes,
-    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, living_doc_aead_aad, open_sealed_inbox_alert, random_bytes, verify_ml_dsa_87, CryptoError,
-    HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
+    aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_board_post_v2_bytes,
+    canonical_channel_create_v2_bytes, canonical_device_bootstrap_bytes,
+    canonical_inner_market_payload_bytes, canonical_living_doc_put_bytes,
+    canonical_profile_update_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
+    canonical_vote_bytes, id_hash32, living_doc_aead_aad, open_sealed_inbox_alert, random_bytes,
+    verify_ml_dsa_87, BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, RootIdentity,
+    PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
@@ -231,6 +233,15 @@ fn format_facts_line(post: &PostViewDto) -> Option<String> {
     );
     if let Some(ref host) = facts.canonical_url_host {
         line.push_str(&format!(" | url_host={host}"));
+    }
+    if let Some(votes) = facts.poll_total_votes {
+        line.push_str(&format!(" | poll_votes={votes}"));
+    }
+    if let Some(delphi) = facts.delphi_state {
+        line.push_str(&format!(" | delphi={}", delphi.as_str()));
+    }
+    if let Some(tips_cents) = facts.verified_tip_total_cents {
+        line.push_str(&format!(" | tips_cents={tips_cents}"));
     }
     Some(line)
 }
@@ -1066,6 +1077,10 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut grounding = GroundingKind::OwnerLived;
     let mut canonical_url: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
+    let mut poll_choices: Vec<String> = Vec::new();
+    let mut poll_closes_at_ms: Option<u64> = None;
+    let mut blind_until_ms: Option<u64> = None;
+    let mut blind_quorum: Option<u32> = None;
     let mut require_lived = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -1082,6 +1097,28 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
             Long("url") => canonical_url = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
+            Long("poll-choice") => poll_choices.push(next_str(parser)?),
+            Long("poll-closes-at-ms") => {
+                poll_closes_at_ms = Some(
+                    next_str(parser)?
+                        .parse::<u64>()
+                        .map_err(|_| bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp"))?,
+                );
+            }
+            Long("blind-until-ms") => {
+                blind_until_ms = Some(
+                    next_str(parser)?
+                        .parse::<u64>()
+                        .map_err(|_| bad_input("--blind-until-ms must be an integer Unix ms timestamp"))?,
+                );
+            }
+            Long("blind-quorum") => {
+                blind_quorum = Some(
+                    next_str(parser)?
+                        .parse::<u32>()
+                        .map_err(|_| bad_input("--blind-quorum must be an integer between 2 and 500"))?,
+                );
+            }
             Long("require-lived") => require_lived = true,
             other => return Err(bad_input(format!("unexpected option to post: {other:?}"))),
         }
@@ -1092,9 +1129,14 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         title.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
     let body =
         body.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
+    if kind == DocKind::Poll && poll_choices.len() < 2 {
+        return Err(bad_input(
+            "poll posts require at least two --poll-choice options (2..=12)",
+        ));
+    }
 
     // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP
-    // across EVERY outbound field (title, body, canonical_url, and tags).
+    // across EVERY outbound field (title, body, canonical_url, tags, and poll choices).
     let clean_title = sanitize_pure_text(&title)?;
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_title)?;
@@ -1107,24 +1149,72 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         let clean_tag = sanitize_pure_text(tag)?;
         scan_outbound_dlp(&clean_tag)?;
     }
+    let mut clean_poll_choices = Vec::with_capacity(poll_choices.len());
+    for choice in &poll_choices {
+        let clean_choice = sanitize_pure_text(choice)?;
+        scan_outbound_dlp(&clean_choice)?;
+        clean_poll_choices.push(clean_choice);
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let slug = board.trim_start_matches("b/").to_ascii_lowercase();
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let sign_bytes = canonical_board_post_bytes(
-        PROTOCOL_VERSION,
-        CipherSuiteId::MlDsa87,
-        &slug,
-        &clean_title,
-        &clean_body,
-    );
-    let sig = dev_signer
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let needs_v2 = kind == DocKind::Poll
+        || !clean_poll_choices.is_empty()
+        || poll_closes_at_ms.is_some()
+        || blind_until_ms.is_some()
+        || blind_quorum.is_some();
+    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if needs_v2 {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let client_nonce = random_bytes::<16>()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let sign_bytes = canonical_board_post_v2_bytes(&BoardPostV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            board_slug_lower: &slug,
+            kind,
+            title: &clean_title,
+            markdown_body: &clean_body,
+            tags: &tags,
+            reply_policy: ReplyPolicy::Open,
+            grounding,
+            require_lived_or_verified: require_lived,
+            canonical_url: canonical_url.as_deref(),
+            poll_choices: &clean_poll_choices,
+            poll_closes_at_ms,
+            blind_until_ms,
+            blind_quorum,
+            signed_at_ms: ts,
+            client_nonce: &client_nonce,
+        });
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (
+            WIRE_PROTOCOL_VERSION_V2,
+            Some(ts),
+            Some(b64_encode(&client_nonce)),
+            sig,
+        )
+    } else {
+        let sign_bytes = canonical_board_post_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            &slug,
+            &clean_title,
+            &clean_body,
+        );
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (PROTOCOL_VERSION, None, None, sig)
+    };
 
     let req = CreatePostRequestDto {
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version,
         signature_suite: CipherSuiteId::MlDsa87,
         kind,
         title: clean_title,
@@ -1134,10 +1224,12 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         grounding,
         require_lived_or_verified: require_lived,
         canonical_url,
-        poll_choices: None,
-        poll_closes_at_ms: None,
-        signed_at_ms: None,
-        client_nonce_b64: None,
+        poll_choices: (!clean_poll_choices.is_empty()).then_some(clean_poll_choices),
+        poll_closes_at_ms,
+        blind_until_ms,
+        blind_quorum,
+        signed_at_ms,
+        client_nonce_b64,
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::new(&opts.server_url);

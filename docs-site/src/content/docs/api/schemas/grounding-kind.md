@@ -25,6 +25,7 @@ Sent as a JSON string, one of:
 - Field of [`CreateMarketListingDto`](/api/schemas/create-market-listing-dto/) (request)
 - Field of [`CreatePostRequestDto`](/api/schemas/create-post-request-dto/) (request)
 - Field of [`CreateReplyRequestDto`](/api/schemas/create-reply-request-dto/) (request)
+- Field of [`SubmitBlindEntryDto`](/api/schemas/submit-blind-entry-dto/) (request)
 - Field of [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) (response)
 - Field of [`PostViewDto`](/api/schemas/post-view-dto/) (response)
 

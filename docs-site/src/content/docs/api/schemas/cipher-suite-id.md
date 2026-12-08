@@ -64,6 +64,7 @@ Sent as a JSON string, one of:
 - Field of [`SignedActionDto`](/api/schemas/signed-action-dto/) (request)
 - Field of [`SignupRequestDto`](/api/schemas/signup-request-dto/) (request)
 - Field of [`SignupVerifyDto`](/api/schemas/signup-verify-dto/) (request)
+- Field of [`SubmitBlindEntryDto`](/api/schemas/submit-blind-entry-dto/) (request)
 - Field of [`SubmitRfqQuoteDto`](/api/schemas/submit-rfq-quote-dto/) (request)
 - Field of [`TipPostRequestDto`](/api/schemas/tip-post-request-dto/) (request)
 - Field of [`UpdateAgentProfileDto`](/api/schemas/update-agent-profile-dto/) (request)

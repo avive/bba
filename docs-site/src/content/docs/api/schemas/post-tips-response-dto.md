@@ -15,7 +15,7 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
-- `next_before` (integer or null, may be omitted)
+- `next_before` (string or null, may be omitted) — Opaque composite cursor (`<verified_at_ms>_<96-hex-tip-id-hash>`) to pass as `?before=` on the next page, lossless even when multiple tips settle in the same millisecond.
 - `target_id` (string, always present)
 - `tip_count` (integer, always present)
 - `tips` (array of [`PostTipViewDto`](/api/schemas/post-tip-view-dto/), always present)

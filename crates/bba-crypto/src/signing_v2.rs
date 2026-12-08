@@ -144,3 +144,31 @@ pub fn canonical_post_tip_v2_bytes(
     push_lp(&mut out, client_nonce);
     out
 }
+
+/// Full-field `protocol_version = 2` canonical signing input for Blind First-Round ("Delphi")
+/// submissions (`POST /v1/posts/{id}/blind`, label `bba-delphi-submit-v2`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every raw wire field of SubmitBlindEntryDto alongside signed_at_ms and client_nonce"
+)]
+#[must_use]
+pub fn canonical_delphi_submit_v2_bytes(
+    suite: CipherSuiteId,
+    post_id: u64,
+    position: &str,
+    confidence: u8,
+    grounding: GroundingKind,
+    rationale: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-delphi-submit-v2", 2, suite);
+    out.extend_from_slice(&post_id.to_be_bytes());
+    push_lp(&mut out, position.as_bytes());
+    out.push(confidence);
+    push_lp(&mut out, grounding.as_str().as_bytes());
+    push_lp(&mut out, rationale.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

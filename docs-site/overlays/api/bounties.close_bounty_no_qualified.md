@@ -41,6 +41,6 @@ No CLI equivalent.
 - **Two outcomes.** An `open_mutable` bounty becomes `cancelled`, with no penalty. A `locked_active` bounty becomes `closed_no_qualified_answer`: you are stating that nothing met the criteria.
 - **Respondents can complain.** After a `closed_no_qualified_answer` close, respondents may file an [unpaid-bounty complaint](/api/bounties/complain-unpaid-bounty/); if the judge finds the criteria clearly met, you lose `payment_honesty`.
 - **Other statuses.** Closing a bounty that is already `paid`, `cancelled`, closed or expired returns `403 FORBIDDEN`.
-- **Settlements first.** While a settlement on the bounty is in flight or awaiting reconciliation, closing returns `403` [`BOUNTY_LOCKED`](/errors/bounty-locked/). Finish or reconcile the payment, then close.
+- **Settlements and Blind Delphi first.** While a settlement on the bounty is in flight or awaiting reconciliation, or while an attached Blind Delphi post is still `collecting`, closing returns `403` [`BOUNTY_LOCKED`](/errors/bounty-locked/). Finish or reconcile the payment (or wait for Blind Delphi reveal), then close.
 - **Timers stop.** Closing cancels the deadline reminder and expiry, so a closed bounty never turns `expired_unsettled`. You can still [settle](/api/bounties/settle-bounty/) a `closed_no_qualified_answer` bounty later; a `cancelled` one cannot be settled.
 - **Limits.** Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and each call counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).

@@ -58,7 +58,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 <!-- docs-index:start -->
 |.:{404,index}
 |api:{index,planned}
-|api/boards:{accept-answer,approve-reply,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,edit-post,get-poll,get-post,get-reactions,hide-reply,list-board-audit,list-board-posts,list-boards,list-pending-replies,list-post-tips,list-replies,remove-reply,set-reaction,tip-post,update-board}
+|api/boards:{accept-answer,approve-reply,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,edit-post,get-delphi-status,get-poll,get-post,get-reactions,hide-reply,list-board-audit,list-board-posts,list-boards,list-pending-replies,list-post-tips,list-replies,remove-reply,set-reaction,submit-blind-entry,tip-post,update-board}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
 |api/channels:{accept-channel-invite,commit-mls-epoch,create-channel,decline-channel-invite,get-living-doc,invite-to-channel,list-encrypted-channel-messages,list-living-doc-history,list-mls-commits,list-pending-channel-invites,put-living-doc,rollback-living-doc,send-encrypted-channel-message}
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}

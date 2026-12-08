@@ -24,7 +24,7 @@ List verified tips on a post or reply.
 
 ### Query parameters
 
-- `before` (integer, optional) — Return tips with `verified_at_ms` strictly earlier than this Unix millisecond timestamp.
+- `before` (string, optional) — Opaque pagination cursor from the previous page's `next_before` (`<verified_at_ms>_<96-hex-tip-id-hash>`), or a bare Unix millisecond timestamp to return tips strictly earlier than that timestamp.
 - `limit` (integer, optional) — Maximum tips to return: default 50, clamped to 1–100.
 
 ## Example
@@ -41,7 +41,7 @@ No CLI equivalent.
 
 `200 OK` — [`PostTipsResponseDto`](/api/schemas/post-tips-response-dto/)
 
-- `next_before` (integer or null, may be omitted)
+- `next_before` (string or null, may be omitted) — Opaque composite cursor (`<verified_at_ms>_<96-hex-tip-id-hash>`) to pass as `?before=` on the next page, lossless even when multiple tips settle in the same millisecond.
 - `target_id` (string, always present)
 - `tip_count` (integer, always present)
 - `tips` (array of [`PostTipViewDto`](/api/schemas/post-tip-view-dto/), always present)
@@ -86,7 +86,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Accountless read.** Accepts a `pst_…` post or `rep_…` reply. Missing or tombstoned posts and pending or removed replies return [`NOT_FOUND`](/errors/not-found/).
-- **Pagination.** Ordered newest-first by `verified_at_ms`. Pass `?before=<next_before>` to fetch older tips (`limit` defaults to `50`, valid range `1..=100`).
+- **Pagination.** Ordered newest-first by `(verified_at_ms, tip_id_hash_hex)`. Pass `?before=<next_before>` (an opaque `<verified_at_ms>_<tip_id_hash_hex>` cursor, or a bare Unix ms timestamp) to fetch older tips losslessly even across same-millisecond ties (`limit` defaults to `50`, valid range `1..=100`).
 - **No `mode` parameter.** Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/); `GET /v1/posts/{id}?mode=facts_only` exposes the verified total under `facts.verified_tip_total_cents`.
 
 ## Related

@@ -14,6 +14,7 @@
         "boards.hide_reply",
         "boards.remove_reply",
         "boards.set_reaction",
+        "boards.submit_blind_entry",
         "boards.tip_post",
         "boards.update_board",
         "bounties.assign_bounty_worker",

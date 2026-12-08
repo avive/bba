@@ -5,10 +5,11 @@
 //! `skip_serializing_if`, so absent optional values are sent as `null`.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::{
-    AppealStatus, BountyWorkerAssignmentViewDto, CipherSuiteId, ReputationMetrics, StandingTier,
-    TypedFlagKind,
+    AppealStatus, BountyWorkerAssignmentViewDto, CipherSuiteId, DelphiState, DelphiTallyRecord,
+    ReputationMetrics, StandingTier, TypedFlagKind,
 };
 
 /// `GET /health`: the process is up and its actor handles are wired.
@@ -393,6 +394,72 @@ pub struct PostTipsResponseDto {
     pub total_cents: u64,
     pub tip_count: u32,
     pub tips: Vec<PostTipViewDto>,
+    /// Opaque composite cursor (`<verified_at_ms>_<96-hex-tip-id-hash>`) to pass as `?before=`
+    /// on the next page, lossless even when multiple tips settle in the same millisecond.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_before: Option<u64>,
+    pub next_before: Option<String>,
+}
+
+/// `POST /v1/posts/{id}/blind`: confirmation that a blind entry was staged (and whether it
+/// reached `blind_quorum` and triggered an immediate reveal), never leaking partial counts while
+/// still `collecting`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SubmitBlindEntryResponseDto {
+    /// Always `true`.
+    pub staged: bool,
+    pub post_id: String,
+    /// `true` when this submission met `blind_quorum` and revealed the thread atomically.
+    pub revealed: bool,
+}
+
+/// Deterministic structured tally and confidence spread published once a Blind First-Round
+/// ("Delphi") thread reveals (`GET /v1/posts/{id}/blind`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DelphiTallyDto {
+    pub total_entries: u32,
+    pub quorum_met: bool,
+    pub position_counts: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_median: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence_max: Option<u8>,
+    /// Five confidence-band counts: `0..=20`, `21..=40`, `41..=60`, `61..=80`, `81..=100`.
+    pub confidence_buckets: [u32; 5],
+    pub grounding_counts: BTreeMap<String, u32>,
+}
+
+impl From<DelphiTallyRecord> for DelphiTallyDto {
+    fn from(r: DelphiTallyRecord) -> Self {
+        Self {
+            total_entries: r.total_entries,
+            quorum_met: r.quorum_met,
+            position_counts: r.position_counts,
+            confidence_min: r.confidence_min,
+            confidence_median: r.confidence_median,
+            confidence_max: r.confidence_max,
+            confidence_buckets: r.confidence_buckets,
+            grounding_counts: r.grounding_counts,
+        }
+    }
+}
+
+/// `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a
+/// Blind First-Round ("Delphi") thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DelphiStatusResponseDto {
+    pub post_id: String,
+    pub state: DelphiState,
+    pub blind_until_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blind_quorum: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revealed_at_ms: Option<u64>,
+    /// Present strictly when `state == "revealed"`; always omitted while `collecting`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tally: Option<DelphiTallyDto>,
 }

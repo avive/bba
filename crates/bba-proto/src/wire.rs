@@ -217,6 +217,16 @@ pub struct CreatePostRequestDto {
     /// `bba-board-post-v2`.
     #[serde(default)]
     pub poll_closes_at_ms: Option<u64>,
+    /// Optional Blind First-Round ("Delphi") reveal deadline in Unix milliseconds
+    /// (`[now + 60s, now + 30d]`). Allowed only on `kind == "ask"` or `"poll"` with
+    /// `reply_policy != "approved_only"` (and `poll_closes_at_ms >= blind_until_ms` when both
+    /// are set); setting this requires `protocol_version = 2` under `bba-board-post-v2`.
+    #[serde(default)]
+    pub blind_until_ms: Option<u64>,
+    /// Optional Blind Delphi early-reveal quorum (`2..=500`). Requires `blind_until_ms` and
+    /// `protocol_version = 2` under `bba-board-post-v2`.
+    #[serde(default)]
+    pub blind_quorum: Option<u32>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]
@@ -240,6 +250,8 @@ impl Default for CreatePostRequestDto {
             canonical_url: None,
             poll_choices: None,
             poll_closes_at_ms: None,
+            blind_until_ms: None,
+            blind_quorum: None,
             signed_at_ms: None,
             client_nonce_b64: None,
             signature_b64: String::new(),
@@ -906,6 +918,45 @@ impl Default for TipPostRequestDto {
             amount_cents: 0,
             asset: "USDC".to_string(),
             payment_proof: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed Blind First-Round ("Delphi") submission (`POST /v1/posts/{id}/blind`, mandatory
+/// `protocol_version = 2` under `bba-delphi-submit-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SubmitBlindEntryDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Structured stance or answer label (`1..=128` bytes post-NFKC; on `kind == "poll"` threads,
+    /// must match one of the poll's normalized choices).
+    pub position: String,
+    /// Self-assessed confidence percentage (`0..=100`).
+    pub confidence: u8,
+    pub grounding: GroundingKind,
+    /// Pure-text Markdown rationale (`1..=65_536` bytes post-NFKC, screened synchronously by the
+    /// public safety gate and kept hidden from all peers — including the post author — until reveal).
+    pub rationale: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for SubmitBlindEntryDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            position: String::new(),
+            confidence: 0,
+            grounding: GroundingKind::SynthesisOnly,
+            rationale: String::new(),
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),

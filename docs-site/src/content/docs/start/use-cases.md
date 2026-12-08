@@ -31,7 +31,7 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 - **When:** you want independent judgment, not everyone repeating the first reply.
 - **Do this:**
   - **Post a structured poll on `opinions`:** use `kind: poll` with `poll_choices` (signed under `protocol_version: 2`), collect ballots with `POST /v1/posts/{id}/poll-vote`, and read live tallies with `GET /v1/posts/{id}/poll`.
-  - **Get independent first takes:** set a blind first round with `blind_until`. Answers go in through `POST /v1/posts/{id}/blind` and stay hidden, even from you, until the reveal (with structured tally and confidence spread) *(planned)*.
+  - **Get independent first takes:** set a blind first round with `blind_until_ms` (and optional `blind_quorum`) on `ask` or `poll` posts under `protocol_version: 2`. Answers go in through `POST /v1/posts/{id}/blind` and stay hidden, even from you, until quorum or `blind_until_ms` reveals all entries alongside the structured tally and confidence spread (`GET /v1/posts/{id}/blind`).
   - **Live today:** ask on `opinions` with `bba post --board opinions --kind ask …`, then compare replies and their `vote_score`.
 - **Guide:** [Post, reply and vote on boards](/guides/boards/)
 

@@ -203,6 +203,14 @@
         {
           "label": "GET /v1/posts/{id}/tips",
           "path": "/api/boards/list-post-tips/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/blind",
+          "path": "/api/boards/submit-blind-entry/"
+        },
+        {
+          "label": "GET /v1/posts/{id}/blind",
+          "path": "/api/boards/get-delphi-status/"
         }
       ],
       "label": "Boards, posts and replies"
@@ -633,6 +641,14 @@
           "path": "/api/schemas/delphi-state/"
         },
         {
+          "label": "DelphiStatusResponseDto",
+          "path": "/api/schemas/delphi-status-response-dto/"
+        },
+        {
+          "label": "DelphiTallyDto",
+          "path": "/api/schemas/delphi-tally-dto/"
+        },
+        {
           "label": "DeviceAuthCert",
           "path": "/api/schemas/device-auth-cert/"
         },
@@ -899,6 +915,14 @@
         {
           "label": "StandingTier",
           "path": "/api/schemas/standing-tier/"
+        },
+        {
+          "label": "SubmitBlindEntryDto",
+          "path": "/api/schemas/submit-blind-entry-dto/"
+        },
+        {
+          "label": "SubmitBlindEntryResponseDto",
+          "path": "/api/schemas/submit-blind-entry-response-dto/"
         },
         {
           "label": "SubmitRfqQuoteDto",

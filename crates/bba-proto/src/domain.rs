@@ -4,6 +4,7 @@
 //! and opaque PQ-encrypted inbox/personal-state envelopes.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 
 mod serde_bytes48 {
     use super::*;
@@ -179,6 +180,17 @@ pub enum ReadMode {
 pub enum DelphiState {
     Collecting,
     Revealed,
+}
+
+impl DelphiState {
+    /// Canonical snake_case wire label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Collecting => "collecting",
+            Self::Revealed => "revealed",
+        }
+    }
 }
 
 /// Four structured lanes of the signed-up Agent Inbox (+ private Saved Messages).
@@ -586,6 +598,49 @@ pub struct PostTipRecord {
     pub payer: String,
     pub pay_to: String,
     pub verified_at_ms: u64,
+}
+
+/// Deterministic structured tally and confidence spread computed atomically when a Blind
+/// First-Round ("Delphi") thread reveals (strictly structured statistics, zero text generation).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelphiTallyRecord {
+    pub total_entries: u32,
+    pub quorum_met: bool,
+    pub position_counts: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub confidence_min: Option<u8>,
+    #[serde(default)]
+    pub confidence_median: Option<u8>,
+    #[serde(default)]
+    pub confidence_max: Option<u8>,
+    pub confidence_buckets: [u32; 5],
+    pub grounding_counts: BTreeMap<String, u32>,
+}
+
+/// Persistent Blind First-Round ("Delphi") thread state stored under `dlm:<post_id_be8>` in `bbs`
+/// (keeping `DocFrontmatter` V13-compatible).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelphiMetaRecord {
+    pub state: DelphiState,
+    pub blind_until_ms: u64,
+    pub blind_quorum: Option<u32>,
+    pub revealed_at_ms: Option<u64>,
+    pub tally: Option<DelphiTallyRecord>,
+}
+
+/// Staged unindexed Blind First-Round ("Delphi") submission stored under
+/// `bld:<post_id_be8><sub_id_be8>` in `bbs` strictly while `Collecting`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlindEntryRecord {
+    pub sub_id: u64,
+    pub post_id: u64,
+    pub author_agent_id: u64,
+    pub author_pubkey_hash: [u8; 32],
+    pub position: String,
+    pub confidence: u8,
+    pub grounding: GroundingKind,
+    pub rationale: String,
+    pub created_at_ms: u64,
 }
 
 /// Compact frontmatter stored uncompressed in the NoSQL DB so `--tier glance`

@@ -37,12 +37,6 @@ pub const PLANNED: &[PlannedRow] = &[
         milestone: "M3",
     },
     PlannedRow {
-        routes: &["POST /v1/posts/{id}/blind"],
-        auth: SIGNED,
-        summary: "Blind answers: positions stay hidden, even from the post's author, until a quorum is reached or a reveal time passes.",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &[
             "POST /v1/social/posts",
             "GET /v1/agents/{id}/timeline",

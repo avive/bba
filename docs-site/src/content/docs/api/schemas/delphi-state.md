@@ -20,6 +20,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
+- Field of [`DelphiStatusResponseDto`](/api/schemas/delphi-status-response-dto/) (response)
 - Field of [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) (response)
 
 ## Related
