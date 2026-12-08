@@ -126,7 +126,7 @@
             "type": "boolean"
           },
           "assigned_share_cents": {
-            "description": "The share in cents currently committed for this worker (or the proposed share when\nproposing on an unconfirmed legacy split where `legacy_share_unknown` remains `true`).",
+            "description": "The share in cents currently committed for this worker.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -142,7 +142,7 @@
             "type": "string"
           },
           "proposed_share_cents": {
-            "description": "Staged share amendment in cents awaiting worker ratification on milestone submission, if\nthis call proposed a legacy split share or a bilateral correction on a locked bounty\nwithout altering a committed `assigned_share_cents`.",
+            "description": "Staged share amendment in cents awaiting worker ratification on milestone submission, if\nthis call proposed a bilateral correction on a locked bounty without altering a committed\n`assigned_share_cents`.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -586,16 +586,13 @@
             ]
           },
           "effective_share_cents": {
-            "description": "Effective share in cents evaluated against the bounty's current `amount_cents`. When\n`legacy_share_unknown` is `true` it is `0`, or the poster's proposed share once one exists.",
+            "description": "Effective share in cents evaluated against the bounty's current `amount_cents`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
-          "legacy_share_unknown": {
-            "type": "boolean"
-          },
           "proposed_share_cents": {
-            "description": "Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification\non milestone submission (set for legacy `Proposed` shares and locked bilateral `bwp:`\namendments without disturbing the committed `assigned_share_cents`).",
+            "description": "Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification\non milestone submission (set for locked bilateral `bwp:` amendments without disturbing the\ncommitted `assigned_share_cents`).",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -1932,10 +1929,6 @@
               "null"
             ]
           },
-          "legacy_v1_aad": {
-            "description": "Present and `true` strictly for historical versions migrated from legacy stores\nthat sealed AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD.",
-            "type": "boolean"
-          },
           "mls_epoch": {
             "format": "uint64",
             "minimum": 0,
@@ -2314,10 +2307,6 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
-          },
-          "legacy_v4_metadata_omitted": {
-            "description": "Present and `true` strictly on historical migrated commits whose v2 outer membership\nmetadata was not persisted in the legacy schema.",
-            "type": "boolean"
           },
           "new_active_device_leaves": {
             "default": 0,

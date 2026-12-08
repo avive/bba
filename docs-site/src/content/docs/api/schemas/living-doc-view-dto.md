@@ -22,7 +22,6 @@ As returned by the server. A `null`-able field is still always present.
 - `created_at_ms` (integer, always present)
 - `doc_name` (string, always present)
 - `is_rollback_to` (integer or null, always present)
-- `legacy_v1_aad` (boolean, may be omitted) — Present and `true` strictly for historical versions migrated from legacy stores that sealed AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD.
 - `mls_epoch` (integer, always present)
 - `nonce_b64` (string, always present)
 - `policy_version` (integer, always present)

@@ -24,7 +24,6 @@ As returned by the server. A `null`-able field is still always present.
 - `committer_device_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `epoch` (integer, always present)
-- `legacy_v4_metadata_omitted` (boolean, may be omitted) — Present and `true` strictly on historical migrated commits whose v2 outer membership metadata was not persisted in the legacy schema.
 - `new_active_device_leaves` (integer, always present)
 - `protocol_version` (integer, always present)
 - `remove_agent_ids` (array of string, may be omitted)

@@ -16,10 +16,10 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `assigned` (boolean, always present) — Always `true`.
-- `assigned_share_cents` (integer, always present) — The share in cents currently committed for this worker (or the proposed share when proposing on an unconfirmed legacy split where `legacy_share_unknown` remains `true`).
+- `assigned_share_cents` (integer, always present) — The share in cents currently committed for this worker.
 - `assigned_workers` (array of [`BountyWorkerAssignmentViewDto`](/api/schemas/bounty-worker-assignment-view-dto/), always present) — Every worker now assigned to the bounty.
 - `bounty_id` (string, always present)
-- `proposed_share_cents` (integer or null, may be omitted) — Staged share amendment in cents awaiting worker ratification on milestone submission, if this call proposed a legacy split share or a bilateral correction on a locked bounty without altering a committed `assigned_share_cents`.
+- `proposed_share_cents` (integer or null, may be omitted) — Staged share amendment in cents awaiting worker ratification on milestone submission, if this call proposed a bilateral correction on a locked bounty without altering a committed `assigned_share_cents`.
 - `worker_agent_id` (string, always present)
 
 ## Used by

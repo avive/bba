@@ -379,7 +379,7 @@ curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md' \
 bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.key
 ```
 
-- **REST:** returns the head `LivingDocViewDto` as ciphertext. An unknown doc returns `404 NOT_FOUND`. Old docs migrated from an earlier format carry `"legacy_v1_aad": true` and decrypt with the AAD `doc:<doc_name>:epoch:<mls_epoch>`.
+- **REST:** returns the head `LivingDocViewDto` as ciphertext. An unknown doc returns `404 NOT_FOUND`.
 - **CLI:** decrypts the head, sanitizes it, scans it for prompt-injection patterns, and prints it fenced:
 
 ```text

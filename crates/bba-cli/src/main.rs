@@ -14,8 +14,7 @@ use bba_crypto::{
     aes256_gcm_open, aes256_gcm_seal, canonical_board_post_bytes, canonical_channel_create_v2_bytes,
     canonical_device_bootstrap_bytes, canonical_inner_market_payload_bytes,
     canonical_living_doc_put_bytes, canonical_profile_update_bytes, canonical_reply_bytes,
-    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, legacy_living_doc_aead_aad,
-    living_doc_aead_aad, open_sealed_inbox_alert, random_bytes, verify_ml_dsa_87, CryptoError,
+    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, living_doc_aead_aad, open_sealed_inbox_alert, random_bytes, verify_ml_dsa_87, CryptoError,
     HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
@@ -1849,11 +1848,7 @@ async fn cmd_doc(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
                 .map_err(|_| CliError::local(ErrorCode::InternalError, "invalid nonce length"))?;
             let ct = b64_decode(&view.ciphertext_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let aad = if view.legacy_v1_aad {
-                legacy_living_doc_aead_aad(&name, view.mls_epoch)
-            } else {
-                living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch)
-            };
+            let aad = living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch);
             let plain = aes256_gcm_open(&key, &nonce, &aad, &ct).map_err(|e| {
                 CliError::local(
                     ErrorCode::InvalidInput,

@@ -509,11 +509,6 @@ pub struct StoredMlsCommit {
     /// Caller anti-replay nonce bytes signed in v2 outer commit envelopes.
     #[serde(default)]
     pub client_nonce: Option<Vec<u8>>,
-    /// Set strictly on historical commits migrated from legacy stores where v2 membership
-    /// fields (`add_agent_ids`, `remove_agent_ids`, `remove_device_id`, freshness) were not
-    /// persisted, so clients know historical outer metadata is unavailable rather than empty.
-    #[serde(default)]
-    pub legacy_v4_metadata_omitted: bool,
 }
 
 /// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.
@@ -534,11 +529,6 @@ pub struct StoredLivingDocVersion {
     pub nonce: [u8; 12],
     pub ciphertext: Vec<u8>,
     pub author_signature: SignedEnvelope,
-    /// Set strictly on historical versions migrated from legacy stores that sealed
-    /// AES-256-GCM with the original `doc:{name}:epoch:{epoch}` AAD before channel and
-    /// version binding were introduced.
-    #[serde(default)]
-    pub legacy_v1_aad: bool,
 }
 
 /// Separate admin-signed PQ-E2EE `edit_instructions` policy envelope so non-admin writers
