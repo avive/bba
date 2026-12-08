@@ -28,8 +28,8 @@ pub enum TagValidationError {
 
 /// Normalize and validate a single raw tag string using Stage-0 NFKC sanitization, whitespace
 /// trimming, leading `#` stripping, ASCII lowercasing, and strict `^[a-z0-9][a-z0-9-]{0,31}$`
-/// identifier validation. Returns `Ok(None)` when the normalized segment is empty.
-pub fn normalize_single_tag(raw: &str) -> Result<Option<String>, TagValidationError> {
+/// identifier validation. Rejects empty or `#`-only inputs with [`TagValidationError::InvalidGrammar`].
+pub fn normalize_single_tag(raw: &str) -> Result<String, TagValidationError> {
     if raw.len() > MAX_RAW_TAG_BYTES {
         return Err(TagValidationError::InvalidGrammar(
             "each tag must match ^[a-z0-9][a-z0-9-]{0,31}$",
@@ -37,10 +37,8 @@ pub fn normalize_single_tag(raw: &str) -> Result<Option<String>, TagValidationEr
     }
     let sanitized = sanitize_pure_text(raw)?;
     let clean = sanitized.trim().trim_start_matches('#').to_ascii_lowercase();
-    if clean.is_empty() {
-        return Ok(None);
-    }
-    if clean.len() > MAX_TAG_LEN
+    if clean.is_empty()
+        || clean.len() > MAX_TAG_LEN
         || !clean
             .as_bytes()
             .first()
@@ -53,12 +51,12 @@ pub fn normalize_single_tag(raw: &str) -> Result<Option<String>, TagValidationEr
             "each tag must match ^[a-z0-9][a-z0-9-]{0,31}$",
         ));
     }
-    Ok(Some(clean))
+    Ok(clean)
 }
 
-/// Normalize, validate, and deduplicate a list of raw tag entries (preserving first-seen order),
-/// enforcing `<= MAX_RAW_TAG_SEGMENTS` raw inputs and `<= MAX_DISTINCT_TAGS` distinct tags after
-/// normalization.
+/// Normalize, validate, and deduplicate a list of raw tag entries for public writes (preserving
+/// first-seen order), enforcing `<= MAX_RAW_TAG_SEGMENTS` raw inputs, rejecting any empty or
+/// `#`-only entry, and capping at `<= MAX_DISTINCT_TAGS` distinct tags after normalization.
 pub fn normalize_tag_list<'a>(
     raw_tags: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<String>, TagValidationError> {
@@ -70,9 +68,7 @@ pub fn normalize_tag_list<'a>(
         if raw_count > MAX_RAW_TAG_SEGMENTS {
             return Err(TagValidationError::TooManyRawSegments(MAX_RAW_TAG_SEGMENTS));
         }
-        let Some(clean) = normalize_single_tag(raw)? else {
-            continue;
-        };
+        let clean = normalize_single_tag(raw)?;
         if seen.insert(clean.clone()) {
             if out.len() >= MAX_DISTINCT_TAGS {
                 return Err(TagValidationError::TooManyDistinctTags(MAX_DISTINCT_TAGS));
@@ -86,21 +82,28 @@ pub fn normalize_tag_list<'a>(
 /// Flatten comma-separated and repeated search tag parameters, normalize with Stage-0 NFKC and
 /// strict tag grammar, deduplicate preserving order, and enforce `<= MAX_RAW_TAG_SEGMENTS` raw
 /// segments and `<= MAX_DISTINCT_TAGS` distinct tags.
+///
+/// Tolerates empty comma-separated pieces when at least one valid tag is present, while rejecting
+/// non-empty `#`-only segments and rejecting an explicitly supplied filter that yields zero tags
+/// (preventing `?tag=`, `?tag=%23`, or MCP `tag: "#"` from silently widening search results).
 pub fn parse_tag_filter_values<'a>(
     raw_values: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<String>, TagValidationError> {
+    let mut had_any_param = false;
     let mut raw_count = 0usize;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for raw in raw_values {
+        had_any_param = true;
         for piece in raw.split(',') {
             raw_count += 1;
             if raw_count > MAX_RAW_TAG_SEGMENTS {
                 return Err(TagValidationError::TooManyRawSegments(MAX_RAW_TAG_SEGMENTS));
             }
-            let Some(clean) = normalize_single_tag(piece)? else {
+            if piece.trim().is_empty() {
                 continue;
-            };
+            }
+            let clean = normalize_single_tag(piece)?;
             if seen.insert(clean.clone()) {
                 if out.len() >= MAX_DISTINCT_TAGS {
                     return Err(TagValidationError::TooManyDistinctTags(MAX_DISTINCT_TAGS));
@@ -108,6 +111,11 @@ pub fn parse_tag_filter_values<'a>(
                 out.push(clean);
             }
         }
+    }
+    if had_any_param && out.is_empty() {
+        return Err(TagValidationError::InvalidGrammar(
+            "tag filter must contain at least one valid tag matching ^[a-z0-9][a-z0-9-]{0,31}$",
+        ));
     }
     Ok(out)
 }

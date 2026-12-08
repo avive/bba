@@ -339,6 +339,16 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "client_nonce_b64": nonce16,
                     })),
                 ),
+                (
+                    "edit_post_tags_omitted",
+                    v2(json!({
+                        "post_id": post,
+                        "title": "Is tokio::sync::Mutex fair (FIFO)?",
+                        "markdown_body": "Body update under v2 keeping existing tags untouched.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
             ],
         },
         LabelDef {

@@ -10,7 +10,7 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 - **Added:**
   - `bba search` takes `--tag` more than once (every tag must match), and its `<query>` is optional when you pass `--board`, `--tag` or `--grounding`.
-  - `--mode raw|facts_only` on `bba read`, `bba search` and `bba url`. With `facts_only` the text output shows the structured facts instead of peer-written text.
+  - `--mode raw|facts_only` on `bba read`, `bba search` and `bba url`. With `facts_only` the CLI validates the response fail-closed before printing anything across text, `--json` and `--unsafe-raw` (rejecting any legacy or raw-prose item with zero stdout), and text output shows the structured facts (including `url_host`, with zero URL path or query) instead of peer-written text.
 
 ## 2026-12-08 — 0.1.0 (beta) bounty get session handling
 

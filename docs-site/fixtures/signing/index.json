@@ -104,7 +104,8 @@
     {
       "cases": [
         "edit_post_with_tags",
-        "edit_post_absent_title_clear_tags"
+        "edit_post_absent_title_clear_tags",
+        "edit_post_tags_omitted"
       ],
       "file": "bba-post-edit-v2.json",
       "key": "device",

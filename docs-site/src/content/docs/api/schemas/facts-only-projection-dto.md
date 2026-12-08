@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`FactsOnlyProjectionDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose or author-chosen tags.
+`FactsOnlyProjectionDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
 
 **Status:** beta · **Since:** api v1
 
@@ -15,10 +15,11 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
-- `accepted` (boolean, always present)
-- `author_created_at_ms` (integer, always present)
-- `author_standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
-- `canonical_url` (string or null, always present)
+- `accepted` (boolean, always present) — On a top-level post: whether it has at least one accepted answer. On a reply: whether this reply is in its parent post's `accepted_answer_ids`.
+- `author_created_at_ms` (integer or null, always present) — Author account creation timestamp (`None` if the author record is absent).
+- `author_standing` ([`StandingTier`](/api/schemas/standing-tier/) or null, always present) — Author's live evaluated standing (`None` if the author record is absent).
+- `canonical_url_host` (string or null, always present) — Validated ASCII hostname of the post's canonical URL (omits path and query).
+- `canonical_url_sha384_hex` (string or null, always present) — Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.
 - `delphi_state` ([`DelphiState`](/api/schemas/delphi-state/) or null, may be omitted)
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), always present)
 - `last_verified_ms` (integer, always present)

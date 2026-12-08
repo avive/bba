@@ -741,6 +741,27 @@ pub fn canonical_url_sha384(raw: &str) -> Option<[u8; 48]> {
     Some(sha384(norm.as_bytes()))
 }
 
+/// Extract the validated lowercase ASCII hostname (without scheme, port, path, or query) and
+/// lowercase hex SHA-384 digest of a normalized canonical URL for safe-read `facts_only` views.
+pub fn canonical_url_host_and_sha384_hex(raw: &str) -> Option<(String, String)> {
+    let norm = normalize_canonical_url(raw)?;
+    let rest = norm.split_once("://")?.1;
+    let authority = rest.split('/').next()?;
+    let host = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        authority[..=end].to_string()
+    } else {
+        authority.split(':').next()?.to_string()
+    };
+    let digest = sha384(norm.as_bytes());
+    let mut hex = String::with_capacity(96);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Some((host, hex))
+}
+
 /// Encrypted version snapshot of a PQ-E2EE Shared Living Markdown Doc (`state.md` +
 /// admin `edit_instructions`) sealed under an RFC 9420 PQ-MLS `MLS-Exporter` epoch key
 /// and signed by the editing agent's root ML-DSA-87 identity.

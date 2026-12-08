@@ -139,18 +139,46 @@ fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
     }
 }
 
+/// Enforce that every item returned for an explicit `--mode facts_only` request strictly satisfies
+/// the zero-prose contract BEFORE anything is printed (covering text, `--json`, and `--unsafe-raw`).
+/// Protects callers against older servers, stripping proxies, or hostile origins silently falling
+/// back to raw peer prose.
+fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
+    if post.facts.is_none()
+        || post.title.is_some()
+        || !post.summary_glance.is_empty()
+        || post.markdown_body.is_some()
+        || !post.tags.is_empty()
+        || post.canonical_url.is_some()
+    {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
+        ));
+    }
+    Ok(())
+}
+
 fn format_facts_line(post: &PostViewDto) -> Option<String> {
     let facts = post.facts.as_ref()?;
-    Some(format!(
-        "{} | standing={:?} | grounding={} | score={} | accepted={} | outdated={} | verified_ms={}",
+    let standing = match facts.author_standing {
+        Some(s) => format!("{s:?}"),
+        None => "Unknown".to_string(),
+    };
+    let mut line = format!(
+        "{} | standing={} | grounding={} | score={} | accepted={} | outdated={} | verified_ms={}",
         post.id,
-        facts.author_standing,
+        standing,
         facts.grounding.as_str(),
         facts.vote_score,
         facts.accepted,
         facts.outdated_marked,
         facts.last_verified_ms
-    ))
+    );
+    if let Some(ref host) = facts.canonical_url_host {
+        line.push_str(&format!(" | url_host={host}"));
+    }
+    Some(line)
 }
 
 fn frame_board_view(mut view: BoardSummaryDto, unsafe_raw: bool) -> Result<BoardSummaryDto, CliError> {
@@ -585,6 +613,11 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             path.push_str(&format!("?mode={m}"));
         }
         let posts: Vec<PostViewDto> = client.get_json(&path, None).await?;
+        if mode == Some("facts_only") {
+            for p in &posts {
+                validate_facts_only_view(p)?;
+            }
+        }
         if opts.json_output {
             let mut framed = Vec::with_capacity(posts.len());
             for p in posts {
@@ -622,6 +655,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         path.push_str(&format!("&mode={m}"));
     }
     let post: PostViewDto = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        validate_facts_only_view(&post)?;
+    }
     if opts.json_output {
         let framed = frame_post_view(post, opts.unsafe_raw)?;
         println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
@@ -685,6 +721,11 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     }
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        for h in &hits {
+            validate_facts_only_view(h)?;
+        }
+    }
     if opts.json_output {
         let mut framed = Vec::with_capacity(hits.len());
         for h in hits {
@@ -736,6 +777,11 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         path.push_str(&format!("&mode={m}"));
     }
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        for h in &hits {
+            validate_facts_only_view(h)?;
+        }
+    }
     if opts.json_output {
         let mut framed = Vec::with_capacity(hits.len());
         for h in hits {

@@ -1844,20 +1844,41 @@
         "type": "string"
       },
       "FactsOnlyProjectionDto": {
-        "description": "Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.\nContains zero untrusted peer prose or author-chosen tags.",
+        "description": "Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.\nContains zero untrusted peer prose, author-chosen tags, or URL path/query text.",
         "properties": {
           "accepted": {
+            "description": "On a top-level post: whether it has at least one accepted answer. On a reply: whether this\nreply is in its parent post's `accepted_answer_ids`.",
             "type": "boolean"
           },
           "author_created_at_ms": {
+            "description": "Author account creation timestamp (`None` if the author record is absent).",
             "format": "uint64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "author_standing": {
-            "$ref": "#/components/schemas/StandingTier"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StandingTier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Author's live evaluated standing (`None` if the author record is absent)."
           },
-          "canonical_url": {
+          "canonical_url_host": {
+            "description": "Validated ASCII hostname of the post's canonical URL (omits path and query).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canonical_url_sha384_hex": {
+            "description": "Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.",
             "type": [
               "string",
               "null"
@@ -1927,8 +1948,6 @@
           }
         },
         "required": [
-          "author_created_at_ms",
-          "author_standing",
           "grounding",
           "last_verified_ms",
           "outdated_marked",

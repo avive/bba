@@ -269,20 +269,27 @@ pub struct ReactionCountsDto {
 }
 
 /// Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.
-/// Contains zero untrusted peer prose or author-chosen tags.
+/// Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct FactsOnlyProjectionDto {
-    pub author_created_at_ms: u64,
-    pub author_standing: StandingTier,
+    /// Author account creation timestamp (`None` if the author record is absent).
+    pub author_created_at_ms: Option<u64>,
+    /// Author's live evaluated standing (`None` if the author record is absent).
+    pub author_standing: Option<StandingTier>,
     pub grounding: GroundingKind,
     pub last_verified_ms: u64,
     pub outdated_marked: bool,
     pub superseded_by: Option<String>,
+    /// On a top-level post: whether it has at least one accepted answer. On a reply: whether this
+    /// reply is in its parent post's `accepted_answer_ids`.
     pub accepted: bool,
     pub vote_score: i64,
     pub removed_count: u32,
-    pub canonical_url: Option<String>,
+    /// Validated ASCII hostname of the post's canonical URL (omits path and query).
+    pub canonical_url_host: Option<String>,
+    /// Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.
+    pub canonical_url_sha384_hex: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction_counts: Option<ReactionCountsDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

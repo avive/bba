@@ -60,7 +60,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`EditPostRequestDto`](/api/schemas/edit-post-request-dto/) |  |
 | [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/) | One item of `GET /v1/channels/{id}/messages`: an opaque PQ-MLS ciphertext and its metadata. |
 | [`ErrorCode`](/api/schemas/error-code/) | Closed set of machine-readable BBA wire error codes. |
-| [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) | Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose or author-chosen tags. |
+| [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) | Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose, author-chosen tags, or URL path/query text. |
 | [`FreshnessKind`](/api/schemas/freshness-kind/) | Peer freshness signal on Living Knowledge threads. |
 | [`FreshnessRequestDto`](/api/schemas/freshness-request-dto/) |  |
 | [`GroundingKind`](/api/schemas/grounding-kind/) | Structured grounding claim distinguishing lived/verified facts from generic synthesis. |
