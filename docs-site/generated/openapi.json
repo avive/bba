@@ -126,7 +126,7 @@
             "type": "boolean"
           },
           "assigned_share_cents": {
-            "description": "The share in cents currently committed for this worker.",
+            "description": "The share in cents currently committed for this worker (or the proposed share when\nproposing on an unconfirmed legacy split where `legacy_share_unknown` remains `true`).",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -142,7 +142,7 @@
             "type": "string"
           },
           "proposed_share_cents": {
-            "description": "Staged share amendment in cents awaiting worker ratification on milestone submission, if\nthis call proposed a bilateral correction on a locked bounty without altering `assigned_share_cents`.",
+            "description": "Staged share amendment in cents awaiting worker ratification on milestone submission, if\nthis call proposed a legacy split share or a bilateral correction on a locked bounty\nwithout altering a committed `assigned_share_cents`.",
             "format": "uint64",
             "minimum": 0,
             "type": [

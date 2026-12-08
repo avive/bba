@@ -825,6 +825,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             // decryption failures on an existing keystore as keystore exit code 3 instead of
             // silently degrading to an anonymous view, while keeping anonymous reads working when
             // no credentials or keystore file are present.
+            let mut fallback_warning: Option<String> = None;
             let optional_bearer: Option<Zeroizing<String>> = if !opts.passphrase.is_empty() {
                 match std::fs::symlink_metadata(&opts.keystore_path) {
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
@@ -840,10 +841,10 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             }
                             OptionalSessionState::Absent => None,
                             OptionalSessionState::LocallyExpired => {
-                                eprintln!(
+                                fallback_warning = Some(format!(
                                     "Warning: cached session for {} is expired or missing; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
                                     opts.server_url
-                                );
+                                ));
                                 None
                             }
                             OptionalSessionState::OriginMismatch(msg) => {
@@ -868,15 +869,18 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             ErrorCode::SessionExpired | ErrorCode::Unauthorized
                         ) =>
                 {
-                    eprintln!(
+                    fallback_warning = Some(format!(
                         "Warning: cached session for {} was expired or rejected; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
                         opts.server_url
-                    );
+                    ));
                     client.get_json(&path, None).await?
                 }
                 Err(err) => return Err(err),
             };
             let framed = frame_bounty_view(view, opts.unsafe_raw)?;
+            if let Some(warning) = fallback_warning {
+                eprintln!("{warning}");
+            }
             println!(
                 "{}",
                 serde_json::to_string_pretty(&framed).unwrap_or_default()

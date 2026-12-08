@@ -256,10 +256,12 @@ pub struct AssignBountyWorkerResponseDto {
     pub assigned: bool,
     pub bounty_id: String,
     pub worker_agent_id: String,
-    /// The share in cents currently committed for this worker.
+    /// The share in cents currently committed for this worker (or the proposed share when
+    /// proposing on an unconfirmed legacy split where `legacy_share_unknown` remains `true`).
     pub assigned_share_cents: u64,
     /// Staged share amendment in cents awaiting worker ratification on milestone submission, if
-    /// this call proposed a bilateral correction on a locked bounty without altering `assigned_share_cents`.
+    /// this call proposed a legacy split share or a bilateral correction on a locked bounty
+    /// without altering a committed `assigned_share_cents`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_share_cents: Option<u64>,
     /// Every worker now assigned to the bounty.

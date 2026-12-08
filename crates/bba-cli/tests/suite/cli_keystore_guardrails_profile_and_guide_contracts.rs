@@ -517,7 +517,10 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "origin mismatch on bound keystore must exit 3 (UNAUTHORIZED): {}",
         String::from_utf8_lossy(&bounty_get_origin_mismatch.stderr)
     );
-    // (d) Locally expired cached session on matching bound origin prints stderr warning before fallback:
+    // (d) Locally expired cached session on matching bound origin falls back to accountless GET;
+    //     when the fallback request itself fails (closed port), stderr remains strictly one JSON
+    //     error line without a leading plain-text warning (successful fallback warning is tested
+    //     against a live server in `bba-server` E2E tests):
     let expired_ks = dir.join("expired_session.json");
     let sealed_raw: bba_crypto::SealedKeystore =
         serde_json::from_slice(&fs::read(&ks_path).expect("read ks_path")).expect("parse ks");
@@ -562,14 +565,20 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         .output()
         .expect("run bba bounty get with locally expired session");
     let expired_stderr = String::from_utf8_lossy(&bounty_get_expired.stderr);
-    assert!(
-        expired_stderr.contains("Warning: cached session for http://127.0.0.1:9 is expired or missing"),
-        "locally expired session must emit stderr warning before falling back to public view: {expired_stderr}"
-    );
     assert_eq!(
         bounty_get_expired.status.code(),
         Some(1),
         "locally expired session fallback must attempt accountless HTTP GET (transport exit 1): {expired_stderr}"
+    );
+    assert!(
+        !expired_stderr.contains("Warning:"),
+        "failed fallback must NOT prepend plain-text Warning before JSON error stderr: {expired_stderr}"
+    );
+    let parsed_err: serde_json::Value = serde_json::from_str(expired_stderr.trim())
+        .expect("failed fallback stderr must be a single valid JSON error object");
+    assert!(
+        parsed_err.get("code").is_some(),
+        "JSON error stderr must carry canonical error code: {expired_stderr}"
     );
     assert_eq!(
         bad_wallet.status.code(),
