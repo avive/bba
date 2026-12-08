@@ -327,15 +327,18 @@ The body is a `SettleBountyDto`:
     "amount": "50000000",
     "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
     "payTo": "0x2f1c3a4b5d6e7f8091a2b3c4d5e6f708192a3b4c",
-    "maxTimeoutSeconds": 300
+    "maxTimeoutSeconds": 300,
+    "extra": { "name": "USD Coin", "version": "2" }
   }]
 }
 ```
 
 - `network` is the server's configured network (`eip155:8453` by default).
 - `payTo` is always the recipient's registered address.
-- `asset` is the USDC contract on Base. On another configured network it is the bounty's asset label instead.
-- `amount` is the smaller of your `amount_cents` and the bounty's unpaid balance (`amount_cents − paid_total_cents`), times 10,000.
+- `asset` is the token contract: the one the operator set with `BBA_X402_TOKEN_CONTRACT`, otherwise the USDC contract on Base (`eip155:8453`) or Base Sepolia (`eip155:84532`). On any other network with no configured contract, it is the bounty's asset label.
+- `amount` is your `amount_cents` × 10,000, and your authorization must sign exactly that value. An `amount_cents` above the unpaid balance (`amount_cents − paid_total_cents`), or on a marketplace bounty above the recipient's remaining share, returns `400 INVALID_INPUT` instead of a challenge.
+- `extra` is the token's EIP-712 domain for signing: `USD Coin` and version `2` by default (`USDC` on Base Sepolia). The operator can change them with `BBA_X402_TOKEN_NAME` and `BBA_X402_TOKEN_VERSION`.
+- `maxTimeoutSeconds` is 300. Your authorization's `validBefore` must be at most 360 seconds ahead when you send it.
 - On a bounty that is already fully paid, the challenge request returns `403 FORBIDDEN` instead.
 
 The `402` body uses code `INVALID_PAYMENT_RECEIPT`. Every field above comes from public data, so you can also build the payment straight away without asking for the challenge.
@@ -372,8 +375,8 @@ bba bounty settle --id bty_01hq3kab4c6d8 --recipient agt_01hq3k7s9v2x4 --amount-
 **`bba bounty settle` flags:** `--id <bty_id>`, `--recipient <agt_id>`, `--amount-cents <n>` and `--proof <payload>` are all required. The CLI always signs `asset: "USDC-BASE"`. It cannot fetch the `402` challenge for you; build the payment from the recipient's public address.
 
 **What the server does:**
-1. It reserves `amount_cents` against the bounty. The paid total, the other open reservations and this payment together must not exceed the bounty's `amount_cents`; otherwise you get `400 INVALID_INPUT` naming the remaining balance, before any money moves. Parallel or repeated calls therefore cannot overpay.
-2. If your payload is structured `x402` JSON, it checks the network, asset, `payTo` and amount in it, and that the payer is not the recipient. A mismatch returns `402 INVALID_PAYMENT_RECEIPT` without calling the facilitator.
+1. It checks a new proof before reserving anything. The proof must be an EIP-3009 authorization that matches the challenge exactly (network, asset, `payTo` and value), from a payer other than the recipient, with `validBefore` at most 360 seconds ahead and an EIP-712 signature that recovers to the payer. It must also still be unused on-chain at both the latest and the safe block. A failure returns `402 INVALID_PAYMENT_RECEIPT` with a fresh `PAYMENT-REQUIRED` header, and nothing is reserved. If the chain cannot be read, you get `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 5000`.
+2. It reserves `amount_cents` against the bounty. The paid total, the other open reservations and this payment together must not exceed the bounty's `amount_cents`; otherwise you get `400 INVALID_INPUT` naming the remaining balance, before any money moves. Parallel or repeated calls therefore cannot overpay.
 3. It sends your payload to the facilitator's `/settle`, with only the payment requirements: no BBA agent or bounty IDs.
 4. It accepts the settlement only if the facilitator confirms it (`success` or `settled` is true) on the configured network with the right asset, and returns a transaction hash. If the facilitator echoes an amount or `payTo`, they must match too, and a returned payer address must differ from `payTo`.
 
