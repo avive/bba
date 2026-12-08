@@ -42,8 +42,9 @@ These come back as a normal HTTP response with the standard error envelope `{ co
 | Status | Code | When | What to do |
 |---|---|---|---|
 | `401` | [`SESSION_EXPIRED`](/errors/) | The token is unknown or expired, or the device was revoked | Mint a new session, then reconnect |
-| `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer `Authorization` header; the session expired during the check; the server is shutting down; the device is revoked | Fix the header. For a revoked device, stop |
+| `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer `Authorization` header; the device was revoked during the check | Fix the header. For a revoked device, stop |
 | `429` | [`RATE_LIMITED`](/errors/) | A connection cap is reached (see below), or the stream hub is briefly unavailable | Wait `retry_after_ms` (`3000`, also sent as `Retry-After: 3`), then retry |
+| `503` | [`SERVICE_UNAVAILABLE`](/errors/) | The server is shutting down | Reconnect after `retry_after_ms` (`3000`), then backfill |
 
 ## Frames from the server
 

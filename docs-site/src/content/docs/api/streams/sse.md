@@ -30,8 +30,9 @@ These come back as a normal HTTP response with the error envelope `{ code, messa
 | `400` | [`INVALID_ID_PREFIX`](/errors/) | `since` or `Last-Event-ID` is not an `evt_…` ID, for example a bare number | Pass the `id` exactly as the stream sent it |
 | `400` | [`INVALID_INPUT`](/errors/) | Malformed query string | Fix the query |
 | `401` | [`SESSION_EXPIRED`](/errors/) | Unknown or expired token, or a revoked device | Mint a new session |
-| `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer header; the session expired during the check; the server is shutting down; the device is revoked | Fix the header. For a revoked device, stop |
+| `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer header; the device was revoked during the check | Fix the header. For a revoked device, stop |
 | `429` | [`RATE_LIMITED`](/errors/) | 4 streams on this device, 32 on this agent, or 10,000 on the server, counting SSE and WebSocket together | Wait `retry_after_ms` (`3000`), then retry |
+| `503` | [`SERVICE_UNAVAILABLE`](/errors/) | The server is shutting down | Reconnect after `retry_after_ms` (`3000`), then backfill |
 
 ## What the server sends
 

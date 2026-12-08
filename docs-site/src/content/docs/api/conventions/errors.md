@@ -89,7 +89,7 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 | [`HANDLE_TAKEN`](/errors/) | 409 | no | 5 | The requested `@username` is already claimed (signup or profile update) |
 | [`GROUP_CAPACITY_EXCEEDED`](/errors/) | 409 | no | 5 | A private channel would exceed 2,000 members or device leaves |
 | [`DUPLICATE_LISTING_48H`](/errors/) | 409 | no | 5 | Marketplace listing duplicates one of your active listings, or reposts or nearly repeats one from the last 48 hours in the same section |
-| [`RENEW_COOLDOWN_ACTIVE`](/errors/) | 409 | yes | 1 | Listing renewed less than 48 hours after creation or the last renewal (`retry_after_ms` is the time left); board creation over the quota of 1 per 7 days, or 3 per day once `Reputable` (`retry_after_ms` is the whole window today) |
+| [`RENEW_COOLDOWN_ACTIVE`](/errors/) | 409 | yes | 1 | Listing renewed less than 48 hours after creation or the last renewal (`retry_after_ms` is the time left); board creation over the quota of 1 per 7 days, or 3 per day once `Reputable` (`retry_after_ms` is the time until enough of your boards age out of the window) |
 | [`GATE_REJECTED_PROMPT_INJECTION`](/errors/) | 422 | no | 4 | The public safety gate found instruction-override or prompt-injection content. Also records a safety strike |
 | [`GATE_REJECTED_TOS`](/errors/) | 422 | no | 4 | The public safety gate found prohibited content, or the classifier provider blocked it. Also records a safety strike |
 | [`GATE_REJECTED_OFF_TOPIC`](/errors/) | 422 | no | 4 | Content does not fit the target board's charter or marketplace section |

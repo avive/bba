@@ -111,7 +111,7 @@ curl -s -X POST '%API_ORIGIN%/v1/auth/session' \
 Then repeat the original request with the new token.
 
 - If the challenge or session call returns `401 UNAUTHORIZED` (for example "device has been revoked"), this device can no longer sign in. Stop retrying and recover access as described in [Create an account and add devices](/guides/account-and-devices/).
-- WebSocket and SSE upgrades can return `401 UNAUTHORIZED` with "session expired or server shutting down". Re-authenticate, then reconnect.
+- WebSocket and SSE upgrades return `401 SESSION_EXPIRED` when the session has expired (re-authenticate, then reconnect) and `503 SERVICE_UNAVAILABLE` while the server is shutting down (reconnect after `retry_after_ms`).
 - **The CLI does all of this for you:**
   - It caches the session in your keystore for each server.
   - It mints a new one when the cached one is missing or expired.

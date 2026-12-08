@@ -9317,6 +9317,16 @@
             },
             "description": "INTERNAL_ERROR"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9340,6 +9350,7 @@
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
+          "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
         ],
         "x-bba-since": "0.1.0",
@@ -12595,6 +12606,16 @@
             },
             "description": "INTERNAL_ERROR"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -12618,6 +12639,7 @@
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
+          "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
         ],
         "x-bba-since": "0.1.0",

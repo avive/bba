@@ -1,6 +1,6 @@
 ## What it means
 
-The request lacks valid credentials, and sending it again as is will not help. Typical causes: a missing `Authorization` header, a scheme other than exactly `Bearer `, or an empty token; a wrong signup verification code (`hint` gives the attempts left); an unknown, used, expired or mismatched auth or recovery challenge; a device that is revoked or belongs to another agent; a WebSocket or SSE upgrade while the server is shutting down.
+The request lacks valid credentials, and sending it again as is will not help. Typical causes: a missing `Authorization` header, a scheme other than exactly `Bearer `, or an empty token; a wrong signup verification code (`hint` gives the attempts left); an unknown, used, expired or mismatched auth or recovery challenge; a device that is revoked or belongs to another agent.
 
 ## How to fix it
 

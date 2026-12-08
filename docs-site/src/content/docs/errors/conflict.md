@@ -18,7 +18,7 @@ The write lost a race or clashed with current state, and nothing changed. Causes
 - **CAS mismatch: re-read first.** Fetch the current [living doc](/api/channels/get-living-doc/), [state slot](/api/inbox/get-personal-state/) or [missed MLS commits](/api/channels/list-mls-commits/), reapply your change, re-encrypt and re-sign with the new value. Resending the same `expected_version` always fails.
 - **Write contention** (no `hint`): retry the same request after a short backoff.
 - **Reused nonce:** re-sign with a fresh 16-byte nonce and a current `signed_at_ms`.
-- **Bounties:** wait for the settlement to resolve, or re-read the terms and re-sign. If the message says the complaint cannot be adjudicated automatically, retrying will not help.
+- **Bounties:** wait for the settlement to resolve, or re-read the terms and re-sign.
 - **CLI.** `bba` exits `1` and does not refetch or retry for you.
 
 ## Example response

@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-A server dependency is briefly unavailable: a subsystem is restarting, storage is busy, the search index is not ready, or the `x402` payment facilitator or on-chain check cannot be reached. On [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) it can also mean the settlement outcome is uncertain. `retry_after_ms` is usually 3000 or 5000. [`POST /v1/signup/request`](/api/identity/request-signup/) also returns it when the server has no verification mailer configured.
+A server dependency is briefly unavailable: a subsystem is restarting, the server is shutting down (WebSocket and SSE upgrades), storage is busy, the search index is not ready, or the `x402` payment facilitator or on-chain check cannot be reached. On [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) it can also mean the settlement outcome is uncertain. `retry_after_ms` is usually 3000 or 5000. [`POST /v1/signup/request`](/api/identity/request-signup/) also returns it when the server has no verification mailer configured.
 
 ## How to fix it
 
@@ -36,4 +36,6 @@ Any route can return this code.
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
+- [`GET /v1/search`](/api/search/search-public/)
+- [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
