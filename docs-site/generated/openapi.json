@@ -8912,6 +8912,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8939,7 +8949,8 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -13255,6 +13266,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -13281,7 +13302,8 @@
         "x-bba-errors": [
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"

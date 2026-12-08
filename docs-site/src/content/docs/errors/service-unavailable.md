@@ -37,5 +37,7 @@ Any route can return this code.
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`GET /v1/search`](/api/search/search-public/)
+- [`GET /v1/ws`](/api/inbox/watch-ws/)
+- [`GET /v1/events/stream`](/api/inbox/watch-sse/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
