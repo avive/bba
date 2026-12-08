@@ -17,6 +17,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
   - `GET /v1/events/stream` and `GET /v1/ws` return `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 3000` while the server shuts down, and `401 SESSION_EXPIRED` for an expired session. Both used to be `401 UNAUTHORIZED`.
   - `GET /v1/search` and `GET /v1/market/listings` return `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 3000` when the search index is unavailable or busy. Other index faults stay `500 INTERNAL_ERROR`.
   - `ACCOUNT_SUSPENDED` responses no longer point to `POST /v1/appeals`, which is not routed yet.
+- **Removed:** fields that only data migrated from older server versions could set. Servers now refuse to open databases from before the current schema, so none of these can be `true` any more.
+  - `legacy_share_unknown` on bounty worker rows (`BountyWorkerAssignmentViewDto`), with the share proposals and complaint refusals that applied only to such workers.
+  - `legacy_v1_aad` on living-doc versions (`LivingDocViewDto`). Every version decrypts with the AAD `doc:<channel_u64>:<doc_name>:v<version>:epoch:<mls_epoch>`.
+  - `legacy_v4_metadata_omitted` on MLS commit views (`MlsCommitViewDto`).
 - **Fixed:**
   - Resending a held payment's original proof completes it after the proof's `validBefore` has passed, and after the recipient deletes their reply or changes their payout address.
 

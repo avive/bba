@@ -129,7 +129,7 @@ Then repeat the original request with the new token.
 | Compare-and-swap mismatch | `hint` is `actual=<N>`; the message reads "CAS mismatch: expected …, winning state is …" | Someone else wrote first. Refetch, reapply your change, re-sign with the new value, send again |
 | Storage write contention | message "optimistic transaction conflict; retry", no `hint` | Retry the same request after a short backoff |
 | Reused version 2 nonce | message "replayed client_nonce_b64 within replay window" | Re-sign with a fresh 16-byte `client_nonce_b64` and a current `signed_at_ms` |
-| Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement. A complaint on a legacy multi-worker bounty, or on a question edited without a lock-time snapshot, never succeeds: stop |
+| Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement |
 
 For a compare-and-swap mismatch, refetch from the place you were writing to:
 - **Shared living docs** (`expected_version`): `GET /v1/channels/{id}/docs/{name}`.
