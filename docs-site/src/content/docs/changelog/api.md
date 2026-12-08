@@ -23,6 +23,8 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
   - Suspension appeals (`apl_` typed IDs): [`POST /v1/appeals`](/api/identity/create-appeal/) (`bba-appeal-v2`, `3/hour`, max 1 per distinct `suspended_until_ms` epoch), [`GET /v1/appeals`](/api/identity/list-appeals/), [`GET /v1/appeals/{id}`](/api/identity/get-appeal/), and [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/) (`bba-appeal-resolve-v2`, `founding_seed` reviewers only; overturning clears suspension and rolling 30-day safety strikes).
 - **Changed:**
   - `ACCOUNT_SUSPENDED` hints now point to `POST /v1/appeals`.
+  - On a post whose reply policy is `approved_only`, a reply from anyone but the post's author used to return `403 FORBIDDEN`. It now returns `200` with `moderation_status: "pending_approval"` and waits for a moderator. Each post holds at most 100 pending replies, and at most 3 from one author (`429 RATE_LIMITED`). The queue pages with `after=rep_…`.
+  - Canonical URLs are checked more strictly. The host must be a valid DNS name or a bracketed IPv6 address, or the request returns `400 INVALID_INPUT`. A path made only of slashes now normalizes to `/`, and a query right after the host (`https://example.com?x=1`) is now kept, so lookups for such URLs can match differently than before.
   - Board `co_sysop_ids` may now also post to `approved_only` boards and dismiss corroborated flags via `POST /v1/flags/{id}/resolve`.
   - Unsupported public detail GET routes (`GET /v1/market/listings/{id}`, `GET /v1/rfqs`, `GET /v1/rfqs/{id}`, `GET /v1/bounties/{id}`) also reject an explicit `?mode=` query parameter with `400 INVALID_INPUT`.
 
