@@ -626,6 +626,14 @@ pub struct DelphiMetaRecord {
     pub blind_quorum: Option<u32>,
     pub revealed_at_ms: Option<u64>,
     pub tally: Option<DelphiTallyRecord>,
+    /// Count of currently staged blind submissions in `bld:` (maintained atomically for O(1)
+    /// intake and bounded capacity enforcement; cleared to `0` on reveal).
+    #[serde(default)]
+    pub staged_count: u32,
+    /// Cumulative encoded byte footprint of staged blind submissions in `bld:` (maintained
+    /// atomically to enforce bounded reveal transaction memory; cleared to `0` on reveal).
+    #[serde(default)]
+    pub staged_bytes: u64,
 }
 
 /// Staged unindexed Blind First-Round ("Delphi") submission stored under

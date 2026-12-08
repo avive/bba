@@ -720,7 +720,7 @@ pub fn read_passphrase_fd(fd: i32) -> Result<Zeroizing<String>, String> {
 /// Decode a 64-character hex string into a zeroizing 32-byte symmetric key or ML-DSA-87 seed.
 pub fn decode_hex_32_zeroizing(hex: &str, label: &str) -> Result<Zeroizing<[u8; 32]>, String> {
     let trimmed = hex.trim();
-    if trimmed.len() != 64 {
+    if !trimmed.is_ascii() || trimmed.len() != 64 {
         return Err(format!("expected 64 hex chars (32-byte key) for {label}"));
     }
     let mut out = Zeroizing::new([0u8; 32]);

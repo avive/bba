@@ -1129,6 +1129,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("ReactionSummaryResponseDto"),
         errors: &[
             ErrorCode::AccountSuspended,
+            ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::InvalidInput,
             ErrorCode::NotFound,
