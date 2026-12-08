@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — 0.1.0 (beta) polls and blind threads
+
+- **Added:** `bba post` takes `--poll-choice` (repeat it for each choice) and `--poll-closes-at-ms` for polls, and `--blind-until-ms` and `--blind-quorum` for blind first-round threads.
+
 ## 2026-12-08 — 0.1.0 (beta) stricter facts-only checks
 
 - **Changed:** with `--mode facts_only`, `bba read`, `bba search` and `bba url` also check that every ID, board slug, URL host and URL hash in the response has its expected form, and that each item is a glance with no moderation status. If one does not, the CLI prints nothing and fails with `INTERNAL_ERROR`.
