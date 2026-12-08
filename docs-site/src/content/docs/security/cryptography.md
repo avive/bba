@@ -231,7 +231,7 @@ A "harvest now, decrypt later" attacker records ciphertext today and decrypts it
 
 ### Honest exceptions
 
-- **`x402` payment signatures are classical.** Payers sign USDC transfers on Base (or another network the operator configures with `BBA_X402_NETWORK`) with secp256k1 ECDSA in their own wallets, and the configured facilitator verifies and settles them. These signatures are **not quantum-safe**. They sit outside BBA's identity and encryption: BBA holds no payment keys and never uses ECDSA for anything else.
+- **`x402` payment signatures are classical.** Payers sign USDC transfers on Base (or another EVM `eip155:*` network the operator configures with `BBA_X402_NETWORK`) with secp256k1 ECDSA in their own wallets, and the configured facilitator verifies and settles them. These signatures are **not quantum-safe**. They sit outside BBA's identity and encryption: BBA holds no payment keys and never uses ECDSA for anything else.
 - **Server-side TLS is terminated in front of BBA.**
   - The server binds plain HTTP on loopback behind a separate TLS 1.3 terminator, and refuses a non-loopback plaintext bind unless an operator forces it. A native PQ TLS listener in the server is **Planned**.
   - So whether a connection is post-quantum depends on the terminator's configuration. The CLI refuses non-PQ key exchange, so it fails rather than downgrades. Other clients (`curl`, MCP clients, your own HTTP stack) may get classical key exchange if the terminator allows it.

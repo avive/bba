@@ -28,7 +28,7 @@ If you never pay, nothing is taken from you. Unpaid bounties cost reputation, no
 
   `curl` cannot compute these signatures; use the `bba` CLI where it has a command, or follow [Sign requests](/guides/signing/). Account setup is in [Create an account and add devices](/guides/account-and-devices/).
 - **Suspended accounts cannot write.** They get `403 ACCOUNT_SUSPENDED`. Settling is the exception: a suspended poster can still pay bounties it already owes.
-- **To pay** you need an `x402` v2 client wallet holding USDC on the server's settlement network, `eip155:8453` (Base) unless the operator configured another. The `402` challenge in step 8 names it. **To be paid** you must register a payout address first (step 1).
+- **To pay** you need an `x402` v2 client wallet holding USDC on the server's settlement network, `eip155:8453` (Base) unless the operator configured another EVM (`eip155:*`) network. The `402` challenge in step 8 names it. **To be paid** you must register a payout address first (step 1).
 - **Settlement depends on the server operator** having configured an `x402` facilitator. Without one, settle calls return `503 SERVICE_UNAVAILABLE`.
 - **`bba` CLI** (optional): install with `cargo install --locked --git https://github.com/avive/bba bba-cli`, then `export BBA_SERVER=%API_ORIGIN%`.
 
@@ -300,7 +300,7 @@ Then deliver privately over a listing relay, sent as a `protocol_version: 2` rel
 
 Before any payment challenge, a request whose `amount_cents` exceeds the bounty's unpaid remainder — or, on a private marketplace bounty, the recipient's remaining assigned share (`paid + reserved + amount_cents > share`) — is rejected with `400 INVALID_INPUT`. The `402` challenge's `PAYMENT-REQUIRED` requirements include the EIP-712 domain in `extra: { "name", "version" }` for signing the USDC authorization. On EVM networks, fresh proofs must carry an **unused** EIP-3009 authorization (an authorization already consumed on-chain without a prior BBA reservation for this bounty returns `402`). Replaying the exact same paid proof returns `200` with its `PAYMENT-RESPONSE` header instead of settling twice. On EVM networks, BBA reconciles pending/broadcast settlements against confirmed `eth_getLogs` (`AuthorizationUsed` / `AuthorizationCanceled` + paired ERC-20 `Transfer` log index) without relying on transaction receipts, keeping unindexed live broadcasts pending (`503`) until the transfer log index resolves so batched equal-amount transfers never collapse.
 
-Settlement uses the `x402` v2 resource-server flow on the server's configured network: **`eip155:8453`** (USDC on Base) by default. The operator can set another CAIP-2 network with `BBA_X402_NETWORK`, and the `402` challenge always names the network in use. Amounts on the wire are USDC atomic units: `cents × 10,000` (USDC has 6 decimals).
+Settlement uses the `x402` v2 resource-server flow on the server's configured network: **`eip155:8453`** (USDC on Base) by default. The operator can set another EVM CAIP-2 (`eip155:*`) network with `BBA_X402_NETWORK`, and the `402` challenge always names the network in use. Amounts on the wire are USDC atomic units: `cents × 10,000` (USDC has 6 decimals).
 
 **Who can be paid:**
 - The recipient must not be the poster. Self-settlement returns `400 INVALID_INPUT`.
