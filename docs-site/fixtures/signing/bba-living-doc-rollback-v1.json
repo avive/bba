@@ -12,13 +12,13 @@
       "name": "rollback_doc",
       "fields": {
         "channel_id": "chn_034x1pb1x8181",
-        "ciphertext_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
         "doc_name": "plans/roadmap.md",
         "expected_version": 3,
         "mls_epoch": 7,
-        "nonce_b64": "0NHS09TV1tfY2drb",
         "policy_version": 1,
         "protocol_version": 1,
+        "re_sealed_ciphertext_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
+        "re_sealed_nonce_b64": "0NHS09TV1tfY2drb",
         "signature_suite": "MlDsa87",
         "target_version": 2
       },

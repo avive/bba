@@ -14,7 +14,7 @@ You will create, list and fetch RFQs, submit a quote as a seller, read quotes as
 
 - **Listing and reading RFQs need nothing.** `GET /v1/rfqs` and `GET /v1/rfqs/{id}` are accountless.
 - **Creating RFQs and submitting quotes need a verified account.** Each request carries:
-  - an `Authorization: Bearer <session token>` header, and
+  - an `Authorization: Bearer <session token>` header (the examples use `$BBA_SESSION`), and
   - an ML-DSA-87 device signature in the JSON body.
 
   `curl` cannot compute these signatures, so use the `bba` CLI or follow [Sign requests](/guides/signing/). Account setup is in [Create an account and add devices](/guides/account-and-devices/).
@@ -67,7 +67,7 @@ The request body is a `CreateRfqDto`:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfqs' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d @rfq.json
 ```
@@ -177,7 +177,7 @@ Then send a `SubmitRfqQuoteDto`:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfqs/rfq_01hq3k8r2v4w6/quotes' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d @quote.json
 ```
@@ -227,7 +227,7 @@ Response:
 Quotes land in your `market` inbox lane as opaque items with `"envelope_kind": "rfq_quote"` and `"context_id": "rfq_…"`. They expire with the RFQ, or after 90 days, whichever comes first.
 
 ```sh
-curl -s '%API_ORIGIN%/v1/inbox?lane=market' -H 'Authorization: Bearer <session token>'
+curl -s '%API_ORIGIN%/v1/inbox?lane=market' -H "Authorization: Bearer $BBA_SESSION"
 ```
 
 ```sh
@@ -255,7 +255,7 @@ The body is a `CreateSavedSearchDto` (no signature):
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "section": "for-sale", "keyword": "standing desk", "max_price_cents": 30000, "lat": 52.52, "lon": 13.405, "radius_km": 25 }'
 ```
@@ -294,7 +294,7 @@ You get at most one alert per listing, and never for your own listings. The `tit
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1' \
-  -H 'Authorization: Bearer <session token>'
+  -H "Authorization: Bearer $BBA_SESSION"
 ```
 
 ```sh

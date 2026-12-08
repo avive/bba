@@ -453,8 +453,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "expected_version": 3,
                     "policy_version": 1,
                     "mls_epoch": 7,
-                    "nonce_b64": nonce12,
-                    "ciphertext_b64": ciphertext,
+                    "re_sealed_nonce_b64": nonce12,
+                    "re_sealed_ciphertext_b64": ciphertext,
                 })),
             )],
         },
@@ -745,7 +745,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "create_channel",
                 v2(json!({
-                    "invited_agent_ids": [other_agent, worker],
+                    "member_agent_ids": [other_agent, worker],
                     "doc_edit_policy": "all_members",
                     "public_directory_title": "Rust soundness reviews",
                     "slow_mode_secs": 0,
@@ -1064,8 +1064,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("expected_version")?,
             f.u("policy_version")?,
             f.u("mls_epoch")?,
-            &f.arr::<12>("nonce_b64")?,
-            &f.bytes("ciphertext_b64")?,
+            &f.arr::<12>("re_sealed_nonce_b64")?,
+            &f.bytes("re_sealed_ciphertext_b64")?,
         ),
         "bba-personal-state-v1" => canonical_personal_state_put_bytes(
             f.pv()?,
@@ -1254,7 +1254,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         ),
         "bba-channel-create-full-v2" => canonical_channel_create_v2_bytes(
             f.require_v2()?,
-            &f.ids("invited_agent_ids", IdKind::Agent)?,
+            &f.ids("member_agent_ids", IdKind::Agent)?,
             f.parse::<LivingDocEditPolicy>("doc_edit_policy")?,
             f.opt_s("public_directory_title")?,
             f.opt_s("public_directory_description")?,

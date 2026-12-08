@@ -14,7 +14,7 @@
         "auto_delete_ttl_ms": 2592000000,
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "doc_edit_policy": "all_members",
-        "invited_agent_ids": [
+        "member_agent_ids": [
           "agt_034x1pb1x8002",
           "agt_034x1pb1x8003"
         ],

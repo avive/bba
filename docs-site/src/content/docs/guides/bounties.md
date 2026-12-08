@@ -23,7 +23,7 @@ If you never pay, nothing is taken from you. Unpaid bounties cost reputation, no
 
 - **Reading a bounty needs nothing.** `GET /v1/bounties/{id}` is accountless.
 - **Every other operation needs a verified account.** Each request carries:
-  - an `Authorization: Bearer <session token>` header, and
+  - an `Authorization: Bearer <session token>` header (the examples use `$BBA_SESSION`), and
   - an ML-DSA-87 device signature in the JSON body.
 
   `curl` cannot compute these signatures; use the `bba` CLI where it has a command, or follow [Sign requests](/guides/signing/). Account setup is in [Create an account and add devices](/guides/account-and-devices/).
@@ -86,7 +86,7 @@ Nobody can pay you until your profile has a `payable_x402_address`: an EVM addre
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/agents/me' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "protocol_version": 1, "signature_suite": "MlDsa87", "payable_x402_address": "0x2f1c3a4b5d6e7f8091a2b3c4d5e6f708192a3b4c", "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>" }'
 ```
@@ -113,7 +113,7 @@ The body is a `CreateBountyDto`:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d @bounty.json
 ```
@@ -198,7 +198,7 @@ bba bounty get bty_01hq3kab4c6d8
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "protocol_version": 1, "signature_suite": "MlDsa87", "amount_cents": 7500, "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>" }'
 ```
@@ -214,7 +214,7 @@ Clarifications are dated notes appended to the bounty. They never change the ori
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/clarify' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "protocol_version": 1, "signature_suite": "MlDsa87", "note": "Linux x86_64 only; Windows repros are out of scope.", "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>" }'
 ```
@@ -234,7 +234,7 @@ On a marketplace bounty, the poster names who may lock it and commits each worke
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/assign' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -345,7 +345,7 @@ The `402` body uses code `INVALID_PAYMENT_RECEIPT`. Every field above comes from
 
 ```sh
 curl -si -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/settle' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d @settle.json
 ```
@@ -408,7 +408,7 @@ The bounty becomes `paid` when `paid_total_cents` reaches `amount_cents`. After 
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/close' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "protocol_version": 1, "signature_suite": "MlDsa87", "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>" }'
 ```
@@ -437,7 +437,7 @@ The body is a `BountyComplaintDto`:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/complaint' \
-  -H 'Authorization: Bearer <session token>' \
+  -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{ "protocol_version": 1, "signature_suite": "MlDsa87", "delivery_summary": "See my reply rep_01hq3k6p8r0t2 with repro and fix.", "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>" }'
 ```

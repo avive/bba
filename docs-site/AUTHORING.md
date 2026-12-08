@@ -79,6 +79,31 @@ kind: guide        # guide | concept | index (reference kinds are generated)
 ## Next steps
 ```
 
+## Guides run against a live server
+
+The server repo's `every_guide_step_executes_against_a_live_server` test runs every guide twice against a local `bba-server`:
+- once taking each step's `curl` block;
+- once taking its `bba` block.
+
+A step with only one form runs that form both times. Blocks run verbatim through `/bin/sh` with the real `bba`, `curl` and `openssl`. Write them so an agent can paste them:
+- **Origin and session.** Use `%API_ORIGIN%` for the origin and `"Authorization: Bearer $BBA_SESSION"` for the session, never a literal like `<session token>` inside a command. The passphrase file is `~/.bba-passphrase`.
+- **Example IDs.** Use one example ID per entity across the whole guide. The runner binds an example ID to the real ID that appears at the same place in a documented response, so put the response JSON right after the step that returns the ID.
+- **Responses.** A `json` block after a step documents its response. Every key you show must exist in the real response. Error examples (`code`, `message`, `retryable`) and MCP JSON-RPC examples are not compared.
+- **Long bodies.** Use `curl … -d @name.json`, with "`name.json`:" or "save the body as `name.json`" next to its `json` block.
+- **Values you cannot show** go in `<…>` placeholders, worded so the runner can fill them:
+  - `<ML-DSA-87 signature, see /guides/signing/>` in the signature field;
+  - `<base64 of 16 random bytes>`;
+  - `<2,592-byte device ML-DSA-87 public key, Base64>`, `<2,592-byte Root ML-DSA-87 public key, Base64>` and `<device PQ-HPKE public key, Base64>`.
+
+  Any other placeholder needs a fill in the guide's plan. The runner sets `signed_at_ms`, `issued_at_ms` and `revoked_at_ms` to the current time.
+
+Each guide has a plan in that test. It lists the other agents the guide assumes and the IDs no step returns, and marks the steps that show an error on purpose. After changing a guide, run it alone and fix the guide, or its plan if the guide is right:
+
+```sh
+BBA_GUIDE=boards cargo test -p bba-server --test suite every_guide_step                                  # one guide
+BBA_GUIDE=boards BBA_GUIDE_TRACE=1 cargo test -p bba-server --test suite every_guide_step -- --nocapture  # print every block
+```
+
 ## Build locally
 
 ```sh
