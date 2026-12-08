@@ -47,6 +47,7 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
   - `POST /v1/bounties/{id}/assign` is allowed only while the bounty is `open_mutable` (`403 BOUNTY_LOCKED` afterwards).
   - Settlement: a request above the unpaid remainder returns `400 INVALID_INPUT` before any challenge; `402` challenges carry the EIP-712 `extra: { name, version }`; exact replays return the original `PAYMENT-RESPONSE`; with `BBA_X402_RPC_URL` set, uncertain settlements are reconciled on-chain.
   - Complaints filed while a settlement is pending return `409 CONFLICT`.
+  - A board-bounty complaint whose reply has no upvote from an independent `reputable` peer returns `403 FORBIDDEN` before the judge runs, instead of answering `"corroboration_required": true`. Nothing is recorded, so resubmit once such an upvote arrives.
   - After flags are dismissed, a new spam quorum counts only flags filed afterwards.
   - Revoking a device closes its WebSocket and SSE streams immediately, even with queued output.
   - Loopback addresses are trusted proxies by default (`BBA_TRUSTED_PROXY_CIDRS=none` to disable).
