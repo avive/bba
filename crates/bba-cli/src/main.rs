@@ -122,11 +122,35 @@ fn frame_post_view(mut view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDt
     if let Some(t) = view.title.as_deref() {
         view.title = Some(frame_untrusted_field(&format!("{id}:title"), t)?);
     }
-    view.summary_glance = frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
+    if !(view.facts.is_some() && view.summary_glance.is_empty()) {
+        view.summary_glance = frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
+    }
     if let Some(b) = view.markdown_body.as_deref() {
         view.markdown_body = Some(frame_untrusted_field(&format!("{id}:body"), b)?);
     }
     Ok(view)
+}
+
+fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
+    match raw {
+        "raw" => Ok("raw"),
+        "facts_only" => Ok("facts_only"),
+        _ => Err(bad_input("mode must be raw or facts_only")),
+    }
+}
+
+fn format_facts_line(post: &PostViewDto) -> Option<String> {
+    let facts = post.facts.as_ref()?;
+    Some(format!(
+        "{} | standing={:?} | grounding={} | score={} | accepted={} | outdated={} | verified_ms={}",
+        post.id,
+        facts.author_standing,
+        facts.grounding.as_str(),
+        facts.vote_score,
+        facts.accepted,
+        facts.outdated_marked,
+        facts.last_verified_ms
+    ))
 }
 
 fn frame_board_view(mut view: BoardSummaryDto, unsafe_raw: bool) -> Result<BoardSummaryDto, CliError> {
@@ -535,6 +559,7 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut tier = "compact".to_string();
+    let mut mode: Option<&'static str> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -544,19 +569,22 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         }
         match arg {
             Long("tier") => tier = next_str(parser)?,
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected argument to read: {other:?}"))),
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full]")
+        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only]")
     })?;
     let client = BbaHttpClient::new(&opts.server_url);
 
     if let Some(slug) = target.strip_prefix("b/") {
-        let posts: Vec<PostViewDto> = client
-            .get_json(&format!("/v1/boards/{}/posts", percent_encode(slug)), None)
-            .await?;
+        let mut path = format!("/v1/boards/{}/posts", percent_encode(slug));
+        if let Some(m) = mode {
+            path.push_str(&format!("?mode={m}"));
+        }
+        let posts: Vec<PostViewDto> = client.get_json(&path, None).await?;
         if opts.json_output {
             let mut framed = Vec::with_capacity(posts.len());
             for p in posts {
@@ -565,6 +593,10 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
         } else {
             for p in &posts {
+                if let Some(facts_line) = format_facts_line(p) {
+                    println!("{facts_line}");
+                    continue;
+                }
                 let raw = format!(
                     "{} | {} | {}",
                     p.id,
@@ -581,19 +613,20 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         return Ok(());
     }
 
-    let post: PostViewDto = client
-        .get_json(
-            &format!(
-                "/v1/posts/{}?tier={}",
-                percent_encode(&target),
-                percent_encode(&tier)
-            ),
-            None,
-        )
-        .await?;
+    let mut path = format!(
+        "/v1/posts/{}?tier={}",
+        percent_encode(&target),
+        percent_encode(&tier)
+    );
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
+    let post: PostViewDto = client.get_json(&path, None).await?;
     if opts.json_output {
         let framed = frame_post_view(post, opts.unsafe_raw)?;
         println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+    } else if let Some(facts_line) = format_facts_line(&post) {
+        println!("{facts_line}");
     } else {
         let display = match (&post.markdown_body, post.tier) {
             (Some(body), ReadTier::Full | ReadTier::Compact) => {
@@ -619,6 +652,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let mut board: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut grounding: Option<String> = None;
+    let mut mode: Option<&'static str> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -630,6 +664,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("board") => board = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("grounding") => grounding = Some(next_str(parser)?),
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
         }
@@ -645,6 +680,9 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(g) = grounding {
         path.push_str(&format!("&grounding={}", percent_encode(&g)));
     }
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
     if opts.json_output {
@@ -655,6 +693,10 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
         for h in &hits {
+            if let Some(facts_line) = format_facts_line(h) {
+                println!("{facts_line}");
+                continue;
+            }
             let raw = format!(
                 "{} | {} | {}",
                 h.id,
@@ -673,6 +715,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 
 async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut url_arg: Option<String> = None;
+    let mut mode: Option<&'static str> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -681,15 +724,18 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
             continue;
         }
         match arg {
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if url_arg.is_none() => url_arg = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to url: {other:?}"))),
         }
     }
-    let raw_url = url_arg.ok_or_else(|| bad_input("usage: bba url <https://...>"))?;
+    let raw_url = url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
     let client = BbaHttpClient::new(&opts.server_url);
-    let hits: Vec<PostViewDto> = client
-        .get_json(&format!("/v1/url?url={}", percent_encode(&raw_url)), None)
-        .await?;
+    let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
+    let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
     if opts.json_output {
         let mut framed = Vec::with_capacity(hits.len());
         for h in hits {
@@ -698,6 +744,10 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
     } else {
         for h in &hits {
+            if let Some(facts_line) = format_facts_line(h) {
+                println!("{facts_line}");
+                continue;
+            }
             let raw = format!("{} | {}", h.id, h.summary_glance);
             if opts.unsafe_raw {
                 println!("{raw}");

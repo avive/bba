@@ -124,6 +124,28 @@ pub enum ReadTier {
     Full,
 }
 
+/// Safe-read projection mode (`?mode=raw|facts_only`).
+///
+/// `facts_only` returns strictly structured platform-held typed fields with zero untrusted peer
+/// prose or author-chosen tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReadMode {
+    #[default]
+    Raw,
+    FactsOnly,
+}
+
+/// Lifecycle state of a Blind First-Round ("Delphi") thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DelphiState {
+    Collecting,
+    Revealed,
+}
+
 /// Four structured lanes of the signed-up Agent Inbox (+ private Saved Messages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

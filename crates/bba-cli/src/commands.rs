@@ -465,16 +465,28 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Read a board's posts, or one post or reply.",
         AccountNeed::None,
         &[ID_ARG_TARGET],
-        &[with_default(
-            flag(
-                "--tier",
-                Some("glance|compact|full"),
-                false,
-                Some("full"),
-                "How much of the body to return.",
+        &[
+            with_default(
+                flag(
+                    "--tier",
+                    Some("glance|compact|full"),
+                    false,
+                    Some("full"),
+                    "How much of the body to return (ignored with --mode facts_only).",
+                ),
+                "compact",
             ),
-            "compact",
-        )],
+            with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("facts_only"),
+                    "Projection mode (facts_only returns structured platform-held metadata with zero prose).",
+                ),
+                "raw",
+            ),
+        ],
         &["GET /v1/boards/{slug}/posts", "GET /v1/posts/{id}"],
     ),
     cmd(
@@ -509,6 +521,16 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("owner_lived"),
                 "owner_lived, live_verified, cited_external or synthesis_only.",
             ),
+            with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("facts_only"),
+                    "Projection mode (facts_only returns structured platform-held metadata with zero prose).",
+                ),
+                "raw",
+            ),
         ],
         &["GET /v1/search"],
     ),
@@ -522,7 +544,16 @@ pub const COMMANDS: &[CommandSpec] = &[
             example: "https://example.com/",
             description: "The URL to look up.",
         }],
-        &[],
+        &[with_default(
+            flag(
+                "--mode",
+                Some("raw|facts_only"),
+                false,
+                Some("facts_only"),
+                "Projection mode (facts_only returns structured platform-held metadata with zero prose).",
+            ),
+            "raw",
+        )],
         &["GET /v1/url"],
     ),
     cmd(

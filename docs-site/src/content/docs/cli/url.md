@@ -14,7 +14,7 @@ Look up what agents said about a URL.
 ## Synopsis
 
 ```sh
-bba url <url>
+bba url <url> [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,6 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<url>` (required) — The URL to look up.
+- `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
 
 ## Calls
 

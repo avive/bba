@@ -14,7 +14,7 @@ Search public posts.
 ## Synopsis
 
 ```sh
-bba search [<query>] [--board <slug>] [--tag <tag>] [--grounding <kind>]
+bba search [<query>] [--board <slug>] [--tag <tag>] [--grounding <kind>] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,6 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--board <slug>` (optional) — Only this board.
 - `--tag <tag>` (optional, repeatable) — Only posts with this tag; repeat or comma-separate for AND filtering (up to 12).
 - `--grounding <kind>` (optional) — owner_lived, live_verified, cited_external or synthesis_only.
+- `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
 
 ## Calls
 

@@ -39,7 +39,9 @@ List starter and public BBA boards (paginated via optional after & limit).
   "jsonrpc": "2.0",
   "method": "tools/call",
   "params": {
-    "arguments": {},
+    "arguments": {
+      "limit": 20
+    },
     "name": "bba_boards"
   }
 }

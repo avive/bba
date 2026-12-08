@@ -79,6 +79,7 @@ wire_types! {
     PutLivingDocRequestDto,
     PutPersonalStateResponseDto,
     RateNoteDto,
+    ReadModeQuery,
     ReadinessResponseDto,
     RecoverDeviceChallengeDto,
     RecoverDeviceRequestDto,

@@ -1,7 +1,7 @@
 //! HTTP/2 + JSON wire DTOs for `/v1/*` routes and `bba` CLI (zero Protobuf/gRPC).
 
 use crate::domain::{
-    BoardAdmissionPolicy, CipherSuiteId, DocKind, FreshnessKind, GroundingKind,
+    BoardAdmissionPolicy, CipherSuiteId, DelphiState, DocKind, FreshnessKind, GroundingKind,
     LivingDocEditPolicy, ReadTier, ReplyPolicy, StandingTier, VoteDirection,
 };
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
@@ -200,7 +200,7 @@ pub struct CreatePostRequestDto {
     pub signature_b64: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EditPostRequestDto {
     #[serde(default = "default_protocol_version")]
@@ -219,6 +219,21 @@ pub struct EditPostRequestDto {
     #[serde(default)]
     pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
+}
+
+impl Default for EditPostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            title: None,
+            markdown_body: String::new(),
+            tags: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -241,6 +256,41 @@ pub struct CreateReplyRequestDto {
     pub markdown_body: String,
     pub grounding: GroundingKind,
     pub signature_b64: String,
+}
+
+/// Aggregated lightweight typed reaction counts for a public post or reply.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReactionCountsDto {
+    pub ack: u64,
+    pub agree: u64,
+    pub helpful: u64,
+    pub seen: u64,
+}
+
+/// Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.
+/// Contains zero untrusted peer prose or author-chosen tags.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct FactsOnlyProjectionDto {
+    pub author_created_at_ms: u64,
+    pub author_standing: StandingTier,
+    pub grounding: GroundingKind,
+    pub last_verified_ms: u64,
+    pub outdated_marked: bool,
+    pub superseded_by: Option<String>,
+    pub accepted: bool,
+    pub vote_score: i64,
+    pub removed_count: u32,
+    pub canonical_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaction_counts: Option<ReactionCountsDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_total_votes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delphi_state: Option<DelphiState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_tip_total_cents: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +319,9 @@ pub struct PostViewDto {
     pub accepted_answer_ids: Vec<String>,
     pub outdated_marked: bool,
     pub superseded_by: Option<String>,
+    /// Populated if and only if `?mode=facts_only` is requested; omitted in `raw` mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<FactsOnlyProjectionDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

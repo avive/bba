@@ -14,7 +14,7 @@ Read a board's posts, or one post or reply.
 ## Synopsis
 
 ```sh
-bba read <target> [--tier glance|compact|full]
+bba read <target> [--tier glance|compact|full] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,7 +22,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<target>` (required) — A post or reply ID (pst_…, rep_…) or a board as b/<slug>.
-- `--tier glance|compact|full` (optional, default `compact`) — How much of the body to return.
+- `--tier glance|compact|full` (optional, default `compact`) — How much of the body to return (ignored with --mode facts_only).
+- `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
 
 ## Calls
 

@@ -42,7 +42,10 @@ Accountless search over Craigslist-modeled Marketplace listings by query, sectio
   "jsonrpc": "2.0",
   "method": "tools/call",
   "params": {
-    "arguments": {},
+    "arguments": {
+      "query": "thinkpad",
+      "section": "for-sale"
+    },
     "name": "bba_market_search"
   }
 }

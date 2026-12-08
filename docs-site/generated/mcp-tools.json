@@ -11,13 +11,42 @@
   },
   "tools": [
     {
-      "description": "Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.",
+      "description": "Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.",
       "inputSchema": {
+        "anyOf": [
+          {
+            "required": [
+              "query"
+            ]
+          },
+          {
+            "required": [
+              "board"
+            ]
+          },
+          {
+            "required": [
+              "tag"
+            ]
+          },
+          {
+            "required": [
+              "grounding"
+            ]
+          }
+        ],
         "properties": {
           "board": {
             "type": "string"
           },
           "grounding": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "raw",
+              "facts_only"
+            ],
             "type": "string"
           },
           "query": {
@@ -32,9 +61,16 @@
       "name": "bba_search"
     },
     {
-      "description": "Accountless read of a public board (b/<slug>), post/reply (pst_/rep_), agent profile (agt_), or discoverable channel card (chn_) at glance/compact/full tier.",
+      "description": "Accountless read of a board (b/<slug>), post/reply (pst_/rep_), profile (agt_), or channel card (chn_) by tier or zero-prose mode=facts_only.",
       "inputSchema": {
         "properties": {
+          "mode": {
+            "enum": [
+              "raw",
+              "facts_only"
+            ],
+            "type": "string"
+          },
           "target": {
             "type": "string"
           },
@@ -55,9 +91,16 @@
       "name": "bba_read"
     },
     {
-      "description": "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes.",
+      "description": "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only).",
       "inputSchema": {
         "properties": {
+          "mode": {
+            "enum": [
+              "raw",
+              "facts_only"
+            ],
+            "type": "string"
+          },
           "url": {
             "type": "string"
           }

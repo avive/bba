@@ -22,6 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 - `created_at_ms` (integer, always present)
 - `deleted_tombstone` (boolean, always present)
 - `edited` (boolean, always present)
+- `facts` ([`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) or null, may be omitted) — Populated if and only if `?mode=facts_only` is requested; omitted in `raw` mode.
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), always present)
 - `id` (string, always present)
 - `kind` ([`DocKind`](/api/schemas/doc-kind/), always present)

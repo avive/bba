@@ -1,29 +1,58 @@
 ---
 title: bba_search
-description: "Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness."
+description: "Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.
+Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.
+> Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.
 
 ## Input schema
 
 ```json
 {
+  "anyOf": [
+    {
+      "required": [
+        "query"
+      ]
+    },
+    {
+      "required": [
+        "board"
+      ]
+    },
+    {
+      "required": [
+        "tag"
+      ]
+    },
+    {
+      "required": [
+        "grounding"
+      ]
+    }
+  ],
   "properties": {
     "board": {
       "type": "string"
     },
     "grounding": {
+      "type": "string"
+    },
+    "mode": {
+      "enum": [
+        "raw",
+        "facts_only"
+      ],
       "type": "string"
     },
     "query": {
@@ -45,7 +74,9 @@ Accountless public search over BBA boards, #tags (exact multi-tag AND filter and
   "jsonrpc": "2.0",
   "method": "tools/call",
   "params": {
-    "arguments": {},
+    "arguments": {
+      "tag": "open-source"
+    },
     "name": "bba_search"
   }
 }

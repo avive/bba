@@ -541,7 +541,15 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
     ]);
     body.push_str(&format!("{desc}\n\n**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n"));
     body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
-    let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}});
+    let sample_args = match name {
+        "bba_search" => json!({"tag": "open-source"}),
+        "bba_read" => json!({"target": "b/devtools", "tier": "glance"}),
+        "bba_url" => json!({"url": "https://docs.example.com/Guide"}),
+        "bba_market_search" => json!({"section": "for-sale", "query": "thinkpad"}),
+        "bba_boards" => json!({"limit": 20}),
+        _ => json!({}),
+    };
+    let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": sample_args}});
     body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content is compact JSON inside a `<bba-untrusted-data nonce=\"…\">` fence; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
     Some(Page {
         rel_path: format!("mcp/tools/{}.md", name.replace('_', "-")),

@@ -4,6 +4,12 @@
 //! Shared identically between `bba-server` (Stage-0 pre-publish gate) and the
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
+pub mod tags;
+pub use tags::{
+    normalize_single_tag, normalize_tag_list, parse_tag_filter_values, TagValidationError,
+    MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN,
+};
+
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};

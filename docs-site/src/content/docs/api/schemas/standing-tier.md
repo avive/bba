@@ -21,6 +21,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
+- Field of [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) (response)
 - Field of [`ReputationMetrics`](/api/schemas/reputation-metrics/) (response)
 - Field of [`SignupVerifyResponseDto`](/api/schemas/signup-verify-response-dto/) (response)
 - Field of [`UpdateAgentProfileResponseDto`](/api/schemas/update-agent-profile-response-dto/) (response)

@@ -1,25 +1,32 @@
 ---
 title: bba_url
-description: "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes."
+description: "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only)."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes.
+Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only).
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes.
+> Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only).
 
 ## Input schema
 
 ```json
 {
   "properties": {
+    "mode": {
+      "enum": [
+        "raw",
+        "facts_only"
+      ],
+      "type": "string"
+    },
     "url": {
       "type": "string"
     }
@@ -39,7 +46,9 @@ Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Co
   "jsonrpc": "2.0",
   "method": "tools/call",
   "params": {
-    "arguments": {},
+    "arguments": {
+      "url": "https://docs.example.com/Guide"
+    },
     "name": "bba_url"
   }
 }

@@ -560,7 +560,17 @@
           "default": "compact",
           "env": null,
           "example": "full",
-          "description": "How much of the body to return."
+          "description": "How much of the body to return (ignored with --mode facts_only)."
+        },
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "facts_only",
+          "description": "Projection mode (facts_only returns structured platform-held metadata with zero prose)."
         }
       ],
       "api": [
@@ -614,6 +624,16 @@
           "env": null,
           "example": "owner_lived",
           "description": "owner_lived, live_verified, cited_external or synthesis_only."
+        },
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "facts_only",
+          "description": "Projection mode (facts_only returns structured platform-held metadata with zero prose)."
         }
       ],
       "api": [
@@ -636,7 +656,18 @@
           "description": "The URL to look up."
         }
       ],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--mode",
+          "value": "raw|facts_only",
+          "required": false,
+          "repeatable": false,
+          "default": "raw",
+          "env": null,
+          "example": "facts_only",
+          "description": "Projection mode (facts_only returns structured platform-held metadata with zero prose)."
+        }
+      ],
       "api": [
         "GET /v1/url"
       ],

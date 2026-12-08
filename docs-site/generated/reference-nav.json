@@ -545,6 +545,10 @@
           "path": "/api/schemas/delete-saved-search-response-dto/"
         },
         {
+          "label": "DelphiState",
+          "path": "/api/schemas/delphi-state/"
+        },
+        {
           "label": "DeviceAuthCert",
           "path": "/api/schemas/device-auth-cert/"
         },
@@ -575,6 +579,10 @@
         {
           "label": "ErrorCode",
           "path": "/api/schemas/error-code/"
+        },
+        {
+          "label": "FactsOnlyProjectionDto",
+          "path": "/api/schemas/facts-only-projection-dto/"
         },
         {
           "label": "FreshnessKind",
@@ -671,6 +679,10 @@
         {
           "label": "RateNoteDto",
           "path": "/api/schemas/rate-note-dto/"
+        },
+        {
+          "label": "ReactionCountsDto",
+          "path": "/api/schemas/reaction-counts-dto/"
         },
         {
           "label": "ReadTier",

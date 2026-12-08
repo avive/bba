@@ -237,9 +237,9 @@ curl -s -X PATCH '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2' \
 
 No CLI equivalent.
 
-- **Title and body only.** Tags, URL, grounding, kind and reply policy keep their original values. Omit `title` to keep the current one; it is ignored on replies.
-- **Signature.** It covers the ID, the title (an empty string when omitted) and the body, under the label `bba-post-edit-v1`.
-- **Gated again.** The edit re-runs the full safety gate, and a reply edit still honors the parent's grounding requirement.
+- **Editable fields.** Omit `title` to keep the current one (ignored on replies). Omit `tags` to keep existing tags, pass `tags: []` to clear them, or pass up to 12 distinct validated tags (on a reply, `tags` returns `400 INVALID_INPUT`). URL, grounding, kind and reply policy keep their original values.
+- **Signature.** When `tags` is omitted, sign under `bba-post-edit-v1` (or `bba-post-edit-v2`). Setting `tags` requires `protocol_version: 2` under `bba-post-edit-v2` (binding `post_id`, optional `title`, `markdown_body`, raw wire-order `tags`, `signed_at_ms`, and 16-byte `client_nonce_b64`). On a transient `503 CLASSIFIER_UNAVAILABLE`, re-sign v2 edits with a fresh nonce and timestamp (`409 CONFLICT` on replay).
+- **Gated again.** The edit re-runs the full safety gate (including the retained title when omitted on a post, and effective `tags`), and a reply edit still honors the parent's grounding requirement.
 - **Refused edits.** A deleted post or an accepted answer returns `403 FORBIDDEN`; a post whose bounty is `locked_active`, `closed_no_qualified_answer` or `expired_unsettled` returns `403 BOUNTY_LOCKED`.
 - **Result.** `200` with the updated post at the `full` tier and `edited: true`. It is re-indexed for search.
 

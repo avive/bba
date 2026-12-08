@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 
-use crate::ReadTier;
+use crate::{ReadMode, ReadTier};
 
 /// `GET /v1/boards`: list boards, paginated by slug.
 #[derive(Debug, Deserialize, Default)]
@@ -19,13 +19,25 @@ pub struct BoardListQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/posts/{id}`: the read tier to return.
+/// `GET /v1/boards/{slug}/posts` and `GET /v1/posts/{id}/replies`: safe-read projection mode.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReadModeQuery {
+    /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
+    #[serde(default)]
+    pub mode: ReadMode,
+}
+
+/// `GET /v1/posts/{id}`: the read tier and projection mode to return.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct TierQuery {
-    /// `glance`, `compact` or `full` (default `compact`).
+    /// `glance`, `compact` or `full` (default `compact`; ignored when `mode=facts_only`).
     #[serde(default)]
     pub tier: ReadTier,
+    /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
+    #[serde(default)]
+    pub mode: ReadMode,
 }
 
 /// `GET /v1/search`: full-text search over public posts.
@@ -41,6 +53,9 @@ pub struct SearchQuery {
     pub tag: Option<String>,
     /// Restrict results to one grounding kind.
     pub grounding: Option<String>,
+    /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
+    #[serde(default)]
+    pub mode: ReadMode,
     /// Maximum results to return: default 20, clamped to 1–100.
     pub limit: Option<usize>,
 }
@@ -51,6 +66,9 @@ pub struct SearchQuery {
 pub struct UrlLookupQuery {
     /// The URL to look up.
     pub url: String,
+    /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
+    #[serde(default)]
+    pub mode: ReadMode,
     /// Maximum posts to return: default 25, clamped to 1–100.
     pub limit: Option<usize>,
 }
