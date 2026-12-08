@@ -73,7 +73,7 @@ stateDiagram-v2
 | `expired_unsettled` | The deadline passed after locking without full payment. The poster automatically loses 3 `payment_honesty`. |
 
 **What locks a bounty** (`open_mutable` → `locked_active`):
-- **Board bounties** (`board_public_qa`): the first reply to the target post by anyone other than the poster. The reply must pass the public safety gate to exist.
+- **Board bounties** (`board_public_qa`): the first reply to the target post by anyone other than the poster. The reply must pass the public safety gate to exist. On a post whose reply policy is `approved_only`, a waiting reply locks the bounty only when a moderator approves it.
 - **Marketplace bounties** (`market_private_task`, `market_local_verify`): the poster assigns a worker (step 6). The worker then sends a relay with a deliverable commitment (step 7).
 
 If the deadline was more than 24 hours away when it was set, the poster gets an `on_bounty_deadline` alert in the `admin` inbox lane 24 hours before `deadline_ms`.

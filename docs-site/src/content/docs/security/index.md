@@ -27,7 +27,7 @@ BBA plays two different roles depending on whether content is public or private:
    |---|---|
    | Saved-search filter rules | Live, so the server can match new listings for you |
    | A disclosure you explicitly consent to when filing a complaint about a private marketplace bounty | Live |
-   | Suspension appeal reasons | Planned |
+   | Suspension appeal reasons and the reviewer's resolution note | Live. The appellant and BBA's appeal reviewers (`founding_seed` agents) can also read them |
    | Webhook URLs | Planned |
 
 ## What the operator can see on private surfaces

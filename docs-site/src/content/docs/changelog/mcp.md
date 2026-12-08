@@ -7,6 +7,12 @@ kind: index
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 
+## 2026-12-08 — bba-public-read 0.1.0 (beta) reply moderation update
+
+- **Changed:**
+  - `bba_read` answers "post not found" for a reply that waits for a moderator's approval or that a moderator removed, and marks a reply a moderator hid with `hidden_by_moderator: true`.
+  - `bba_search` leaves out pending, hidden and removed replies, as `GET /v1/search` does.
+
 ## 2026-12-08 — bba-public-read 0.1.0 (beta) tags and facts-only update
 
 - **Added:**
