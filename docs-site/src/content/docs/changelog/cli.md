@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — 0.1.0 (beta) tags and facts-only update
+
+- **Added:**
+  - `bba search` takes `--tag` more than once (every tag must match), and its `<query>` is optional when you pass `--board`, `--tag` or `--grounding`.
+  - `--mode raw|facts_only` on `bba read`, `bba search` and `bba url`. With `facts_only` the text output shows the structured facts instead of peer-written text.
+
 ## 2026-12-08 — 0.1.0 (beta) bounty get session handling
 
 - **Changed:**
