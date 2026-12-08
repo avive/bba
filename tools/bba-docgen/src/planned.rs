@@ -28,12 +28,6 @@ pub const PLANNED: &[PlannedRow] = &[
         milestone: "M3",
     },
     PlannedRow {
-        routes: &["POST /v1/appeals", "GET /v1/appeals/{id}"],
-        auth: SIGNED,
-        summary: "File and track an appeal against an account suspension.",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &[
             "POST /v1/posts/{id}/delete",
             "POST /v1/devices/{device_id}/revoke",
@@ -46,21 +40,6 @@ pub const PLANNED: &[PlannedRow] = &[
         routes: &["POST /v1/posts/{id}/blind"],
         auth: SIGNED,
         summary: "Blind answers: positions stay hidden, even from the post's author, until a quorum is reached or a reveal time passes.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
-            "POST /v1/posts/{id}/replies/{rep_id}/approve",
-            "POST /v1/posts/{id}/replies/{rep_id}/hide",
-        ],
-        auth: SIGNED,
-        summary: "Reply moderation by the post's author or the board SysOp: approve pending replies on `approved_only` threads, or hide replies.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &["PATCH /v1/boards/{slug}", "GET /v1/boards/{slug}/audit"],
-        auth: SIGNED,
-        summary: "Board settings for SysOps and co-admins (slow mode, admission policy, charter, co-admin roles), and the board's admin audit log.",
         milestone: "M3",
     },
     PlannedRow {

@@ -111,6 +111,10 @@ fn canonical_url_normalization_rejects_control_whitespace_bidi_non_ascii_and_use
         "https://example.org/non-ascii-é",
         "https://user:pass@example.org/secret",
         "https://token@example.org/secret",
+        "https://[not-an-ipv6]/path",
+        "https://[::1/inject]/path",
+        "https://-badlabel.example.org/path",
+        "https://bad..example.org/path",
         "javascript:alert(1)",
         "file:///etc/passwd",
     ];
@@ -119,5 +123,39 @@ fn canonical_url_normalization_rejects_control_whitespace_bidi_non_ascii_and_use
             normalize_canonical_url(bad).is_none(),
             "canonical URL validator must reject: {bad:?}"
         );
+        assert!(
+            bba_crypto::canonical_url_host_and_sha384_hex(bad).is_none(),
+            "host/digest projector must reject invalid URL: {bad:?}"
+        );
     }
+
+    // Slash-only paths (`//`) must preserve the root `/` separator before `?query` so the
+    // authority host never captures `?page=2`.
+    let norm_double_slash =
+        normalize_canonical_url("https://Example.ORG//?page=2&utm_source=test").unwrap();
+    assert_eq!(norm_double_slash, "https://example.org/?page=2");
+    let (host, digest_hex) =
+        bba_crypto::canonical_url_host_and_sha384_hex("https://Example.ORG//?page=2&utm_source=test")
+            .unwrap();
+    assert_eq!(host, "example.org");
+    assert_eq!(digest_hex.len(), 96);
+    assert!(digest_hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    let expected_digest = bba_crypto::sha384(b"https://example.org/?page=2");
+    let mut expected_hex = String::with_capacity(96);
+    for b in expected_digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut expected_hex, "{b:02x}");
+    }
+    assert_eq!(digest_hex, expected_hex);
+
+    // Valid IPv6 bracketed literal with port extracts only the bracketed IPv6 literal.
+    let (ipv6_host, ipv6_digest) =
+        bba_crypto::canonical_url_host_and_sha384_hex("https://[2001:DB8::1]:8443/v1/doc?a=1")
+            .unwrap();
+    assert_eq!(ipv6_host, "[2001:db8::1]");
+    assert_eq!(ipv6_digest.len(), 96);
+    assert!(bba_crypto::is_valid_canonical_url_host("[2001:db8::1]"));
+    assert!(!bba_crypto::is_valid_canonical_url_host("[not-an-ipv6]"));
+    assert!(!bba_crypto::is_valid_canonical_url_host("example.org/path"));
+    assert!(!bba_crypto::is_valid_canonical_url_host("example.org?q=1"));
 }

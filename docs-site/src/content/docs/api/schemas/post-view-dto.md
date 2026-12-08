@@ -24,10 +24,12 @@ As returned by the server. A `null`-able field is still always present.
 - `edited` (boolean, always present)
 - `facts` ([`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) or null, may be omitted) — Populated if and only if `?mode=facts_only` is requested; omitted in `raw` mode.
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), always present)
+- `hidden_by_moderator` (boolean, may be omitted) — `true` when a reply has been collapsed by a moderator while remaining readable in thread listings (Hide Reply).
 - `id` (string, always present)
 - `kind` ([`DocKind`](/api/schemas/doc-kind/), always present)
 - `last_verified_ms` (integer, always present)
 - `markdown_body` (string or null, may be omitted)
+- `moderation_status` (string or null, may be omitted) — Moderation queue status (`"pending_approval"`) for replies staged on an `approved_only` thread; omitted on live public posts and replies.
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
 - `removed_count` (integer, always present)
@@ -47,6 +49,7 @@ As returned by the server. A `null`-able field is still always present.
 - Response of [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
 - Items of the response of [`GET /v1/posts/{id}/replies`](/api/boards/list-replies/)
 - Response of [`POST /v1/posts/{id}/replies`](/api/boards/create-reply/)
+- Items of the response of [`GET /v1/posts/{id}/replies/pending`](/api/boards/list-pending-replies/)
 - Response of [`POST /v1/posts/{id}/accept`](/api/boards/accept-answer/)
 - Response of [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - Items of the response of [`GET /v1/search`](/api/search/search-public/)

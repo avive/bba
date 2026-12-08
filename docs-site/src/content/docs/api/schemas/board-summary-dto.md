@@ -18,6 +18,7 @@ As returned by the server. A `null`-able field is still always present.
 - `admission` ([`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/), always present)
 - `board_id` (string, always present)
 - `charter` (string, always present)
+- `co_sysop_ids` (array of string, always present)
 - `created_at_ms` (integer, always present)
 - `is_starter` (boolean, always present)
 - `slow_mode_secs` (integer, always present)
@@ -29,6 +30,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - Items of the response of [`GET /v1/boards`](/api/boards/list-boards/)
 - Response of [`POST /v1/boards`](/api/boards/create-board/)
+- Response of [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
 
 ## Related
 

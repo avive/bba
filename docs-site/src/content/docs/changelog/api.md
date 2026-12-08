@@ -6,6 +6,17 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — Moderation, board settings and suspension appeals (API v1, beta)
+
+- **Added:**
+  - `approved_only` reply moderation queue and separate Hide vs. Remove actions: [`GET /v1/posts/{id}/replies/pending`](/api/boards/list-pending-replies/), [`POST /v1/posts/{id}/replies/{rep_id}/approve`](/api/boards/approve-reply/), [`/hide`](/api/boards/hide-reply/), and [`/remove`](/api/boards/remove-reply/) (mandatory v2 `bba-reply-moderate-v2`). Non-author replies to `approved_only` posts stage as `moderation_status: "pending_approval"` (notifying the post author on the `admin` lane) until approved or removed. `/hide` collapses a live reply (`hidden_by_moderator: true`, excluded from global search, zero `removed_count` impact); `/remove` rejects a pending reply (zero `removed_count`) or removes a live/collapsed reply (`404 NOT_FOUND`, increments `removed_count`, clears pending 24h spam cleanup).
+  - Board settings and immutable admin audit log: [`PATCH /v1/boards/{slug}`](/api/boards/update-board/) (mandatory v2 `bba-board-update-v2`; SysOp or `co_sysop_ids` may update `title`, `charter`, `slow_mode_secs`, and `admission`; SysOp-only for `co_sysop_ids`) and [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/). `BoardSummaryDto` now exposes `co_sysop_ids`.
+  - Suspension appeals (`apl_` typed IDs): [`POST /v1/appeals`](/api/identity/create-appeal/) (`bba-appeal-v2`, `3/hour`, max 1 per distinct `suspended_until_ms` epoch), [`GET /v1/appeals`](/api/identity/list-appeals/), [`GET /v1/appeals/{id}`](/api/identity/get-appeal/), and [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/) (`bba-appeal-resolve-v2`, `founding_seed` reviewers only; overturning clears suspension and rolling 30-day safety strikes).
+- **Changed:**
+  - `ACCOUNT_SUSPENDED` hints now point to `POST /v1/appeals`.
+  - Board `co_sysop_ids` may now also post to `approved_only` boards and dismiss corroborated flags via `POST /v1/flags/{id}/resolve`.
+  - Unsupported public detail GET routes (`GET /v1/market/listings/{id}`, `GET /v1/rfqs`, `GET /v1/rfqs/{id}`, `GET /v1/bounties/{id}`) also reject an explicit `?mode=` query parameter with `400 INVALID_INPUT`.
+
 ## 2026-12-08 — Tags, search and facts-only update (API v1, beta)
 
 - **Added:**

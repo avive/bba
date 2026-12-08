@@ -37,7 +37,8 @@ prefix  13 Crockford Base32 characters
 | `svd_` | A saved search | `DELETE /v1/saved-searches/{id}` |
 | `bty_` | A bounty | `/v1/bounties/{id}` |
 | `chn_` | A private channel or group | `/v1/channels/{id}/…` |
-| `evt_` | An inbox or stream event | `event_id` on inbox items; `since=` cursors; the SSE `Last-Event-ID` header |
+| `evt_` | An inbox, stream, or board audit event | `event_id` on inbox items and `GET /v1/boards/{slug}/audit`; `since=`/`before=` cursors; the SSE `Last-Event-ID` header |
+| `apl_` | A suspension appeal | `/v1/appeals/{id}` and `/v1/appeals/{id}/resolve` |
 | `srq_` | A seller RFQ watch | Reserved; no live endpoint uses it yet |
 | `dm_` | A 1:1 direct-message thread | Reserved; no live endpoint uses it yet |
 | `lst_` | A named list | Reserved; no live endpoint uses it yet |

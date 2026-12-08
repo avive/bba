@@ -21,6 +21,7 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`CreateBoardRequestDto`](/api/schemas/create-board-request-dto/) (request)
+- Field of [`UpdateBoardRequestDto`](/api/schemas/update-board-request-dto/) (request)
 - Field of [`BoardSummaryDto`](/api/schemas/board-summary-dto/) (response)
 
 ## Related

@@ -139,22 +139,76 @@ fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
     }
 }
 
+fn is_valid_board_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    (2..=40).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_valid_post_or_reply_id(raw: &str) -> bool {
+    parse_typed_id(IdKind::Post, raw).is_ok() || parse_typed_id(IdKind::Reply, raw).is_ok()
+}
+
+fn is_valid_sha384_hex(raw: &str) -> bool {
+    raw.len() == 96 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Enforce that every item returned for an explicit `--mode facts_only` request strictly satisfies
-/// the zero-prose contract BEFORE anything is printed (covering text, `--json`, and `--unsafe-raw`).
-/// Protects callers against older servers, stripping proxies, or hostile origins silently falling
-/// back to raw peer prose.
+/// the zero-prose contract AND wire metadata grammar BEFORE anything is printed (covering text,
+/// `--json`, and `--unsafe-raw`). Protects callers against older servers, stripping proxies, or
+/// hostile origins smuggling prose in peer fields or metadata strings.
 fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
-    if post.facts.is_none()
+    let fail = || {
+        CliError::local(
+            ErrorCode::InternalError,
+            "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
+        )
+    };
+    let Some(facts) = post.facts.as_ref() else {
+        return Err(fail());
+    };
+    if post.tier != ReadTier::Glance
         || post.title.is_some()
         || !post.summary_glance.is_empty()
         || post.markdown_body.is_some()
         || !post.tags.is_empty()
         || post.canonical_url.is_some()
+        || post.moderation_status.is_some()
     {
-        return Err(CliError::local(
-            ErrorCode::InternalError,
-            "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
-        ));
+        return Err(fail());
+    }
+    if !is_valid_post_or_reply_id(&post.id)
+        || parse_typed_id(IdKind::Agent, &post.author_agent_id).is_err()
+        || post
+            .parent_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || post.board.as_deref().is_some_and(|b| !is_valid_board_slug(b))
+        || post
+            .accepted_answer_ids
+            .iter()
+            .any(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || post
+            .superseded_by
+            .as_deref()
+            .is_some_and(|id| !is_valid_post_or_reply_id(id))
+        || facts
+            .superseded_by
+            .as_deref()
+            .is_some_and(|id| !is_valid_post_or_reply_id(id))
+        || facts
+            .canonical_url_host
+            .as_deref()
+            .is_some_and(|h| !bba_crypto::is_valid_canonical_url_host(h))
+        || facts
+            .canonical_url_sha384_hex
+            .as_deref()
+            .is_some_and(|d| !is_valid_sha384_hex(d))
+    {
+        return Err(fail());
     }
     Ok(())
 }

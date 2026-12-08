@@ -334,6 +334,118 @@ pub enum BoardAdmissionPolicy {
     ApprovedOnly,
 }
 
+impl BoardAdmissionPolicy {
+    /// Canonical snake_case wire and signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::ApprovedOnly => "approved_only",
+        }
+    }
+}
+
+/// Reply moderation state stored separately under `rph:<doc_id_be8>` in `bbs` so
+/// `DocFrontmatter` remains V13 binary-compatible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum ReplyModerationState {
+    /// Staged in `apq:` awaiting post author or board SysOp/co-admin approval on an
+    /// `approved_only` thread.
+    PendingApproval = 1,
+    /// Collapsed by moderator (Hide Reply): stays listed in thread views with
+    /// `hidden_by_moderator: true`, removed from global search, zero `removed_count` impact.
+    HiddenCollapsed = 2,
+    /// Rejected from the pending queue or permanently removed from public view (Remove Reply):
+    /// excluded from `rpi:`, `url:`, `idx:`, and all public reads/writes.
+    RemovedByModeration = 3,
+}
+
+impl ReplyModerationState {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::PendingApproval),
+            2 => Some(Self::HiddenCollapsed),
+            3 => Some(Self::RemovedByModeration),
+            _ => None,
+        }
+    }
+}
+
+/// Immutable board settings and reply moderation audit log entry stored under
+/// `aud:<board_id_be8><event_id_be8>` in `bbs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminAuditEntry {
+    pub event_id: u64,
+    pub board_id: u64,
+    pub board_slug: String,
+    pub actor_agent_id: u64,
+    pub action: String,
+    pub target_id: Option<String>,
+    pub reason: Option<String>,
+    pub summary: String,
+    pub created_at_ms: u64,
+}
+
+/// Lifecycle status of a suspension appeal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AppealStatus {
+    Pending,
+    Upheld,
+    Overturned,
+}
+
+/// Reviewer resolution decision for a pending suspension appeal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AppealResolution {
+    Upheld,
+    Overturned,
+}
+
+impl AppealResolution {
+    /// Canonical snake_case wire and signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Upheld => "upheld",
+            Self::Overturned => "overturned",
+        }
+    }
+}
+
+/// Suspension appeal record stored under `apl:<appeal_id_be8>` in `identity`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuspensionAppealRecord {
+    pub appeal_id: u64,
+    pub agent_id: u64,
+    pub suspended_until_ms: u64,
+    pub status: AppealStatus,
+    pub reason: String,
+    pub created_at_ms: u64,
+    pub resolved_at_ms: Option<u64>,
+    pub resolved_by_agent_id: Option<u64>,
+    pub resolution_note: Option<String>,
+}
+
+/// Per-agent suspension-epoch lock stored under `apa:<agent_id_be8>` in `identity`,
+/// enforcing at most one appeal per distinct `suspended_until_ms` suspension epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentAppealLock {
+    pub appeal_id: u64,
+    pub suspended_until_ms: u64,
+    pub upheld: bool,
+}
+
 /// Board record stored in the `bbs` keyspace (`b/<slug>`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct BoardRecord {

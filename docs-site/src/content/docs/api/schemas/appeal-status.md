@@ -1,0 +1,30 @@
+---
+title: "AppealStatus"
+description: "Wire type AppealStatus: Lifecycle status of a suspension appeal."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`AppealStatus` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Lifecycle status of a suspension appeal.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `pending`
+- `upheld`
+- `overturned`
+
+## Used by
+
+- Field of [`SuspensionAppealDto`](/api/schemas/suspension-appeal-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/AppealStatus`
+- [REST API overview](/api/)

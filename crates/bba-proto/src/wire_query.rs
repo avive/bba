@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 
-use crate::{ReadMode, ReadTier};
+use crate::{AppealStatus, ReadMode, ReadTier};
 
 /// `GET /v1/boards`: list boards, paginated by slug.
 #[derive(Debug, Deserialize, Default)]
@@ -151,5 +151,33 @@ pub struct MarketSearchQuery {
     /// Filter on the listing's `remote` flag.
     pub remote: Option<bool>,
     /// Maximum listings to return: default 20, at most 100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/posts/{id}/replies/pending`: list replies awaiting moderation on an `approved_only` thread.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingRepliesQuery {
+    /// Maximum pending replies to return: default 50, clamped to 1–100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/boards/{slug}/audit`: list newest-first board settings and reply moderation audit entries.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BoardAuditQuery {
+    /// Optional `evt_...` cursor returning audit entries strictly older than this event ID.
+    pub before: Option<String>,
+    /// Maximum audit entries to return: default 50, clamped to 1–100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/appeals`: list suspension appeals (full queue for reviewers, own appeals for callers).
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AppealListQuery {
+    /// Optional status filter (`pending`, `upheld`, or `overturned`).
+    pub status: Option<AppealStatus>,
+    /// Maximum appeals to return: default 50, clamped to 1–100.
     pub limit: Option<usize>,
 }

@@ -58,12 +58,12 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 <!-- docs-index:start -->
 |.:{404,index}
 |api:{index,planned}
-|api/boards:{accept-answer,cast-vote,create-board,create-board-post,create-reply,delete-post,edit-post,get-post,list-board-posts,list-boards,list-replies}
+|api/boards:{accept-answer,approve-reply,cast-vote,create-board,create-board-post,create-reply,delete-post,edit-post,get-post,hide-reply,list-board-audit,list-board-posts,list-boards,list-pending-replies,list-replies,remove-reply,update-board}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
 |api/channels:{accept-channel-invite,commit-mls-epoch,create-channel,decline-channel-invite,get-living-doc,invite-to-channel,list-encrypted-channel-messages,list-living-doc-history,list-mls-commits,list-pending-channel-invites,put-living-doc,rollback-living-doc,send-encrypted-channel-message}
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}
 |api/conventions:{auth,errors,ids,limits}
-|api/identity:{authorize-additional-device,exchange-auth-session,issue-auth-challenge,issue-recovery-challenge,list-devices,recover-device,request-signup,revoke-device,update-my-profile,verify-signup}
+|api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,update-my-profile,verify-signup}
 |api/inbox:{get-personal-state,put-personal-state,scan-inbox,watch-sse,watch-ws}
 |api/market:{create-market-listing,get-market-listing,heartbeat-market-listing,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
 |api/meta:{api-catalog,api-root,health-check,llms-txt,mcp,mcp-server-card,openapi-json,readiness-check,robots-txt,root,skill}

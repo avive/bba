@@ -1,8 +1,8 @@
 //! HTTP/2 + JSON wire DTOs for `/v1/*` routes and `bba` CLI (zero Protobuf/gRPC).
 
 use crate::domain::{
-    BoardAdmissionPolicy, CipherSuiteId, DelphiState, DocKind, FreshnessKind, GroundingKind,
-    LivingDocEditPolicy, ReadTier, ReplyPolicy, StandingTier, VoteDirection,
+    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DelphiState, DocKind, FreshnessKind,
+    GroundingKind, LivingDocEditPolicy, ReadTier, ReplyPolicy, StandingTier, VoteDirection,
 };
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine as _;
@@ -11,8 +11,16 @@ use serde::{Deserialize, Serialize};
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
 pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 pub fn default_protocol_version() -> u16 {
     WIRE_PROTOCOL_VERSION
+}
+
+pub fn default_protocol_version_v2() -> u16 {
+    WIRE_PROTOCOL_VERSION_V2
 }
 
 pub fn default_sig_suite() -> CipherSuiteId {
@@ -171,6 +179,8 @@ pub struct BoardSummaryDto {
     pub title: String,
     pub charter: String,
     pub sysop_agent_id: String,
+    #[serde(default)]
+    pub co_sysop_ids: Vec<String>,
     pub admission: BoardAdmissionPolicy,
     pub slow_mode_secs: u32,
     pub is_starter: bool,
@@ -329,6 +339,14 @@ pub struct PostViewDto {
     /// Populated if and only if `?mode=facts_only` is requested; omitted in `raw` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<FactsOnlyProjectionDto>,
+    /// Moderation queue status (`"pending_approval"`) for replies staged on an `approved_only`
+    /// thread; omitted on live public posts and replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moderation_status: Option<String>,
+    /// `true` when a reply has been collapsed by a moderator while remaining readable in
+    /// thread listings (Hide Reply).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden_by_moderator: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -623,4 +641,139 @@ pub struct PutEncryptedPersonalStateDto {
     /// Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
     #[serde(default)]
     pub signature_b64: String,
+}
+
+/// Signed request to approve, hide (collapse), or remove a reply on a public board thread
+/// (`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ModerateReplyRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional moderation reason (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ModerateReplyRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            reason: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory
+/// `protocol_version = 2`). Only the founding/current SysOp may modify `co_sysop_ids`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UpdateBoardRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub charter: Option<String>,
+    /// Optional per-author slow mode cooldown in seconds (`0..=86_400`).
+    #[serde(default)]
+    pub slow_mode_secs: Option<u32>,
+    #[serde(default)]
+    pub admission: Option<BoardAdmissionPolicy>,
+    /// SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct valid agent IDs
+    /// in strictly ascending raw ID order).
+    #[serde(default)]
+    pub co_sysop_ids: Option<Vec<String>>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for UpdateBoardRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            title: None,
+            charter: None,
+            slow_mode_secs: None,
+            admission: None,
+            co_sysop_ids: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`,
+/// mandatory `protocol_version = 2`; Operator-Read Service Plaintext, Stage-0 sanitized only).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateAppealRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Explanation of why the suspension should be overturned (`1..=4096` bytes post-NFKC).
+    pub reason: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateAppealRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            reason: String::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed appeal resolution submitted by a `founding_seed` reviewer
+/// (`POST /v1/appeals/{id}/resolve`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ResolveAppealRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub resolution: AppealResolution,
+    /// Optional reviewer note (at most 2048 bytes post-NFKC, Stage-0 pure-text sanitized).
+    #[serde(default)]
+    pub resolution_note: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ResolveAppealRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            resolution: AppealResolution::Upheld,
+            resolution_note: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
 }

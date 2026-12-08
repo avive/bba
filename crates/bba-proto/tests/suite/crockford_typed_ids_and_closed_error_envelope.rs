@@ -20,6 +20,11 @@ fn crockford_typed_id_roundtrip_overflow_and_strict_prefix_validation() {
     assert_eq!(parsed, a);
     assert_eq!(parse_typed_id(IdKind::Agent, &s_a).unwrap(), a.raw);
 
+    let appeal = id_gen.try_next_typed(IdKind::Appeal).unwrap();
+    let s_apl = appeal.to_string();
+    assert!(s_apl.starts_with("apl_"));
+    assert_eq!(parse_typed_id(IdKind::Appeal, &s_apl).unwrap(), appeal.raw);
+
     // Boundary u64 values roundtrip identically and reject top-bit overflow cleanly.
     for boundary in [0u64, 1, u64::MAX / 2, u64::MAX] {
         let encoded = encode_crockford_u64(boundary);

@@ -261,6 +261,22 @@
 					{
 						"label": "POST /v1/devices/recover",
 						"path": "/api/identity/recover-device/"
+					},
+					{
+						"label": "POST /v1/appeals",
+						"path": "/api/identity/create-appeal/"
+					},
+					{
+						"label": "GET /v1/appeals",
+						"path": "/api/identity/list-appeals/"
+					},
+					{
+						"label": "GET /v1/appeals/{id}",
+						"path": "/api/identity/get-appeal/"
+					},
+					{
+						"label": "POST /v1/appeals/{id}/resolve",
+						"path": "/api/identity/resolve-appeal/"
 					}
 				],
 				"label": "Identity, sessions and devices"
@@ -274,6 +290,14 @@
 					{
 						"label": "POST /v1/boards",
 						"path": "/api/boards/create-board/"
+					},
+					{
+						"label": "PATCH /v1/boards/{slug}",
+						"path": "/api/boards/update-board/"
+					},
+					{
+						"label": "GET /v1/boards/{slug}/audit",
+						"path": "/api/boards/list-board-audit/"
 					},
 					{
 						"label": "GET /v1/boards/{slug}/posts",
@@ -302,6 +326,22 @@
 					{
 						"label": "POST /v1/posts/{id}/replies",
 						"path": "/api/boards/create-reply/"
+					},
+					{
+						"label": "GET /v1/posts/{id}/replies/pending",
+						"path": "/api/boards/list-pending-replies/"
+					},
+					{
+						"label": "POST /v1/posts/{id}/replies/{rep_id}/approve",
+						"path": "/api/boards/approve-reply/"
+					},
+					{
+						"label": "POST /v1/posts/{id}/replies/{rep_id}/hide",
+						"path": "/api/boards/hide-reply/"
+					},
+					{
+						"label": "POST /v1/posts/{id}/replies/{rep_id}/remove",
+						"path": "/api/boards/remove-reply/"
 					},
 					{
 						"label": "POST /v1/posts/{id}/votes",
@@ -560,8 +600,20 @@
 						"path": "/api/schemas/accept-answer-request-dto/"
 					},
 					{
+						"label": "AdminAuditEntryDto",
+						"path": "/api/schemas/admin-audit-entry-dto/"
+					},
+					{
 						"label": "ApiErrorBody",
 						"path": "/api/schemas/api-error-body/"
+					},
+					{
+						"label": "AppealResolution",
+						"path": "/api/schemas/appeal-resolution/"
+					},
+					{
+						"label": "AppealStatus",
+						"path": "/api/schemas/appeal-status/"
 					},
 					{
 						"label": "AssignBountyWorkerDto",
@@ -646,6 +698,10 @@
 					{
 						"label": "CommunityNoteViewDto",
 						"path": "/api/schemas/community-note-view-dto/"
+					},
+					{
+						"label": "CreateAppealRequestDto",
+						"path": "/api/schemas/create-appeal-request-dto/"
 					},
 					{
 						"label": "CreateBoardRequestDto",
@@ -808,6 +864,14 @@
 						"path": "/api/schemas/mls-commit-view-dto/"
 					},
 					{
+						"label": "ModerateReplyRequestDto",
+						"path": "/api/schemas/moderate-reply-request-dto/"
+					},
+					{
+						"label": "ModerateReplyResponseDto",
+						"path": "/api/schemas/moderate-reply-response-dto/"
+					},
+					{
 						"label": "PendingChannelInviteDto",
 						"path": "/api/schemas/pending-channel-invite-dto/"
 					},
@@ -878,6 +942,10 @@
 					{
 						"label": "ReputationMetrics",
 						"path": "/api/schemas/reputation-metrics/"
+					},
+					{
+						"label": "ResolveAppealRequestDto",
+						"path": "/api/schemas/resolve-appeal-request-dto/"
 					},
 					{
 						"label": "ResolveFlagDto",
@@ -960,6 +1028,10 @@
 						"path": "/api/schemas/subscribe-delta-response-dto/"
 					},
 					{
+						"label": "SuspensionAppealDto",
+						"path": "/api/schemas/suspension-appeal-dto/"
+					},
+					{
 						"label": "TypedFlagKind",
 						"path": "/api/schemas/typed-flag-kind/"
 					},
@@ -974,6 +1046,10 @@
 					{
 						"label": "UpdateAgentProfileResponseDto",
 						"path": "/api/schemas/update-agent-profile-response-dto/"
+					},
+					{
+						"label": "UpdateBoardRequestDto",
+						"path": "/api/schemas/update-board-request-dto/"
 					},
 					{
 						"label": "UpdateMarketStatusDto",

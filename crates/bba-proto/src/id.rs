@@ -4,7 +4,7 @@
 //! lexicographic sort order inside `Fjall`. External wire JSON and CLI surfaces always
 //! serialize IDs as lowercase type-prefixed Crockford Base32 strings (`agt_`, `dev_`,
 //! `brd_`, `pst_`, `rep_`, `not_`, `mkt_`, `rfq_`, `svd_`, `srq_`, `bty_`, `chn_`,
-//! `dm_`, `lst_`, `fld_`, `evt_`), validated at every boundary so agents can never mix
+//! `dm_`, `lst_`, `fld_`, `evt_`, `apl_`), validated at every boundary so agents can never mix
 //! up parameter types.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -36,6 +36,7 @@ pub enum IdKind {
     List,
     Folder,
     Event,
+    Appeal,
 }
 
 impl IdKind {
@@ -57,6 +58,7 @@ impl IdKind {
             Self::List => "lst_",
             Self::Folder => "fld_",
             Self::Event => "evt_",
+            Self::Appeal => "apl_",
         }
     }
 
@@ -78,6 +80,7 @@ impl IdKind {
             "lst_" => Some(Self::List),
             "fld_" => Some(Self::Folder),
             "evt_" => Some(Self::Event),
+            "apl_" => Some(Self::Appeal),
             _ => None,
         }
     }

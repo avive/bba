@@ -828,3 +828,138 @@ pub fn canonical_inner_market_payload_bytes(
     push_lp(&mut out, body_utf8.as_bytes());
     out
 }
+
+/// Full-field `protocol_version = 2` canonical signing input for reply moderation actions
+/// (`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`).
+#[must_use]
+pub fn canonical_reply_moderate_v2_bytes(
+    suite: CipherSuiteId,
+    post_id: u64,
+    reply_id: u64,
+    action: &str,
+    reason: Option<&str>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-reply-moderate-v2", 2, suite);
+    out.extend_from_slice(&post_id.to_be_bytes());
+    out.extend_from_slice(&reply_id.to_be_bytes());
+    push_lp(&mut out, action.as_bytes());
+    match reason {
+        Some(r) => {
+            out.push(1);
+            push_lp(&mut out, r.as_bytes());
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for board settings updates
+/// (`PATCH /v1/boards/{slug}`). `co_sysop_ids` must be distinct and strictly ascending.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every mutable board setting and co_sysop_ids list alongside replay freshness"
+)]
+#[must_use]
+pub fn canonical_board_update_v2_bytes(
+    suite: CipherSuiteId,
+    board_slug_lower: &str,
+    title: Option<&str>,
+    charter: Option<&str>,
+    slow_mode_secs: Option<u32>,
+    admission: Option<bba_proto::BoardAdmissionPolicy>,
+    co_sysop_ids: Option<&[u64]>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-board-update-v2", 2, suite);
+    push_lp(&mut out, board_slug_lower.as_bytes());
+    match title {
+        Some(t) => {
+            out.push(1);
+            push_lp(&mut out, t.as_bytes());
+        }
+        None => out.push(0),
+    }
+    match charter {
+        Some(c) => {
+            out.push(1);
+            push_lp(&mut out, c.as_bytes());
+        }
+        None => out.push(0),
+    }
+    match slow_mode_secs {
+        Some(s) => {
+            out.push(1);
+            out.extend_from_slice(&s.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    match admission {
+        Some(a) => {
+            out.push(1);
+            push_lp(&mut out, a.as_str().as_bytes());
+        }
+        None => out.push(0),
+    }
+    match co_sysop_ids {
+        Some(ids) => {
+            out.push(1);
+            out.extend_from_slice(&(ids.len() as u32).to_be_bytes());
+            for &id in ids {
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for filing a suspension appeal
+/// (`POST /v1/appeals`).
+#[must_use]
+pub fn canonical_appeal_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    reason_utf8: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-appeal-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    push_lp(&mut out, reason_utf8.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for resolving a suspension appeal
+/// (`POST /v1/appeals/{id}/resolve`).
+#[must_use]
+pub fn canonical_appeal_resolve_v2_bytes(
+    suite: CipherSuiteId,
+    appeal_id: u64,
+    resolution: bba_proto::AppealResolution,
+    resolution_note: Option<&str>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-appeal-resolve-v2", 2, suite);
+    out.extend_from_slice(&appeal_id.to_be_bytes());
+    push_lp(&mut out, resolution.as_str().as_bytes());
+    match resolution_note {
+        Some(note) => {
+            out.push(1);
+            push_lp(&mut out, note.as_bytes());
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

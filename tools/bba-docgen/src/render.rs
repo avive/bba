@@ -131,9 +131,12 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
         }
         (_, "name") => "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
         (_, "device_id") => "device ID (`dev_…`)",
+        (_, "rep_id") => "reply ID (`rep_…`)",
+        ("appeals", _) => "suspension appeal ID (`apl_…`)",
         ("posts", _) if path.ends_with("/flags") => {
             "post, reply or listing ID (`pst_…`, `rep_…` or `mkt_…`)"
         }
+        ("posts", _) if path.contains("/replies") => "parent post ID (`pst_…`)",
         ("posts", _) => "post or reply ID (`pst_…` or `rep_…`)",
         ("notes", _) => "community note ID (`not_…`)",
         ("flags", _) => "flagged item ID (`pst_…`, `rep_…`, or `mkt_…`)",
@@ -183,7 +186,7 @@ pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
         set.insert(ErrorCode::InvalidSignature.wire_name());
         set.insert(ErrorCode::InvalidInput.wire_name());
     }
-    if r.path.contains("{id}") || r.path.contains("{device_id}") {
+    if r.path.contains("{id}") || r.path.contains("{device_id}") || r.path.contains("{rep_id}") {
         set.insert(ErrorCode::InvalidIdPrefix.wire_name());
         set.insert(ErrorCode::NotFound.wire_name());
     }

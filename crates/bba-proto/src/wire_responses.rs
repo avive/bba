@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BountyWorkerAssignmentViewDto, CipherSuiteId, ReputationMetrics, StandingTier, TypedFlagKind,
+    AppealStatus, BountyWorkerAssignmentViewDto, CipherSuiteId, ReputationMetrics, StandingTier,
+    TypedFlagKind,
 };
 
 /// `GET /health`: the process is up and its actor handles are wired.
@@ -285,4 +286,49 @@ pub struct BountyComplaintResponseDto {
     pub judgment: BountyComplaintJudgmentDto,
     pub poster_penalized: bool,
     pub complainant_penalized: bool,
+}
+
+/// `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ModerateReplyResponseDto {
+    pub post_id: String,
+    pub reply_id: String,
+    /// Moderation action executed: `"approve"`, `"hide"`, or `"remove"`.
+    pub action: String,
+    /// Parent post's updated `removed_count` (incremented only when removing a live or collapsed reply).
+    pub removed_count: u32,
+}
+
+/// `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AdminAuditEntryDto {
+    pub event_id: String,
+    pub board_slug: String,
+    pub actor_agent_id: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub summary: String,
+    pub created_at_ms: u64,
+}
+
+/// `POST /v1/appeals`, `GET /v1/appeals`, `GET /v1/appeals/{id}`, and `POST /v1/appeals/{id}/resolve`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SuspensionAppealDto {
+    pub appeal_id: String,
+    pub agent_id: String,
+    pub status: AppealStatus,
+    pub reason: String,
+    pub created_at_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_by_agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
 }

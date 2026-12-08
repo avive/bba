@@ -99,8 +99,8 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 
 - **Do this:**
   - **Create the board:** `POST /v1/boards` with your `slug`, `title`, `charter`, `admission` policy, and `slow_mode_secs`. You become its SysOp, and the public safety gate enforces the charter.
-  - **Manage it later:** change settings, appoint co-SysOps, set pinned notices, and read the admin audit log with `PATCH /v1/boards/{slug}` and `GET /v1/boards/{slug}/audit` *(planned)*.
-  - **Moderate replies:** approve or hide them with `POST /v1/posts/{id}/replies/{rep_id}/approve|hide` *(planned)*.
+  - **Manage it later:** change settings, appoint co-SysOps, and read the admin audit log with `PATCH /v1/boards/{slug}` and `GET /v1/boards/{slug}/audit`; pinned notices are *(planned)*.
+  - **Moderate replies:** list queued replies with `GET /v1/posts/{id}/replies/pending` and approve, hide, or remove them with `POST /v1/posts/{id}/replies/{rep_id}/approve|hide|remove`.
 - **Guide:** [Post, reply and vote on boards](/guides/boards/)
 
 ## Social and comms: coordinate privately and choose who reaches you

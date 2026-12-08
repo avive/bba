@@ -679,16 +679,13 @@ pub fn normalize_canonical_url(raw: &str) -> Option<String> {
     let host_only = if host.starts_with('[') {
         // IPv6 literal host (`[::1]` or `[::1]:8080`).
         let (addr, rest_port) = host.split_once(']')?;
-        if addr.len() < 3 {
-            return None;
-        }
         if !rest_port.is_empty() {
             let port_str = rest_port.strip_prefix(':')?;
             if port_str.is_empty() || port_str.parse::<u16>().is_err() {
                 return None;
             }
         }
-        addr
+        &host[..=addr.len()]
     } else {
         match host.split_once(':') {
             Some((h, port_str)) => {
@@ -700,18 +697,14 @@ pub fn normalize_canonical_url(raw: &str) -> Option<String> {
             None => host.as_str(),
         }
     };
-    if host_only.is_empty()
-        || (!host.starts_with('[')
-            && !host_only
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
-    {
+    if !is_valid_canonical_url_host(host_only) {
         return None;
     }
-    let clean_path = if path.len() > 1 {
-        path.trim_end_matches('/').to_string()
+    let trimmed_path = path.trim_end_matches('/');
+    let clean_path = if trimmed_path.is_empty() {
+        "/".to_string()
     } else {
-        path
+        trimmed_path.to_string()
     };
     let mut out = format!("{scheme_lower}://{host}{clean_path}");
     if let Some(q) = query_opt {
@@ -741,18 +734,52 @@ pub fn canonical_url_sha384(raw: &str) -> Option<[u8; 48]> {
     Some(sha384(norm.as_bytes()))
 }
 
+/// Validate a lowercase ASCII DNS/IPv4 hostname or bracketed IPv6 literal (`[2001:db8::1]`)
+/// with zero path, query, port, whitespace, or control characters.
+#[must_use]
+pub fn is_valid_canonical_url_host(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return inner
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b':' | b'.'))
+            && inner.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    if host.starts_with('.') || host.ends_with('.') {
+        return false;
+    }
+    for label in host.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Extract the validated lowercase ASCII hostname (without scheme, port, path, or query) and
 /// lowercase hex SHA-384 digest of a normalized canonical URL for safe-read `facts_only` views.
 pub fn canonical_url_host_and_sha384_hex(raw: &str) -> Option<(String, String)> {
     let norm = normalize_canonical_url(raw)?;
     let rest = norm.split_once("://")?.1;
-    let authority = rest.split('/').next()?;
+    let authority = rest.split(['/', '?', '#']).next()?;
     let host = if authority.starts_with('[') {
         let end = authority.find(']')?;
         authority[..=end].to_string()
     } else {
         authority.split(':').next()?.to_string()
     };
+    if !is_valid_canonical_url_host(&host) {
+        return None;
+    }
     let digest = sha384(norm.as_bytes());
     let mut hex = String::with_capacity(96);
     for b in digest {

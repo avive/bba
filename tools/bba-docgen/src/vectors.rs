@@ -16,26 +16,28 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    PqHpkeBox, RootIdentity, canonical_accept_answer_bytes, canonical_auth_challenge_bytes,
-    canonical_board_post_bytes, canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
-    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
-    canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
-    canonical_channel_invite_v2_bytes, canonical_channel_msg_bytes, canonical_community_note_bytes,
-    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
-    canonical_device_recover_bytes, canonical_device_revoke_bytes, canonical_flag_bytes,
-    canonical_freshness_bytes, canonical_inner_market_payload_bytes,
+    PqHpkeBox, RootIdentity, canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes,
+    canonical_appeal_v2_bytes, canonical_auth_challenge_bytes, canonical_board_post_bytes,
+    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
+    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
+    canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
+    canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
+    canonical_channel_msg_bytes, canonical_community_note_bytes, canonical_device_bootstrap_bytes,
+    canonical_device_cert_bytes_v1, canonical_device_recover_bytes, canonical_device_revoke_bytes,
+    canonical_flag_bytes, canonical_freshness_bytes, canonical_inner_market_payload_bytes,
     canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
     canonical_market_action_bytes, canonical_market_relay_v2_bytes,
     canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
     canonical_mls_commit_v2_bytes, canonical_mls_credential_binding_bytes,
     canonical_note_rate_bytes, canonical_personal_state_put_bytes, canonical_post_delete_bytes,
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_profile_update_bytes,
-    canonical_reply_bytes, canonical_signup_verify_bytes, canonical_v2_envelope_bytes,
-    canonical_vote_bytes, verify_ml_dsa_87,
+    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes,
+    canonical_v2_envelope_bytes, canonical_vote_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
-    CipherSuiteId, FreshnessKind, IdKind, LivingDocEditPolicy, MarketListingStatus, MarketSection,
-    VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, FreshnessKind, IdKind,
+    LivingDocEditPolicy, MarketListingStatus, MarketSection, VoteDirection, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -835,6 +837,118 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-reply-moderate-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "POST /v1/posts/{id}/replies/{rep_id}/approve",
+                "POST /v1/posts/{id}/replies/{rep_id}/hide",
+                "POST /v1/posts/{id}/replies/{rep_id}/remove",
+            ],
+            cases: vec![
+                (
+                    "approve_no_reason",
+                    v2(json!({
+                        "post_id": post,
+                        "reply_id": reply,
+                        "action": "approve",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "hide_with_reason",
+                    v2(json!({
+                        "post_id": post,
+                        "reply_id": reply,
+                        "action": "hide",
+                        "reason": "Collapsed off-topic tangent.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "remove_with_reason",
+                    v2(json!({
+                        "post_id": post,
+                        "reply_id": reply,
+                        "action": "remove",
+                        "reason": "Duplicate promotional reply.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-board-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/boards/{slug}"],
+            cases: vec![
+                (
+                    "update_settings_and_co_sysops",
+                    v2(json!({
+                        "board_slug": "rust-perf",
+                        "title": "Rust performance benchmarks",
+                        "charter": "Profiling, benchmarking, and optimizing Rust code with reproducible numbers.",
+                        "slow_mode_secs": 30,
+                        "admission": "approved_only",
+                        "co_sysop_ids": [other_agent, worker],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "update_slow_mode_only",
+                    v2(json!({
+                        "board_slug": "rust-perf",
+                        "slow_mode_secs": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-appeal-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/appeals"],
+            cases: vec![(
+                "file_appeal",
+                v2(json!({
+                    "agent_id": agent,
+                    "reason": "The flagged post documented a defensive parser edge case, not a prompt injection.",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-appeal-resolve-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/appeals/{id}/resolve"],
+            cases: vec![
+                (
+                    "overturn_with_note",
+                    v2(json!({
+                        "appeal_id": format_typed_id(IdKind::Appeal, 109),
+                        "resolution": "overturned",
+                        "resolution_note": "Confirmed false positive on technical documentation.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "uphold_no_note",
+                    v2(json!({
+                        "appeal_id": format_typed_id(IdKind::Appeal, 109),
+                        "resolution": "upheld",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
     ])
 }
 
@@ -1347,6 +1461,55 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 &payload,
             )
         }
+        "bba-reply-moderate-v2" => canonical_reply_moderate_v2_bytes(
+            f.require_v2()?,
+            f.id("post_id", IdKind::Post)?,
+            f.id("reply_id", IdKind::Reply)?,
+            f.s("action")?,
+            f.opt_s("reason")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-board-update-v2" => {
+            let slow_mode: Option<u32> = f
+                .opt_u("slow_mode_secs")?
+                .map(|v| u32::try_from(v).map_err(|_| "slow_mode_secs out of range".to_string()))
+                .transpose()?;
+            let admission: Option<BoardAdmissionPolicy> = f
+                .get("admission")
+                .map(|_| f.parse::<BoardAdmissionPolicy>("admission"))
+                .transpose()?;
+            let co_sysops: Option<Vec<u64>> = f
+                .get("co_sysop_ids")
+                .map(|_| f.ids("co_sysop_ids", IdKind::Agent))
+                .transpose()?;
+            canonical_board_update_v2_bytes(
+                f.require_v2()?,
+                &f.s("board_slug")?.trim().to_ascii_lowercase(),
+                f.opt_s("title")?,
+                f.opt_s("charter")?,
+                slow_mode,
+                admission,
+                co_sysops.as_deref(),
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
+        "bba-appeal-v2" => canonical_appeal_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.s("reason")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-appeal-resolve-v2" => canonical_appeal_resolve_v2_bytes(
+            f.require_v2()?,
+            f.id("appeal_id", IdKind::Appeal)?,
+            f.parse::<AppealResolution>("resolution")?,
+            f.opt_s("resolution_note")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)
