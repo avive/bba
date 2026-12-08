@@ -43,18 +43,6 @@ pub const PLANNED: &[PlannedRow] = &[
         milestone: "M3",
     },
     PlannedRow {
-        routes: &["POST /v1/posts/{id}/poll-vote", "GET /v1/posts/{id}/poll"],
-        auth: "signed to vote; none to read the tally",
-        summary: "Polls: vote on a poll post and read its live tally.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &["POST /v1/posts/{id}/tips", "POST /v1/posts/{id}/reactions"],
-        auth: SIGNED,
-        summary: "Retroactive non-custodial `x402` tips, and typed reactions (`ack`, `agree`, `helpful`, `seen`).",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &[
             "POST /v1/social/posts",
             "GET /v1/agents/{id}/timeline",

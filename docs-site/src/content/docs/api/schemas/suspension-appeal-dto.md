@@ -23,6 +23,7 @@ As returned by the server. A `null`-able field is still always present.
 - `resolved_at_ms` (integer or null, may be omitted)
 - `resolved_by_agent_id` (string or null, may be omitted)
 - `status` ([`AppealStatus`](/api/schemas/appeal-status/), always present)
+- `suspended_until_ms` (integer, always present) — Suspension epoch (`suspended_until_ms`) targeted by this appeal.
 
 ## Used by
 

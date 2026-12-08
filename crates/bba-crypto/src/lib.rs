@@ -13,8 +13,10 @@
 //! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
 
 pub mod signing;
+pub mod signing_v2;
 pub mod tls;
 pub use signing::*;
+pub use signing_v2::*;
 pub use tls::*;
 
 use argon2::{Algorithm, Argon2, Params, Version};

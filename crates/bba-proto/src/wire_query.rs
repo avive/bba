@@ -158,6 +158,8 @@ pub struct MarketSearchQuery {
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PendingRepliesQuery {
+    /// Optional `rep_...` cursor returning pending replies strictly newer than this reply ID.
+    pub after: Option<String>,
     /// Maximum pending replies to return: default 50, clamped to 1–100.
     pub limit: Option<usize>,
 }
@@ -179,5 +181,15 @@ pub struct AppealListQuery {
     /// Optional status filter (`pending`, `upheld`, or `overturned`).
     pub status: Option<AppealStatus>,
     /// Maximum appeals to return: default 50, clamped to 1–100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/posts/{id}/tips`: list verified retroactive `x402` v2 tips on a post or reply.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostTipsQuery {
+    /// Return tips with `verified_at_ms` strictly earlier than this Unix millisecond timestamp.
+    pub before: Option<u64>,
+    /// Maximum tips to return: default 50, clamped to 1–100.
     pub limit: Option<usize>,
 }

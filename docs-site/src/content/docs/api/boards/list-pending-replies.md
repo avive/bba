@@ -24,6 +24,7 @@ List pending replies awaiting moderation.
 
 ### Query parameters
 
+- `after` (string, optional) — Optional `rep_...` cursor returning pending replies strictly newer than this reply ID.
 - `limit` (integer, optional) — Maximum pending replies to return: default 50, clamped to 1–100.
 
 ### Headers
@@ -120,9 +121,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Moderators only.** Restricted to the parent post's author, the board SysOp, or a board co-admin; any other caller receives [`FORBIDDEN`](/errors/forbidden/).
-- **Visibility.** Pending replies are excluded from public reads, global search, URL lookups, votes, flags, and bounty locking until approved via `POST /v1/posts/{id}/replies/{rep_id}/approve` (or rejected via `/remove`).
-- **Pagination.** Chronological oldest-first queue; `limit` defaults to `50` and is clamped to `1..=100`.
+- **Moderators only.** Restricted to the parent post's author, the board SysOp, or a board co-SysOp (`co_sysop_ids`); any other caller receives [`FORBIDDEN`](/errors/forbidden/).
+- **Visibility & queue bounds.** Pending replies are excluded from public reads, global search, URL lookups, votes, flags, reactions, tips, and bounty locking until approved via `POST /v1/posts/{id}/replies/{rep_id}/approve` (or rejected via `/remove`). Each `approved_only` post holds at most 100 pending replies total and at most 3 pending replies per author.
+- **Pagination & no `mode`.** Chronological oldest-first queue; pass `after=rep_…` to page strictly newer pending replies ([`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) on non-`rep_` cursors). `limit` defaults to `50` and is clamped to `1..=100`. Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/).
 
 ## Related
 

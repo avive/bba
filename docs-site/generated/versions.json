@@ -8,9 +8,13 @@
       ],
       "v2_accepted_on": [
         "boards.approve_reply",
+        "boards.cast_poll_vote",
+        "boards.create_board_post",
         "boards.edit_post",
         "boards.hide_reply",
         "boards.remove_reply",
+        "boards.set_reaction",
+        "boards.tip_post",
         "boards.update_board",
         "bounties.assign_bounty_worker",
         "bounties.complain_unpaid_bounty",

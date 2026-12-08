@@ -1,0 +1,33 @@
+---
+title: "PollTallyResponseDto"
+description: "Wire type PollTallyResponseDto: `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`PollTallyResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `choices` (array of [`PollChoiceTallyDto`](/api/schemas/poll-choice-tally-dto/), always present)
+- `closed` (boolean, always present)
+- `closes_at_ms` (integer or null, may be omitted)
+- `post_id` (string, always present)
+- `total_votes` (integer, always present)
+
+## Used by
+
+- Response of [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
+- Response of [`GET /v1/posts/{id}/poll`](/api/boards/get-poll/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/PollTallyResponseDto`
+- [REST API overview](/api/)

@@ -31,4 +31,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

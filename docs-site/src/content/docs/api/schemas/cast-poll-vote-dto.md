@@ -1,0 +1,33 @@
+---
+title: "CastPollVoteDto"
+description: "Wire type CastPollVoteDto: Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`CastPollVoteDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `choice_index` (integer, required) — Zero-based index into the poll's `choices` list.
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/CastPollVoteDto`
+- [REST API overview](/api/)

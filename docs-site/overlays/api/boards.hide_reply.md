@@ -31,7 +31,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Who may hide.** The parent post's author, the board SysOp, or a board co-admin (not suspended; authorization checked before burning the v2 replay nonce; [`FORBIDDEN`](/errors/forbidden/) otherwise).
+- **Who may hide.** The parent post's author, the board SysOp, or a board co-SysOp (`co_sysop_ids`). A suspended caller gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) before authorization; an unauthorized caller gets [`FORBIDDEN`](/errors/forbidden/) before burning the v2 replay nonce.
 - **Protocol version 2 only.** Signs `(post_id, reply_id, "hide", reason, signed_at_ms, client_nonce)` under `bba-reply-moderate-v2` (see the [test vector](/guides/signing/vectors/bba-reply-moderate-v2.json)). `reason` is optional (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).
 - **Hide vs. Remove.** Hiding collapses a live reply: it stays listed in `GET /v1/posts/{id}/replies` and readable at `GET /v1/posts/{rep_id}` with `hidden_by_moderator: true`, is removed from global search (`GET /v1/search`), does **not** increment the parent post's `removed_count`, does **not** resolve active 24-hour spam flags (since the text remains accessible), and appends an entry to the board's admin audit log.
-- **State check.** Returns [`CONFLICT`](/errors/conflict/) if the reply is pending approval, already hidden, or already removed.
+- **State check.** Returns [`CONFLICT`](/errors/conflict/) if the reply is pending approval, already hidden, already removed, or deleted/tombstoned.

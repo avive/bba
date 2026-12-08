@@ -1134,6 +1134,10 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         grounding,
         require_lived_or_verified: require_lived,
         canonical_url,
+        poll_choices: None,
+        poll_closes_at_ms: None,
+        signed_at_ms: None,
+        client_nonce_b64: None,
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::new(&opts.server_url);

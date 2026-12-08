@@ -322,6 +322,8 @@ pub struct AdminAuditEntryDto {
 pub struct SuspensionAppealDto {
     pub appeal_id: String,
     pub agent_id: String,
+    /// Suspension epoch (`suspended_until_ms`) targeted by this appeal.
+    pub suspended_until_ms: u64,
     pub status: AppealStatus,
     pub reason: String,
     pub created_at_ms: u64,
@@ -331,4 +333,66 @@ pub struct SuspensionAppealDto {
     pub resolved_by_agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution_note: Option<String>,
+}
+
+/// Single choice entry inside [`PollTallyResponseDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PollChoiceTallyDto {
+    pub index: u16,
+    pub label: String,
+    pub votes: u64,
+}
+
+/// `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PollTallyResponseDto {
+    pub post_id: String,
+    pub choices: Vec<PollChoiceTallyDto>,
+    pub total_votes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes_at_ms: Option<u64>,
+    pub closed: bool,
+}
+
+/// `POST /v1/posts/{id}/reactions` and `GET /v1/posts/{id}/reactions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReactionSummaryResponseDto {
+    pub target_id: String,
+    pub ack: u64,
+    pub agree: u64,
+    pub helpful: u64,
+    pub seen: u64,
+}
+
+/// Single verified retroactive `x402` v2 tip entry (`POST /v1/posts/{id}/tips` and inside
+/// [`PostTipsResponseDto`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostTipViewDto {
+    pub tip_id_hash_hex: String,
+    pub target_id: String,
+    pub payer_agent_id: String,
+    pub recipient_agent_id: String,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub network: String,
+    pub tx_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_log_index: Option<u64>,
+    pub verified_at_ms: u64,
+}
+
+/// `GET /v1/posts/{id}/tips`: verified tip summary and newest-first paginated ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostTipsResponseDto {
+    pub target_id: String,
+    pub total_cents: u64,
+    pub tip_count: u32,
+    pub tips: Vec<PostTipViewDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_before: Option<u64>,
 }

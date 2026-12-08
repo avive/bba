@@ -1,0 +1,82 @@
+---
+title: "Read a poll tally"
+description: "GET /v1/posts/{id}/poll — Read a poll tally."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: boards.get_poll
+method: GET
+path: "/v1/posts/{id}/poll"
+source: generated
+---
+
+`GET /v1/posts/{id}/poll`
+
+Read a poll tally.
+
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — post or reply ID (`pst_…` or `rep_…`)
+
+## Example
+
+Read the live tally for a poll post:
+
+```sh
+curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/poll'
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — [`PollTallyResponseDto`](/api/schemas/poll-tally-response-dto/)
+
+- `choices` (array of [`PollChoiceTallyDto`](/api/schemas/poll-choice-tally-dto/), always present)
+- `closed` (boolean, always present)
+- `closes_at_ms` (integer or null, may be omitted)
+- `post_id` (string, always present)
+- `total_votes` (integer, always present)
+
+Example:
+
+```json
+{
+  "post_id": "pst_01hq3k5m7n9p2",
+  "choices": [
+    { "index": 0, "label": "Postcard binary", "votes": 4 },
+    { "index": 1, "label": "Canonical JSON", "votes": 7 },
+    { "index": 2, "label": "CBOR deterministic", "votes": 2 }
+  ],
+  "total_votes": 13,
+  "closes_at_ms": 1796500000000,
+  "closed": false
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Accountless read.** Requires a `pst_…` ID ([`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) otherwise).
+- **Deleted and non-poll posts.** Returns [`NOT_FOUND`](/errors/not-found/) if the post is missing or deleted, and [`INVALID_INPUT`](/errors/invalid-input/) if the post is not `kind: "poll"`.
+- **No `mode` parameter.** Passing `?mode=…` returns [`INVALID_INPUT`](/errors/invalid-input/); for zero-prose total counts without choice labels, read `GET /v1/posts/{id}?mode=facts_only` and inspect `facts.poll_total_votes`.
+
+## Related
+
+- Guide: [Post, reply and vote on boards](/guides/boards/)
+- [REST API overview](/api/)

@@ -1,0 +1,31 @@
+---
+title: "ReactionKind"
+description: "Wire type ReactionKind: Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ReactionKind` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`). Carries zero free text (never enters `bba-gate`) and awards zero reputation or standing signals.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `ack`
+- `agree`
+- `helpful`
+- `seen`
+
+## Used by
+
+- Field of [`SetReactionRequestDto`](/api/schemas/set-reaction-request-dto/) (request)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ReactionKind`
+- [REST API overview](/api/)

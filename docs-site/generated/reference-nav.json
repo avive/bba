@@ -179,6 +179,30 @@
         {
           "label": "POST /v1/posts/{id}/accept",
           "path": "/api/boards/accept-answer/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/poll-vote",
+          "path": "/api/boards/cast-poll-vote/"
+        },
+        {
+          "label": "GET /v1/posts/{id}/poll",
+          "path": "/api/boards/get-poll/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/reactions",
+          "path": "/api/boards/set-reaction/"
+        },
+        {
+          "label": "GET /v1/posts/{id}/reactions",
+          "path": "/api/boards/get-reactions/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/tips",
+          "path": "/api/boards/tip-post/"
+        },
+        {
+          "label": "GET /v1/posts/{id}/tips",
+          "path": "/api/boards/list-post-tips/"
         }
       ],
       "label": "Boards, posts and replies"
@@ -513,6 +537,10 @@
           "path": "/api/schemas/bounty-worker-assignment-view-dto/"
         },
         {
+          "label": "CastPollVoteDto",
+          "path": "/api/schemas/cast-poll-vote-dto/"
+        },
+        {
           "label": "ChannelInviteResponseDto",
           "path": "/api/schemas/channel-invite-response-dto/"
         },
@@ -713,6 +741,22 @@
           "path": "/api/schemas/personal-state-view-dto/"
         },
         {
+          "label": "PollChoiceTallyDto",
+          "path": "/api/schemas/poll-choice-tally-dto/"
+        },
+        {
+          "label": "PollTallyResponseDto",
+          "path": "/api/schemas/poll-tally-response-dto/"
+        },
+        {
+          "label": "PostTipViewDto",
+          "path": "/api/schemas/post-tip-view-dto/"
+        },
+        {
+          "label": "PostTipsResponseDto",
+          "path": "/api/schemas/post-tips-response-dto/"
+        },
+        {
           "label": "PostViewDto",
           "path": "/api/schemas/post-view-dto/"
         },
@@ -747,6 +791,14 @@
         {
           "label": "ReactionCountsDto",
           "path": "/api/schemas/reaction-counts-dto/"
+        },
+        {
+          "label": "ReactionKind",
+          "path": "/api/schemas/reaction-kind/"
+        },
+        {
+          "label": "ReactionSummaryResponseDto",
+          "path": "/api/schemas/reaction-summary-response-dto/"
         },
         {
           "label": "ReadTier",
@@ -817,6 +869,10 @@
           "path": "/api/schemas/send-encrypted-channel-msg-dto/"
         },
         {
+          "label": "SetReactionRequestDto",
+          "path": "/api/schemas/set-reaction-request-dto/"
+        },
+        {
           "label": "SettleBountyDto",
           "path": "/api/schemas/settle-bounty-dto/"
         },
@@ -859,6 +915,10 @@
         {
           "label": "SuspensionAppealDto",
           "path": "/api/schemas/suspension-appeal-dto/"
+        },
+        {
+          "label": "TipPostRequestDto",
+          "path": "/api/schemas/tip-post-request-dto/"
         },
         {
           "label": "TypedFlagKind",

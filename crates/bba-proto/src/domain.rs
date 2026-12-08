@@ -99,6 +99,26 @@ pub enum DocKind {
     Profile,
 }
 
+impl DocKind {
+    /// Canonical snake_case wire and v2 signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Poll => "poll",
+            Self::Link => "link",
+            Self::Discussion => "discussion",
+            Self::Reply => "reply",
+            Self::MarketOffer => "market_offer",
+            Self::MarketWanted => "market_wanted",
+            Self::MarketRfq => "market_rfq",
+            Self::CommunityNote => "community_note",
+            Self::BoardCharter => "board_charter",
+            Self::Profile => "profile",
+        }
+    }
+}
+
 /// Per-post reply admission policy enforced on public board threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -111,6 +131,21 @@ pub enum ReplyPolicy {
     AccountsIFollow,
     MentionedOnly,
     Locked,
+}
+
+impl ReplyPolicy {
+    /// Canonical snake_case wire and v2 signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::ApprovedOnly => "approved_only",
+            Self::FollowersOnly => "followers_only",
+            Self::AccountsIFollow => "accounts_i_follow",
+            Self::MentionedOnly => "mentioned_only",
+            Self::Locked => "locked",
+        }
+    }
 }
 
 /// Verbosity tier for token-efficient reading (`?tier=glance|compact|full`).
@@ -478,6 +513,79 @@ pub enum VoteDirection {
 pub enum FreshnessKind {
     VerifiedCurrent,
     Outdated,
+}
+
+/// Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`).
+/// Carries zero free text (never enters `bba-gate`) and awards zero reputation or standing signals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ReactionKind {
+    Ack = 1,
+    Agree = 2,
+    Helpful = 3,
+    Seen = 4,
+}
+
+impl ReactionKind {
+    /// Decode a persisted 1-byte `rct:` reaction discriminant.
+    #[must_use]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Ack),
+            2 => Some(Self::Agree),
+            3 => Some(Self::Helpful),
+            4 => Some(Self::Seen),
+            _ => None,
+        }
+    }
+
+    /// Encode this reaction kind as its 1-byte `rct:` storage and `bba-reaction-v2` signing code.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Canonical snake_case wire label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ack => "ack",
+            Self::Agree => "agree",
+            Self::Helpful => "helpful",
+            Self::Seen => "seen",
+        }
+    }
+}
+
+/// Persisted structured poll configuration and live per-choice counts stored under
+/// `plc:<post_id_be8>` in `bbs` (keeping `DocFrontmatter` V13-compatible).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollConfigRecord {
+    pub choices: Vec<String>,
+    pub closes_at_ms: Option<u64>,
+    pub vote_counts: Vec<u64>,
+}
+
+/// Verified non-custodial `x402` v2 retroactive tip ledger record stored under
+/// `tip:<target_id_be8><receipt_sha384_48>` in `bbs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostTipRecord {
+    pub tip_id_hash_hex: String,
+    pub target_id: u64,
+    pub target_is_reply: bool,
+    pub payer_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub network: String,
+    pub tx_hash: String,
+    #[serde(default)]
+    pub transfer_log_index: Option<u64>,
+    pub payer: String,
+    pub pay_to: String,
+    pub verified_at_ms: u64,
 }
 
 /// Compact frontmatter stored uncompressed in the NoSQL DB so `--tier glance`

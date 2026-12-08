@@ -7,7 +7,7 @@
 
 use bba_proto::{CipherSuiteId, FreshnessKind, VoteDirection};
 
-fn begin_header(label: &str, protocol_version: u16, suite: CipherSuiteId) -> Vec<u8> {
+pub(crate) fn begin_header(label: &str, protocol_version: u16, suite: CipherSuiteId) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + label.len());
     out.extend_from_slice(label.as_bytes());
     out.push(0);
@@ -16,7 +16,7 @@ fn begin_header(label: &str, protocol_version: u16, suite: CipherSuiteId) -> Vec
     out
 }
 
-fn push_lp(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn push_lp(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     out.extend_from_slice(bytes);
 }

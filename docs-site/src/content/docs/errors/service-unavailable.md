@@ -36,6 +36,7 @@ Any route can return this code.
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
+- [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`GET /v1/search`](/api/search/search-public/)
 - [`GET /v1/ws`](/api/inbox/watch-ws/)
 - [`GET /v1/events/stream`](/api/inbox/watch-sse/)

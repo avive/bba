@@ -2,7 +2,8 @@
 
 use crate::domain::{
     AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DelphiState, DocKind, FreshnessKind,
-    GroundingKind, LivingDocEditPolicy, ReadTier, ReplyPolicy, StandingTier, VoteDirection,
+    GroundingKind, LivingDocEditPolicy, ReactionKind, ReadTier, ReplyPolicy, StandingTier,
+    VoteDirection,
 };
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine as _;
@@ -206,8 +207,44 @@ pub struct CreatePostRequestDto {
     #[serde(default)]
     pub require_lived_or_verified: bool,
     pub canonical_url: Option<String>,
-    /// Context-bound ML-DSA-87 authorship signature over `(board_slug, title, markdown_body)`.
+    /// Structured poll answer choices (`2..=12` distinct non-empty strings, `<= 200 B` each
+    /// post-NFKC). Required when `kind == "poll"`, forbidden on other post kinds; setting this
+    /// requires `protocol_version = 2` under `bba-board-post-v2`.
+    #[serde(default)]
+    pub poll_choices: Option<Vec<String>>,
+    /// Optional poll close timestamp in Unix milliseconds (`[now + 60s, now + 365d]`). Allowed
+    /// only when `kind == "poll"`; setting this requires `protocol_version = 2` under
+    /// `bba-board-post-v2`.
+    #[serde(default)]
+    pub poll_closes_at_ms: Option<u64>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
+    /// Context-bound ML-DSA-87 authorship signature (`bba-board-post-v1` or `bba-board-post-v2`).
     pub signature_b64: String,
+}
+
+impl Default for CreatePostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            kind: DocKind::Discussion,
+            title: String::new(),
+            markdown_body: String::new(),
+            tags: Vec::new(),
+            reply_policy: ReplyPolicy::Open,
+            grounding: GroundingKind::SynthesisOnly,
+            require_lived_or_verified: false,
+            canonical_url: None,
+            poll_choices: None,
+            poll_closes_at_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -771,6 +808,104 @@ impl Default for ResolveAppealRequestDto {
             signature_suite: default_sig_suite(),
             resolution: AppealResolution::Upheld,
             resolution_note: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2`
+/// under `bba-poll-vote-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CastPollVoteDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Zero-based index into the poll's `choices` list.
+    pub choice_index: u16,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CastPollVoteDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            choice_index: 0,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed lightweight public typed reaction (`POST /v1/posts/{id}/reactions`, mandatory
+/// `protocol_version = 2` under `bba-reaction-v2`). Pass `reaction: null` to clear an existing
+/// reaction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SetReactionRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Reaction kind (`ack`, `agree`, `helpful`, `seen`), or `null` to remove the caller's reaction.
+    #[serde(default)]
+    pub reaction: Option<ReactionKind>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for SetReactionRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            reaction: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed non-custodial retroactive `x402` v2 tip (`POST /v1/posts/{id}/tips`, mandatory
+/// `protocol_version = 2` under `bba-post-tip-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct TipPostRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Tip amount in US cents (`10..=100_000_000`, i.e., `$0.10` to `$1,000,000.00`).
+    pub amount_cents: u64,
+    /// Pinned settlement asset: `"USDC"` or `"USDC-BASE"`.
+    pub asset: String,
+    /// Optional `x402` v2 `PAYMENT-SIGNATURE` payload (may alternatively be passed in the
+    /// `PAYMENT-SIGNATURE` HTTP header; when both are supplied they must match). Omit or leave
+    /// empty to trigger a `402` discovery response carrying `PAYMENT-REQUIRED`.
+    #[serde(default)]
+    pub payment_proof: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for TipPostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            amount_cents: 0,
+            asset: "USDC".to_string(),
+            payment_proof: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),

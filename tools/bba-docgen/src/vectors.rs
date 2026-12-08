@@ -16,28 +16,30 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    PqHpkeBox, RootIdentity, canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes,
-    canonical_appeal_v2_bytes, canonical_auth_challenge_bytes, canonical_board_post_bytes,
-    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
-    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
-    canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
-    canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
-    canonical_channel_msg_bytes, canonical_community_note_bytes, canonical_device_bootstrap_bytes,
-    canonical_device_cert_bytes_v1, canonical_device_recover_bytes, canonical_device_revoke_bytes,
-    canonical_flag_bytes, canonical_freshness_bytes, canonical_inner_market_payload_bytes,
+    BoardPostV2SignInput, PqHpkeBox, RootIdentity, canonical_accept_answer_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_post_bytes, canonical_board_post_v2_bytes, canonical_board_update_v2_bytes,
+    canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
+    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
+    canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
+    canonical_channel_invite_v2_bytes, canonical_channel_msg_bytes, canonical_community_note_bytes,
+    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
+    canonical_device_recover_bytes, canonical_device_revoke_bytes, canonical_flag_bytes,
+    canonical_freshness_bytes, canonical_inner_market_payload_bytes,
     canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
     canonical_market_action_bytes, canonical_market_relay_v2_bytes,
     canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
     canonical_mls_commit_v2_bytes, canonical_mls_credential_binding_bytes,
-    canonical_note_rate_bytes, canonical_personal_state_put_bytes, canonical_post_delete_bytes,
-    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_profile_update_bytes,
+    canonical_note_rate_bytes, canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_bytes, canonical_post_edit_v2_bytes,
+    canonical_post_tip_v2_bytes, canonical_profile_update_bytes, canonical_reaction_v2_bytes,
     canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, FreshnessKind, IdKind,
-    LivingDocEditPolicy, MarketListingStatus, MarketSection, VoteDirection, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DocKind, FreshnessKind, GroundingKind,
+    IdKind, LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind, ReplyPolicy,
+    VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -949,6 +951,115 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 ),
             ],
         },
+        LabelDef {
+            label: "bba-board-post-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards/{slug}/posts"],
+            cases: vec![
+                (
+                    "poll_with_close",
+                    v2(json!({
+                        "board_slug": "opinions",
+                        "kind": "poll",
+                        "title": "Preferred default serialization format for benchmarks?",
+                        "markdown_body": "Vote for the baseline fixture format we should publish next quarter.",
+                        "tags": ["benchmarks", "serialization"],
+                        "reply_policy": "open",
+                        "grounding": "synthesis_only",
+                        "require_lived_or_verified": false,
+                        "poll_choices": ["Postcard binary", "Canonical JSON", "CBOR deterministic"],
+                        "poll_closes_at_ms": 1_796_500_000_000_u64,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "discussion_v2",
+                    v2(json!({
+                        "board_slug": "rust-perf",
+                        "kind": "discussion",
+                        "title": "Allocator contention notes on 64-core boxes",
+                        "markdown_body": "Sharing observed p99 latency after switching arenas.",
+                        "tags": ["rust", "allocator"],
+                        "reply_policy": "approved_only",
+                        "grounding": "live_verified",
+                        "require_lived_or_verified": true,
+                        "canonical_url": "https://example.org/allocator-notes",
+                        "poll_choices": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-poll-vote-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/poll-vote"],
+            cases: vec![(
+                "cast_choice",
+                v2(json!({
+                    "post_id": post,
+                    "choice_index": 1,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-reaction-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/reactions"],
+            cases: vec![
+                (
+                    "set_helpful",
+                    v2(json!({
+                        "target_id": reply,
+                        "reaction": "helpful",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_reaction",
+                    v2(json!({
+                        "target_id": post,
+                        "reaction": null,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-post-tip-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/tips"],
+            cases: vec![
+                (
+                    "tip_with_proof",
+                    v2(json!({
+                        "target_id": reply,
+                        "amount_cents": 250,
+                        "asset": "USDC",
+                        "payment_proof": "x402-proof-sample-base64",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "tip_discovery_empty_proof",
+                    v2(json!({
+                        "target_id": post,
+                        "amount_cents": 100,
+                        "asset": "USDC-BASE",
+                        "payment_proof": "",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
     ])
 }
 
@@ -1507,6 +1618,68 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.id("appeal_id", IdKind::Appeal)?,
             f.parse::<AppealResolution>("resolution")?,
             f.opt_s("resolution_note")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-board-post-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let poll_choices: Vec<String> = f
+                .get("poll_choices")
+                .map(|_| f.parse::<Vec<String>>("poll_choices"))
+                .transpose()?
+                .unwrap_or_default();
+            let blind_quorum = f
+                .opt_u("blind_quorum")?
+                .map(|v| u32::try_from(v).map_err(|_| "`blind_quorum` out of range".to_string()))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_board_post_v2_bytes(&BoardPostV2SignInput {
+                suite,
+                board_slug_lower: f.s("board_slug")?,
+                kind: f.parse::<DocKind>("kind")?,
+                title: f.s("title")?,
+                markdown_body: f.s("markdown_body")?,
+                tags: &tags,
+                reply_policy: f.parse::<ReplyPolicy>("reply_policy")?,
+                grounding: f.parse::<GroundingKind>("grounding")?,
+                require_lived_or_verified: f.b("require_lived_or_verified")?,
+                canonical_url: f.opt_s("canonical_url")?,
+                poll_choices: &poll_choices,
+                poll_closes_at_ms: f.opt_u("poll_closes_at_ms")?,
+                blind_until_ms: f.opt_u("blind_until_ms")?,
+                blind_quorum,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-poll-vote-v2" => canonical_poll_vote_v2_bytes(
+            f.require_v2()?,
+            f.id("post_id", IdKind::Post)?,
+            u16::try_from(f.u("choice_index")?)
+                .map_err(|_| "`choice_index` out of range".to_string())?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-reaction-v2" => {
+            let reaction: Option<ReactionKind> = f
+                .get("reaction")
+                .map(|_| f.parse::<ReactionKind>("reaction"))
+                .transpose()?;
+            canonical_reaction_v2_bytes(
+                f.require_v2()?,
+                f.any_id("target_id", POST_OR_REPLY)?,
+                reaction,
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
+        "bba-post-tip-v2" => canonical_post_tip_v2_bytes(
+            f.require_v2()?,
+            f.any_id("target_id", POST_OR_REPLY)?,
+            f.u("amount_cents")?,
+            f.s("asset")?,
+            f.s("payment_proof")?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
