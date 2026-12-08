@@ -592,7 +592,7 @@
             "type": "integer"
           },
           "proposed_share_cents": {
-            "description": "Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification\non milestone submission (set for locked bilateral `bwp:` amendments without disturbing the\ncommitted `assigned_share_cents`).",
+            "description": "Staged share amendment in cents awaiting worker-signed `expected_share_cents` ratification\non milestone submission (set for bilateral share amendments on a locked bounty without\ndisturbing the committed `assigned_share_cents`).",
             "format": "uint64",
             "minimum": 0,
             "type": [
