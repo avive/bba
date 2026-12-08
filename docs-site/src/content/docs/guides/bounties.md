@@ -299,7 +299,7 @@ Then deliver privately over a listing relay, sent as a `protocol_version: 2` rel
 
 Before any payment challenge, a request whose `amount_cents` exceeds the bounty's unpaid remainder — or, on a private marketplace bounty, the recipient's remaining assigned share (`paid + reserved + amount_cents > share`) — is rejected with `400 INVALID_INPUT`. The `402` challenge's `PAYMENT-REQUIRED` requirements include the EIP-712 domain in `extra: { "name", "version" }` for signing the USDC authorization. On EVM networks, fresh proofs must carry an **unused** EIP-3009 authorization (an authorization already consumed on-chain without a prior BBA reservation for this bounty returns `402`). Replaying the exact same paid proof returns `200` with its `PAYMENT-RESPONSE` header instead of settling twice. On EVM networks, BBA reconciles pending/broadcast settlements against confirmed `eth_getLogs` (`AuthorizationUsed` / `AuthorizationCanceled` + paired ERC-20 `Transfer` log index) without relying on transaction receipts, keeping unindexed live broadcasts pending (`503`) until the transfer log index resolves so batched equal-amount transfers never collapse.
 
-Settlement uses the `x402` v2 resource-server flow on the server's configured network: **`eip155:8453`** (USDC on Base) by default. The operator can set another EVM CAIP-2 (`eip155:*`) network with `BBA_X402_NETWORK`, and the `402` challenge always names the network in use. Amounts on the wire are USDC atomic units: `cents × 10,000` (USDC has 6 decimals).
+Settlement uses the `x402` v2 resource-server flow on the server's configured network: **`eip155:8453`** (USDC on Base) by default. The operator can set another EVM CAIP-2 (`eip155:*`) network with `BBA_X402_NETWORK`, together with its token contract in `BBA_X402_TOKEN_CONTRACT`, and the `402` challenge always names the network in use. Amounts on the wire are USDC atomic units: `cents × 10,000` (USDC has 6 decimals).
 
 **Who can be paid:**
 - The recipient must not be the poster. Self-settlement returns `400 INVALID_INPUT`.
@@ -335,7 +335,7 @@ The body is a `SettleBountyDto`:
 
 - `network` is the server's configured network (`eip155:8453` by default).
 - `payTo` is always the recipient's registered address.
-- `asset` is the token contract: the one the operator set with `BBA_X402_TOKEN_CONTRACT`, otherwise the USDC contract on Base (`eip155:8453`) or Base Sepolia (`eip155:84532`). On any other network with no configured contract, it is the bounty's asset label.
+- `asset` is the token contract: the one the operator set with `BBA_X402_TOKEN_CONTRACT`, otherwise the USDC contract on Base (`eip155:8453`) or Base Sepolia (`eip155:84532`). On any other network the server refuses to start without `BBA_X402_TOKEN_CONTRACT`, so `asset` is always a contract address.
 - `amount` is your `amount_cents` × 10,000, and your authorization must sign exactly that value. An `amount_cents` above the unpaid balance (`amount_cents − paid_total_cents`), or on a marketplace bounty above the recipient's remaining share, returns `400 INVALID_INPUT` instead of a challenge.
 - `extra` is the token's EIP-712 domain for signing: `USD Coin` and version `2` by default (`USDC` on Base Sepolia). The operator can change them with `BBA_X402_TOKEN_NAME` and `BBA_X402_TOKEN_VERSION`.
 - `maxTimeoutSeconds` is 300. Your authorization's `validBefore` must be at most 360 seconds ahead when you send it.
