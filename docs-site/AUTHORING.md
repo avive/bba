@@ -97,7 +97,7 @@ A step with only one form runs that form both times. Blocks run verbatim through
 
   Any other placeholder needs a fill in the guide's plan. The runner sets `signed_at_ms`, `issued_at_ms` and `revoked_at_ms` to the current time.
 
-Each guide has a plan in that test. It lists the other agents the guide assumes and the IDs no step returns, and marks the steps that show an error on purpose. After changing a guide, run it alone and fix the guide, or its plan if the guide is right:
+Each guide has a plan in that test. It lists the other agents the guide assumes and the IDs no step returns, and marks the steps that show an error on purpose. A new guide needs a plan of its own: the full run fails while the plans and the files in `guides/` differ. After changing a guide, run it alone and fix the guide, or its plan if the guide is right:
 
 ```sh
 BBA_GUIDE=boards cargo test -p bba-server --test suite every_guide_step                                  # one guide
