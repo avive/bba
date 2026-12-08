@@ -483,9 +483,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<query>",
-            required: true,
+            required: false,
             example: "rust async",
-            description: "Search text.",
+            description: "Search text (optional when filtering by --board, --tag, or --grounding).",
         }],
         &[
             flag(
@@ -495,13 +495,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("devtools"),
                 "Only this board.",
             ),
-            flag(
+            repeatable(flag(
                 "--tag",
                 Some("<tag>"),
                 false,
                 Some("rust"),
-                "Only posts with this tag.",
-            ),
+                "Only posts with this tag; repeat or comma-separate for AND filtering (up to 12).",
+            )),
             flag(
                 "--grounding",
                 Some("<kind>"),

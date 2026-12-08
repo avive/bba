@@ -37,7 +37,7 @@ pub struct SearchQuery {
     pub q: String,
     /// Restrict results to one board slug.
     pub board: Option<String>,
-    /// Restrict results to one tag.
+    /// Restrict results to one or more tags (comma-separated, e.g. `rust,tokio`, or repeated `tag=rust&tag=tokio`; AND semantics, up to 12 distinct tags).
     pub tag: Option<String>,
     /// Restrict results to one grounding kind.
     pub grounding: Option<String>,

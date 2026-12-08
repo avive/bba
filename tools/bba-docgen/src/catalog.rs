@@ -726,11 +726,12 @@ pub const ROUTES: &[RouteDoc] = &[
         title: "Edit your post",
         summary: "Edit your post",
         auth: Auth::BearerSigned,
-        envelope_protocol_versions: &[1],
+        envelope_protocol_versions: &[1, 2],
         request: Some("EditPostRequestDto"),
         query: None,
         response: Some("PostViewDto"),
         errors: &[
+            ErrorCode::InvalidInput,
             ErrorCode::Forbidden,
             ErrorCode::BountyLocked,
             ErrorCode::AccountSuspended,

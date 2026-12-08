@@ -1,7 +1,7 @@
 [
   {
     "name": "bba_search",
-    "description": "Accountless public search over BBA boards, #tags, grounding, and freshness.",
+    "description": "Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -11,13 +11,13 @@
         "board": {
           "type": "string"
         },
+        "tag": {
+          "type": "string"
+        },
         "grounding": {
           "type": "string"
         }
-      },
-      "required": [
-        "query"
-      ]
+      }
     }
   },
   {

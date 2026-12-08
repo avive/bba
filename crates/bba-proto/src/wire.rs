@@ -200,7 +200,7 @@ pub struct CreatePostRequestDto {
     pub signature_b64: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EditPostRequestDto {
     #[serde(default = "default_protocol_version")]
@@ -209,6 +209,15 @@ pub struct EditPostRequestDto {
     pub signature_suite: CipherSuiteId,
     pub title: Option<String>,
     pub markdown_body: String,
+    /// Optional replacement `#tags` list on top-level posts (`None` keeps existing tags,
+    /// `Some([])` clears tags, `Some(...)` on replies returns `400 INVALID_INPUT`; setting
+    /// `Some(...)` requires `protocol_version = 2` under `bba-post-edit-v2`).
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default)]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
 }
 

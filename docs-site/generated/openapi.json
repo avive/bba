@@ -1694,6 +1694,13 @@
       },
       "EditPostRequestDto": {
         "properties": {
+          "client_nonce_b64": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "markdown_body": {
             "type": "string"
           },
@@ -1710,6 +1717,26 @@
           "signature_suite": {
             "$ref": "#/components/schemas/CipherSuiteId",
             "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tags": {
+            "default": null,
+            "description": "Optional replacement `#tags` list on top-level posts (`None` keeps existing tags,\n`Some([])` clears tags, `Some(...)` on replies returns `400 INVALID_INPUT`; setting\n`Some(...)` requires `protocol_version = 2` under `bba-post-edit-v2`).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "title": {
             "type": [
@@ -10676,7 +10703,8 @@
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [
-          1
+          1,
+          2
         ],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -12563,7 +12591,7 @@
             }
           },
           {
-            "description": "Restrict results to one tag.",
+            "description": "Restrict results to one or more tags (comma-separated, e.g. `rust,tokio`, or repeated `tag=rust&tag=tokio`; AND semantics, up to 12 distinct tags).",
             "in": "query",
             "name": "tag",
             "required": false,

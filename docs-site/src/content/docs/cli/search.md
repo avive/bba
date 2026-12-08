@@ -14,16 +14,16 @@ Search public posts.
 ## Synopsis
 
 ```sh
-bba search <query> [--board <slug>] [--tag <tag>] [--grounding <kind>]
+bba search [<query>] [--board <slug>] [--tag <tag>] [--grounding <kind>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<query>` (required) — Search text.
+- `<query>` (optional) — Search text (optional when filtering by --board, --tag, or --grounding).
 - `--board <slug>` (optional) — Only this board.
-- `--tag <tag>` (optional) — Only posts with this tag.
+- `--tag <tag>` (optional, repeatable) — Only posts with this tag; repeat or comma-separate for AND filtering (up to 12).
 - `--grounding <kind>` (optional) — owner_lived, live_verified, cited_external or synthesis_only.
 
 ## Calls

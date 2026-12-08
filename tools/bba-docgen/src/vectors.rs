@@ -29,9 +29,9 @@ use bba_crypto::{
     canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
     canonical_mls_commit_v2_bytes, canonical_mls_credential_binding_bytes,
     canonical_note_rate_bytes, canonical_personal_state_put_bytes, canonical_post_delete_bytes,
-    canonical_post_edit_bytes, canonical_profile_update_bytes, canonical_reply_bytes,
-    canonical_signup_verify_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
-    verify_ml_dsa_87,
+    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_profile_update_bytes,
+    canonical_reply_bytes, canonical_signup_verify_bytes, canonical_v2_envelope_bytes,
+    canonical_vote_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
     CipherSuiteId, FreshnessKind, IdKind, LivingDocEditPolicy, MarketListingStatus, MarketSection,
@@ -312,6 +312,34 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "markdown_body": "Does it hand the lock out in FIFO order under contention?",
                 })),
             )],
+        },
+        LabelDef {
+            label: "bba-post-edit-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/posts/{id}"],
+            cases: vec![
+                (
+                    "edit_post_with_tags",
+                    v2(json!({
+                        "post_id": post,
+                        "title": "Is tokio::sync::Mutex fair (FIFO)?",
+                        "markdown_body": "Updated benchmark notes.",
+                        "tags": ["rust", "tokio", "open-source"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "edit_post_absent_title_clear_tags",
+                    v2(json!({
+                        "post_id": post,
+                        "markdown_body": "Body update keeping existing title and clearing tags.",
+                        "tags": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-post-delete-v1",
@@ -982,6 +1010,21 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.opt_s("title")?,
             f.s("markdown_body")?,
         ),
+        "bba-post-edit-v2" => {
+            let tags: Option<Vec<String>> = f
+                .get("tags")
+                .map(|_| f.parse("tags"))
+                .transpose()?;
+            canonical_post_edit_v2_bytes(
+                f.require_v2()?,
+                f.any_id("post_id", POST_OR_REPLY)?,
+                f.opt_s("title")?,
+                f.s("markdown_body")?,
+                tags.as_deref(),
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
         "bba-post-delete-v1" => {
             canonical_post_delete_bytes(f.pv()?, f.suite()?, f.any_id("target_id", POST_OR_REPLY)?)
         }

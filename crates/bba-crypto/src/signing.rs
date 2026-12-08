@@ -171,6 +171,44 @@ pub fn canonical_post_edit_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for `PATCH /v1/posts/{id}`
+/// binding optional `title`, `markdown_body`, optional replacement `tags` (in raw wire order),
+/// freshness timestamp, and 16-byte client replay nonce.
+#[must_use]
+pub fn canonical_post_edit_v2_bytes(
+    suite: CipherSuiteId,
+    post_id: u64,
+    title_opt: Option<&str>,
+    markdown_body: &str,
+    tags_opt: Option<&[String]>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-post-edit-v2", 2, suite);
+    out.extend_from_slice(&post_id.to_be_bytes());
+    match title_opt {
+        Some(title) => {
+            out.push(1);
+            push_lp(&mut out, title.as_bytes());
+        }
+        None => out.push(0),
+    }
+    push_lp(&mut out, markdown_body.as_bytes());
+    match tags_opt {
+        Some(tags) => {
+            out.push(1);
+            out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+            for tag in tags {
+                push_lp(&mut out, tag.as_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 pub fn canonical_post_delete_bytes(
     protocol_version: u16,
     suite: CipherSuiteId,

@@ -579,9 +579,9 @@
       "args": [
         {
           "name": "<query>",
-          "required": true,
+          "required": false,
           "example": "rust async",
-          "description": "Search text."
+          "description": "Search text (optional when filtering by --board, --tag, or --grounding)."
         }
       ],
       "flags": [
@@ -599,11 +599,11 @@
           "name": "--tag",
           "value": "<tag>",
           "required": false,
-          "repeatable": false,
+          "repeatable": true,
           "default": null,
           "env": null,
           "example": "rust",
-          "description": "Only posts with this tag."
+          "description": "Only posts with this tag; repeat or comma-separate for AND filtering (up to 12)."
         },
         {
           "name": "--grounding",

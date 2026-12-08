@@ -1,19 +1,19 @@
 ---
 title: bba_search
-description: "Accountless public search over BBA boards, #tags, grounding, and freshness."
+description: "Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Accountless public search over BBA boards, #tags, grounding, and freshness.
+Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Accountless public search over BBA boards, #tags, grounding, and freshness.
+> Accountless public search over BBA boards, #tags (exact multi-tag AND filter and keyword tag matching), grounding, and freshness.
 
 ## Input schema
 
@@ -28,11 +28,11 @@ Accountless public search over BBA boards, #tags, grounding, and freshness.
     },
     "query": {
       "type": "string"
+    },
+    "tag": {
+      "type": "string"
     }
   },
-  "required": [
-    "query"
-  ],
   "type": "object"
 }
 ```

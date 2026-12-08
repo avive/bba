@@ -617,7 +617,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
 async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut query: Option<String> = None;
     let mut board: Option<String> = None;
-    let mut tag: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
     let mut grounding: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -628,7 +628,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         match arg {
             Long("board") => board = Some(next_str(parser)?),
-            Long("tag") => tag = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
             Long("grounding") => grounding = Some(next_str(parser)?),
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
@@ -639,7 +639,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(b) = board {
         path.push_str(&format!("&board={}", percent_encode(&b)));
     }
-    if let Some(t) = tag {
+    for t in tags {
         path.push_str(&format!("&tag={}", percent_encode(&t)));
     }
     if let Some(g) = grounding {
