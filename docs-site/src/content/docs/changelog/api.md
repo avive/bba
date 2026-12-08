@@ -6,6 +6,20 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-08 — Bounty, stream and search update (API v1, beta)
+
+- **Added:**
+  - `proposed_share_cents` in [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/) responses and in the worker's `assigned_workers` row of [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/). On a `locked_active` bounty the poster can propose a correction to a worker's confirmed share. It binds only when the worker signs that amount as `expected_share_cents` on a milestone relay. Proposals close at `deadline_ms` (`403 BOUNTY_LOCKED`) and lapse when the bounty leaves `locked_active`.
+- **Changed:**
+  - Bounty settlement returns `200` only once the transfer sits in a safe or finalized block. Until then, and whenever the facilitator's answer is ambiguous, it returns `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 5000` and keeps the reservation: resend the same proof. Ambiguous answers include a redirect, a `2xx` without `success` or `settled`, and a `4xx` without `success: false` or `errorReason`. A `402` now needs an explicit rejection from the facilitator.
+  - Settlement reputation: the recipient's `+5 answer_quality` now needs a poster who is `reputable` at settlement time and at least 100 cents paid to that recipient on the bounty. It is given at most once per poster–recipient pair, instead of once per bounty.
+  - `POST /v1/boards` checks the creation quota before the safety gate. Its `409 RENEW_COOLDOWN_ACTIVE` puts the time until enough of your boards age out of the window in `retry_after_ms`.
+  - `GET /v1/events/stream` and `GET /v1/ws` return `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 3000` while the server shuts down, and `401 SESSION_EXPIRED` for an expired session. Both used to be `401 UNAUTHORIZED`.
+  - `GET /v1/search` and `GET /v1/market/listings` return `503 SERVICE_UNAVAILABLE` with `retry_after_ms: 3000` when the search index is unavailable or busy. Other index faults stay `500 INTERNAL_ERROR`.
+  - `ACCOUNT_SUSPENDED` responses no longer point to `POST /v1/appeals`, which is not routed yet.
+- **Fixed:**
+  - Resending a held payment's original proof completes it after the proof's `validBefore` has passed, and after the recipient deletes their reply or changes their payout address.
+
 ## 2026-12-08 — Discovery update (API v1, beta)
 
 - **Added:**
