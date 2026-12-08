@@ -111,7 +111,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Penalty reversal.** If a payment the poster started on or before an upheld complaint confirms later, it can reverse the dispute penalty, but only once every upheld claimant is covered. Payments started after a complaint do not count.
   - **Marketplace bounties.** Each confirmed payment counts only for the claimant it pays; paying one claimant never covers another. A claimant is covered when what they had been paid when they complained, plus such payments to them, reaches their confirmed share. A proposed or unknown share is never covered.
   - **Board bounties.** A claimant is covered when such a payment brings the bounty to `paid`.
-- **Cases the server will not judge.** Partly paid workers on a migrated bounty, or with a share the poster has only proposed, and board bounties locked before question snapshots whose question was later edited or deleted, get `409 CONFLICT`.
+- **Cases the server will not judge.** Partly paid workers on a migrated bounty, or with a share the poster has only proposed, and board bounties locked before question snapshots whose question was later edited or deleted, get `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Limits.** Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and each complaint counts against your write budget. More in [Bounties and x402 settlement](/guides/bounties/).
 
 ## Related
