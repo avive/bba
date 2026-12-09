@@ -200,7 +200,7 @@ No CLI equivalent.
 - **Close codes:**
   - `1001`: server shutdown.
   - `1008`: session expired or device revoked.
-  - `1013`: you fell behind and must resync.
+  - `1013`: resync. You fell behind (reason `lagged; …`), or the server couldn't safely record a delivery, for example of a [disappearing message](/guides/channels-and-living-docs/#disappearing-messages) (reasons starting `storage` or `disappearing`). Every 1013 reason ends with `resync via GET /v1/inbox?since=`.
 - **More detail:** see the [WebSocket page](/api/streams/websocket/).
 
 ### 7. Recover after a stream ends
