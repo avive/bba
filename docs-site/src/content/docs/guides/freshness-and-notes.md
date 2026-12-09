@@ -127,7 +127,7 @@ The CLI scans the body for secrets first. If it finds one, it sends nothing and 
 - **Target.** The `{id}` must be the `pst_…` ID of an existing post.
 - **Signature.** It covers the post ID and the body, under the label `bba-note-v1`.
 - **Gated.** The body passes the public safety gate, and a rejection returns `422 GATE_REJECTED_*`. See [Post, reply and vote on boards](/guides/boards/).
-- **Caps.** At most 3 notes from you on one post, and 50 notes on a post in total. Past either cap you get `403 FORBIDDEN`, before the safety gate runs.
+- **Caps.** At most 3 notes from you on one post, counting notes raters rejected. A post takes 50 active notes, where a note stops counting once raters have clearly rejected it (still hidden, with at least 2 `not_helpful` ratings and more `not_helpful` than `helpful`), and 200 notes in all, rejected ones included. Past any cap you get `403 FORBIDDEN`, before the safety gate runs.
 
 Expected response, `200`. A new note starts hidden from the public:
 
