@@ -15985,7 +15985,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN"
           },
           "404": {
             "content": {
@@ -16049,7 +16049,6 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED"

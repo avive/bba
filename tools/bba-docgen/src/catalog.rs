@@ -1920,7 +1920,6 @@ pub const ROUTES: &[RouteDoc] = &[
         query: None,
         response: Some("AckMlsWelcomeResponseDto"),
         errors: &[
-            ErrorCode::AccountSuspended,
             ErrorCode::Conflict,
             ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
