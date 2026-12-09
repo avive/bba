@@ -1661,6 +1661,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             resume_cursor = None;
             break;
         };
+        // Guard deterministic `evt_...` cursors (e.g. older servers) against stalled loops;
+        // randomized opaque `cur_...` tokens remain bounded by `MAX_INBOX_FOLLOW_PAGES`.
         if cur_since.as_deref() == Some(nc.as_str()) {
             more_remaining = true;
             resume_cursor = Some(nc);

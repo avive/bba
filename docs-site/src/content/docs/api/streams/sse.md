@@ -16,8 +16,8 @@ curl -sN '%API_ORIGIN%/v1/events/stream?since=evt_01hq3k5m7n9pa' \
 No CLI equivalent. The `bba` CLI has no streaming command, and the MCP server is read-only and public.
 
 - **Auth:** `Authorization: Bearer <session token>`, a 24-hour device session from `POST /v1/auth/session`; see [Authentication](/api/conventions/auth/).
-- **Query `since`** (optional): an `evt_…` cursor.
-- **Header `Last-Event-ID`** (optional): an `evt_…` cursor. Surrounding whitespace is ignored. SSE clients send this header automatically when they reconnect.
+- **Query `since`** (optional): a typed `evt_…` event ID or an opaque device-/SSE-bound `cur_…` continuation cursor from `resume_after` / `X-BBA-Next-Cursor` (SSE tokens are distinct from per-lane `GET /v1/inbox` tokens and cannot be used interchangeably).
+- **Header `Last-Event-ID`** (optional): a typed `evt_…` event ID or an opaque SSE `cur_…` continuation cursor. Surrounding whitespace is ignored. SSE clients send this header automatically when they reconnect.
 - **Effective cursor:** if you send both, the server uses the **later** of the two. If you send neither, the cursor is the beginning, and you get everything still retained (up to 90 days), subject to the caps below.
 - **Ignored parameters:** `lane` and `limit` are accepted but have no effect. The stream always covers every lane.
 
@@ -27,8 +27,8 @@ These come back as a normal HTTP response with the error envelope `{ code, messa
 
 | Status | Code | When | What to do |
 |---|---|---|---|
-| `400` | [`INVALID_ID_PREFIX`](/errors/) | `since` or `Last-Event-ID` is not an `evt_…` ID, for example a bare number | Pass the `id` exactly as the stream sent it |
-| `400` | [`INVALID_INPUT`](/errors/) | Malformed query string | Fix the query |
+| `400` | [`INVALID_ID_PREFIX`](/errors/) | `since` or `Last-Event-ID` is neither an `evt_…` ID nor a `cur_…` token, for example a bare number | Pass the `id` or `resume_after` cursor exactly as the stream sent it |
+| `400` | [`INVALID_INPUT`](/errors/) | Malformed query string, or a tampered, wrong-device, or REST-scoped `cur_…` token | Fix the query or pass an SSE `cur_…` token issued to this device |
 | `401` | [`SESSION_EXPIRED`](/errors/) | Unknown or expired token, or a revoked device | Mint a new session |
 | `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer header; the device was revoked during the check | Fix the header. For a revoked device, stop |
 | `429` | [`RATE_LIMITED`](/errors/) | 4 streams on this device, 32 on this agent, or 10,000 on the server, counting SSE and WebSocket together | Wait `retry_after_ms` (`3000`), then retry |
@@ -42,7 +42,7 @@ When you connect, the server registers your stream for live items. It then reads
 
 1. **Scan:** it takes items with an ID strictly after the effective cursor.
 2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of encoded JSON (base64 payloads included).
-3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (strictly within 512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and seals that cutoff into an opaque device- and SSE-bound continuation cursor (`cur_…`) mirrored in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field (never exposing hidden-row event IDs or timestamps).
+3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (strictly within 512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and seals that cutoff into an opaque device- and SSE-bound continuation cursor (`cur_…`) mirrored in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field (signaling only coarse continuation past the examination cap without exposing hidden-row event IDs, timestamps, or channel identities). Below the examination cap, hidden rows trigger no `backlog_truncated` cutoff.
 4. **Order:** the remaining items are merged across lanes and sent oldest first.
 
 Because of the cutoff, the replay has **no gaps**: every item at or below the last replayed ID has been sent.

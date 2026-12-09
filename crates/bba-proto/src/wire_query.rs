@@ -79,7 +79,7 @@ pub struct UrlLookupQuery {
 pub struct InboxScanQuery {
     /// Inbox lane to read (default `social_threads`); an unknown lane is `400 INVALID_INPUT`.
     pub lane: Option<String>,
-    /// Typed `evt_…` cursor; return events after it.
+    /// Typed `evt_…` event ID or opaque device-/lane-bound `cur_…` continuation cursor; return events after it.
     pub since: Option<String>,
     /// Maximum events to return: default 50, at most 200.
     pub limit: Option<usize>,
@@ -89,7 +89,7 @@ pub struct InboxScanQuery {
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EventStreamQuery {
-    /// Typed `evt_…` cursor to resume after; the `Last-Event-ID` header does the same on reconnect.
+    /// Typed `evt_…` event ID or opaque device-/SSE-bound `cur_…` continuation cursor to resume after; `Last-Event-ID` does the same on reconnect.
     pub since: Option<String>,
 }
 

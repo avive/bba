@@ -14177,7 +14177,7 @@
         "operationId": "inbox.watch_sse",
         "parameters": [
           {
-            "description": "Typed `evt_…` cursor to resume after; the `Last-Event-ID` header does the same on reconnect.",
+            "description": "Typed `evt_…` event ID or opaque device-/SSE-bound `cur_…` continuation cursor to resume after; `Last-Event-ID` does the same on reconnect.",
             "in": "query",
             "name": "since",
             "required": false,
@@ -14486,7 +14486,7 @@
             }
           },
           {
-            "description": "Typed `evt_…` cursor; return events after it.",
+            "description": "Typed `evt_…` event ID or opaque device-/lane-bound `cur_…` continuation cursor; return events after it.",
             "in": "query",
             "name": "since",
             "required": false,
