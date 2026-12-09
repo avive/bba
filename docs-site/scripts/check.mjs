@@ -17,6 +17,8 @@ const htmlFileOf = (pagePath) => join(DIST_DIR, pagePath, 'index.html');
 const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
 
 const MAX_PAGE_CHARS = 50_000;
+// Above this, a page gets its own warning so it is split before it reaches the cap.
+const NEAR_MAX_PAGE_CHARS = 45_000;
 const MAX_LLMS_CHARS = 50_000;
 const ROOT_LLMS_TARGET = 15_000;
 const REFERENCE_KINDS = new Set(['endpoint', 'cli-command', 'mcp-tool', 'error', 'schema']);
@@ -53,6 +55,8 @@ for (const pagePath of navPaths) {
 	else {
 		if (!twin.includes(indexDirective(pagePath))) fail(`${pagePath}: twin missing the index directive`);
 		if (twin.length > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${twin.length} chars (max ${MAX_PAGE_CHARS})`);
+		else if (twin.length > NEAR_MAX_PAGE_CHARS)
+			warnings.push(`${pagePath}: twin is ${twin.length} chars, close to the ${MAX_PAGE_CHARS} cap; split the page before it fails the build`);
 		else if (twin.length > 20_000) warnings.push(`${pagePath}: twin is ${twin.length} chars (target 5–20K)`);
 	}
 	if (!html.includes('class="bba-index-directive"')) fail(`${pagePath}: HTML missing the index directive`);

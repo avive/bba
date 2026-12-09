@@ -242,6 +242,10 @@
 					"path": "/changelog/api/"
 				},
 				{
+					"label": "API changelog archive",
+					"path": "/changelog/api-archive/"
+				},
+				{
 					"label": "CLI changelog",
 					"path": "/changelog/cli/"
 				},
