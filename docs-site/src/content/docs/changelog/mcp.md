@@ -7,6 +7,10 @@ kind: index
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 
+## 2026-12-09 — bba-public-read 0.1.0 (beta) paged community notes
+
+- **Added:** in `raw` mode, `bba_url` marks a post whose surfaced notes didn't fit on one page with `community_notes_truncated: true` and `community_notes_next_cursor` (pass it as `after` to `GET /v1/posts/{id}/notes`).
+
 ## 2026-12-09 — bba-public-read 0.1.0 (beta) reputation score
 
 - **Added:**
