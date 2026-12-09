@@ -132,7 +132,27 @@ fn success_response(
         )
     };
     if let Some(t) = r.response {
-        return Ok(ok(json_content(body_schema(generator, t)?)));
+        let mut resp = json!({
+            "description": "OK",
+            "content": json_content(body_schema(generator, t)?),
+        });
+        if r.method == Method::Get && r.path == "/v1/inbox" {
+            resp["headers"] = json!({
+                "X-BBA-Cursor-Truncated": {
+                    "description": "Set to `true` when the requested `since` cursor predates the 90-day relay retention window.",
+                    "schema": { "type": "string", "enum": ["true"] }
+                },
+                "X-BBA-Next-Cursor": {
+                    "description": "Typed `evt_` cursor of the last row examined on this page (including hidden or expired rows). Pass as `since` on the next call to advance past hidden-only runs without rescanning.",
+                    "schema": { "type": "string" }
+                },
+                "X-BBA-Has-More": {
+                    "description": "Set to `true` when pagination stopped at `limit`, the 3 MiB JSON payload ceiling, or the bounded per-page examination cap (512 rows / 8 MiB) and additional rows exist after `X-BBA-Next-Cursor`.",
+                    "schema": { "type": "string", "enum": ["true"] }
+                }
+            });
+        }
+        return Ok(("200".to_string(), resp));
     }
     Ok(match (r.method, r.path) {
         (Method::Get, "/" | "/v1") => ok(json!({
@@ -170,7 +190,13 @@ fn success_response(
             (
                 "200".to_string(),
                 json!({
-                    "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; page `GET /v1/inbox?lane=…&since=<last evt_>` per lane, then reconnect with `Last-Event-ID`.",
+                    "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to `resume_after` (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
+                    "headers": {
+                        "X-BBA-Next-Cursor": {
+                            "description": "Present when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB per lane): carries the exact `evt_` cutoff (`resume_after`) to resume from on reconnect.",
+                            "schema": { "type": "string" }
+                        }
+                    },
                     "content": { "text/event-stream": { "schema": { "type": "string" } } },
                     "x-bba-stream-events": [
                         { "event": "message", "id": "evt_…", "data": item },
@@ -179,7 +205,11 @@ fn success_response(
                             "required": ["resync_required", "reason"],
                             "properties": {
                                 "resync_required": { "const": true },
-                                "reason": { "type": "string", "enum": ["backlog_truncated", "stream_lagged"] }
+                                "reason": { "type": "string", "enum": ["backlog_truncated", "stream_lagged"] },
+                                "resume_after": {
+                                    "type": "string",
+                                    "description": "Present when `reason` is `backlog_truncated`: the exact `evt_` cutoff examined across all lanes so clients advance past truncated or hidden-only runs without losing earlier events in other lanes."
+                                }
                             }
                         } }
                     ]

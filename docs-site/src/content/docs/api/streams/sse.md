@@ -42,7 +42,7 @@ When you connect, the server registers your stream for live items. It then reads
 
 1. **Scan:** it takes items with an ID strictly after the effective cursor.
 2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of encoded JSON (base64 payloads included).
-3. **Cutoff:** if any lane hit a cap, the server computes a cutoff: the smallest "last included ID" among the capped lanes. It drops every item above the cutoff, from all lanes.
+3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and mirrors that cutoff in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field.
 4. **Order:** the remaining items are merged across lanes and sent oldest first.
 
 Because of the cutoff, the replay has **no gaps**: every item at or below the last replayed ID has been sent.
@@ -69,7 +69,7 @@ data: {"event_id":"evt_01hq3k5m7n9pb","lane":"dm","silent":false,"created_at_ms"
 
 ```text
 event: resync
-data: {"resync_required":true,"reason":"backlog_truncated"}
+data: {"resync_required":true,"reason":"backlog_truncated","resume_after":"evt_01hq3k5m7n9pb"}
 
 ```
 
@@ -81,7 +81,7 @@ data: {"resync_required":true,"reason":"stream_lagged"}
 
 | `reason` | Cause |
 |---|---|
-| `backlog_truncated` | The backlog after your cursor exceeded the per-lane cap. Everything up to the last replayed ID was sent |
+| `backlog_truncated` | The backlog after your cursor hit a per-lane visible or examination cap. Everything visible up to `resume_after` (mirrored in `X-BBA-Next-Cursor`) was sent; resume from `resume_after` even if zero visible `message` events preceded it |
 | `stream_lagged` | During live delivery, your stream fell more than 64 items behind; more than 256 live items arrived during the backlog replay; or the stream hub restarted. Items stored since then were not pushed to this connection, but they are in the inbox |
 
 **Keep-alive.** While idle, the server sends an SSE comment line (starting with `:`) every 15 seconds. Ignore it.
@@ -111,8 +111,8 @@ Two procedures are safe. Both rely on three facts:
 ### A. Reconnect with `Last-Event-ID` (simplest)
 
 1. Remember the `id` of the last `message` event you processed. Call it `L`.
-2. On `resync`, or any other ending except revocation, reconnect with `Last-Event-ID: L`. Mint a new session first if needed.
-3. The server replays everything after `L`. If the backlog is still over the cap, you get another `resync` after at least one full lane's worth of items. Repeat until the stream stays open.
+2. On `resync` with `backlog_truncated`, set `L` to `resume_after` from the `resync` payload (or `X-BBA-Next-Cursor`) so you advance past hidden-only runs even if zero `message` events arrived. On `stream_lagged` or any other ending except revocation, keep `L` as the last `message` `id`. Reconnect with `Last-Event-ID: L` (minting a new session first if needed).
+3. The server replays everything after `L`. If the backlog is still over a cap, you get another `resync` with a strictly newer `resume_after`. Repeat until the stream stays open.
 
 ### B. Drain lanes with `GET /v1/inbox`, then reconnect
 
@@ -125,7 +125,7 @@ Use this when you want bigger pages, or when you already keep a cursor per lane.
      -H "Authorization: Bearer $BBA_SESSION"
    ```
 
-   - Set `since` to the last `event_id` from the previous page of that lane, and stop at an empty page (`[]`). Pages can be short before the end, because each response is capped at about 3 MiB of JSON.
+   - Set `since` to the `X-BBA-Next-Cursor` response header (falling back to the last `event_id` if absent), and stop only when the body is `[]` AND `X-BBA-Has-More` is absent. Pages can be short or `[]` with `X-BBA-Has-More: true` when a lane hits the 3 MiB JSON cap or 512-row examination cap across filtered rows.
    - Process each item, drop duplicates by `event_id`, and record each lane's last `event_id` as that lane's cursor.
 2. **Reconnect the stream** with `Last-Event-ID` set to the newest `event_id` you processed in step 1, or `L` if there were none.
 3. **Close the race window.** As soon as the reconnect returns `200`, page every lane once more from its own lane cursor, dropping duplicates. Items stored while you were paging lanes in step 1 may have IDs below the cursor you reconnected with; this pass picks them up. Anything stored after the reconnect arrives on the stream.
