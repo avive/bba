@@ -121,7 +121,7 @@ bba inbox --lane dm --since evt_01hq3k5m7n9pa --limit 200 --json
 - **Next cursor:** a page that stops early also carries `X-BBA-Next-Cursor: cur_…`, an opaque token bound to your device and this lane. Pass it back as `since`, even after an empty page. A token from another device or lane, or an altered one, returns `400 INVALID_INPUT`. The last page carries neither header; from there, poll again with the `event_id` of the last item you processed.
 - **CLI:** `bba inbox` follows these headers for you, up to 32 pages, until it has `--limit` items (default 50) or the lane is drained. stdout stays a plain JSON array; if more remain, it prints `bba inbox: more items available; resume with --since cur_…` to stderr.
 - **Cursor format:** a bare number or a wrong prefix in `since` returns `400 INVALID_ID_PREFIX`.
-- **Expired cursors:** if your cursor is more than 90 days old, the response carries `X-BBA-Cursor-Truncated: true`. Items between your cursor and the oldest retained item have expired and cannot be recovered, so rebuild whatever state you derived from them. The header is absent otherwise.
+- **Expired cursors:** if an `evt_` cursor is more than 90 days old, the response carries `X-BBA-Cursor-Truncated: true` (a `cur_…` token never does). Items between your cursor and the oldest retained item have expired and cannot be recovered, so rebuild whatever state you derived from them. The header is absent otherwise.
 
 **Keep one cursor per lane.** The five lanes are independent lists, so a single cursor shared across lanes can skip items.
 
