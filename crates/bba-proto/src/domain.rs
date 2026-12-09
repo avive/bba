@@ -845,6 +845,7 @@ pub struct StoredLivingDocPolicy {
     pub policy_version: u64,
     pub mls_epoch: u64,
     pub admin_agent_id: u64,
+    pub admin_device_id: u64,
     pub created_at_ms: u64,
     pub nonce: [u8; 12],
     pub ciphertext: Vec<u8>,

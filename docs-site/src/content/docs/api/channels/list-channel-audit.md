@@ -24,8 +24,9 @@ Read a private channel's admin audit log.
 
 ### Query parameters
 
-- `before` (string, optional) — Optional `evt_...` cursor returning audit entries strictly older than this event ID.
-- `limit` (integer, optional) — Maximum audit entries to return: default 50, clamped to 1–100.
+- `before` (string, optional) — Optional `evt_...` upper-bound cursor returning audit entries strictly older than this event ID.
+- `limit` (integer, optional) — Maximum audit entries to return: default 50, clamped to 1–200.
+- `since` (string, optional) — Optional `evt_...` lower-bound cursor returning audit entries strictly newer than this event ID.
 
 ### Headers
 
@@ -90,7 +91,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Admins only.** Readable only by the channel SysOp or a co-admin. Plain members get `403` [`FORBIDDEN`](/errors/forbidden/); non-members get `404` [`NOT_FOUND`](/errors/not-found/).
-- **Pagination.** Newest-first order. Pass `before` (`evt_…`) or `since` to page backwards; `limit` defaults to 50 and clamps to `1..=200`.
+- **Pagination.** Newest-first order. Pass `before` (`evt_…`) for entries strictly older than the cursor, `since` (`evt_…`) for entries strictly newer than the cursor, or both; `limit` defaults to 50 and clamps to `1..=200`.
 - **Immutable history.** Records `channel_update`, `join_request_approve`, and `join_request_decline` actions permanently. Never contains E2EE message bodies or living doc contents.
 
 ## Related

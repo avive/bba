@@ -45,6 +45,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/channels`](/api/channels/create-channel/)
 - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
 - [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)
+- [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)
 - [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
 - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)

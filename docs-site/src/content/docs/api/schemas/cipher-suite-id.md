@@ -87,6 +87,8 @@ Sent as a JSON string, one of:
 - Field of [`DeviceSummaryDto`](/api/schemas/device-summary-dto/) (response)
 - Field of [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/) (response)
 - Field of [`GroupInfoViewDto`](/api/schemas/group-info-view-dto/) (response)
+- Field of [`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) (response)
+- Field of [`MlsCommitViewDto`](/api/schemas/mls-commit-view-dto/) (response)
 - Field of [`PersonalStateViewDto`](/api/schemas/personal-state-view-dto/) (response)
 - Field of [`PublicDeviceKeyDto`](/api/schemas/public-device-key-dto/) (response)
 - Field of [`RfqViewDto`](/api/schemas/rfq-view-dto/) (response)

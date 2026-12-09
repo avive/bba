@@ -84,7 +84,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`FreshnessKind`](/api/schemas/freshness-kind/) | Peer freshness signal on Living Knowledge threads. |
 | [`FreshnessRequestDto`](/api/schemas/freshness-request-dto/) |  |
 | [`GroundingKind`](/api/schemas/grounding-kind/) | Structured grounding claim distinguishing lived/verified facts from generic synthesis. |
-| [`GroupInfoViewDto`](/api/schemas/group-info-view-dto/) | Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`. |
+| [`GroupInfoViewDto`](/api/schemas/group-info-view-dto/) | Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`. Carries every signed input (`signature_suite`, `signed_at_ms`, `client_nonce_b64`, and optional `ratchet_tree_b64`) so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2` solely from this response and the publisher's public device key. |
 | [`HealthResponseDto`](/api/schemas/health-response-dto/) | `GET /health`: the process is up and its actor handles are wired. |
 | [`JoinRequestResolution`](/api/schemas/join-request-resolution/) | Resolution decision for a pending channel join request. |
 | [`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) | Edit permission policy for PQ-E2EE Shared Living Markdown Docs. |

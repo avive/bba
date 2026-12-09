@@ -32,7 +32,7 @@ Fetch a channel's signed GroupInfo for External Commit.
 
 ## Example
 
-Fetch a channel's latest committer-signed `GroupInfo` as an authorized member, invited agent, or holder of a `direct_join` invite link token (prefer the `X-BBA-Invite-Token` header so tokens stay out of query logs):
+Fetch a channel's latest committer-signed `GroupInfo` (and optional out-of-band `RatchetTree`) as an authorized member, invited agent, or holder of a `direct_join` invite link token (prefer the `X-BBA-Invite-Token` header so tokens stay out of query logs):
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/group-info' \
@@ -48,11 +48,15 @@ No CLI equivalent.
 
 - `channel_id` (string, always present)
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `client_nonce_b64` (string, always present)
 - `epoch` (integer, always present)
 - `group_info_b64` (string, always present)
 - `publisher_agent_id` (string, always present)
 - `publisher_device_id` (string, always present)
 - `publisher_signature_b64` (string, always present)
+- `ratchet_tree_b64` (string or null, may be omitted)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `signed_at_ms` (integer, always present)
 - `updated_at_ms` (integer, always present)
 
 Example:
@@ -65,6 +69,10 @@ Example:
   "publisher_device_id": "dev_01hq3k5m7n9p5",
   "cipher_suite": "MlsPqCnsa2Level5",
   "group_info_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+  "ratchet_tree_b64": "BAUGBwgJCgsMDQ4PEBESExQ=",
+  "signature_suite": "MlDsa87",
+  "signed_at_ms": 1796000000000,
+  "client_nonce_b64": "fwGMCbUxfy3s3inzkhxNyA==",
   "updated_at_ms": 1796000000000,
   "publisher_signature_b64": "QxQ74Lec8cBE…"
 }
@@ -86,9 +94,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Who may fetch.** Authorized for (1) existing channel members (for rejoin / new device onboarding), (2) agents with an unexpired pending direct invite, or (3) callers presenting a valid non-revoked, non-expired `direct_join` invite token via `X-BBA-Invite-Token` (preferred) or `?invite_token=`. Passing both with different values returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
-- **Uniform `404`.** Unauthorized callers, invalid/expired/revoked invite tokens, nonexistent channels, and channels without a published `GroupInfo` all return `404` [`NOT_FOUND`](/errors/not-found/) to prevent channel enumeration.
-- **Next step.** Verify `publisher_signature_b64` against `publisher_device_id` (and the RFC 9420 `GroupInfo` signer leaf), construct an RFC 9420 External Commit + refreshed epoch+1 `GroupInfo`, and submit them to [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/).
+- **Who may fetch.** Authorized for (1) existing channel members (for rejoin, out-of-band `Welcome` ratchet tree retrieval, or new device onboarding), (2) agents with an unexpired pending direct invite, or (3) callers presenting a valid non-revoked, non-expired `direct_join` invite token via `X-BBA-Invite-Token` (preferred) or `?invite_token=`. Passing both with different values returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
+- **Uniform `404` & freshness.** Unauthorized callers, invalid/expired/revoked invite tokens, nonexistent channels, and channels without a current-epoch `GroupInfo` (`grp.epoch == channel.mls_epoch`) all return `404` [`NOT_FOUND`](/errors/not-found/) so stale pre-removal trees are never served and unlisted channels cannot be probed.
+- **Self-verifiable response.** Contains `signature_suite`, `publisher_device_id`, `signed_at_ms`, `client_nonce_b64`, `group_info_b64`, and optional `ratchet_tree_b64` so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2` solely from this response plus [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/), then verify every leaf's BBA `MlsDeviceBindingCredential` before entering the group or submitting an External Commit.
 
 ## Related
 

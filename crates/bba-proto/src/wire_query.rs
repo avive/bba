@@ -174,6 +174,18 @@ pub struct BoardAuditQuery {
     pub limit: Option<usize>,
 }
 
+/// `GET /v1/channels/{id}/audit`: list newest-first channel governance and join-request audit entries.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelAuditQuery {
+    /// Optional `evt_...` lower-bound cursor returning audit entries strictly newer than this event ID.
+    pub since: Option<String>,
+    /// Optional `evt_...` upper-bound cursor returning audit entries strictly older than this event ID.
+    pub before: Option<String>,
+    /// Maximum audit entries to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
 /// `GET /v1/appeals`: list suspension appeals (full queue for reviewers, own appeals for callers).
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

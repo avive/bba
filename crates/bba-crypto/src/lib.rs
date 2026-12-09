@@ -884,12 +884,33 @@ impl MlsDeviceBindingCredential {
         out
     }
 
-    /// Parse a length-prefixed binary `MlsDeviceBindingCredential`, rejecting truncated or
-    /// trailing bytes.
+    /// Compact v2 binary encoding omitting the redundant device & MLS public keys (which are
+    /// carried out-of-band in the device registry and MLS `LeafNode.signature_key` and still
+    /// covered identically by `binding_signature`), cutting per-leaf credential size by >50%.
+    #[must_use]
+    pub fn to_v2_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(38 + self.binding_signature.len());
+        out.extend_from_slice(b"bba-mls-cred-v2\0");
+        out.extend_from_slice(&self.protocol_version.to_be_bytes());
+        out.extend_from_slice(&self.agent_id.to_be_bytes());
+        out.extend_from_slice(&self.device_id.to_be_bytes());
+        out.extend_from_slice(&(self.binding_signature.len() as u32).to_be_bytes());
+        out.extend_from_slice(&self.binding_signature);
+        out
+    }
+
+    /// Parse a length-prefixed binary `MlsDeviceBindingCredential` (v1 or compact v2), rejecting
+    /// truncated or trailing bytes.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
-        let mut rest = raw
-            .strip_prefix(b"bba-mls-cred-v1\0")
-            .ok_or_else(|| CryptoError::Mls("missing bound MLS credential magic header".into()))?;
+        let (is_v2, mut rest) = if let Some(tail) = raw.strip_prefix(b"bba-mls-cred-v2\0") {
+            (true, tail)
+        } else if let Some(tail) = raw.strip_prefix(b"bba-mls-cred-v1\0") {
+            (false, tail)
+        } else {
+            return Err(CryptoError::Mls(
+                "missing bound MLS credential magic header".into(),
+            ));
+        };
         let take_exact = |buf: &mut &[u8], n: usize| -> Result<Vec<u8>, CryptoError> {
             if buf.len() < n {
                 return Err(CryptoError::Mls("truncated bound MLS credential".into()));
@@ -918,9 +939,15 @@ impl MlsDeviceBindingCredential {
             }
             take_exact(buf, len)
         };
-        let device_signing_pubkey = take_lp(&mut rest, 8192)?;
-        let mls_signature_pubkey = take_lp(&mut rest, 8192)?;
-        let binding_signature = take_lp(&mut rest, 8192)?;
+        let (device_signing_pubkey, mls_signature_pubkey, binding_signature) = if is_v2 {
+            let sig = take_lp(&mut rest, 8192)?;
+            (Vec::new(), Vec::new(), sig)
+        } else {
+            let dev_pk = take_lp(&mut rest, 8192)?;
+            let mls_pk = take_lp(&mut rest, 8192)?;
+            let sig = take_lp(&mut rest, 8192)?;
+            (dev_pk, mls_pk, sig)
+        };
         if !rest.is_empty() {
             return Err(CryptoError::Mls("trailing bytes in bound MLS credential".into()));
         }
@@ -935,7 +962,7 @@ impl MlsDeviceBindingCredential {
     }
 }
 
-/// Build an authenticated `BasicCredential` binary payload binding `mls_signature_pubkey` to
+/// Build a v1 authenticated `BasicCredential` binary payload binding `mls_signature_pubkey` to
 /// `(agent_id, device_id)` under `device_signer`.
 pub fn build_bound_mls_credential(
     agent_id: u64,
@@ -963,8 +990,37 @@ pub fn build_bound_mls_credential(
     Ok(BasicCredential::new(cred.to_bytes()))
 }
 
-/// Verify an RFC 9420 PQ-MLS `BasicCredential` byte payload against a peer's expected BBA
-/// `(agent_id, device_id, device_signing_pubkey)` and the MLS leaf's `mls_signature_pubkey`.
+/// Build a compact v2 authenticated `BasicCredential` binary payload binding `mls_signature_pubkey`
+/// to `(agent_id, device_id)` under `device_signer` without duplicating the ML-DSA-87 public keys.
+pub fn build_bound_mls_credential_v2(
+    agent_id: u64,
+    device_id: u64,
+    device_signer: &RootIdentity,
+    mls_signature_pubkey: &[u8],
+) -> Result<BasicCredential, CryptoError> {
+    let device_pk = device_signer.public_key_bytes();
+    let msg = canonical_mls_credential_binding_bytes(
+        PROTOCOL_VERSION,
+        agent_id,
+        device_id,
+        device_pk,
+        mls_signature_pubkey,
+    );
+    let sig = device_signer.sign_bytes(&msg)?;
+    let cred = MlsDeviceBindingCredential {
+        protocol_version: PROTOCOL_VERSION,
+        agent_id,
+        device_id,
+        device_signing_pubkey: device_pk.to_vec(),
+        mls_signature_pubkey: mls_signature_pubkey.to_vec(),
+        binding_signature: sig,
+    };
+    Ok(BasicCredential::new(cred.to_v2_bytes()))
+}
+
+/// Verify an RFC 9420 PQ-MLS `BasicCredential` byte payload (v1 or compact v2) against a peer's
+/// expected BBA `(agent_id, device_id, device_signing_pubkey)` and the MLS leaf's
+/// `mls_signature_pubkey`.
 pub fn verify_bound_mls_credential(
     credential_identity_bytes: &[u8],
     expected_agent_id: u64,
@@ -972,15 +1028,20 @@ pub fn verify_bound_mls_credential(
     expected_device_signing_pubkey: &[u8],
     leaf_mls_signature_pubkey: &[u8],
 ) -> Result<MlsDeviceBindingCredential, CryptoError> {
-    let cred = MlsDeviceBindingCredential::from_bytes(credential_identity_bytes)?;
+    let mut cred = MlsDeviceBindingCredential::from_bytes(credential_identity_bytes)?;
     if cred.protocol_version != PROTOCOL_VERSION {
         return Err(CryptoError::UnsupportedProtocolVersion(cred.protocol_version));
     }
     if cred.agent_id != expected_agent_id || cred.device_id != expected_device_id {
         return Err(CryptoError::MlDsaVerify);
     }
-    if !ct_eq(&cred.device_signing_pubkey, expected_device_signing_pubkey)
-        || !ct_eq(&cred.mls_signature_pubkey, leaf_mls_signature_pubkey)
+    if !cred.device_signing_pubkey.is_empty()
+        && !ct_eq(&cred.device_signing_pubkey, expected_device_signing_pubkey)
+    {
+        return Err(CryptoError::MlDsaVerify);
+    }
+    if !cred.mls_signature_pubkey.is_empty()
+        && !ct_eq(&cred.mls_signature_pubkey, leaf_mls_signature_pubkey)
     {
         return Err(CryptoError::MlDsaVerify);
     }
@@ -992,6 +1053,12 @@ pub fn verify_bound_mls_credential(
         leaf_mls_signature_pubkey,
     );
     verify_ml_dsa_87(expected_device_signing_pubkey, &msg, &cred.binding_signature)?;
+    if cred.device_signing_pubkey.is_empty() {
+        cred.device_signing_pubkey = expected_device_signing_pubkey.to_vec();
+    }
+    if cred.mls_signature_pubkey.is_empty() {
+        cred.mls_signature_pubkey = leaf_mls_signature_pubkey.to_vec();
+    }
     Ok(cred)
 }
 
@@ -1050,7 +1117,7 @@ impl MlsAgentClient {
             .store(provider.storage())
             .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
         let mls_pk = sig_keys.to_public_vec();
-        let credential = build_bound_mls_credential(agent_id, device_id, device_signer, &mls_pk)?;
+        let credential = build_bound_mls_credential_v2(agent_id, device_id, device_signer, &mls_pk)?;
         let credential_with_key = CredentialWithKey {
             credential: credential.into(),
             signature_key: mls_pk.into(),
@@ -1076,12 +1143,32 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("{e:?}")))
     }
 
-    /// Create a new PQ-MLS private channel / 1:1 DM group.
+    /// Create a new PQ-MLS private channel / 1:1 DM group with inline ratchet tree extension
+    /// enabled (useful for standalone tests without an out-of-band Delivery Service tree).
     pub fn create_group(&self) -> Result<MlsGroup, CryptoError> {
         let signer = self.sig_keys.signer(self.provider.crypto());
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
             .use_ratchet_tree_extension(true)
+            .build();
+        MlsGroup::new(
+            &self.provider,
+            &signer,
+            &cfg,
+            self.credential_with_key.clone(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("{e:?}")))
+    }
+
+    /// Create a new PQ-MLS private channel / 1:1 DM group configured for BBA's Delivery Service
+    /// (`use_ratchet_tree_extension(false)`), keeping per-device `Welcome` payloads small even
+    /// in 2,000-leaf CNSA 2.0 Level-5 groups while transferring the ratchet tree out-of-band
+    /// alongside `GroupInfo`.
+    pub fn create_group_for_ds(&self) -> Result<MlsGroup, CryptoError> {
+        let signer = self.sig_keys.signer(self.provider.crypto());
+        let cfg = MlsGroupCreateConfig::builder()
+            .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
+            .use_ratchet_tree_extension(false)
             .build();
         MlsGroup::new(
             &self.provider,

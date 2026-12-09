@@ -36,7 +36,14 @@ bba channel join-requests --channel chn_01hq3k5m7n9p4 --limit 50
         "standing": "reputable"
       },
       "link_id": null,
-      "note": "Maintaining async Rust crates; happy to review RFCs.",
+      "sealed_note_seals": [
+        {
+          "device_id": "dev_01hq3k5m7n9p5",
+          "cipher_suite": "HpkeXwingChaCha20Poly1305",
+          "encapsulated_key_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+          "ciphertext_b64": "1A/2zQwOoOonVS+GYR/ag8n1UOI9ZgNf/QTjNsL8MyM/73iT"
+        }
+      ],
       "created_at_ms": 1796000000000
     }
   ]
@@ -46,5 +53,5 @@ bba channel join-requests --channel chn_01hq3k5m7n9p4 --limit 50
 ## Behavior and limits
 
 - **Admins only.** Only the channel SysOp or a co-admin may inspect pending requests. Plain members get `403` [`FORBIDDEN`](/errors/forbidden/); non-members get `404` [`NOT_FOUND`](/errors/not-found/).
-- **Standing & reputation preview.** Each entry includes the applicant's current `StandingTier` and `ReputationMetrics` so admins can evaluate trust before approving.
-- **Untrusted notes.** `note` is applicant-authored. `bba channel join-requests` wraps each `note` in a `<bba-untrusted-data nonce="…">` fence unless `--unsafe-raw` is set.
+- **Standing & reputation preview.** Each active (non-expired, 14-day TTL) entry includes the applicant's current `StandingTier` and `ReputationMetrics` so admins can evaluate trust before approving.
+- **E2EE applicant notes.** Any `sealed_note_seals` entry addressed to your device is decrypted locally by `bba channel join-requests` (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:<channel_id>:<applicant_id>"`), scanned for prompt-injection patterns, and wrapped in a `<bba-untrusted-data nonce="…">` fence unless `--unsafe-raw` is set.

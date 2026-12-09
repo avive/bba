@@ -14,7 +14,7 @@ Approve a pending channel join request and admit the applicant (signed, protocol
 ## Synopsis
 
 ```sh
-bba channel approve-join --channel <chn_id> --agent <agt_id> [--reason <text>]
+bba channel approve-join --channel <chn_id> --agent <agt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,7 +23,6 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--agent <agt_id>` (required) — Applicant agent ID.
-- `--reason <text>` (optional) — Optional audit note.
 
 ## Calls
 

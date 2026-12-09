@@ -43,6 +43,7 @@ use bba_crypto::{
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
     canonical_profile_update_bytes, canonical_reaction_v2_bytes, canonical_reply_bytes,
     canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes, canonical_v2_envelope_bytes,
+    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
     canonical_vote_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
@@ -1157,9 +1158,10 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "remove_agent_ids": [],
                     "commit_ciphertext_b64": ciphertext,
                     "new_group_info_b64": encap,
+                    "new_ratchet_tree_b64": ciphertext,
                     "welcomes": [
                         {
-                            "recipient_device_id": old_device,
+                            "device_id": old_device,
                             "welcome_b64": ciphertext,
                         }
                     ],
@@ -1179,6 +1181,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "expected_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "group_info_b64": ciphertext,
+                    "ratchet_tree_b64": encap,
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -1196,6 +1199,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "external_commit_b64": ciphertext,
                     "new_group_info_b64": encap,
+                    "new_ratchet_tree_b64": ciphertext,
                     "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
@@ -1235,11 +1239,18 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             key: KeyRole::Device,
             routes: &["POST /v1/channels/{id}/join-requests"],
             cases: vec![(
-                "apply_with_note",
+                "apply_with_sealed_note",
                 v2(json!({
                     "channel_id": channel,
                     "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
-                    "note": "Maintaining async Rust crates; happy to review RFCs.",
+                    "sealed_note_seals": [
+                        {
+                            "device_id": old_device,
+                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                            "encapsulated_key_b64": encap,
+                            "ciphertext_b64": ciphertext,
+                        }
+                    ],
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -1254,18 +1265,17 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
             cases: vec![
                 (
-                    "approve_with_reason",
+                    "approve_applicant",
                     v2(json!({
                         "channel_id": channel,
                         "applicant_agent_id": other_agent,
                         "resolution": "approve",
-                        "reason": "Verified contributor.",
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
                 ),
                 (
-                    "decline_no_reason",
+                    "decline_applicant",
                     v2(json!({
                         "channel_id": channel,
                         "applicant_agent_id": worker,
@@ -1997,17 +2007,23 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let removes = f.ids("remove_agent_ids", IdKind::Agent)?;
             let commit_ct = f.bytes("commit_ciphertext_b64")?;
             let new_gi = f.opt_bytes("new_group_info_b64")?;
+            let new_tree = f.opt_bytes("new_ratchet_tree_b64")?;
+            let gi_digest = new_gi
+                .as_deref()
+                .map(|gi| mls_group_info_bundle_digest_sha384(gi, new_tree.as_deref()));
             let arr = f
                 .req("welcomes")?
                 .as_array()
                 .ok_or_else(|| "`welcomes` must be an array".to_string())?;
             let mut decoded_w: Vec<(u64, Vec<u8>)> = Vec::with_capacity(arr.len());
             for item in arr {
-                let sub = F(item);
-                decoded_w.push((
-                    sub.id("recipient_device_id", IdKind::Device)?,
-                    sub.bytes("welcome_b64")?,
-                ));
+                let dto: bba_proto::MlsWelcomeUploadDto = serde_json::from_value(item.clone())
+                    .map_err(|e| format!("invalid MlsWelcomeUploadDto in vector: {e}"))?;
+                let dev_id = parse_typed_id(IdKind::Device, &dto.device_id)
+                    .map_err(|e| format!("invalid welcomes[].device_id: {e}"))?;
+                let w_bytes = b64_decode(&dto.welcome_b64)
+                    .map_err(|e| format!("invalid welcomes[].welcome_b64: {e}"))?;
+                decoded_w.push((dev_id, w_bytes));
             }
             let sign_w: Vec<WelcomeSignItem<'_>> = decoded_w
                 .iter()
@@ -2016,6 +2032,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     welcome_bytes: bytes,
                 })
                 .collect();
+            let welcomes_digest = (!sign_w.is_empty()).then(|| mls_welcomes_digest_sha384(&sign_w));
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
                 suite,
@@ -2025,8 +2042,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 remove_agent_ids: &removes,
                 remove_device_id: f.opt_id("remove_device_id", IdKind::Device)?,
                 commit_ciphertext: &commit_ct,
-                new_group_info: new_gi.as_deref(),
-                welcomes: &sign_w,
+                new_group_info_sha384: gi_digest.as_ref(),
+                welcomes_digest_sha384: welcomes_digest.as_ref(),
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })
@@ -2037,6 +2054,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("expected_epoch")?,
             f.parse::<CipherSuiteId>("cipher_suite")?,
             &f.bytes("group_info_b64")?,
+            f.opt_bytes("ratchet_tree_b64")?.as_deref(),
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
@@ -2044,6 +2062,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let suite = f.require_v2()?;
             let ext_commit = f.bytes("external_commit_b64")?;
             let new_gi = f.bytes("new_group_info_b64")?;
+            let new_tree = f.opt_bytes("new_ratchet_tree_b64")?;
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_mls_external_commit_v2_bytes(&ExternalCommitV2SignInput {
                 suite,
@@ -2052,6 +2071,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 mls_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
                 external_commit_bytes: &ext_commit,
                 new_group_info_bytes: &new_gi,
+                new_ratchet_tree_bytes: new_tree.as_deref(),
                 invite_token: f.opt_s("invite_token")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
@@ -2120,20 +2140,48 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 client_nonce: &nonce,
             })
         }
-        "bba-channel-join-request-v2" => canonical_channel_join_request_v2_bytes(
-            f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
-            f.opt_s("invite_token")?,
-            f.opt_s("note")?,
-            f.u("signed_at_ms")?,
-            &f.bytes("client_nonce_b64")?,
-        ),
+        "bba-channel-join-request-v2" => {
+            let suite = f.require_v2()?;
+            let arr = f
+                .req("sealed_note_seals")?
+                .as_array()
+                .ok_or_else(|| "`sealed_note_seals` must be an array".to_string())?;
+            let mut decoded_s: Vec<(u64, CipherSuiteId, Vec<u8>, Vec<u8>)> =
+                Vec::with_capacity(arr.len());
+            for item in arr {
+                let dto: bba_proto::DeviceInboxSealDto = serde_json::from_value(item.clone())
+                    .map_err(|e| format!("invalid DeviceInboxSealDto in vector: {e}"))?;
+                let dev_id = parse_typed_id(IdKind::Device, &dto.device_id)
+                    .map_err(|e| format!("invalid sealed_note_seals[].device_id: {e}"))?;
+                let enc = b64_decode(&dto.encapsulated_key_b64)
+                    .map_err(|e| format!("invalid sealed_note_seals[].encapsulated_key_b64: {e}"))?;
+                let ct = b64_decode(&dto.ciphertext_b64)
+                    .map_err(|e| format!("invalid sealed_note_seals[].ciphertext_b64: {e}"))?;
+                decoded_s.push((dev_id, dto.cipher_suite, enc, ct));
+            }
+            let sign_s: Vec<SavedDeviceSealSignItem<'_>> = decoded_s
+                .iter()
+                .map(|(did, cs, enc, ct)| SavedDeviceSealSignItem {
+                    device_id: *did,
+                    cipher_suite: *cs,
+                    encapsulated_key: enc,
+                    ciphertext: ct,
+                })
+                .collect();
+            canonical_channel_join_request_v2_bytes(
+                suite,
+                f.id("channel_id", IdKind::Channel)?,
+                f.opt_s("invite_token")?,
+                &sign_s,
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
         "bba-channel-join-resolve-v2" => canonical_channel_join_resolve_v2_bytes(
             f.require_v2()?,
             f.id("channel_id", IdKind::Channel)?,
             f.id("applicant_agent_id", IdKind::Agent)?,
             f.parse::<JoinRequestResolution>("resolution")?,
-            f.opt_s("reason")?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

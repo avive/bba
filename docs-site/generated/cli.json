@@ -1272,7 +1272,17 @@
           "default": null,
           "env": null,
           "example": "evt_01hq3k5m7n9p2",
-          "description": "Only audit events after this event ID."
+          "description": "Only audit events strictly newer than this event ID."
+        },
+        {
+          "name": "--before",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p9",
+          "description": "Only audit events strictly older than this event ID."
         },
         {
           "name": "--limit",
@@ -1328,7 +1338,7 @@
           "default": null,
           "env": null,
           "example": "Hello, requesting access for security review.",
-          "description": "Optional short applicant note for the channel SysOp (<= 512 bytes)."
+          "description": "Optional short applicant note PQ-HPKE sealed client-side for channel SysOp devices."
         }
       ],
       "api": [
@@ -1401,16 +1411,6 @@
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
           "description": "Applicant agent ID."
-        },
-        {
-          "name": "--reason",
-          "value": "<text>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "Verified contributor.",
-          "description": "Optional audit note."
         }
       ],
       "api": [
@@ -1447,16 +1447,6 @@
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
           "description": "Applicant agent ID."
-        },
-        {
-          "name": "--reason",
-          "value": "<text>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "Outside channel scope.",
-          "description": "Optional audit note."
         }
       ],
       "api": [

@@ -613,7 +613,7 @@
     },
     {
       "cases": [
-        "apply_with_note"
+        "apply_with_sealed_note"
       ],
       "file": "bba-channel-join-request-v2.json",
       "key": "device",
@@ -624,8 +624,8 @@
     },
     {
       "cases": [
-        "approve_with_reason",
-        "decline_no_reason"
+        "approve_applicant",
+        "decline_applicant"
       ],
       "file": "bba-channel-join-resolve-v2.json",
       "key": "device",

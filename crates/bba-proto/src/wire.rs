@@ -496,6 +496,14 @@ pub struct MlsCommitRequestDto {
     /// in the same CAS transaction (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_group_info_b64: Option<String>,
+    /// Optional out-of-band RFC 9420 `RatchetTree` paired with `new_group_info_b64` (`<= 32 MiB` decoded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_ratchet_tree_b64: Option<String>,
+    /// Durable ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` (required
+    /// whenever `new_group_info_b64` is supplied so `GET /v1/channels/{id}/mls/group-info` is
+    /// independently verifiable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_group_info_signature_b64: Option<String>,
     /// Optional per-device RFC 9420 `Welcome` payloads persisted atomically in `wlc:` for added
     /// member devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -512,6 +520,12 @@ pub struct MlsCommitViewDto {
     pub committer_device_id: String,
     pub created_at_ms: u64,
     pub commit_ciphertext_b64: String,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or
+    /// `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.
+    #[serde(default)]
+    pub signing_domain: String,
     pub author_signature_b64: String,
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
@@ -527,6 +541,12 @@ pub struct MlsCommitViewDto {
     pub signed_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
+    /// Optional base64 SHA-384 digest of `new_group_info` + `new_ratchet_tree` signed under `bba-mls-commit-ext-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_group_info_sha384_b64: Option<String>,
+    /// Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub welcomes_digest_sha384_b64: Option<String>,
 }
 
 /// Signed request inviting an agent to an existing private PQ-MLS channel
@@ -656,7 +676,7 @@ pub struct RollbackLivingDocRequestDto {
 }
 
 /// Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeviceInboxSealDto {
     pub device_id: String,

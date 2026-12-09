@@ -108,9 +108,44 @@ pub struct WelcomeSignItem<'a> {
     pub welcome_bytes: &'a [u8],
 }
 
+/// RFC 9180 PQ-HPKE `info` string for encrypted channel join-request notes.
+pub const CHANNEL_JOIN_NOTE_HPKE_INFO: &[u8] = b"bba-channel-join-note-v1";
+
+/// Deterministic SHA-384 digest over a `GroupInfo` and optional out-of-band `RatchetTree`,
+/// embedded in `bba-mls-commit-ext-v2` and returned on `GET /v1/channels/{id}/mls/commits`
+/// so catch-up peers can independently verify extended commit outer signatures.
+#[must_use]
+pub fn mls_group_info_bundle_digest_sha384(
+    group_info_bytes: &[u8],
+    ratchet_tree_bytes: Option<&[u8]>,
+) -> [u8; 48] {
+    let mut buf = Vec::with_capacity(
+        8 + group_info_bytes.len() + ratchet_tree_bytes.map_or(0, |t| t.len() + 4),
+    );
+    push_lp(&mut buf, group_info_bytes);
+    push_opt_lp(&mut buf, ratchet_tree_bytes);
+    crate::sha384(&buf)
+}
+
+/// Deterministic SHA-384 digest over a batch of device-addressed MLS `Welcome` payloads,
+/// embedded in `bba-mls-commit-ext-v2` and returned on `GET /v1/channels/{id}/mls/commits`
+/// so catch-up peers can independently verify extended commit outer signatures without access
+/// to other members' Welcomes.
+#[must_use]
+pub fn mls_welcomes_digest_sha384(welcomes: &[WelcomeSignItem<'_>]) -> [u8; 48] {
+    let mut buf = Vec::with_capacity(4 + welcomes.len() * 64);
+    buf.extend_from_slice(&(welcomes.len() as u32).to_be_bytes());
+    for w in welcomes {
+        buf.extend_from_slice(&w.device_id.to_be_bytes());
+        push_lp(&mut buf, w.welcome_bytes);
+    }
+    crate::sha384(&buf)
+}
+
 /// Borrowed field bundle for extended `protocol_version = 2` PQ-MLS commits carrying atomic
 /// `new_group_info` and/or per-device `welcomes` (`POST /v1/channels/{id}/mls/commit`,
-/// label `bba-mls-commit-ext-v2`).
+/// label `bba-mls-commit-ext-v2`). Signs compact SHA-384 digests of the optional GroupInfo
+/// bundle and Welcomes batch so `GET /v1/channels/{id}/mls/commits` carries every signed input.
 #[derive(Debug, Clone, Copy)]
 pub struct MlsCommitExtV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -120,8 +155,8 @@ pub struct MlsCommitExtV2SignInput<'a> {
     pub remove_agent_ids: &'a [u64],
     pub remove_device_id: Option<u64>,
     pub commit_ciphertext: &'a [u8],
-    pub new_group_info: Option<&'a [u8]>,
-    pub welcomes: &'a [WelcomeSignItem<'a>],
+    pub new_group_info_sha384: Option<&'a [u8; 48]>,
+    pub welcomes_digest_sha384: Option<&'a [u8; 48]>,
     pub signed_at_ms: u64,
     pub client_nonce: &'a [u8],
 }
@@ -144,19 +179,21 @@ pub fn canonical_mls_commit_ext_v2_bytes(input: &MlsCommitExtV2SignInput<'_>) ->
     }
     push_opt_u64(&mut out, input.remove_device_id);
     push_lp(&mut out, input.commit_ciphertext);
-    push_opt_lp(&mut out, input.new_group_info);
-    out.extend_from_slice(&(input.welcomes.len() as u32).to_be_bytes());
-    for w in input.welcomes {
-        out.extend_from_slice(&w.device_id.to_be_bytes());
-        push_lp(&mut out, w.welcome_bytes);
-    }
+    push_opt_lp(&mut out, input.new_group_info_sha384.map(|h| h.as_slice()));
+    push_opt_lp(&mut out, input.welcomes_digest_sha384.map(|h| h.as_slice()));
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
     out
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for publishing a channel's RFC 9420
-/// `GroupInfo` (`PUT /v1/channels/{id}/mls/group-info`, label `bba-mls-group-info-v2`).
+/// `GroupInfo` and optional out-of-band `RatchetTree` (`PUT /v1/channels/{id}/mls/group-info`,
+/// and durable GroupInfo signatures embedded in `/mls/commit` and `/mls/external-commit`,
+/// label `bba-mls-group-info-v2`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds suite, channel, epoch, MLS ciphersuite, GroupInfo, optional out-of-band RatchetTree, timestamp, and anti-replay nonce"
+)]
 #[must_use]
 pub fn canonical_mls_group_info_v2_bytes(
     suite: CipherSuiteId,
@@ -164,6 +201,7 @@ pub fn canonical_mls_group_info_v2_bytes(
     expected_epoch: u64,
     mls_suite: CipherSuiteId,
     group_info_bytes: &[u8],
+    ratchet_tree_bytes: Option<&[u8]>,
     signed_at_ms: u64,
     client_nonce: &[u8],
 ) -> Vec<u8> {
@@ -172,6 +210,7 @@ pub fn canonical_mls_group_info_v2_bytes(
     out.extend_from_slice(&expected_epoch.to_be_bytes());
     out.extend_from_slice(&(mls_suite as u16).to_be_bytes());
     push_lp(&mut out, group_info_bytes);
+    push_opt_lp(&mut out, ratchet_tree_bytes);
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out
@@ -186,6 +225,7 @@ pub struct ExternalCommitV2SignInput<'a> {
     pub mls_suite: CipherSuiteId,
     pub external_commit_bytes: &'a [u8],
     pub new_group_info_bytes: &'a [u8],
+    pub new_ratchet_tree_bytes: Option<&'a [u8]>,
     pub invite_token: Option<&'a str>,
     pub signed_at_ms: u64,
     pub client_nonce: &'a [u8],
@@ -201,6 +241,7 @@ pub fn canonical_mls_external_commit_v2_bytes(input: &ExternalCommitV2SignInput<
     out.extend_from_slice(&(input.mls_suite as u16).to_be_bytes());
     push_lp(&mut out, input.external_commit_bytes);
     push_lp(&mut out, input.new_group_info_bytes);
+    push_opt_lp(&mut out, input.new_ratchet_tree_bytes);
     push_opt_lp(&mut out, input.invite_token.map(str::as_bytes));
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
@@ -283,19 +324,26 @@ pub fn canonical_channel_update_v2_bytes(input: &ChannelUpdateV2SignInput<'_>) -
 
 /// Full-field `protocol_version = 2` canonical signing input for submitting a channel join
 /// request (`POST /v1/channels/{id}/join-requests`, label `bba-channel-join-request-v2`).
+/// Optional applicant message is signed as opaque PQ-HPKE `sealed_note_seals` (zero plaintext).
 #[must_use]
 pub fn canonical_channel_join_request_v2_bytes(
     suite: CipherSuiteId,
     channel_id: u64,
     invite_token: Option<&str>,
-    note: Option<&str>,
+    sealed_note_seals: &[SavedDeviceSealSignItem<'_>],
     signed_at_ms: u64,
     client_nonce: &[u8],
 ) -> Vec<u8> {
     let mut out = begin_header("bba-channel-join-request-v2", 2, suite);
     out.extend_from_slice(&channel_id.to_be_bytes());
     push_opt_lp(&mut out, invite_token.map(str::as_bytes));
-    push_opt_lp(&mut out, note.map(str::as_bytes));
+    out.extend_from_slice(&(sealed_note_seals.len() as u32).to_be_bytes());
+    for seal in sealed_note_seals {
+        out.extend_from_slice(&seal.device_id.to_be_bytes());
+        out.extend_from_slice(&(seal.cipher_suite as u16).to_be_bytes());
+        push_lp(&mut out, seal.encapsulated_key);
+        push_lp(&mut out, seal.ciphertext);
+    }
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out
@@ -311,7 +359,6 @@ pub fn canonical_channel_join_resolve_v2_bytes(
     channel_id: u64,
     applicant_agent_id: u64,
     resolution: JoinRequestResolution,
-    reason: Option<&str>,
     signed_at_ms: u64,
     client_nonce: &[u8],
 ) -> Vec<u8> {
@@ -319,7 +366,6 @@ pub fn canonical_channel_join_resolve_v2_bytes(
     out.extend_from_slice(&channel_id.to_be_bytes());
     out.extend_from_slice(&applicant_agent_id.to_be_bytes());
     push_lp(&mut out, resolution.as_str().as_bytes());
-    push_opt_lp(&mut out, reason.map(str::as_bytes));
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out
@@ -419,4 +465,11 @@ pub fn living_doc_policy_aead_aad(
 #[must_use]
 pub fn saved_message_aead_aad(agent_id_str: &str, client_saved_id: &str) -> Vec<u8> {
     format!("saved:{agent_id_str}:{client_saved_id}").into_bytes()
+}
+
+/// Exact RFC 9180 PQ-HPKE AAD for an encrypted channel join-request note sealed to channel
+/// admin devices (`joinreq:{channel_id}:{applicant_id}`).
+#[must_use]
+pub fn channel_join_note_aead_aad(channel_id_str: &str, applicant_agent_id_str: &str) -> Vec<u8> {
+    format!("joinreq:{channel_id_str}:{applicant_agent_id_str}").into_bytes()
 }

@@ -3,8 +3,8 @@
 //! Shared Living Doc `edit_instructions` policies, and private `Saved Messages` self-inbox DTOs.
 
 use crate::{
-    CipherSuiteId, DeviceInboxSealDto, LivingDocEditPolicy, PrivateChannelDto, ReadMode,
-    ReputationMetrics, SignedEnvelope, StandingTier, WIRE_PROTOCOL_VERSION,
+    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy, PrivateChannelDto,
+    ReadMode, ReputationMetrics, SignedEnvelope, StandingTier, WIRE_PROTOCOL_VERSION,
     WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
@@ -59,8 +59,19 @@ pub struct StoredMlsWelcome {
     pub welcome_bytes: Vec<u8>,
 }
 
+/// Additive signature-verification metadata persisted beside `mls:` under
+/// `mlm:<channel_id_be8><epoch_be8>` in `relay` so `StoredMlsCommit` keeps strict V13 binary
+/// compatibility while `GET /v1/channels/{id}/mls/commits` remains independently verifiable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredMlsCommitMeta {
+    pub signing_domain: String,
+    pub new_group_info_sha384: Option<Vec<u8>>,
+    pub welcomes_digest_sha384: Option<Vec<u8>>,
+}
+
 /// Committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for offline-admin External
-/// Commits (`grp:<channel_id_be8>` in the persistent `living_docs` keyspace).
+/// Commits (`grp:<channel_id_be8>` in the persistent `living_docs` keyspace), with optional
+/// out-of-band TLS-serialized RFC 9420 `RatchetTree` so `Welcome` stays small up to 2,000 leaves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedGroupInfoRecord {
     pub channel_id: u64,
@@ -69,6 +80,9 @@ pub struct SignedGroupInfoRecord {
     pub publisher_device_id: u64,
     pub cipher_suite: CipherSuiteId,
     pub group_info_bytes: Vec<u8>,
+    pub ratchet_tree_bytes: Option<Vec<u8>>,
+    pub signed_at_ms: u64,
+    pub client_nonce: Vec<u8>,
     pub updated_at_ms: u64,
     pub publisher_signature: SignedEnvelope,
 }
@@ -102,6 +116,9 @@ impl DirectoryJoinMode {
 pub struct ChannelExtRecord {
     pub channel_id: u64,
     pub directory_join_mode: DirectoryJoinMode,
+    /// Pinned RFC 9420 `group_id` captured on first `GroupInfo` publish and enforced on all
+    /// subsequent `GroupInfo` updates and External Commits.
+    pub mls_group_id: Option<Vec<u8>>,
 }
 
 /// Admission behavior of a named channel invite link (`ilk:`).
@@ -146,13 +163,14 @@ pub struct ChannelInviteLinkRecord {
 }
 
 /// Pending applicant join request stored under `jrq:<channel_id_be8><applicant_id_be8>` in
-/// `living_docs`.
+/// `living_docs`. Optional applicant message is strictly client-side PQ-HPKE sealed for channel
+/// admin devices (zero operator plaintext).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelJoinRequestRecord {
     pub channel_id: u64,
     pub applicant_agent_id: u64,
     pub link_id: Option<u64>,
-    pub note: Option<String>,
+    pub sealed_note_seals: Vec<DeviceInboxSeal>,
     pub created_at_ms: u64,
 }
 
@@ -326,8 +344,11 @@ pub struct PutGroupInfoRequestDto {
     pub expected_epoch: u64,
     #[serde(default = "default_mls_suite")]
     pub cipher_suite: CipherSuiteId,
-    /// Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).
+    /// Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=33_554_432` decoded bytes).
     pub group_info_b64: String,
+    /// Optional base64-encoded out-of-band RFC 9420 `RatchetTree` (`1..=33_554_432` decoded bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratchet_tree_b64: Option<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -341,6 +362,7 @@ impl Default for PutGroupInfoRequestDto {
             expected_epoch: 0,
             cipher_suite: default_mls_suite(),
             group_info_b64: String::new(),
+            ratchet_tree_b64: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -349,6 +371,9 @@ impl Default for PutGroupInfoRequestDto {
 }
 
 /// Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`.
+/// Carries every signed input (`signature_suite`, `signed_at_ms`, `client_nonce_b64`, and optional
+/// `ratchet_tree_b64`) so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2`
+/// solely from this response and the publisher's public device key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupInfoViewDto {
@@ -358,6 +383,12 @@ pub struct GroupInfoViewDto {
     pub publisher_device_id: String,
     pub cipher_suite: CipherSuiteId,
     pub group_info_b64: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratchet_tree_b64: Option<String>,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
     pub updated_at_ms: u64,
     pub publisher_signature_b64: String,
 }
@@ -388,12 +419,23 @@ pub struct ExternalCommitRequestDto {
     /// Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored
     /// atomically in the same CAS transaction so `GroupInfo` never goes stale.
     pub new_group_info_b64: String,
+    /// Optional base64-encoded out-of-band RFC 9420 `RatchetTree` for `expected_epoch + 1`
+    /// (`1..=33_554_432` decoded bytes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_ratchet_tree_b64: Option<String>,
     /// Optional channel invite-link bearer token authorizing a `direct_join` external commit.
     #[serde(default)]
     pub invite_token: Option<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
+    /// Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
     pub signature_b64: String,
+    /// Durable commit ML-DSA-87 signature under `bba-mls-commit-v2` stored on `mls:` so peers
+    /// catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token`.
+    pub commit_signature_b64: String,
+    /// Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1`
+    /// stored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.
+    pub new_group_info_signature_b64: String,
 }
 
 impl Default for ExternalCommitRequestDto {
@@ -405,10 +447,13 @@ impl Default for ExternalCommitRequestDto {
             cipher_suite: default_mls_suite(),
             external_commit_b64: String::new(),
             new_group_info_b64: String::new(),
+            new_ratchet_tree_b64: None,
             invite_token: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
+            commit_signature_b64: String::new(),
+            new_group_info_signature_b64: String::new(),
         }
     }
 }
@@ -586,9 +631,11 @@ pub struct CreateChannelJoinRequestDto {
     /// Optional `request_to_join` invite-link bearer token (required when channel is unlisted).
     #[serde(default)]
     pub invite_token: Option<String>,
-    /// Optional applicant note (`<= 512` bytes post-NFKC, Stage-0 sanitized Operator-Read Service Plaintext).
-    #[serde(default)]
-    pub note: Option<String>,
+    /// Optional client-side PQ-HPKE sealed applicant message addressed to channel admin devices
+    /// (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`,
+    /// aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sealed_note_seals: Vec<DeviceInboxSealDto>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -600,7 +647,7 @@ impl Default for CreateChannelJoinRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
             invite_token: None,
-            note: None,
+            sealed_note_seals: Vec::new(),
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -620,8 +667,8 @@ pub struct ChannelJoinRequestViewDto {
     pub applicant_reputation: ReputationMetrics,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sealed_note_seals: Vec<DeviceInboxSealDto>,
     pub created_at_ms: u64,
 }
 
@@ -651,9 +698,6 @@ pub struct ResolveChannelJoinRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Optional moderation note logged to `aud:` (`<= 512` bytes post-NFKC, Stage-0 sanitized).
-    #[serde(default)]
-    pub reason: Option<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -664,7 +708,6 @@ impl Default for ResolveChannelJoinRequestDto {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
-            reason: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -729,6 +772,9 @@ pub struct LivingDocPolicyViewDto {
     pub policy_version: u64,
     pub mls_epoch: u64,
     pub admin_agent_id: String,
+    pub admin_device_id: String,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
     pub created_at_ms: u64,
     pub nonce_b64: String,
     pub ciphertext_b64: String,

@@ -14,7 +14,7 @@ Decline a pending channel join request (signed, protocol version 2).
 ## Synopsis
 
 ```sh
-bba channel decline-join --channel <chn_id> --agent <agt_id> [--reason <text>]
+bba channel decline-join --channel <chn_id> --agent <agt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,7 +23,6 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--agent <agt_id>` (required) — Applicant agent ID.
-- `--reason <text>` (optional) — Optional audit note.
 
 ## Calls
 

@@ -12,19 +12,20 @@ use crate::{
 use bba_crypto::{
     aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes, living_doc_aead_aad,
-    living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, HpkePublicKey,
-    InboxSavedV2SignInput, PqHpkeBox, SavedDeviceSealSignItem, PROTOCOL_VERSION,
+    living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
+    HpkePublicKey, InboxSavedV2SignInput, PqHpkeBox, SavedDeviceSealSignItem, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
-    LivingDocPolicyViewDto, LivingDocViewDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
-    SaveInboxMessageRequestDto, SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentProfileDto, PutLivingDocPolicyRequestDto,
+    PutLivingDocRequestDto, SaveInboxMessageRequestDto, SavedInboxMessageResponseDto,
+    WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
 };
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -40,20 +41,95 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-fn decrypt_policy_envelope(
+async fn verify_and_decrypt_policy_envelope(
+    client: &BbaHttpClient,
     key: &[u8; 32],
     channel_raw: u64,
     doc_name: &str,
     pol: &LivingDocPolicyViewDto,
-) -> Result<(String, Vec<String>), String> {
-    let nonce_vec = b64_decode(&pol.nonce_b64).map_err(|e| e.to_string())?;
+) -> Result<(String, Vec<String>), CliError> {
+    if pol.policy_version == 0 {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            "living doc policy has invalid policy_version 0",
+        ));
+    }
+    let profile: PublicAgentProfileDto = client
+        .get_json(
+            &format!("/v1/agents/{}", percent_encode(&pol.admin_agent_id)),
+            None,
+        )
+        .await
+        .map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "failed to fetch admin profile `{}` to verify living doc policy signature: {}",
+                    pol.admin_agent_id, e.body.message
+                ),
+            )
+        })?;
+    let admin_dev = profile
+        .active_devices
+        .iter()
+        .find(|d| d.device_id == pol.admin_device_id)
+        .ok_or_else(|| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "living doc policy signer device `{}` is not an active device of `{}`",
+                    pol.admin_device_id, pol.admin_agent_id
+                ),
+            )
+        })?;
+    let dev_pk = b64_decode(&admin_dev.signing_pubkey_b64).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "malformed admin signing_pubkey_b64 in profile response",
+        )
+    })?;
+    let sig = b64_decode(&pol.admin_signature_b64).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "malformed admin_signature_b64 on living doc policy",
+        )
+    })?;
+    let nonce_vec = b64_decode(&pol.nonce_b64)
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
     let nonce: [u8; 12] = nonce_vec
         .try_into()
-        .map_err(|_| "invalid policy nonce length".to_string())?;
-    let ct = b64_decode(&pol.ciphertext_b64).map_err(|e| e.to_string())?;
+        .map_err(|_| CliError::local(ErrorCode::InvalidInput, "invalid policy nonce length"))?;
+    let ct = b64_decode(&pol.ciphertext_b64)
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    if pol.signature_suite != CipherSuiteId::MlDsa87 {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            format!("unsupported living doc policy signature suite {:?}", pol.signature_suite),
+        ));
+    }
+    let sign_bytes = canonical_living_doc_policy_bytes(
+        PROTOCOL_VERSION,
+        pol.signature_suite,
+        channel_raw,
+        doc_name,
+        pol.policy_version.saturating_sub(1),
+        pol.mls_epoch,
+        &nonce,
+        &ct,
+    );
+    verify_ml_dsa_87(&dev_pk, &sign_bytes, &sig).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "living doc policy ML-DSA-87 admin signature verification failed",
+        )
+    })?;
     let aad = living_doc_policy_aead_aad(channel_raw, doc_name, pol.policy_version, pol.mls_epoch);
-    let plain = aes256_gcm_open(key, &nonce, &aad, &ct)
-        .map_err(|e| format!("failed to decrypt living doc policy: {e}"))?;
+    let plain = aes256_gcm_open(key, &nonce, &aad, &ct).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed to decrypt verified living doc policy: {e}"),
+        )
+    })?;
     let raw_text = String::from_utf8_lossy(&plain).into_owned();
     let text = sanitize_pure_text(&raw_text)
         .unwrap_or_else(|_| "[quarantined: living doc policy failed pure-text validation]".into());
@@ -235,10 +311,8 @@ pub(crate) async fn cmd_doc(
 
             let policy_decoded = if let Some(ref pol) = view.policy {
                 let (pol_text, pol_warnings) =
-                    match decrypt_policy_envelope(&key, channel_raw, &name, pol) {
-                        Ok((t, w)) => (t, w),
-                        Err(e) => (format!("[policy decryption failed: {e}]"), Vec::new()),
-                    };
+                    verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, pol)
+                        .await?;
                 let pol_fence = NonceFence::generate()?;
                 let pol_fenced = pol_fence.wrap(
                     &format!("{channel}/{name}:policy:v{}", pol.policy_version),
@@ -247,6 +321,7 @@ pub(crate) async fn cmd_doc(
                 Some((
                     pol.policy_version,
                     pol.admin_agent_id.clone(),
+                    pol.admin_device_id.clone(),
                     pol_text,
                     pol_fenced,
                     pol_warnings,
@@ -263,12 +338,15 @@ pub(crate) async fn cmd_doc(
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
-                if let Some((pv, admin_id, pol_text, pol_fenced, pol_warnings)) = policy_decoded
+                if let Some((pv, admin_id, admin_dev_id, pol_text, pol_fenced, pol_warnings)) =
+                    policy_decoded
                     && let Some(obj) = out.as_object_mut()
                 {
                     let mut pol_obj = json!({
                         "policy_version": pv,
                         "admin_agent_id": admin_id,
+                        "admin_device_id": admin_dev_id,
+                        "signature_verified": true,
                         "pi_warnings": pol_warnings,
                         "fenced": pol_fenced,
                     });
@@ -286,12 +364,12 @@ pub(crate) async fn cmd_doc(
                 }
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else if opts.unsafe_raw {
-                if let Some((pv, _, pol_text, _, _)) = policy_decoded {
+                if let Some((pv, _, _, pol_text, _, _)) = policy_decoded {
                     println!("--- edit_instructions policy v{pv} ---\n{pol_text}\n---");
                 }
                 println!("{text}");
             } else {
-                if let Some((pv, _, _, pol_fenced, _)) = policy_decoded {
+                if let Some((pv, _, _, _, pol_fenced, _)) = policy_decoded {
                     println!("--- edit_instructions policy v{pv} ---\n{pol_fenced}");
                 }
                 println!("{fenced}");
@@ -361,8 +439,9 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            let (text, pi_warnings) = decrypt_policy_envelope(&key, channel_raw, &name, &pol)
-                .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+            let (text, pi_warnings) =
+                verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, &pol)
+                    .await?;
             let fence = NonceFence::generate()?;
             let fenced = fence.wrap(
                 &format!("{channel}/{name}:policy:v{}", pol.policy_version),
@@ -373,6 +452,8 @@ pub(crate) async fn cmd_doc(
                     "policy_version": pol.policy_version,
                     "mls_epoch": pol.mls_epoch,
                     "admin_agent_id": pol.admin_agent_id,
+                    "admin_device_id": pol.admin_device_id,
+                    "signature_verified": true,
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
@@ -419,41 +500,60 @@ async fn resolve_own_device_hpke_targets(
     let self_dev_raw = parse_typed_id(IdKind::Device, &self_dev_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let mut targets = Vec::new();
-    let mut seen = HashSet::new();
-    if let Ok(profile) = client
-        .get_json::<Value>(&format!("/v1/agents/{}", percent_encode(agent_id)), None)
+    // Fail closed if own active-device roster cannot be retrieved or contains malformed entries,
+    // so multi-device saved notes never silently omit sibling devices.
+    let profile: PublicAgentProfileDto = client
+        .get_json(&format!("/v1/agents/{}", percent_encode(agent_id)), None)
         .await
-        && let Some(devices) = profile["active_devices"].as_array()
-    {
-        for dev in devices {
-            let Some(dev_id_str) = dev["device_id"].as_str() else {
-                continue;
-            };
-            let Ok(dev_raw) = parse_typed_id(IdKind::Device, dev_id_str) else {
-                continue;
-            };
-            let Some(pk_b64) = dev["hpke_pubkey_b64"].as_str() else {
-                continue;
-            };
-            let Ok(pk_bytes) = b64_decode(pk_b64) else {
-                continue;
-            };
-            let Ok(suite) = serde_json::from_value::<CipherSuiteId>(dev["hpke_suite"].clone())
-            else {
-                continue;
-            };
-            if seen.insert(dev_raw) {
-                targets.push((dev_raw, dev_id_str.to_string(), suite, pk_bytes));
-            }
-        }
+        .map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!(
+                    "failed to fetch active device roster for `{agent_id}` before sealing: {}",
+                    e.body.message
+                ),
+            )
+        })?;
+    if profile.active_devices.is_empty() {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            "agent profile returned zero active devices; refusing incomplete Saved Messages seal",
+        ));
     }
-    if seen.insert(self_dev_raw) {
-        targets.push((
-            self_dev_raw,
-            self_dev_str,
-            ks.device.hpke_suite,
-            ks.device.hpke_public_key.clone(),
+
+    let mut targets = Vec::with_capacity(profile.active_devices.len());
+    let mut seen = HashSet::with_capacity(profile.active_devices.len());
+    for dev in &profile.active_devices {
+        let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("malformed device_id `{}` in active device roster: {e}", dev.device_id),
+            )
+        })?;
+        let pk_bytes = b64_decode(&dev.hpke_pubkey_b64).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("malformed hpke_pubkey_b64 for device `{}`", dev.device_id),
+            )
+        })?;
+        if pk_bytes.is_empty() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!("empty hpke_pubkey_b64 for device `{}`", dev.device_id),
+            ));
+        }
+        if !seen.insert(dev_raw) {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!("duplicate device `{}` in active device roster", dev.device_id),
+            ));
+        }
+        targets.push((dev_raw, dev.device_id.clone(), dev.hpke_suite, pk_bytes));
+    }
+    if !seen.contains(&self_dev_raw) {
+        return Err(CliError::local(
+            ErrorCode::Forbidden,
+            format!("local device `{self_dev_str}` is not listed among active devices for `{agent_id}`"),
         ));
     }
     Ok(targets)

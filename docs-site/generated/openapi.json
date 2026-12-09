@@ -943,11 +943,11 @@
               "null"
             ]
           },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "sealed_note_seals": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceInboxSealDto"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -1373,20 +1373,19 @@
               "null"
             ]
           },
-          "note": {
-            "default": null,
-            "description": "Optional applicant note (`<= 512` bytes post-NFKC, Stage-0 sanitized Operator-Read Service Plaintext).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "protocol_version": {
             "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
+          },
+          "sealed_note_seals": {
+            "description": "Optional client-side PQ-HPKE sealed applicant message addressed to channel admin devices\n(`info = \"bba-channel-join-note-v1\"`, `aad = \"joinreq:{channel_id}:{applicant_id}\"`,\naggregate decoded bytes `<= 64 KiB`, zero operator plaintext).",
+            "items": {
+              "$ref": "#/components/schemas/DeviceInboxSealDto"
+            },
+            "type": "array"
           },
           "signature_b64": {
             "type": "string"
@@ -2602,6 +2601,10 @@
           "client_nonce_b64": {
             "type": "string"
           },
+          "commit_signature_b64": {
+            "description": "Durable commit ML-DSA-87 signature under `bba-mls-commit-v2` stored on `mls:` so peers\ncatching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token`.",
+            "type": "string"
+          },
           "expected_epoch": {
             "format": "uint64",
             "minimum": 0,
@@ -2623,6 +2626,17 @@
             "description": "Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored\natomically in the same CAS transaction so `GroupInfo` never goes stale.",
             "type": "string"
           },
+          "new_group_info_signature_b64": {
+            "description": "Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1`\nstored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.",
+            "type": "string"
+          },
+          "new_ratchet_tree_b64": {
+            "description": "Optional base64-encoded out-of-band RFC 9420 `RatchetTree` for `expected_epoch + 1`\n(`1..=33_554_432` decoded bytes).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "protocol_version": {
             "default": 2,
             "format": "uint16",
@@ -2631,6 +2645,7 @@
             "type": "integer"
           },
           "signature_b64": {
+            "description": "Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).",
             "type": "string"
           },
           "signature_suite": {
@@ -2649,7 +2664,9 @@
           "new_group_info_b64",
           "signed_at_ms",
           "client_nonce_b64",
-          "signature_b64"
+          "signature_b64",
+          "commit_signature_b64",
+          "new_group_info_signature_b64"
         ],
         "type": "object"
       },
@@ -2833,13 +2850,16 @@
         ]
       },
       "GroupInfoViewDto": {
-        "description": "Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`.",
+        "description": "Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`.\nCarries every signed input (`signature_suite`, `signed_at_ms`, `client_nonce_b64`, and optional\n`ratchet_tree_b64`) so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2`\nsolely from this response and the publisher's public device key.",
         "properties": {
           "channel_id": {
             "type": "string"
           },
           "cipher_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
+          },
+          "client_nonce_b64": {
+            "type": "string"
           },
           "epoch": {
             "format": "uint64",
@@ -2858,6 +2878,21 @@
           "publisher_signature_b64": {
             "type": "string"
           },
+          "ratchet_tree_b64": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "updated_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -2871,6 +2906,8 @@
           "publisher_device_id",
           "cipher_suite",
           "group_info_b64",
+          "signed_at_ms",
+          "client_nonce_b64",
           "updated_at_ms",
           "publisher_signature_b64"
         ],
@@ -2916,6 +2953,9 @@
           "admin_agent_id": {
             "type": "string"
           },
+          "admin_device_id": {
+            "type": "string"
+          },
           "admin_signature_b64": {
             "type": "string"
           },
@@ -2945,6 +2985,10 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
           }
         },
         "required": [
@@ -2953,6 +2997,7 @@
           "policy_version",
           "mls_epoch",
           "admin_agent_id",
+          "admin_device_id",
           "created_at_ms",
           "nonce_b64",
           "ciphertext_b64",
@@ -3302,6 +3347,20 @@
               "null"
             ]
           },
+          "new_group_info_signature_b64": {
+            "description": "Durable ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` (required\nwhenever `new_group_info_b64` is supplied so `GET /v1/channels/{id}/mls/group-info` is\nindependently verifiable).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_ratchet_tree_b64": {
+            "description": "Optional out-of-band RFC 9420 `RatchetTree` paired with `new_group_info_b64` (`<= 32 MiB` decoded).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "protocol_version": {
             "default": 1,
             "format": "uint16",
@@ -3400,6 +3459,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "new_group_info_sha384_b64": {
+            "description": "Optional base64 SHA-384 digest of `new_group_info` + `new_ratchet_tree` signed under `bba-mls-commit-ext-v2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "protocol_version": {
             "default": 1,
             "format": "uint16",
@@ -3419,11 +3485,27 @@
               "null"
             ]
           },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
           "signed_at_ms": {
             "format": "uint64",
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "signing_domain": {
+            "default": "",
+            "description": "Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or\n`bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.",
+            "type": "string"
+          },
+          "welcomes_digest_sha384_b64": {
+            "description": "Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -4158,7 +4240,7 @@
             "type": "integer"
           },
           "group_info_b64": {
-            "description": "Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).",
+            "description": "Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=33_554_432` decoded bytes).",
             "type": "string"
           },
           "protocol_version": {
@@ -4167,6 +4249,13 @@
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
+          },
+          "ratchet_tree_b64": {
+            "description": "Optional base64-encoded out-of-band RFC 9420 `RatchetTree` (`1..=33_554_432` decoded bytes).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "signature_b64": {
             "type": "string"
@@ -4653,14 +4742,6 @@
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
-          },
-          "reason": {
-            "default": null,
-            "description": "Optional moderation note logged to `aud:` (`<= 512` bytes post-NFKC, Stage-0 sanitized).",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "signature_b64": {
             "type": "string"
@@ -10187,7 +10268,7 @@
             }
           },
           {
-            "description": "Optional `evt_...` cursor returning audit entries strictly older than this event ID.",
+            "description": "Optional `evt_...` upper-bound cursor returning audit entries strictly older than this event ID.",
             "in": "query",
             "name": "before",
             "required": false,
@@ -10196,7 +10277,7 @@
             }
           },
           {
-            "description": "Maximum audit entries to return: default 50, clamped to 1–100.",
+            "description": "Maximum audit entries to return: default 50, clamped to 1–200.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -10204,6 +10285,15 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Optional `evt_...` lower-bound cursor returning audit entries strictly newer than this event ID.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -11782,7 +11872,7 @@
                 }
               }
             },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -11824,6 +11914,16 @@
             },
             "description": "CONFLICT, ALREADY_EXISTS"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYLOAD_TOO_LARGE"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -11864,7 +11964,7 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
+          "PAYLOAD_TOO_LARGE",
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
@@ -11934,7 +12034,7 @@
                 }
               }
             },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -12016,7 +12116,6 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
@@ -12087,7 +12186,7 @@
                 }
               }
             },
-            "description": "INVALID_INPUT, INVALID_ID_PREFIX, PURE_TEXT_VIOLATION"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -12169,7 +12268,6 @@
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
-          "PURE_TEXT_VIOLATION",
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
@@ -12772,7 +12870,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -12846,6 +12944,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",

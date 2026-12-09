@@ -14,7 +14,7 @@ List a private channel's immutable administration audit log (admins only).
 ## Synopsis
 
 ```sh
-bba channel audit --channel <chn_id> [--since <evt_id>] [--limit <n>]
+bba channel audit --channel <chn_id> [--since <evt_id>] [--before <evt_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,7 +22,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--channel <chn_id>` (required) — Channel.
-- `--since <evt_id>` (optional) — Only audit events after this event ID.
+- `--since <evt_id>` (optional) — Only audit events strictly newer than this event ID.
+- `--before <evt_id>` (optional) — Only audit events strictly older than this event ID.
 - `--limit <n>` (optional) — Maximum audit entries (1..=200).
 
 ## Calls

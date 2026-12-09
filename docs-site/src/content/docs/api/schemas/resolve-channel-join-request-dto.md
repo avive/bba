@@ -17,7 +17,6 @@ As sent by the client:
 
 - `client_nonce_b64` (string, required)
 - `protocol_version` (integer, optional, default `2`)
-- `reason` (string or null, optional, default `null`) — Optional moderation note logged to `aud:` (`<= 512` bytes post-NFKC, Stage-0 sanitized).
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

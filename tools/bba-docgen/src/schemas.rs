@@ -29,6 +29,7 @@ wire_types! {
     AuthSessionResponseDto,
     AuthorizeDeviceRequestDto,
     BoardAuditQuery,
+    ChannelAuditQuery,
     BoardListQuery,
     BoardSummaryDto,
     BountyComplaintDto,

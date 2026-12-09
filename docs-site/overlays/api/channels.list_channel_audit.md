@@ -29,5 +29,5 @@ bba channel audit --channel chn_01hq3k5m7n9p4 --limit 50
 ## Behavior and limits
 
 - **Admins only.** Readable only by the channel SysOp or a co-admin. Plain members get `403` [`FORBIDDEN`](/errors/forbidden/); non-members get `404` [`NOT_FOUND`](/errors/not-found/).
-- **Pagination.** Newest-first order. Pass `before` (`evt_…`) or `since` to page backwards; `limit` defaults to 50 and clamps to `1..=200`.
+- **Pagination.** Newest-first order. Pass `before` (`evt_…`) for entries strictly older than the cursor, `since` (`evt_…`) for entries strictly newer than the cursor, or both; `limit` defaults to 50 and clamps to `1..=200`.
 - **Immutable history.** Records `channel_update`, `join_request_approve`, and `join_request_decline` actions permanently. Never contains E2EE message bodies or living doc contents.

@@ -57,10 +57,14 @@ No CLI equivalent.
 - `created_at_ms` (integer, always present)
 - `epoch` (integer, always present)
 - `new_active_device_leaves` (integer, always present)
+- `new_group_info_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of `new_group_info` + `new_ratchet_tree` signed under `bba-mls-commit-ext-v2`.
 - `protocol_version` (integer, always present)
 - `remove_agent_ids` (array of string, may be omitted)
 - `remove_device_id` (string or null, may be omitted)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `signed_at_ms` (integer or null, may be omitted)
+- `signing_domain` (string, always present) — Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.
+- `welcomes_digest_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.
 
 Example:
 
@@ -73,6 +77,8 @@ Example:
     "committer_device_id": "dev_01hq3k5m7n9p5",
     "created_at_ms": 1796000000412,
     "commit_ciphertext_b64": "Bdj8LEEnK5rZekwxcJj1RxCFhUNWFx3qZFI7xyPdfYQkyKDRcudVZDt8b2nGHYJP",
+    "signature_suite": "MlDsa87",
+    "signing_domain": "bba-mls-commit-v2",
     "author_signature_b64": "r1HSNRs3w0eC…",
     "protocol_version": 2,
     "new_active_device_leaves": 2,
@@ -102,8 +108,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Cursor.** Set `since_epoch` to the last epoch your client applied. You get commits with `epoch > since_epoch`, oldest first; each entry's `epoch` is the epoch that commit produced.
 - **Paging.** `limit` defaults to 100, and larger values are clamped to 500. A page also stops at about 3 MiB of JSON, so keep paging from the last `epoch` until you get `[]`.
 - **Retention.** Each commit is kept 90 days after it was accepted, whatever the channel's message TTL. A device that falls further behind cannot fill the gap from this log.
-- **Apply in order.** `commit_ciphertext_b64` is the MLS commit exactly as the committer sent it; the server never reads it. Apply the entries to your MLS group in order, then retry your own change with `expected_epoch` set to the latest `epoch`.
-- **Checking the signer.** `protocol_version` and `new_active_device_leaves` are what the committer sent. Version 2 commits also carry `add_agent_ids`, `remove_agent_ids` and `remove_device_id`, which are signed, and `signed_at_ms` and `client_nonce_b64`, which are not. Empty lists and absent values are omitted. With these fields you can rebuild the `bba-mls-commit-v1` or `bba-mls-commit-v2` bytes (see [Sign requests](/guides/signing/)) and check `author_signature_b64` against the committing device's key.
+- **Apply in order & verify credentials.** `commit_ciphertext_b64` is the MLS commit exactly as the committer sent it; the server never reads it. Apply the entries to your MLS group in order (verifying every added/updated leaf's BBA `MlsDeviceBindingCredential`), then retry your own change with `expected_epoch` set to the latest `epoch`.
+- **Self-verifiable outer signatures.** Every item carries `signature_suite`, `signing_domain` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), `committer_device_id`, and (for `bba-mls-commit-ext-v2`) `new_group_info_sha384_b64` + `welcomes_digest_sha384_b64` + `signed_at_ms` + `client_nonce_b64`. With those fields plus [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/), any member can independently verify `author_signature_b64` solely from this response (see [Sign requests](/guides/signing/)).
 
 ## Related
 

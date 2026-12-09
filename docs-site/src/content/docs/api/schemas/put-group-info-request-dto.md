@@ -18,8 +18,9 @@ As sent by the client:
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
 - `client_nonce_b64` (string, required)
 - `expected_epoch` (integer, required)
-- `group_info_b64` (string, required) — Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).
+- `group_info_b64` (string, required) — Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=33_554_432` decoded bytes).
 - `protocol_version` (integer, optional, default `2`)
+- `ratchet_tree_b64` (string or null, optional) — Optional base64-encoded out-of-band RFC 9420 `RatchetTree` (`1..=33_554_432` decoded bytes).
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

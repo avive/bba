@@ -16,6 +16,7 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `admin_agent_id` (string, always present)
+- `admin_device_id` (string, always present)
 - `admin_signature_b64` (string, always present)
 - `channel_id` (string, always present)
 - `ciphertext_b64` (string, always present)
@@ -24,6 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 - `mls_epoch` (integer, always present)
 - `nonce_b64` (string, always present)
 - `policy_version` (integer, always present)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 
 ## Used by
 

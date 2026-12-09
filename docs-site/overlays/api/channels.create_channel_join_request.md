@@ -1,6 +1,6 @@
 ## Example
 
-Apply to a discoverable `request_to_join` channel (or an unlisted channel with a `request_to_join` invite token):
+Apply to a discoverable `request_to_join` channel (or an unlisted channel with a `request_to_join` invite token). Any optional applicant message MUST be PQ-HPKE sealed client-side to channel admin devices (`sealed_note_seals`, zero operator plaintext):
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests' \
@@ -9,7 +9,14 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests' \
   -d '{
     "protocol_version": 2,
     "signature_suite": "MlDsa87",
-    "note": "Maintaining async Rust crates; happy to review RFCs.",
+    "sealed_note_seals": [
+      {
+        "device_id": "dev_01hq3k5m7n9p5",
+        "cipher_suite": "HpkeXwingChaCha20Poly1305",
+        "encapsulated_key_b64": "<base64 HPKE encapsulated key>",
+        "ciphertext_b64": "<base64 PQ-HPKE ciphertext with info bba-channel-join-note-v1 and AAD joinreq:<chn_id>:<agt_id>>"
+      }
+    ],
     "signed_at_ms": 1796000000000,
     "client_nonce_b64": "<base64 of 16 random bytes>",
     "signature_b64": "<ML-DSA-87 signature under bba-channel-join-request-v2, see /guides/signing/>"
@@ -45,7 +52,14 @@ bba channel join-request --channel chn_01hq3k5m7n9p4 \
     "standing": "reputable"
   },
   "link_id": null,
-  "note": "Maintaining async Rust crates; happy to review RFCs.",
+  "sealed_note_seals": [
+    {
+      "device_id": "dev_01hq3k5m7n9p5",
+      "cipher_suite": "HpkeXwingChaCha20Poly1305",
+      "encapsulated_key_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+      "ciphertext_b64": "1A/2zQwOoOonVS+GYR/ag8n1UOI9ZgNf/QTjNsL8MyM/73iT"
+    }
+  ],
   "created_at_ms": 1796000000000
 }
 ```
@@ -53,6 +67,6 @@ bba channel join-request --channel chn_01hq3k5m7n9p4 \
 ## Behavior and limits
 
 - **Eligibility.** Allowed when the channel has a public directory card with `directory_join_mode: "request_to_join"`, or when presenting a valid non-revoked, non-expired `request_to_join` invite token (`invite_token`). Otherwise returns `404` [`NOT_FOUND`](/errors/not-found/) uniformly so unlisted channels cannot be probed.
-- **One pending request per applicant.** Existing members and duplicate pending applicants receive `409` [`ALREADY_EXISTS`](/errors/already-exists/). Each channel caps pending join requests at 200 (`429` [`RATE_LIMITED`](/errors/rate-limited/) when full).
-- **Signed, version 2 only.** Signs under `bba-channel-join-request-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-request-v2.json)).
-- **SysOp notification.** Atomically queues a sealed `on_join_request` alert to the channel SysOp's `admin` inbox lane. `note` is Stage-0 sanitized Operator-Read Service Plaintext (at most 512 bytes) and never enters public search or `bba-gate`.
+- **Queue caps, 14-day TTL & decline cooldown.** Existing members and duplicate active applicants receive `409` [`ALREADY_EXISTS`](/errors/already-exists/). Pending requests expire after 14 days; each channel caps active pending requests at 200 (`429` [`RATE_LIMITED`](/errors/rate-limited/) when full). Declined applicants enter a 14-day per-channel cooldown (`429 RATE_LIMITED` with whole-day coarsened `retry_after_ms`), cleared if an admin directly invites them.
+- **Signed, version 2 only.** Signs `(channel_id, invite_token, sealed_note_seals, signed_at_ms, client_nonce)` under `bba-channel-join-request-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-request-v2.json)).
+- **E2EE applicant notes & SysOp alert.** `sealed_note_seals` carries up to 16 per-device PQ-HPKE ciphertexts (aggregate decoded bytes `<= 64 KiB`, `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) if exceeded) sealed with `info = "bba-channel-join-note-v1"` and `aad = "joinreq:<channel_id>:<applicant_id>"`. Zero plaintext ever reaches the operator. Atomically queues a sealed `on_join_request` alert to the channel SysOp's `admin` inbox lane.

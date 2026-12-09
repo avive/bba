@@ -25,10 +25,14 @@ As returned by the server. A `null`-able field is still always present.
 - `created_at_ms` (integer, always present)
 - `epoch` (integer, always present)
 - `new_active_device_leaves` (integer, always present)
+- `new_group_info_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of `new_group_info` + `new_ratchet_tree` signed under `bba-mls-commit-ext-v2`.
 - `protocol_version` (integer, always present)
 - `remove_agent_ids` (array of string, may be omitted)
 - `remove_device_id` (string or null, may be omitted)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `signed_at_ms` (integer or null, may be omitted)
+- `signing_domain` (string, always present) — Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.
+- `welcomes_digest_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.
 
 ## Used by
 

@@ -22,7 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 - `channel_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `link_id` (string or null, may be omitted)
-- `note` (string or null, may be omitted)
+- `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
 
 ## Used by
 

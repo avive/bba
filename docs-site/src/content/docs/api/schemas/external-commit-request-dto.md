@@ -17,12 +17,15 @@ As sent by the client:
 
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
 - `client_nonce_b64` (string, required)
+- `commit_signature_b64` (string, required) — Durable commit ML-DSA-87 signature under `bba-mls-commit-v2` stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token`.
 - `expected_epoch` (integer, required)
 - `external_commit_b64` (string, required) — Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).
 - `invite_token` (string or null, optional, default `null`) — Optional channel invite-link bearer token authorizing a `direct_join` external commit.
 - `new_group_info_b64` (string, required) — Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically in the same CAS transaction so `GroupInfo` never goes stale.
+- `new_group_info_signature_b64` (string, required) — Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` stored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.
+- `new_ratchet_tree_b64` (string or null, optional) — Optional base64-encoded out-of-band RFC 9420 `RatchetTree` for `expected_epoch + 1` (`1..=33_554_432` decoded bytes).
 - `protocol_version` (integer, optional, default `2`)
-- `signature_b64` (string, required)
+- `signature_b64` (string, required) — Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
 
