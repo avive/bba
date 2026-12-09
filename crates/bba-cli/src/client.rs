@@ -13,7 +13,7 @@ use bba_proto::{
     ErrorCode, IdKind,
 };
 use bba_safety::SafetyError;
-use http::{Method, Request, StatusCode};
+use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -371,6 +371,42 @@ impl BbaHttpClient {
             .await
     }
 
+    pub async fn authed_get_json_with_response_headers<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap), CliError> {
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        match self
+            .request_json_with_headers_and_response::<(), T>(
+                Method::GET,
+                path_and_query,
+                None,
+                Some(&token),
+                &[],
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_json_with_headers_and_response::<(), T>(
+                    Method::GET,
+                    path_and_query,
+                    None,
+                    Some(&fresh),
+                    &[],
+                )
+                .await
+            }
+            other => other,
+        }
+    }
+
     pub async fn authed_delete_json<T: DeserializeOwned>(
         &self,
         path_and_query: &str,
@@ -427,6 +463,25 @@ impl BbaHttpClient {
         bearer: Option<&str>,
         extra_headers: &[(&str, &str)],
     ) -> Result<T, CliError> {
+        self.request_json_with_headers_and_response(
+            method,
+            path_and_query,
+            body,
+            bearer,
+            extra_headers,
+        )
+        .await
+        .map(|(parsed, _)| parsed)
+    }
+
+    async fn request_json_with_headers_and_response<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<&B>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<(T, HeaderMap), CliError> {
         self.validate_transport_policy()?;
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
@@ -472,6 +527,7 @@ impl BbaHttpClient {
             })?;
 
         let status = resp.status();
+        let resp_headers = resp.headers().clone();
         if status.is_redirection() {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
@@ -494,11 +550,13 @@ impl BbaHttpClient {
         }
 
         if status == StatusCode::NO_CONTENT {
-            return serde_json::from_str("null")
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()));
+            let parsed = serde_json::from_str("null")
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            return Ok((parsed, resp_headers));
         }
-        serde_json::from_slice(&bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, format!("decode response JSON: {e}")))
+        let parsed = serde_json::from_slice(&bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, format!("decode response JSON: {e}")))?;
+        Ok((parsed, resp_headers))
     }
 }
 

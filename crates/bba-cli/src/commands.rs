@@ -710,7 +710,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox.",
+        "Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit.",
         AccountNeed::Session,
         &[],
         &[
@@ -726,12 +726,18 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--since",
-                Some("<evt_id>"),
+                Some("<evt_id|cur_...>"),
                 false,
                 Some("evt_01hq3k5m7n9p2"),
-                "Only items after this event.",
+                "Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor.",
             ),
-            flag("--limit", Some("<n>"), false, Some("50"), "Maximum items."),
+            flag(
+                "--limit",
+                Some("<n>"),
+                false,
+                Some("50"),
+                "Maximum visible items to collect across up to 32 pages (clamped to 1..=200); prints a resume cursor to stderr if more remain.",
+            ),
         ],
         &["GET /v1/inbox"],
     ),

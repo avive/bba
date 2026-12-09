@@ -139,15 +139,15 @@ fn success_response(
         if r.method == Method::Get && r.path == "/v1/inbox" {
             resp["headers"] = json!({
                 "X-BBA-Cursor-Truncated": {
-                    "description": "Set to `true` when the requested `since` cursor predates the 90-day relay retention window.",
+                    "description": "Set to `true` when the requested typed `evt_` `since` cursor predates the 90-day relay retention window.",
                     "schema": { "type": "string", "enum": ["true"] }
                 },
                 "X-BBA-Next-Cursor": {
-                    "description": "Typed `evt_` cursor of the last row examined on this page (including hidden or expired rows). Pass as `since` on the next call to advance past hidden-only runs without rescanning.",
+                    "description": "Opaque device- and lane-bound AES-256-GCM continuation cursor (`cur_...`), emitted ONLY on unfinished pages (`X-BBA-Has-More: true`) so hidden rows never disclose raw event IDs or timestamps. Pass back as `since` on the next call.",
                     "schema": { "type": "string" }
                 },
                 "X-BBA-Has-More": {
-                    "description": "Set to `true` when pagination stopped at `limit`, the 3 MiB JSON payload ceiling, or the bounded per-page examination cap (512 rows / 8 MiB) and additional rows exist after `X-BBA-Next-Cursor`.",
+                    "description": "Set to `true` when pagination stopped at `limit`, the 3 MiB JSON payload ceiling, or the bounded per-page examination cap (512 rows / 8 MiB raw) and additional rows exist after `X-BBA-Next-Cursor`.",
                     "schema": { "type": "string", "enum": ["true"] }
                 }
             });
@@ -190,10 +190,10 @@ fn success_response(
             (
                 "200".to_string(),
                 json!({
-                    "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to `resume_after` (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
+                    "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
                     "headers": {
                         "X-BBA-Next-Cursor": {
-                            "description": "Present when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB per lane): carries the exact `evt_` cutoff (`resume_after`) to resume from on reconnect.",
+                            "description": "Present ONLY when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB raw per lane): carries the opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`, mirrored in `resume_after`) to resume from on reconnect without exposing hidden-row IDs or timestamps.",
                             "schema": { "type": "string" }
                         }
                     },
@@ -208,7 +208,7 @@ fn success_response(
                                 "reason": { "type": "string", "enum": ["backlog_truncated", "stream_lagged"] },
                                 "resume_after": {
                                     "type": "string",
-                                    "description": "Present when `reason` is `backlog_truncated`: the exact `evt_` cutoff examined across all lanes so clients advance past truncated or hidden-only runs without losing earlier events in other lanes."
+                                    "description": "Present when `reason` is `backlog_truncated`: an opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`) representing the exact cross-lane cutoff so clients advance past truncated or hidden-only runs without losing earlier events in other lanes or exposing hidden-row timestamps."
                                 }
                             }
                         } }

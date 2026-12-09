@@ -1607,17 +1607,83 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
 
-    let mut path = format!("/v1/inbox?lane={}", percent_encode(&lane));
-    if let Some(s) = since {
-        path.push_str(&format!("&since={}", percent_encode(&s)));
-    }
-    if let Some(lim) = limit {
-        path.push_str(&format!("&limit={lim}"));
-    }
     let client = BbaHttpClient::new(&opts.server_url);
-    let items: Vec<SealedInboxItemDto> = client
-        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-        .await?;
+    let target_limit = limit.unwrap_or(50).clamp(1, 200);
+    const MAX_INBOX_FOLLOW_PAGES: usize = 32;
+    let mut cur_since = since;
+    let mut items: Vec<SealedInboxItemDto> = Vec::new();
+    let mut cursor_truncated = false;
+    let mut more_remaining = false;
+    let mut resume_cursor: Option<String> = None;
+
+    for _page in 0..MAX_INBOX_FOLLOW_PAGES {
+        let remaining = target_limit.saturating_sub(items.len());
+        if remaining == 0 {
+            break;
+        }
+        let mut path = format!(
+            "/v1/inbox?lane={}&limit={remaining}",
+            percent_encode(&lane)
+        );
+        if let Some(ref s) = cur_since {
+            path.push_str(&format!("&since={}", percent_encode(s)));
+        }
+        let (page_items, headers): (Vec<SealedInboxItemDto>, _) = client
+            .authed_get_json_with_response_headers(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        if headers
+            .get("x-bba-cursor-truncated")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            cursor_truncated = true;
+        }
+        let has_more = headers
+            .get("x-bba-has-more")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let next_cursor = headers
+            .get("x-bba-next-cursor")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| page_items.last().map(|i| i.event_id.clone()));
+
+        items.extend(page_items);
+        if !has_more {
+            more_remaining = false;
+            resume_cursor = None;
+            break;
+        }
+        let Some(nc) = next_cursor else {
+            more_remaining = true;
+            resume_cursor = None;
+            break;
+        };
+        if cur_since.as_deref() == Some(nc.as_str()) {
+            more_remaining = true;
+            resume_cursor = Some(nc);
+            break;
+        }
+        cur_since = Some(nc.clone());
+        more_remaining = true;
+        resume_cursor = Some(nc);
+        if items.len() >= target_limit {
+            break;
+        }
+    }
+
+    if cursor_truncated {
+        eprintln!(
+            "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
+        );
+    }
+    if more_remaining
+        && let Some(ref cursor) = resume_cursor
+    {
+        eprintln!("bba inbox: more items available; resume with --since {cursor}");
+    }
 
     let mut decoded_views = Vec::with_capacity(items.len());
     let mut rfq_cache: std::collections::HashMap<String, Option<RfqViewDto>> =

@@ -893,7 +893,7 @@
       "path": [
         "inbox"
       ],
-      "summary": "Read and decrypt your inbox.",
+      "summary": "Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit.",
       "account": "session",
       "args": [],
       "flags": [
@@ -909,13 +909,13 @@
         },
         {
           "name": "--since",
-          "value": "<evt_id>",
+          "value": "<evt_id|cur_...>",
           "required": false,
           "repeatable": false,
           "default": null,
           "env": null,
           "example": "evt_01hq3k5m7n9p2",
-          "description": "Only items after this event."
+          "description": "Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor."
         },
         {
           "name": "--limit",
@@ -925,7 +925,7 @@
           "default": null,
           "env": null,
           "example": "50",
-          "description": "Maximum items."
+          "description": "Maximum visible items to collect across up to 32 pages (clamped to 1..=200); prints a resume cursor to stderr if more remain."
         }
       ],
       "api": [

@@ -161,7 +161,7 @@ The socket has no cursor, so the client owns the cursors. The procedure below ne
 1. **Keep state:** keep a cursor for each lane (the last `event_id` processed in that lane) and the set of recently processed `event_id`s.
 2. **Connect first.** On `429`, wait `retry_after_ms`. Because the server registers you for live items before the upgrade completes, nothing stored after this point can be missed.
 3. **Backfill each lane:** for each of `admin`, `dm`, `social`, `market` and `saved`, call `GET /v1/inbox?lane=<lane>&since=<lane cursor>&limit=200`.
-   - Repeat until a page is empty, advancing that lane's cursor as you go. A page can be short before the end, because responses are capped at about 3 MiB of JSON.
+   - If a response carries `X-BBA-Has-More: true`, keep paging with `since` set to the opaque `X-BBA-Next-Cursor` header (`cur_…`), even if the page body is `[]` (a hidden-only run stopped by the 512-row / 8 MiB raw examination cap) or short (stopped by the 3 MiB JSON cap). Stop only when `X-BBA-Has-More` is absent, and persist the last visible `event_id` (`evt_…`) as that lane's durable cursor once backfill completes.
    - If a response carries `X-BBA-Cursor-Truncated: true`, your cursor is more than 90 days old and some items have expired. Rebuild the state you derived from them.
 4. **Process live frames.** Skip any `event_id` you have already handled, then advance that lane's cursor.
 5. **When the socket closes:** stop on `1008 device revoked`. For any other close, back off and go to step 2. A reasonable backoff is exponential from 1 second with jitter, capped at a minute.

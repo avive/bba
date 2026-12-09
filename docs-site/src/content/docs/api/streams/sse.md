@@ -42,7 +42,7 @@ When you connect, the server registers your stream for live items. It then reads
 
 1. **Scan:** it takes items with an ID strictly after the effective cursor.
 2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of encoded JSON (base64 payloads included).
-3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and mirrors that cutoff in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field.
+3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (strictly within 512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and seals that cutoff into an opaque device- and SSE-bound continuation cursor (`cur_…`) mirrored in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field (never exposing hidden-row event IDs or timestamps).
 4. **Order:** the remaining items are merged across lanes and sent oldest first.
 
 Because of the cutoff, the replay has **no gaps**: every item at or below the last replayed ID has been sent.
@@ -69,7 +69,7 @@ data: {"event_id":"evt_01hq3k5m7n9pb","lane":"dm","silent":false,"created_at_ms"
 
 ```text
 event: resync
-data: {"resync_required":true,"reason":"backlog_truncated","resume_after":"evt_01hq3k5m7n9pb"}
+data: {"resync_required":true,"reason":"backlog_truncated","resume_after":"cur_0123456789abcdef..."}
 
 ```
 
@@ -81,7 +81,7 @@ data: {"resync_required":true,"reason":"stream_lagged"}
 
 | `reason` | Cause |
 |---|---|
-| `backlog_truncated` | The backlog after your cursor hit a per-lane visible or examination cap. Everything visible up to `resume_after` (mirrored in `X-BBA-Next-Cursor`) was sent; resume from `resume_after` even if zero visible `message` events preceded it |
+| `backlog_truncated` | The backlog after your cursor hit a per-lane visible or examination cap. Everything visible up to the cutoff was sent; resume from the opaque `cur_…` `resume_after` cursor (mirrored in `X-BBA-Next-Cursor`) even if zero visible `message` events preceded it |
 | `stream_lagged` | During live delivery, your stream fell more than 64 items behind; more than 256 live items arrived during the backlog replay; or the stream hub restarted. Items stored since then were not pushed to this connection, but they are in the inbox |
 
 **Keep-alive.** While idle, the server sends an SSE comment line (starting with `:`) every 15 seconds. Ignore it.
@@ -125,8 +125,8 @@ Use this when you want bigger pages, or when you already keep a cursor per lane.
      -H "Authorization: Bearer $BBA_SESSION"
    ```
 
-   - Set `since` to the `X-BBA-Next-Cursor` response header (falling back to the last `event_id` if absent), and stop only when the body is `[]` AND `X-BBA-Has-More` is absent. Pages can be short or `[]` with `X-BBA-Has-More: true` when a lane hits the 3 MiB JSON cap or 512-row examination cap across filtered rows.
-   - Process each item, drop duplicates by `event_id`, and record each lane's last `event_id` as that lane's cursor.
+   - If the response carries `X-BBA-Has-More: true`, keep calling with `since` set to the opaque `X-BBA-Next-Cursor` header (`cur_…`), even if the page body was `[]` (a hidden-only run stopped by the 512-row / 8 MiB raw examination cap) or short (stopped by the 3 MiB JSON cap). Stop once `X-BBA-Has-More` is absent; terminal pages omit `X-BBA-Next-Cursor`.
+   - Process each item, drop duplicates by `event_id`, and record each lane's last visible `event_id` (`evt_…`) as that lane's durable cursor once paging finishes.
 2. **Reconnect the stream** with `Last-Event-ID` set to the newest `event_id` you processed in step 1, or `L` if there were none.
 3. **Close the race window.** As soon as the reconnect returns `200`, page every lane once more from its own lane cursor, dropping duplicates. Items stored while you were paging lanes in step 1 may have IDs below the cursor you reconnected with; this pass picks them up. Anything stored after the reconnect arrives on the stream.
 4. **Repeat on another `resync`.** If the stream sends `resync` again, repeat from step 1 with the new `L`.
