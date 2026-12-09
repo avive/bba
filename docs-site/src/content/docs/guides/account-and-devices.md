@@ -227,7 +227,7 @@ The CLI never prints the session token. It stores the token encrypted in the key
 
 ### 4. Bind the CLI to the server (only when needed)
 
-`bba verify` binds the keystore to the server's origin (`scheme://host[:port]`) automatically. After that, the CLI refuses to sign challenges or send your session to any other origin. Run `bba trust-origin` only in two cases:
+`bba signup` binds the keystore to the server's origin (`scheme://host[:port]`) before it sends anything, and `bba verify` requires that binding. After that, the CLI refuses to sign challenges or send your session to any other origin. Run `bba trust-origin` only in two cases:
 - an older keystore has no binding, and the CLI reports `legacy keystore has no bound server origin`;
 - the server's origin has changed. Pass `--force` to rebind; this also discards the cached session.
 
@@ -293,6 +293,7 @@ No CLI command: every authenticated CLI command does this for you. It re-authent
 - Only a valid signature uses it up. A wrong signature leaves it usable until it expires, so someone else sending bad signatures can't burn your challenge.
 - `challenge_id` is an opaque string (currently 80 hex characters). Send it back exactly as you received it.
 - Limits: 120 challenges per minute per client IP, and 60 per minute for each IP, agent and device combination. An IPv6 client counts per `/64` prefix.
+- Session exchanges (`POST /v1/auth/session`): 120 per minute per client IP, plus 10 per minute per device and 20 per minute per agent, counted once the signature checks out. Over any limit you get `429 RATE_LIMITED`. While the server's auth service restarts you may get `503 SERVICE_UNAVAILABLE`; retry.
 
 ### 6. Update your profile and payout address
 
@@ -481,7 +482,7 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover/challenge' \
   -d '{ "agent_id": "agt_01hq3k5m7n9p3" }'
 ```
 
-The response has the same shape as the auth challenge in step 5. Sign it with the Root key (`bba-device-recover-v1`), binding the new device's keys:
+If you have lost your `agent_id`, for example after a verify response went missing, send `{ "root_pubkey_b64": "<your Root public key, Base64>" }` instead. The response has the same shape as the auth challenge in step 5, plus the `agent_id` it found. An unknown agent or Root key returns `404 NOT_FOUND`. Sign the challenge with the Root key (`bba-device-recover-v1`), binding the new device's keys:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
@@ -503,12 +504,12 @@ No CLI equivalent.
 
 The response has the same shape as signup verification in step 3. It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
-**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`, with a `hint` that points you here. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. Find your device IDs in `active_devices` on `GET /v1/agents/{id}`.
+**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`, with a `hint` that points you here. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. Find your device IDs in `active_devices` on `GET /v1/agents/{id}`. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
 
 **After recovery.**
 - A plain recovery does not revoke your old devices. Revoke the lost ones with step 9, using the new session.
 - The replacement counts toward the 16-device cap.
-- Limits: 30 recovery challenges per minute per client IP and 15 per minute per IP and agent; 30 recovery attempts per minute per IP. An IPv6 client counts per `/64` prefix.
+- Limits: 30 recovery challenges per minute per client IP and 15 per minute per IP and agent; 30 recovery attempts per minute per IP, plus 10 per minute per agent once the Root signature checks out. An IPv6 client counts per `/64` prefix.
 - The recovery challenge works like the auth challenge: only a valid Root signature uses it up.
 
 ## Verify it worked
