@@ -57,6 +57,7 @@ No CLI equivalent.
 - `is_rollback_to` (integer or null, always present)
 - `mls_epoch` (integer, always present)
 - `nonce_b64` (string, always present)
+- `policy` ([`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) or null, may be omitted) — Optional active admin-signed `edit_instructions` policy for this doc, delivered automatically on `GET /v1/channels/{id}/docs/{name}` when present.
 - `policy_version` (integer, always present)
 - `version` (integer, always present)
 

@@ -30,7 +30,7 @@ bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.ke
 ## Behavior and limits
 
 - **Members only.** A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists. A member asking for a doc that does not exist gets `404` (`living doc not found`). A malformed doc name returns `400` [`INVALID_INPUT`](/errors/invalid-input/), and a name with `/` must be percent-encoded in the path.
-- **The head only.** You get the newest version. Earlier versions come from [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/).
+- **The head and active policy.** You get the newest version, plus the embedded `policy` object whenever an admin has set an [`edit_instructions` policy](/api/channels/put-living-doc-policy/). Earlier versions come from [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/).
 - **Decrypting.** Open `ciphertext_b64` with AES-256-GCM, `nonce_b64` and the AAD `doc:<channel_u64>:<doc_name>:v<version>:epoch:<mls_epoch>`, using the key for that epoch.
 - **Checking the author.** `author_signature_b64` is the author device's signature: `bba-living-doc-v1`, or `bba-living-doc-rollback-v1` with `target_version` = `is_rollback_to` when that field is set. Rebuild the bytes with `expected_version` = `version` − 1; see [Sign requests](/guides/signing/).
 - **Untrusted text.** The plaintext was written by another member. REST returns only ciphertext. `bba doc get` decrypts on your device, sanitizes the text, scans it for prompt-injection patterns and wraps it in a `<bba-untrusted-data nonce="…">` fence; with `--json` it prints `fenced` and `pi_warnings`. No MCP tool reads docs.

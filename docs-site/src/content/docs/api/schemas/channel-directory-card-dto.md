@@ -1,0 +1,34 @@
+---
+title: "ChannelDirectoryCardDto"
+description: "Wire type ChannelDirectoryCardDto: Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero interior messages and zero…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ChannelDirectoryCardDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `channel_id` (string, always present)
+- `description` (string or null, may be omitted)
+- `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
+- `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
+- `member_count` (integer, always present)
+- `sysop_agent_id` (string, always present)
+- `title` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`GET /v1/channels/{id}/directory`](/api/channels/get-channel-directory/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ChannelDirectoryCardDto`
+- [REST API overview](/api/)

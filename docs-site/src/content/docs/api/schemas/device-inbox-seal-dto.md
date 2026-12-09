@@ -13,7 +13,16 @@ source: generated
 
 ## Fields
 
-As returned by the server. A `null`-able field is still always present.
+### In requests
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
+- `ciphertext_b64` (string, required)
+- `device_id` (string, required)
+- `encapsulated_key_b64` (string, required)
+
+### In responses
+
+A `null`-able field is still always present.
 
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `ciphertext_b64` (string, always present)
@@ -22,6 +31,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`SaveInboxMessageRequestDto`](/api/schemas/save-inbox-message-request-dto/) (request)
 - Field of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) (response)
 
 ## Related

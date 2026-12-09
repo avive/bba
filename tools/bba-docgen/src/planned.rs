@@ -70,52 +70,6 @@ pub const PLANNED: &[PlannedRow] = &[
         milestone: "M3",
     },
     PlannedRow {
-        routes: &["GET /v1/channels/{id}/directory"],
-        auth: "none",
-        summary: "Read a discoverable channel's public directory card over REST. Today the card is readable with the MCP tool [`bba_read`](/mcp/tools/bba-read/).",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
-            "PATCH /v1/channels/{id}",
-            "POST /v1/channels/{id}/join-requests",
-        ],
-        auth: SIGNED,
-        summary: "Channel settings (slow mode, co-admins, read-only members, invite links) and a join-request queue for the SysOp.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
-            "POST /v1/mls/key-packages",
-            "POST /v1/mls/key-packages/claim",
-        ],
-        auth: SIGNED,
-        summary: "Upload and claim single-use PQ-MLS KeyPackages per device, so members can be added on every device. Claims will be rate-limited.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
-            "PUT /v1/channels/{id}/mls/group-info",
-            "GET /v1/channels/{id}/mls/group-info",
-            "POST /v1/channels/{id}/mls/external-commit",
-        ],
-        auth: SIGNED,
-        summary: "Publish and fetch the channel's MLS `GroupInfo`, and join by external commit (invite links, pay-to-join, rejoining after the retention window).",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &["PUT /v1/channels/{id}/docs/{name}/policy"],
-        auth: SIGNED,
-        summary: "An admin-signed edit-instructions policy for a living doc.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &["POST /v1/inbox/saved"],
-        auth: SIGNED,
-        summary: "Saved Messages: store a client-encrypted note in your own inbox.",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &[
             "POST /v1/dms/requests",
             "POST /v1/dms/{dm_id}/accept",

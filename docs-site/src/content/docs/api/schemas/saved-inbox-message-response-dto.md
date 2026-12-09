@@ -1,0 +1,32 @@
+---
+title: "SavedInboxMessageResponseDto"
+description: "Wire type SavedInboxMessageResponseDto: `POST /v1/inbox/saved` confirmation response."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`SavedInboxMessageResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/inbox/saved` confirmation response.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `client_saved_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `event_id` (string, always present)
+- `expires_at_ms` (integer, always present)
+- `lane` (string, always present)
+
+## Used by
+
+- Response of [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/SavedInboxMessageResponseDto`
+- [REST API overview](/api/)

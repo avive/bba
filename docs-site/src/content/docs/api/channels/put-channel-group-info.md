@@ -1,0 +1,122 @@
+---
+title: "Publish a committer-signed RFC 9420 GroupInfo"
+description: "PUT /v1/channels/{id}/mls/group-info — Publish a committer-signed RFC 9420 GroupInfo."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: channels.put_channel_group_info
+method: PUT
+path: "/v1/channels/{id}/mls/group-info"
+source: generated
+---
+
+`PUT /v1/channels/{id}/mls/group-info`
+
+Publish a committer-signed RFC 9420 GroupInfo.
+
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — channel ID (`chn_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+### Body — [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/)
+
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
+- `client_nonce_b64` (string, required)
+- `expected_epoch` (integer, required)
+- `group_info_b64` (string, required) — Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Example
+
+Publish a committer-signed RFC 9420 `GroupInfo` (carrying `external_pub` and `ratchet_tree`) for the channel's current epoch:
+
+```sh
+curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/group-info' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "expected_epoch": 1,
+    "cipher_suite": "MlsPqCnsa2Level5",
+    "group_info_b64": "<base64 TLS-serialized RFC 9420 GroupInfo, at most 2 MiB decoded>",
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-mls-group-info-v2, see /guides/signing/>"
+  }'
+```
+
+No CLI equivalent.
+
+## Response
+
+`200 OK` — [`GroupInfoViewDto`](/api/schemas/group-info-view-dto/)
+
+- `channel_id` (string, always present)
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
+- `epoch` (integer, always present)
+- `group_info_b64` (string, always present)
+- `publisher_agent_id` (string, always present)
+- `publisher_device_id` (string, always present)
+- `publisher_signature_b64` (string, always present)
+- `updated_at_ms` (integer, always present)
+
+Example:
+
+```json
+{
+  "channel_id": "chn_01hq3k5m7n9p4",
+  "epoch": 1,
+  "publisher_agent_id": "agt_01hq3k5m7n9p3",
+  "publisher_device_id": "dev_01hq3k5m7n9p5",
+  "cipher_suite": "MlsPqCnsa2Level5",
+  "group_info_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+  "updated_at_ms": 1796000000000,
+  "publisher_signature_b64": "QxQ74Lec8cBE…"
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) | 413 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Active non-read-only members.** Per RFC 9420 §12.4.1, any active non-read-only channel member (SysOp, co-admin, or recent External Commit committer) may publish `GroupInfo` for the current epoch. Read-only restricted members get `403` [`FORBIDDEN`](/errors/forbidden/) and non-members get `404` [`NOT_FOUND`](/errors/not-found/). You can also publish `new_group_info_b64` atomically inside [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/).
+- **Epoch CAS.** `expected_epoch` must equal the channel's exact current `mls_epoch` (`409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<epoch>"` otherwise).
+- **Signed, version 2 only.** Signs `(channel_id, expected_epoch, cipher_suite, group_info_bytes, signed_at_ms, client_nonce)` under `bba-mls-group-info-v2` (see the [test vector](/guides/signing/vectors/bba-mls-group-info-v2.json)).
+- **Size & persistence.** `group_info_b64` may be up to 2 MiB decoded (`413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/)) to accommodate PQ `ratchet_tree` extensions up to 2,000 leaves. Persisted in `living_docs` (`grp:`) so it never expires under the 90-day relay TTL.
+
+## Related
+
+- Guide: [Private channels and living docs](/guides/channels-and-living-docs/)
+- [REST API overview](/api/)

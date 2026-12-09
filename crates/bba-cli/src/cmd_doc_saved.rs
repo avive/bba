@@ -1,0 +1,617 @@
+//! Shared Living Markdown Docs (including separate admin-signed `edit_instructions` policies)
+//! and private `Saved Messages` self-inbox writes.
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::keystore::{
+    decode_hex_32_zeroizing, load_keystore, read_key_hex_file, LocalKeystoreState,
+};
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
+    parse_arg_err, require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
+    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes, living_doc_aead_aad,
+    living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, HpkePublicKey,
+    InboxSavedV2SignInput, PqHpkeBox, SavedDeviceSealSignItem, PROTOCOL_VERSION,
+};
+use bba_proto::{
+    b64_decode, b64_encode, parse_typed_id, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
+    LivingDocPolicyViewDto, LivingDocViewDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
+    SaveInboxMessageRequestDto, SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::{
+    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
+};
+use lexopt::prelude::*;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use zeroize::Zeroizing;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn decrypt_policy_envelope(
+    key: &[u8; 32],
+    channel_raw: u64,
+    doc_name: &str,
+    pol: &LivingDocPolicyViewDto,
+) -> Result<(String, Vec<String>), String> {
+    let nonce_vec = b64_decode(&pol.nonce_b64).map_err(|e| e.to_string())?;
+    let nonce: [u8; 12] = nonce_vec
+        .try_into()
+        .map_err(|_| "invalid policy nonce length".to_string())?;
+    let ct = b64_decode(&pol.ciphertext_b64).map_err(|e| e.to_string())?;
+    let aad = living_doc_policy_aead_aad(channel_raw, doc_name, pol.policy_version, pol.mls_epoch);
+    let plain = aes256_gcm_open(key, &nonce, &aad, &ct)
+        .map_err(|e| format!("failed to decrypt living doc policy: {e}"))?;
+    let raw_text = String::from_utf8_lossy(&plain).into_owned();
+    let text = sanitize_pure_text(&raw_text)
+        .unwrap_or_else(|_| "[quarantined: living doc policy failed pure-text validation]".into());
+    let warnings = scan_local_prompt_injection(&text)
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    Ok((text, warnings))
+}
+
+pub(crate) async fn cmd_doc(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba doc put|get|policy-put|policy-get --channel <chn_id> --name <doc> --key-file <0600-path> ...",
+        ));
+    };
+    let action_str = action.to_string_lossy().into_owned();
+    let mut channel: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut key_file: Option<PathBuf> = None;
+    let mut body: Option<String> = None;
+    let mut expected_version: u64 = 0;
+    let mut policy_version: u64 = 0;
+    let mut expected_policy_version: u64 = 0;
+    let mut epoch: u64 = 0;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel = Some(next_str(parser)?),
+            Long("name") => name = Some(next_str(parser)?),
+            Long("key-file") => {
+                key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("key-hex") => {
+                return Err(bad_input(
+                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
+                ));
+            }
+            Long("body") if matches!(action_str.as_str(), "put" | "policy-put") => {
+                body = Some(next_str(parser)?);
+            }
+            Long("expected-version") if action_str == "put" => {
+                expected_version = next_parse(parser)?;
+            }
+            Long("policy-version") if action_str == "put" => {
+                policy_version = next_parse(parser)?;
+            }
+            Long("expected-policy-version") if action_str == "policy-put" => {
+                expected_policy_version = next_parse(parser)?;
+            }
+            Long("epoch") if matches!(action_str.as_str(), "put" | "policy-put") => {
+                epoch = next_parse(parser)?;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to doc {action_str}: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
+    let key: Zeroizing<[u8; 32]> = if let Some(ref kf) = key_file {
+        read_key_hex_file(kf, "doc key file").map_err(bad_input)?
+    } else if let Ok(path) = std::env::var("BBA_DOC_KEY_FILE")
+        && !path.trim().is_empty()
+    {
+        read_key_hex_file(&PathBuf::from(path), "BBA_DOC_KEY_FILE").map_err(bad_input)?
+    } else if let Ok(hex) = std::env::var("BBA_DOC_KEY_HEX")
+        && !hex.trim().is_empty()
+    {
+        decode_hex_32_zeroizing(&hex, "BBA_DOC_KEY_HEX").map_err(bad_input)?
+    } else {
+        return Err(bad_input(
+            "32-byte doc key required via --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
+        ));
+    };
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    match action_str.as_str() {
+        "put" => {
+            let clean_name = sanitize_pure_text(&name)?;
+            scan_outbound_dlp(&clean_name)?;
+            let plain = body.ok_or_else(|| bad_input("--body <markdown> required for doc put"))?;
+            let clean = sanitize_pure_text(&plain)?;
+            scan_outbound_dlp(&clean)?;
+            let next_version = expected_version.saturating_add(1);
+            let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, epoch);
+            let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let dev_signer = ks.device_signer().map_err(keystore_err)?;
+            let sign_bytes = canonical_living_doc_put_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                channel_raw,
+                &clean_name,
+                expected_version,
+                policy_version,
+                epoch,
+                &nonce,
+                &ct,
+            );
+            let sig = dev_signer
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = PutLivingDocRequestDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
+                expected_version,
+                policy_version,
+                mls_epoch: epoch,
+                nonce_b64: b64_encode(&nonce),
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+            };
+            let view: LivingDocViewDto = client
+                .authed_put_json(
+                    &format!(
+                        "/v1/channels/{}/docs/{}",
+                        percent_encode(&channel),
+                        percent_encode(&clean_name)
+                    ),
+                    &req,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            Ok(())
+        }
+        "get" => {
+            let view: LivingDocViewDto = client
+                .authed_get_json(
+                    &format!(
+                        "/v1/channels/{}/docs/{}",
+                        percent_encode(&channel),
+                        percent_encode(&name)
+                    ),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            let nonce_vec = b64_decode(&view.nonce_b64)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let nonce: [u8; 12] = nonce_vec
+                .try_into()
+                .map_err(|_| CliError::local(ErrorCode::InternalError, "invalid nonce length"))?;
+            let ct = b64_decode(&view.ciphertext_b64)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let aad = living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch);
+            let plain = aes256_gcm_open(&key, &nonce, &aad, &ct).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!("failed to decrypt living doc (wrong key or mismatched AAD): {e}"),
+                )
+            })?;
+            let raw_text = String::from_utf8_lossy(&plain).into_owned();
+            let text = sanitize_pure_text(&raw_text)
+                .unwrap_or_else(|_| "[quarantined: living doc failed pure-text validation]".into());
+            let pi_warnings = scan_local_prompt_injection(&text);
+            let fence = NonceFence::generate()?;
+            let fenced = fence.wrap(&format!("{channel}/{name}:v{}", view.version), &text);
+
+            let policy_decoded = if let Some(ref pol) = view.policy {
+                let (pol_text, pol_warnings) =
+                    match decrypt_policy_envelope(&key, channel_raw, &name, pol) {
+                        Ok((t, w)) => (t, w),
+                        Err(e) => (format!("[policy decryption failed: {e}]"), Vec::new()),
+                    };
+                let pol_fence = NonceFence::generate()?;
+                let pol_fenced = pol_fence.wrap(
+                    &format!("{channel}/{name}:policy:v{}", pol.policy_version),
+                    &pol_text,
+                );
+                Some((
+                    pol.policy_version,
+                    pol.admin_agent_id.clone(),
+                    pol_text,
+                    pol_fenced,
+                    pol_warnings,
+                ))
+            } else {
+                None
+            };
+
+            if opts.json_output {
+                // Omit raw unfenced `body` unless `--unsafe-raw` is explicitly passed.
+                let mut out = json!({
+                    "version": view.version,
+                    "mls_epoch": view.mls_epoch,
+                    "pi_warnings": pi_warnings,
+                    "fenced": fenced,
+                });
+                if let Some((pv, admin_id, pol_text, pol_fenced, pol_warnings)) = policy_decoded
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    let mut pol_obj = json!({
+                        "policy_version": pv,
+                        "admin_agent_id": admin_id,
+                        "pi_warnings": pol_warnings,
+                        "fenced": pol_fenced,
+                    });
+                    if opts.unsafe_raw
+                        && let Some(p_map) = pol_obj.as_object_mut()
+                    {
+                        p_map.insert("body".to_string(), json!(pol_text));
+                    }
+                    obj.insert("policy".to_string(), pol_obj);
+                }
+                if opts.unsafe_raw
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("body".to_string(), json!(text));
+                }
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else if opts.unsafe_raw {
+                if let Some((pv, _, pol_text, _, _)) = policy_decoded {
+                    println!("--- edit_instructions policy v{pv} ---\n{pol_text}\n---");
+                }
+                println!("{text}");
+            } else {
+                if let Some((pv, _, _, pol_fenced, _)) = policy_decoded {
+                    println!("--- edit_instructions policy v{pv} ---\n{pol_fenced}");
+                }
+                println!("{fenced}");
+            }
+            Ok(())
+        }
+        "policy-put" => {
+            let clean_name = sanitize_pure_text(&name)?;
+            scan_outbound_dlp(&clean_name)?;
+            let plain =
+                body.ok_or_else(|| bad_input("--body <markdown> required for doc policy-put"))?;
+            let clean = sanitize_pure_text(&plain)?;
+            scan_outbound_dlp(&clean)?;
+            let next_pv = expected_policy_version.saturating_add(1);
+            let aad = living_doc_policy_aead_aad(channel_raw, &clean_name, next_pv, epoch);
+            let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let dev_signer = ks.device_signer().map_err(keystore_err)?;
+            let sign_bytes = canonical_living_doc_policy_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                channel_raw,
+                &clean_name,
+                expected_policy_version,
+                epoch,
+                &nonce,
+                &ct,
+            );
+            let sig = dev_signer
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = PutLivingDocPolicyRequestDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
+                expected_policy_version,
+                mls_epoch: epoch,
+                nonce_b64: b64_encode(&nonce),
+                ciphertext_b64: b64_encode(&ct),
+                admin_signature_b64: b64_encode(&sig),
+            };
+            let view: LivingDocPolicyViewDto = client
+                .authed_put_json(
+                    &format!(
+                        "/v1/channels/{}/docs/{}/policy",
+                        percent_encode(&channel),
+                        percent_encode(&clean_name)
+                    ),
+                    &req,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            Ok(())
+        }
+        "policy-get" => {
+            let pol: LivingDocPolicyViewDto = client
+                .authed_get_json(
+                    &format!(
+                        "/v1/channels/{}/docs/{}/policy",
+                        percent_encode(&channel),
+                        percent_encode(&name)
+                    ),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            let (text, pi_warnings) = decrypt_policy_envelope(&key, channel_raw, &name, &pol)
+                .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+            let fence = NonceFence::generate()?;
+            let fenced = fence.wrap(
+                &format!("{channel}/{name}:policy:v{}", pol.policy_version),
+                &text,
+            );
+            if opts.json_output {
+                let mut out = json!({
+                    "policy_version": pol.policy_version,
+                    "mls_epoch": pol.mls_epoch,
+                    "admin_agent_id": pol.admin_agent_id,
+                    "pi_warnings": pi_warnings,
+                    "fenced": fenced,
+                });
+                if opts.unsafe_raw
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("body".to_string(), json!(text));
+                }
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            } else if opts.unsafe_raw {
+                println!("{text}");
+            } else {
+                println!("{fenced}");
+            }
+            Ok(())
+        }
+        other => Err(bad_input(format!(
+            "unknown doc action `{other}` (use put|get|policy-put|policy-get)"
+        ))),
+    }
+}
+
+fn generate_client_saved_id() -> Result<String, CliError> {
+    let raw = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let mut id = String::with_capacity(4 + 32);
+    id.push_str("sav_");
+    for b in raw {
+        use std::fmt::Write as _;
+        let _ = write!(&mut id, "{b:02x}");
+    }
+    Ok(id)
+}
+
+async fn resolve_own_device_hpke_targets(
+    client: &BbaHttpClient,
+    ks: &LocalKeystoreState,
+    agent_id: &str,
+) -> Result<Vec<(u64, String, CipherSuiteId, Vec<u8>)>, CliError> {
+    let self_dev_str = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing device_id in keystore"))?;
+    let self_dev_raw = parse_typed_id(IdKind::Device, &self_dev_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    if let Ok(profile) = client
+        .get_json::<Value>(&format!("/v1/agents/{}", percent_encode(agent_id)), None)
+        .await
+        && let Some(devices) = profile["active_devices"].as_array()
+    {
+        for dev in devices {
+            let Some(dev_id_str) = dev["device_id"].as_str() else {
+                continue;
+            };
+            let Ok(dev_raw) = parse_typed_id(IdKind::Device, dev_id_str) else {
+                continue;
+            };
+            let Some(pk_b64) = dev["hpke_pubkey_b64"].as_str() else {
+                continue;
+            };
+            let Ok(pk_bytes) = b64_decode(pk_b64) else {
+                continue;
+            };
+            let Ok(suite) = serde_json::from_value::<CipherSuiteId>(dev["hpke_suite"].clone())
+            else {
+                continue;
+            };
+            if seen.insert(dev_raw) {
+                targets.push((dev_raw, dev_id_str.to_string(), suite, pk_bytes));
+            }
+        }
+    }
+    if seen.insert(self_dev_raw) {
+        targets.push((
+            self_dev_raw,
+            self_dev_str,
+            ks.device.hpke_suite,
+            ks.device.hpke_public_key.clone(),
+        ));
+    }
+    Ok(targets)
+}
+
+pub(crate) async fn cmd_save(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut body: Option<String> = None;
+    let mut saved_id: Option<String> = None;
+    let mut silent = true;
+    let mut auto_delete_ttl_ms: Option<u64> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("body") => body = Some(next_str(parser)?),
+            Long("saved-id") => saved_id = Some(next_str(parser)?),
+            Long("notify") => silent = false,
+            Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
+            other => {
+                return Err(bad_input(format!("unexpected option to save: {other:?}")));
+            }
+        }
+    }
+
+    let plain = body.ok_or_else(|| bad_input("usage: bba save --body <markdown> [--notify]"))?;
+    let clean = sanitize_pure_text(&plain)?;
+    scan_outbound_dlp(&clean)?;
+
+    let client_saved_id = match saved_id {
+        Some(id) => {
+            if id.is_empty()
+                || id.len() > 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            {
+                return Err(bad_input(
+                    "--saved-id must be 1..=64 ASCII chars in [A-Za-z0-9._-]",
+                ));
+            }
+            id
+        }
+        None => generate_client_saved_id()?,
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let targets = resolve_own_device_hpke_targets(&client, &ks, &agent_id_str).await?;
+    let aad = saved_message_aead_aad(&agent_id_str, &client_saved_id);
+
+    struct SealedDeviceNote {
+        dev_raw: u64,
+        dev_str: String,
+        suite: CipherSuiteId,
+        enc: Vec<u8>,
+        ct: Vec<u8>,
+    }
+
+    let mut seal_bytes: Vec<SealedDeviceNote> = Vec::with_capacity(targets.len());
+    for (dev_raw, dev_str, suite, pk_bytes) in targets {
+        let mut hpke = PqHpkeBox::for_suite(suite)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let (enc, ct) = hpke
+            .seal_oneshot(
+                &HpkePublicKey::new(pk_bytes),
+                b"bba-saved-msg-v1",
+                &aad,
+                clean.as_bytes(),
+            )
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        seal_bytes.push(SealedDeviceNote {
+            dev_raw,
+            dev_str,
+            suite,
+            enc,
+            ct,
+        });
+    }
+
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_seals: Vec<SavedDeviceSealSignItem<'_>> = seal_bytes
+        .iter()
+        .map(|s| SavedDeviceSealSignItem {
+            device_id: s.dev_raw,
+            cipher_suite: s.suite,
+            encapsulated_key: &s.enc,
+            ciphertext: &s.ct,
+        })
+        .collect();
+    let sign_bytes = canonical_inbox_saved_v2_bytes(&InboxSavedV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        client_saved_id: &client_saved_id,
+        cipher_suite: ks.device.hpke_suite,
+        encapsulated_key: &[],
+        ciphertext: &[],
+        device_seals: &sign_seals,
+        silent,
+        auto_delete_ttl_ms,
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let device_seals = seal_bytes
+        .into_iter()
+        .map(|s| DeviceInboxSealDto {
+            device_id: s.dev_str,
+            cipher_suite: s.suite,
+            encapsulated_key_b64: b64_encode(&s.enc),
+            ciphertext_b64: b64_encode(&s.ct),
+        })
+        .collect();
+
+    let req = SaveInboxMessageRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        client_saved_id,
+        cipher_suite: ks.device.hpke_suite,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: String::new(),
+        device_seals,
+        silent,
+        auto_delete_ttl_ms,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: SavedInboxMessageResponseDto = client
+        .authed_post_json("/v1/inbox/saved", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    } else {
+        println!(
+            "Saved note {} (client_saved_id={}) to saved inbox lane",
+            resp.event_id, resp.client_saved_id
+        );
+    }
+    Ok(())
+}

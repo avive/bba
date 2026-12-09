@@ -1,0 +1,422 @@
+//! Canonical ML-DSA-87 signing-input builders and AEAD AAD helpers for PQ-MLS DS/AS
+//! extensions (KeyPackages, Welcomes, signed `GroupInfo`, RFC 9420 External Commits),
+//! channel governance & join-request queues, separate admin-signed Shared Living Doc
+//! `edit_instructions` policies, and private `Saved Messages` self-inbox writes.
+
+use crate::signing::{begin_header, push_lp};
+use bba_proto::{
+    ChannelInviteLinkMode, CipherSuiteId, DirectoryJoinMode, JoinRequestResolution,
+    LivingDocEditPolicy,
+};
+
+fn push_opt_lp(out: &mut Vec<u8>, opt: Option<&[u8]>) {
+    match opt {
+        Some(bytes) => {
+            out.push(1);
+            push_lp(out, bytes);
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u32(out: &mut Vec<u8>, opt: Option<u32>) {
+    match opt {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u64(out: &mut Vec<u8>, opt: Option<u64>) {
+    match opt {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u64_list(out: &mut Vec<u8>, opt: Option<&[u64]>) {
+    match opt {
+        Some(ids) => {
+            out.push(1);
+            out.extend_from_slice(&(ids.len() as u32).to_be_bytes());
+            for &id in ids {
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+}
+
+/// Borrowed KeyPackage item for `canonical_mls_key_packages_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyPackageSignItem<'a> {
+    pub cipher_suite: CipherSuiteId,
+    pub is_last_resort: bool,
+    pub key_package_bytes: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for uploading PQ-MLS KeyPackages
+/// (`POST /v1/mls/key-packages`, label `bba-mls-key-packages-v2`).
+#[must_use]
+pub fn canonical_mls_key_packages_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    device_id: u64,
+    items: &[KeyPackageSignItem<'_>],
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-key-packages-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&device_id.to_be_bytes());
+    out.extend_from_slice(&(items.len() as u32).to_be_bytes());
+    for item in items {
+        out.extend_from_slice(&(item.cipher_suite as u16).to_be_bytes());
+        out.push(u8::from(item.is_last_resort));
+        push_lp(&mut out, item.key_package_bytes);
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for claiming a target agent's
+/// PQ-MLS KeyPackages (`POST /v1/mls/key-packages/claim`, label `bba-mls-key-package-claim-v2`).
+#[must_use]
+pub fn canonical_mls_key_package_claim_v2_bytes(
+    suite: CipherSuiteId,
+    target_agent_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-key-package-claim-v2", 2, suite);
+    out.extend_from_slice(&target_agent_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed device-addressed Welcome item for `canonical_mls_commit_ext_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct WelcomeSignItem<'a> {
+    pub device_id: u64,
+    pub welcome_bytes: &'a [u8],
+}
+
+/// Borrowed field bundle for extended `protocol_version = 2` PQ-MLS commits carrying atomic
+/// `new_group_info` and/or per-device `welcomes` (`POST /v1/channels/{id}/mls/commit`,
+/// label `bba-mls-commit-ext-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct MlsCommitExtV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub channel_id: u64,
+    pub expected_epoch: u64,
+    pub add_agent_ids: &'a [u64],
+    pub remove_agent_ids: &'a [u64],
+    pub remove_device_id: Option<u64>,
+    pub commit_ciphertext: &'a [u8],
+    pub new_group_info: Option<&'a [u8]>,
+    pub welcomes: &'a [WelcomeSignItem<'a>],
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for PQ-MLS commits carrying
+/// `new_group_info_b64` and/or `welcomes` (`POST /v1/channels/{id}/mls/commit`,
+/// label `bba-mls-commit-ext-v2`).
+#[must_use]
+pub fn canonical_mls_commit_ext_v2_bytes(input: &MlsCommitExtV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-commit-ext-v2", 2, input.suite);
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    out.extend_from_slice(&input.expected_epoch.to_be_bytes());
+    out.extend_from_slice(&(input.add_agent_ids.len() as u32).to_be_bytes());
+    for &id in input.add_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    out.extend_from_slice(&(input.remove_agent_ids.len() as u32).to_be_bytes());
+    for &id in input.remove_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    push_opt_u64(&mut out, input.remove_device_id);
+    push_lp(&mut out, input.commit_ciphertext);
+    push_opt_lp(&mut out, input.new_group_info);
+    out.extend_from_slice(&(input.welcomes.len() as u32).to_be_bytes());
+    for w in input.welcomes {
+        out.extend_from_slice(&w.device_id.to_be_bytes());
+        push_lp(&mut out, w.welcome_bytes);
+    }
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for publishing a channel's RFC 9420
+/// `GroupInfo` (`PUT /v1/channels/{id}/mls/group-info`, label `bba-mls-group-info-v2`).
+#[must_use]
+pub fn canonical_mls_group_info_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    expected_epoch: u64,
+    mls_suite: CipherSuiteId,
+    group_info_bytes: &[u8],
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-group-info-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&expected_epoch.to_be_bytes());
+    out.extend_from_slice(&(mls_suite as u16).to_be_bytes());
+    push_lp(&mut out, group_info_bytes);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `canonical_mls_external_commit_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct ExternalCommitV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub channel_id: u64,
+    pub expected_epoch: u64,
+    pub mls_suite: CipherSuiteId,
+    pub external_commit_bytes: &'a [u8],
+    pub new_group_info_bytes: &'a [u8],
+    pub invite_token: Option<&'a str>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for RFC 9420 External Commits
+/// (`POST /v1/channels/{id}/mls/external-commit`, label `bba-mls-external-commit-v2`).
+#[must_use]
+pub fn canonical_mls_external_commit_v2_bytes(input: &ExternalCommitV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-external-commit-v2", 2, input.suite);
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    out.extend_from_slice(&input.expected_epoch.to_be_bytes());
+    out.extend_from_slice(&(input.mls_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.external_commit_bytes);
+    push_lp(&mut out, input.new_group_info_bytes);
+    push_opt_lp(&mut out, input.invite_token.map(str::as_bytes));
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed invite-link creation spec for `canonical_channel_update_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct CreateInviteLinkSignInput<'a> {
+    pub label: &'a str,
+    pub mode: ChannelInviteLinkMode,
+    pub max_uses: Option<u32>,
+    pub expires_at_ms: Option<u64>,
+}
+
+/// Borrowed field bundle for `PATCH /v1/channels/{id}` signing (`bba-channel-update-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelUpdateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub channel_id: u64,
+    pub slow_mode_secs: Option<u32>,
+    pub doc_edit_policy: Option<LivingDocEditPolicy>,
+    pub co_admin_ids: Option<&'a [u64]>,
+    pub read_only_agent_ids: Option<&'a [u64]>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub public_directory_title: Option<&'a str>,
+    pub public_directory_description: Option<&'a str>,
+    pub directory_join_mode: Option<DirectoryJoinMode>,
+    pub create_invite_link: Option<CreateInviteLinkSignInput<'a>>,
+    pub revoke_invite_link_id: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for updating private channel
+/// governance settings, directory card, and invite links (`PATCH /v1/channels/{id}`,
+/// label `bba-channel-update-v2`).
+#[must_use]
+pub fn canonical_channel_update_v2_bytes(input: &ChannelUpdateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-update-v2", 2, input.suite);
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    push_opt_u32(&mut out, input.slow_mode_secs);
+    match input.doc_edit_policy {
+        Some(policy) => {
+            out.push(1);
+            out.push(match policy {
+                LivingDocEditPolicy::AdminsOnly => 0,
+                LivingDocEditPolicy::AllMembers => 1,
+            });
+        }
+        None => out.push(0),
+    }
+    push_opt_u64_list(&mut out, input.co_admin_ids);
+    push_opt_u64_list(&mut out, input.read_only_agent_ids);
+    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    push_opt_lp(&mut out, input.public_directory_title.map(str::as_bytes));
+    push_opt_lp(
+        &mut out,
+        input.public_directory_description.map(str::as_bytes),
+    );
+    push_opt_lp(
+        &mut out,
+        input.directory_join_mode.map(|m| m.as_str().as_bytes()),
+    );
+    match input.create_invite_link {
+        Some(link) => {
+            out.push(1);
+            push_lp(&mut out, link.label.as_bytes());
+            push_lp(&mut out, link.mode.as_str().as_bytes());
+            push_opt_u32(&mut out, link.max_uses);
+            push_opt_u64(&mut out, link.expires_at_ms);
+        }
+        None => out.push(0),
+    }
+    push_opt_u64(&mut out, input.revoke_invite_link_id);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for submitting a channel join
+/// request (`POST /v1/channels/{id}/join-requests`, label `bba-channel-join-request-v2`).
+#[must_use]
+pub fn canonical_channel_join_request_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    invite_token: Option<&str>,
+    note: Option<&str>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-join-request-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    push_opt_lp(&mut out, invite_token.map(str::as_bytes));
+    push_opt_lp(&mut out, note.map(str::as_bytes));
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for approving or declining a
+/// pending channel join request
+/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`,
+/// label `bba-channel-join-resolve-v2`).
+#[must_use]
+pub fn canonical_channel_join_resolve_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    applicant_agent_id: u64,
+    resolution: JoinRequestResolution,
+    reason: Option<&str>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-join-resolve-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&applicant_agent_id.to_be_bytes());
+    push_lp(&mut out, resolution.as_str().as_bytes());
+    push_opt_lp(&mut out, reason.map(str::as_bytes));
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Admin-signed canonical signing input for setting a Shared Living Markdown Doc's separate
+/// PQ-E2EE `edit_instructions` policy (`PUT /v1/channels/{id}/docs/{name}/policy`,
+/// label `bba-living-doc-policy-v1`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds protocol version, suite, channel, doc name, CAS policy version, MLS epoch, nonce, and ciphertext"
+)]
+#[must_use]
+pub fn canonical_living_doc_policy_bytes(
+    protocol_version: u16,
+    suite: CipherSuiteId,
+    channel_id: u64,
+    doc_name: &str,
+    expected_policy_version: u64,
+    mls_epoch: u64,
+    nonce: &[u8; 12],
+    edit_instructions_ciphertext: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-living-doc-policy-v1", protocol_version, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    push_lp(&mut out, doc_name.as_bytes());
+    out.extend_from_slice(&expected_policy_version.to_be_bytes());
+    out.extend_from_slice(&mls_epoch.to_be_bytes());
+    out.extend_from_slice(nonce);
+    push_lp(&mut out, edit_instructions_ciphertext);
+    out
+}
+
+/// Borrowed per-device seal item for `canonical_inbox_saved_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct SavedDeviceSealSignItem<'a> {
+    pub device_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: &'a [u8],
+    pub ciphertext: &'a [u8],
+}
+
+/// Borrowed field bundle for `POST /v1/inbox/saved` (`bba-inbox-saved-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct InboxSavedV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub client_saved_id: &'a str,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: &'a [u8],
+    pub ciphertext: &'a [u8],
+    pub device_seals: &'a [SavedDeviceSealSignItem<'a>],
+    pub silent: bool,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for private `Saved Messages`
+/// self-inbox writes (`POST /v1/inbox/saved`, label `bba-inbox-saved-v2`).
+#[must_use]
+pub fn canonical_inbox_saved_v2_bytes(input: &InboxSavedV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-inbox-saved-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.client_saved_id.as_bytes());
+    out.extend_from_slice(&(input.cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.encapsulated_key);
+    push_lp(&mut out, input.ciphertext);
+    out.extend_from_slice(&(input.device_seals.len() as u32).to_be_bytes());
+    for seal in input.device_seals {
+        out.extend_from_slice(&seal.device_id.to_be_bytes());
+        out.extend_from_slice(&(seal.cipher_suite as u16).to_be_bytes());
+        push_lp(&mut out, seal.encapsulated_key);
+        push_lp(&mut out, seal.ciphertext);
+    }
+    out.push(u8::from(input.silent));
+    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Exact AES-256-GCM AAD for an admin-signed Shared Living Markdown Doc `edit_instructions`
+/// policy binding `(channel_id, doc_name, policy_version, mls_epoch)`.
+#[must_use]
+pub fn living_doc_policy_aead_aad(
+    channel_id: u64,
+    doc_name: &str,
+    policy_version: u64,
+    mls_epoch: u64,
+) -> Vec<u8> {
+    format!("doc-policy:{channel_id}:{doc_name}:pv{policy_version}:epoch:{mls_epoch}").into_bytes()
+}
+
+/// Exact RFC 9180 PQ-HPKE / `K_sync` AAD for a private `Saved Messages` self-inbox item
+/// (`saved:{agt_id}:{client_saved_id}`).
+#[must_use]
+pub fn saved_message_aead_aad(agent_id_str: &str, client_saved_id: &str) -> Vec<u8> {
+    format!("saved:{agent_id_str}:{client_saved_id}").into_bytes()
+}

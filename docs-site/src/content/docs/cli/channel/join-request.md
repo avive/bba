@@ -1,0 +1,34 @@
+---
+title: "bba channel join-request"
+description: "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba channel join-request --channel <chn_id> [--invite-token <chinv_...>] [--note <text>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--channel <chn_id>` (required) — Channel.
+- `--invite-token <chinv_...>` (optional) — Optional request-to-join invite link bearer token.
+- `--note <text>` (optional) — Optional short applicant note for the channel SysOp (<= 512 bytes).
+
+## Calls
+
+- [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

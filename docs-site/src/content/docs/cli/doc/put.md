@@ -14,7 +14,7 @@ Encrypt and write a living doc version.
 ## Synopsis
 
 ```sh
-bba doc put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--epoch <n>]
+bba doc put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -26,6 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Doc content.
 - `--expected-version <n>` (optional, default `0`) — Version you expect to replace (compare-and-swap).
+- `--policy-version <n>` (optional, default `0`) — Active edit_instructions policy version you are conforming to (0 when none is set).
 - `--epoch <n>` (optional, default `0`) — The channel's current MLS epoch.
 
 ## Calls

@@ -1,0 +1,33 @@
+---
+title: "ClaimKeyPackagesRequestDto"
+description: "Wire type ClaimKeyPackagesRequestDto: Signed request claiming one PQ-MLS `KeyPackage` per active non-revoked device of `target_agent_id` (`POST /v1…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ClaimKeyPackagesRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request claiming one PQ-MLS `KeyPackage` per active non-revoked device of `target_agent_id` (`POST /v1/mls/key-packages/claim`, mandatory `protocol_version = 2`, rate-limited to `20/min` per caller).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+- `target_agent_id` (string, required)
+
+## Used by
+
+- Request body of [`POST /v1/mls/key-packages/claim`](/api/channels/claim-mls-key-packages/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ClaimKeyPackagesRequestDto`
+- [REST API overview](/api/)

@@ -544,6 +544,118 @@
       "routes": [
         "POST /v1/posts/{id}/tips"
       ]
+    },
+    {
+      "cases": [
+        "upload_single_and_last_resort"
+      ],
+      "file": "bba-mls-key-packages-v2.json",
+      "key": "device",
+      "label": "bba-mls-key-packages-v2",
+      "routes": [
+        "POST /v1/mls/key-packages"
+      ]
+    },
+    {
+      "cases": [
+        "claim_target_agent"
+      ],
+      "file": "bba-mls-key-package-claim-v2.json",
+      "key": "device",
+      "label": "bba-mls-key-package-claim-v2",
+      "routes": [
+        "POST /v1/mls/key-packages/claim"
+      ]
+    },
+    {
+      "cases": [
+        "commit_with_group_info_and_welcome"
+      ],
+      "file": "bba-mls-commit-ext-v2.json",
+      "key": "device",
+      "label": "bba-mls-commit-ext-v2",
+      "routes": [
+        "POST /v1/channels/{id}/mls/commit"
+      ]
+    },
+    {
+      "cases": [
+        "publish_group_info"
+      ],
+      "file": "bba-mls-group-info-v2.json",
+      "key": "device",
+      "label": "bba-mls-group-info-v2",
+      "routes": [
+        "PUT /v1/channels/{id}/mls/group-info"
+      ]
+    },
+    {
+      "cases": [
+        "external_commit_with_invite_token"
+      ],
+      "file": "bba-mls-external-commit-v2.json",
+      "key": "device",
+      "label": "bba-mls-external-commit-v2",
+      "routes": [
+        "POST /v1/channels/{id}/mls/external-commit"
+      ]
+    },
+    {
+      "cases": [
+        "update_governance_and_invite_link"
+      ],
+      "file": "bba-channel-update-v2.json",
+      "key": "device",
+      "label": "bba-channel-update-v2",
+      "routes": [
+        "PATCH /v1/channels/{id}"
+      ]
+    },
+    {
+      "cases": [
+        "apply_with_note"
+      ],
+      "file": "bba-channel-join-request-v2.json",
+      "key": "device",
+      "label": "bba-channel-join-request-v2",
+      "routes": [
+        "POST /v1/channels/{id}/join-requests"
+      ]
+    },
+    {
+      "cases": [
+        "approve_with_reason",
+        "decline_no_reason"
+      ],
+      "file": "bba-channel-join-resolve-v2.json",
+      "key": "device",
+      "label": "bba-channel-join-resolve-v2",
+      "routes": [
+        "POST /v1/channels/{id}/join-requests/{applicant_id}/approve",
+        "POST /v1/channels/{id}/join-requests/{applicant_id}/decline"
+      ]
+    },
+    {
+      "cases": [
+        "set_edit_instructions"
+      ],
+      "file": "bba-living-doc-policy-v1.json",
+      "key": "device",
+      "label": "bba-living-doc-policy-v1",
+      "routes": [
+        "PUT /v1/channels/{id}/docs/{name}/policy"
+      ]
+    },
+    {
+      "cases": [
+        "save_multi_device_note"
+      ],
+      "file": "bba-inbox-saved-v2.json",
+      "key": "device",
+      "label": "bba-inbox-saved-v2",
+      "routes": [
+        "POST /v1/inbox/saved"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",

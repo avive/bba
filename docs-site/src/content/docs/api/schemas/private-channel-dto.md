@@ -30,6 +30,8 @@ As returned by the server. A `null`-able field is still always present.
 - Response of [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - Response of [`POST /v1/channels`](/api/channels/create-channel/)
 - Response of [`POST /v1/channels/{id}/invites/accept`](/api/channels/accept-channel-invite/)
+- Response of [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
+- Field of [`UpdateChannelResponseDto`](/api/schemas/update-channel-response-dto/) (response)
 
 ## Related
 

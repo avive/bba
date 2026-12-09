@@ -492,6 +492,14 @@ pub struct MlsCommitRequestDto {
     pub signed_at_ms: Option<u64>,
     #[serde(default)]
     pub client_nonce_b64: Option<String>,
+    /// Optional freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically
+    /// in the same CAS transaction (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_group_info_b64: Option<String>,
+    /// Optional per-device RFC 9420 `Welcome` payloads persisted atomically in `wlc:` for added
+    /// member devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub welcomes: Vec<crate::MlsWelcomeUploadDto>,
 }
 
 /// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
@@ -624,6 +632,10 @@ pub struct LivingDocViewDto {
     pub nonce_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
+    /// Optional active admin-signed `edit_instructions` policy for this doc, delivered
+    /// automatically on `GET /v1/channels/{id}/docs/{name}` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<crate::LivingDocPolicyViewDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

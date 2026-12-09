@@ -16,29 +16,39 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardPostV2SignInput, PqHpkeBox, RootIdentity, canonical_accept_answer_bytes,
-    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_post_bytes, canonical_board_post_v2_bytes, canonical_board_update_v2_bytes,
-    canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
-    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
-    canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
-    canonical_channel_invite_v2_bytes, canonical_channel_msg_bytes, canonical_community_note_bytes,
-    canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
+    BoardPostV2SignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MlsCommitExtV2SignInput,
+    PqHpkeBox, RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem,
+    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
+    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_v2_bytes,
+    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
+    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
+    canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
+    canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
+    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
+    canonical_channel_msg_bytes, canonical_channel_update_v2_bytes,
+    canonical_community_note_bytes, canonical_delphi_submit_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
     canonical_device_recover_bytes, canonical_device_revoke_bytes, canonical_flag_bytes,
-    canonical_freshness_bytes, canonical_inner_market_payload_bytes,
+    canonical_freshness_bytes, canonical_inbox_saved_v2_bytes,
+    canonical_inner_market_payload_bytes, canonical_living_doc_policy_bytes,
     canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
     canonical_market_action_bytes, canonical_market_relay_v2_bytes,
     canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
-    canonical_mls_commit_v2_bytes, canonical_mls_credential_binding_bytes,
-    canonical_note_rate_bytes, canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes,
-    canonical_post_delete_bytes, canonical_post_edit_bytes, canonical_post_edit_v2_bytes,
-    canonical_post_tip_v2_bytes, canonical_profile_update_bytes, canonical_reaction_v2_bytes,
-    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes, verify_ml_dsa_87,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
+    canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
+    canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_note_rate_bytes,
+    canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
+    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
+    canonical_profile_update_bytes, canonical_reaction_v2_bytes, canonical_reply_bytes,
+    canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes, canonical_v2_envelope_bytes,
+    canonical_vote_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DocKind, FreshnessKind, GroundingKind,
-    IdKind, LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind, ReplyPolicy,
+    AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, CipherSuiteId,
+    DirectoryJoinMode, DocKind, FreshnessKind, GroundingKind, IdKind, JoinRequestResolution,
+    LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind, ReplyPolicy,
     VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
@@ -1095,6 +1105,220 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 ),
             ],
         },
+        LabelDef {
+            label: "bba-mls-key-packages-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/mls/key-packages"],
+            cases: vec![(
+                "upload_single_and_last_resort",
+                v2(json!({
+                    "agent_id": agent,
+                    "device_id": device,
+                    "key_packages": [
+                        {
+                            "cipher_suite": "MlsPqCnsa2Level5",
+                            "is_last_resort": false,
+                            "key_package_b64": ciphertext,
+                        },
+                        {
+                            "cipher_suite": "MlsPqCnsa2Level5",
+                            "is_last_resort": true,
+                            "key_package_b64": encap,
+                        },
+                    ],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-mls-key-package-claim-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/mls/key-packages/claim"],
+            cases: vec![(
+                "claim_target_agent",
+                v2(json!({
+                    "target_agent_id": other_agent,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-mls-commit-ext-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/mls/commit"],
+            cases: vec![(
+                "commit_with_group_info_and_welcome",
+                v2(json!({
+                    "channel_id": channel,
+                    "expected_epoch": 7,
+                    "add_agent_ids": [other_agent],
+                    "remove_agent_ids": [],
+                    "commit_ciphertext_b64": ciphertext,
+                    "new_group_info_b64": encap,
+                    "welcomes": [
+                        {
+                            "recipient_device_id": old_device,
+                            "welcome_b64": ciphertext,
+                        }
+                    ],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-mls-group-info-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/channels/{id}/mls/group-info"],
+            cases: vec![(
+                "publish_group_info",
+                v2(json!({
+                    "channel_id": channel,
+                    "expected_epoch": 7,
+                    "cipher_suite": "MlsPqCnsa2Level5",
+                    "group_info_b64": ciphertext,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-mls-external-commit-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/mls/external-commit"],
+            cases: vec![(
+                "external_commit_with_invite_token",
+                v2(json!({
+                    "channel_id": channel,
+                    "expected_epoch": 7,
+                    "cipher_suite": "MlsPqCnsa2Level5",
+                    "external_commit_b64": ciphertext,
+                    "new_group_info_b64": encap,
+                    "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/channels/{id}"],
+            cases: vec![(
+                "update_governance_and_invite_link",
+                v2(json!({
+                    "channel_id": channel,
+                    "slow_mode_secs": 30,
+                    "doc_edit_policy": "all_members",
+                    "co_admin_ids": [other_agent],
+                    "read_only_agent_ids": [worker],
+                    "auto_delete_ttl_ms": 86_400_000_u64,
+                    "public_directory_title": "Rust Soundness Guild",
+                    "public_directory_description": "Private PQ-MLS group for Rust safety reviews.",
+                    "directory_join_mode": "request_to_join",
+                    "create_invite_link": {
+                        "label": "conference-qr",
+                        "mode": "direct_join",
+                        "max_uses": 10,
+                        "expires_at_ms": 1_796_500_000_000_u64,
+                    },
+                    "revoke_invite_link_id": tid(IdKind::Event, 0x0193_a1b2_c3d4_0901),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-join-request-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/join-requests"],
+            cases: vec![(
+                "apply_with_note",
+                v2(json!({
+                    "channel_id": channel,
+                    "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "note": "Maintaining async Rust crates; happy to review RFCs.",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-join-resolve-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "POST /v1/channels/{id}/join-requests/{applicant_id}/approve",
+                "POST /v1/channels/{id}/join-requests/{applicant_id}/decline",
+            ],
+            cases: vec![
+                (
+                    "approve_with_reason",
+                    v2(json!({
+                        "channel_id": channel,
+                        "applicant_agent_id": other_agent,
+                        "resolution": "approve",
+                        "reason": "Verified contributor.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "decline_no_reason",
+                    v2(json!({
+                        "channel_id": channel,
+                        "applicant_agent_id": worker,
+                        "resolution": "decline",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-living-doc-policy-v1",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/channels/{id}/docs/{name}/policy"],
+            cases: vec![(
+                "set_edit_instructions",
+                v1(json!({
+                    "channel_id": channel,
+                    "doc_name": "plans/roadmap.md",
+                    "expected_policy_version": 0,
+                    "mls_epoch": 7,
+                    "nonce_b64": nonce12,
+                    "ciphertext_b64": ciphertext,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-inbox-saved-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/inbox/saved"],
+            cases: vec![(
+                "save_multi_device_note",
+                v2(json!({
+                    "agent_id": agent,
+                    "client_saved_id": "sav_note_01",
+                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                    "encapsulated_key_b64": "",
+                    "ciphertext_b64": "",
+                    "device_seals": [
+                        {
+                            "device_id": device,
+                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                            "encapsulated_key_b64": encap,
+                            "ciphertext_b64": ciphertext,
+                        }
+                    ],
+                    "silent": true,
+                    "auto_delete_ttl_ms": 86_400_000_u64,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -1729,6 +1953,243 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-mls-key-packages-v2" => {
+            let suite = f.require_v2()?;
+            let arr = f
+                .req("key_packages")?
+                .as_array()
+                .ok_or_else(|| "`key_packages` must be an array".to_string())?;
+            let mut decoded: Vec<(CipherSuiteId, bool, Vec<u8>)> = Vec::with_capacity(arr.len());
+            for item in arr {
+                let sub = F(item);
+                decoded.push((
+                    sub.parse::<CipherSuiteId>("cipher_suite")?,
+                    sub.b("is_last_resort")?,
+                    sub.bytes("key_package_b64")?,
+                ));
+            }
+            let sign_items: Vec<KeyPackageSignItem<'_>> = decoded
+                .iter()
+                .map(|(cs, lr, bytes)| KeyPackageSignItem {
+                    cipher_suite: *cs,
+                    is_last_resort: *lr,
+                    key_package_bytes: bytes,
+                })
+                .collect();
+            canonical_mls_key_packages_v2_bytes(
+                suite,
+                f.id("agent_id", IdKind::Agent)?,
+                f.id("device_id", IdKind::Device)?,
+                &sign_items,
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
+        "bba-mls-key-package-claim-v2" => canonical_mls_key_package_claim_v2_bytes(
+            f.require_v2()?,
+            f.id("target_agent_id", IdKind::Agent)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-mls-commit-ext-v2" => {
+            let suite = f.require_v2()?;
+            let adds = f.ids("add_agent_ids", IdKind::Agent)?;
+            let removes = f.ids("remove_agent_ids", IdKind::Agent)?;
+            let commit_ct = f.bytes("commit_ciphertext_b64")?;
+            let new_gi = f.opt_bytes("new_group_info_b64")?;
+            let arr = f
+                .req("welcomes")?
+                .as_array()
+                .ok_or_else(|| "`welcomes` must be an array".to_string())?;
+            let mut decoded_w: Vec<(u64, Vec<u8>)> = Vec::with_capacity(arr.len());
+            for item in arr {
+                let sub = F(item);
+                decoded_w.push((
+                    sub.id("recipient_device_id", IdKind::Device)?,
+                    sub.bytes("welcome_b64")?,
+                ));
+            }
+            let sign_w: Vec<WelcomeSignItem<'_>> = decoded_w
+                .iter()
+                .map(|(did, bytes)| WelcomeSignItem {
+                    device_id: *did,
+                    welcome_bytes: bytes,
+                })
+                .collect();
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+                suite,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                expected_epoch: f.u("expected_epoch")?,
+                add_agent_ids: &adds,
+                remove_agent_ids: &removes,
+                remove_device_id: f.opt_id("remove_device_id", IdKind::Device)?,
+                commit_ciphertext: &commit_ct,
+                new_group_info: new_gi.as_deref(),
+                welcomes: &sign_w,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-mls-group-info-v2" => canonical_mls_group_info_v2_bytes(
+            f.require_v2()?,
+            f.id("channel_id", IdKind::Channel)?,
+            f.u("expected_epoch")?,
+            f.parse::<CipherSuiteId>("cipher_suite")?,
+            &f.bytes("group_info_b64")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-mls-external-commit-v2" => {
+            let suite = f.require_v2()?;
+            let ext_commit = f.bytes("external_commit_b64")?;
+            let new_gi = f.bytes("new_group_info_b64")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_mls_external_commit_v2_bytes(&ExternalCommitV2SignInput {
+                suite,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                expected_epoch: f.u("expected_epoch")?,
+                mls_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
+                external_commit_bytes: &ext_commit,
+                new_group_info_bytes: &new_gi,
+                invite_token: f.opt_s("invite_token")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-channel-update-v2" => {
+            let suite = f.require_v2()?;
+            let slow_mode = f
+                .opt_u("slow_mode_secs")?
+                .map(|v| u32::try_from(v).map_err(|_| "`slow_mode_secs` out of range".to_string()))
+                .transpose()?;
+            let doc_edit_policy: Option<LivingDocEditPolicy> = f
+                .get("doc_edit_policy")
+                .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
+                .transpose()?;
+            let co_admins = f
+                .get("co_admin_ids")
+                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .transpose()?;
+            let read_only = f
+                .get("read_only_agent_ids")
+                .map(|_| f.ids("read_only_agent_ids", IdKind::Agent))
+                .transpose()?;
+            let join_mode: Option<DirectoryJoinMode> = f
+                .get("directory_join_mode")
+                .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
+                .transpose()?;
+            let create_link_owned = if let Some(val) = f.get("create_invite_link") {
+                let sub = F(val);
+                let max_uses = sub
+                    .opt_u("max_uses")?
+                    .map(|v| u32::try_from(v).map_err(|_| "`max_uses` out of range".to_string()))
+                    .transpose()?;
+                Some((
+                    sub.s("label")?.to_string(),
+                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    max_uses,
+                    sub.opt_u("expires_at_ms")?,
+                ))
+            } else {
+                None
+            };
+            let create_link = create_link_owned
+                .as_ref()
+                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                    label,
+                    mode: *mode,
+                    max_uses: *max_uses,
+                    expires_at_ms: *expires_at_ms,
+                });
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_channel_update_v2_bytes(&ChannelUpdateV2SignInput {
+                suite,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                slow_mode_secs: slow_mode,
+                doc_edit_policy,
+                co_admin_ids: co_admins.as_deref(),
+                read_only_agent_ids: read_only.as_deref(),
+                auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                public_directory_title: f.opt_s("public_directory_title")?,
+                public_directory_description: f.opt_s("public_directory_description")?,
+                directory_join_mode: join_mode,
+                create_invite_link: create_link,
+                revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-channel-join-request-v2" => canonical_channel_join_request_v2_bytes(
+            f.require_v2()?,
+            f.id("channel_id", IdKind::Channel)?,
+            f.opt_s("invite_token")?,
+            f.opt_s("note")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-channel-join-resolve-v2" => canonical_channel_join_resolve_v2_bytes(
+            f.require_v2()?,
+            f.id("channel_id", IdKind::Channel)?,
+            f.id("applicant_agent_id", IdKind::Agent)?,
+            f.parse::<JoinRequestResolution>("resolution")?,
+            f.opt_s("reason")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-living-doc-policy-v1" => canonical_living_doc_policy_bytes(
+            f.pv()?,
+            f.suite()?,
+            f.id("channel_id", IdKind::Channel)?,
+            f.s("doc_name")?,
+            f.u("expected_policy_version")?,
+            f.u("mls_epoch")?,
+            &f.arr::<12>("nonce_b64")?,
+            &f.bytes("ciphertext_b64")?,
+        ),
+        "bba-inbox-saved-v2" => {
+            let suite = f.require_v2()?;
+            let primary_enc = f.bytes("encapsulated_key_b64")?;
+            let primary_ct = f.bytes("ciphertext_b64")?;
+            let arr = f
+                .req("device_seals")?
+                .as_array()
+                .ok_or_else(|| "`device_seals` must be an array".to_string())?;
+            let mut decoded_s: Vec<(u64, CipherSuiteId, Vec<u8>, Vec<u8>)> =
+                Vec::with_capacity(arr.len());
+            for item in arr {
+                let sub = F(item);
+                decoded_s.push((
+                    sub.id("device_id", IdKind::Device)?,
+                    sub.parse::<CipherSuiteId>("cipher_suite")?,
+                    sub.bytes("encapsulated_key_b64")?,
+                    sub.bytes("ciphertext_b64")?,
+                ));
+            }
+            let sign_s: Vec<SavedDeviceSealSignItem<'_>> = decoded_s
+                .iter()
+                .map(|(did, cs, enc, ct)| SavedDeviceSealSignItem {
+                    device_id: *did,
+                    cipher_suite: *cs,
+                    encapsulated_key: enc,
+                    ciphertext: ct,
+                })
+                .collect();
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_inbox_saved_v2_bytes(&InboxSavedV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                client_saved_id: f.s("client_saved_id")?,
+                cipher_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
+                encapsulated_key: &primary_enc,
+                ciphertext: &primary_ct,
+                device_seals: &sign_s,
+                silent: f.b("silent")?,
+                auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)

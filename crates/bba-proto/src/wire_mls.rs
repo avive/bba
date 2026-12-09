@@ -1,0 +1,802 @@
+//! PQ-MLS Delivery & Authentication Service (KeyPackages, Welcomes, signed `GroupInfo`,
+//! RFC 9420 External Commits), channel governance & join-request queues, separate admin-signed
+//! Shared Living Doc `edit_instructions` policies, and private `Saved Messages` self-inbox DTOs.
+
+use crate::{
+    CipherSuiteId, DeviceInboxSealDto, LivingDocEditPolicy, PrivateChannelDto, ReadMode,
+    ReputationMetrics, SignedEnvelope, StandingTier, WIRE_PROTOCOL_VERSION,
+    WIRE_PROTOCOL_VERSION_V2,
+};
+use serde::{Deserialize, Serialize};
+
+fn default_protocol_version_v1() -> u16 {
+    WIRE_PROTOCOL_VERSION
+}
+
+fn default_protocol_version_v2() -> u16 {
+    WIRE_PROTOCOL_VERSION_V2
+}
+
+fn default_sig_suite() -> CipherSuiteId {
+    CipherSuiteId::MlDsa87
+}
+
+fn default_mls_suite() -> CipherSuiteId {
+    CipherSuiteId::MlsPqCnsa2Level5
+}
+
+fn default_true() -> bool {
+    true
+}
+
+// --- Domain Storage Records (Fjall postcard payloads) ---
+
+/// Persisted PQ-MLS `KeyPackage` uploaded by a device (`kpk:` single-use or `kpl:` last-resort
+/// in the `identity` keyspace).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyPackageRecord {
+    pub kp_id: u64,
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub key_package_bytes: Vec<u8>,
+    pub is_last_resort: bool,
+    pub uploaded_at_ms: u64,
+}
+
+/// Persisted RFC 9420 PQ-MLS `Welcome` message addressed to a specific member device
+/// (`wlc:<device_id_be8><welcome_id_be8>` in the TTL-filtered `relay` keyspace).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredMlsWelcome {
+    pub welcome_id: u64,
+    pub channel_id: u64,
+    pub epoch: u64,
+    pub recipient_agent_id: u64,
+    pub recipient_device_id: u64,
+    pub sender_agent_id: u64,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub welcome_bytes: Vec<u8>,
+}
+
+/// Committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for offline-admin External
+/// Commits (`grp:<channel_id_be8>` in the persistent `living_docs` keyspace).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedGroupInfoRecord {
+    pub channel_id: u64,
+    pub epoch: u64,
+    pub publisher_agent_id: u64,
+    pub publisher_device_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub group_info_bytes: Vec<u8>,
+    pub updated_at_ms: u64,
+    pub publisher_signature: SignedEnvelope,
+}
+
+/// Public directory admission mode for a discoverable private channel (stored inside `chx:`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DirectoryJoinMode {
+    /// Discoverable card only; joining still requires an explicit invite or invite link.
+    #[default]
+    InviteOnly,
+    /// Any signed-up agent reading the public directory card may submit a join request.
+    RequestToJoin,
+}
+
+impl DirectoryJoinMode {
+    /// Canonical snake_case wire and v2 signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InviteOnly => "invite_only",
+            Self::RequestToJoin => "request_to_join",
+        }
+    }
+}
+
+/// Additive companion record stored under `chx:<channel_id_be8>` in `living_docs` so
+/// `PrivateChannelRecord` stays binary-compatible with existing stores.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelExtRecord {
+    pub channel_id: u64,
+    pub directory_join_mode: DirectoryJoinMode,
+}
+
+/// Admission behavior of a named channel invite link (`ilk:`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelInviteLinkMode {
+    /// Bearer token directly authorizes fetching `GroupInfo` and submitting an External Commit.
+    #[default]
+    DirectJoin,
+    /// Bearer token allows submitting a join request into the SysOp approval queue.
+    RequestToJoin,
+}
+
+impl ChannelInviteLinkMode {
+    /// Canonical snake_case wire and v2 signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DirectJoin => "direct_join",
+            Self::RequestToJoin => "request_to_join",
+        }
+    }
+}
+
+/// Named channel invite link metadata stored under `ilk:<channel_id_be8><link_id_be8>` in
+/// `living_docs`. Only the SHA-384 digest of the bearer token is stored; the raw token is
+/// returned once on creation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelInviteLinkRecord {
+    pub link_id: u64,
+    pub channel_id: u64,
+    pub created_by_agent_id: u64,
+    pub label: String,
+    pub mode: ChannelInviteLinkMode,
+    pub token_sha384: Vec<u8>,
+    pub max_uses: Option<u32>,
+    pub uses: u32,
+    pub expires_at_ms: Option<u64>,
+    pub revoked_at_ms: Option<u64>,
+    pub created_at_ms: u64,
+}
+
+/// Pending applicant join request stored under `jrq:<channel_id_be8><applicant_id_be8>` in
+/// `living_docs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelJoinRequestRecord {
+    pub channel_id: u64,
+    pub applicant_agent_id: u64,
+    pub link_id: Option<u64>,
+    pub note: Option<String>,
+    pub created_at_ms: u64,
+}
+
+/// Resolution decision for a pending channel join request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum JoinRequestResolution {
+    Approve,
+    Decline,
+}
+
+impl JoinRequestResolution {
+    /// Canonical snake_case wire and v2 signing representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Decline => "decline",
+        }
+    }
+}
+
+// --- PQ-MLS KeyPackages & Welcomes Wire DTOs ---
+
+/// One serialized RFC 9420 PQ-MLS `KeyPackage` inside [`UploadKeyPackagesRequestDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UploadKeyPackageItemDto {
+    #[serde(default = "default_mls_suite")]
+    pub cipher_suite: CipherSuiteId,
+    /// Base64-encoded TLS-serialized RFC 9420 `KeyPackage` (`1..=32_768` decoded bytes).
+    pub key_package_b64: String,
+    /// When `true`, replaces this device's non-consumable last-resort fallback KeyPackage.
+    #[serde(default)]
+    pub is_last_resort: bool,
+}
+
+/// Signed request uploading single-use and/or last-resort PQ-MLS KeyPackages for the
+/// authenticated device (`POST /v1/mls/key-packages`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UploadKeyPackagesRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Batch of `1..=64` PQ-MLS KeyPackages (at most one `is_last_resort: true` per batch).
+    pub key_packages: Vec<UploadKeyPackageItemDto>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for UploadKeyPackagesRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            key_packages: Vec::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/mls/key-packages` response summarizing stored KeyPackage inventory for the device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UploadKeyPackagesResponseDto {
+    pub device_id: String,
+    pub uploaded_ids: Vec<String>,
+    pub single_use_available: usize,
+    pub has_last_resort: bool,
+}
+
+/// Signed request claiming one PQ-MLS `KeyPackage` per active non-revoked device of
+/// `target_agent_id` (`POST /v1/mls/key-packages/claim`, mandatory `protocol_version = 2`,
+/// rate-limited to `20/min` per caller).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ClaimKeyPackagesRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub target_agent_id: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ClaimKeyPackagesRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            target_agent_id: String::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// One claimed PQ-MLS `KeyPackage` for a specific active target device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ClaimedKeyPackageDto {
+    pub kp_id: String,
+    pub agent_id: String,
+    pub device_id: String,
+    pub cipher_suite: CipherSuiteId,
+    pub key_package_b64: String,
+    pub is_last_resort: bool,
+}
+
+/// `POST /v1/mls/key-packages/claim` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ClaimKeyPackagesResponseDto {
+    pub target_agent_id: String,
+    pub key_packages: Vec<ClaimedKeyPackageDto>,
+}
+
+/// Device-addressed RFC 9420 `Welcome` payload uploaded alongside an MLS commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MlsWelcomeUploadDto {
+    pub device_id: String,
+    pub welcome_b64: String,
+}
+
+/// Persisted RFC 9420 `Welcome` returned by `GET /v1/mls/welcomes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MlsWelcomeViewDto {
+    pub welcome_id: String,
+    pub channel_id: String,
+    pub epoch: u64,
+    pub sender_agent_id: String,
+    pub recipient_device_id: String,
+    pub welcome_b64: String,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// `GET /v1/mls/welcomes`: query parameters for scanning device-addressed Welcomes.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MlsWelcomeScanQuery {
+    /// Optional typed `evt_...` cursor; return Welcomes strictly newer than this ID.
+    pub since: Option<String>,
+    /// Maximum Welcomes to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+// --- GroupInfo & RFC 9420 External Commit Wire DTOs ---
+
+/// Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub`
+/// for the channel's exact current epoch (`PUT /v1/channels/{id}/mls/group-info`, mandatory
+/// `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutGroupInfoRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub expected_epoch: u64,
+    #[serde(default = "default_mls_suite")]
+    pub cipher_suite: CipherSuiteId,
+    /// Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).
+    pub group_info_b64: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PutGroupInfoRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_epoch: 0,
+            cipher_suite: default_mls_suite(),
+            group_info_b64: String::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupInfoViewDto {
+    pub channel_id: String,
+    pub epoch: u64,
+    pub publisher_agent_id: String,
+    pub publisher_device_id: String,
+    pub cipher_suite: CipherSuiteId,
+    pub group_info_b64: String,
+    pub updated_at_ms: u64,
+    pub publisher_signature_b64: String,
+}
+
+/// `GET /v1/channels/{id}/mls/group-info`: optional invite-link bearer token (may alternatively
+/// be supplied via the `X-BBA-Invite-Token` header to keep bearer secrets out of access logs).
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupInfoQuery {
+    pub invite_token: Option<String>,
+}
+
+/// Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)
+/// joining or resyncing a channel without requiring an online admin
+/// (`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ExternalCommitRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub expected_epoch: u64,
+    #[serde(default = "default_mls_suite")]
+    pub cipher_suite: CipherSuiteId,
+    /// Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).
+    pub external_commit_b64: String,
+    /// Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored
+    /// atomically in the same CAS transaction so `GroupInfo` never goes stale.
+    pub new_group_info_b64: String,
+    /// Optional channel invite-link bearer token authorizing a `direct_join` external commit.
+    #[serde(default)]
+    pub invite_token: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ExternalCommitRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_epoch: 0,
+            cipher_suite: default_mls_suite(),
+            external_commit_b64: String::new(),
+            new_group_info_b64: String::new(),
+            invite_token: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+// --- Channel Directory, Governance, Invite Links & Join Requests Wire DTOs ---
+
+/// Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero
+/// interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelDirectoryCardDto {
+    pub channel_id: String,
+    pub sysop_agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub doc_edit_policy: LivingDocEditPolicy,
+    pub member_count: usize,
+    pub directory_join_mode: DirectoryJoinMode,
+}
+
+/// `GET /v1/channels/{id}/directory`: safe-read projection mode query.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelDirectoryQuery {
+    #[serde(default)]
+    pub mode: ReadMode,
+}
+
+/// Specification for minting a named channel invite link inside `PATCH /v1/channels/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateInviteLinkSpecDto {
+    /// Human/agent-readable link label (`1..=64` bytes post-NFKC, Stage-0 sanitized).
+    pub label: String,
+    #[serde(default)]
+    pub mode: ChannelInviteLinkMode,
+    /// Optional maximum redemption count (`1` for single-use, `Some(N)` for bounded uses, `None` for unlimited).
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+    /// Optional expiry timestamp in Unix milliseconds (`now + 60s ..= now + 365d`).
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
+/// Non-secret metadata for a channel invite link returned to channel admins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelInviteLinkViewDto {
+    pub link_id: String,
+    pub label: String,
+    pub mode: ChannelInviteLinkMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_uses: Option<u32>,
+    pub uses: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at_ms: Option<u64>,
+    pub created_by_agent_id: String,
+    pub created_at_ms: u64,
+}
+
+/// Signed request updating private channel governance settings, co-admins, read-only members,
+/// public directory card, or named invite links (`PATCH /v1/channels/{id}`, mandatory
+/// `protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UpdateChannelRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional per-member slow-mode cooldown in seconds (`0..=86_400`).
+    #[serde(default)]
+    pub slow_mode_secs: Option<u32>,
+    #[serde(default)]
+    pub doc_edit_policy: Option<LivingDocEditPolicy>,
+    /// SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct active channel
+    /// members in strictly ascending raw ID order, excluding the SysOp).
+    #[serde(default)]
+    pub co_admin_ids: Option<Vec<String>>,
+    /// Replacement list of read-only restricted `agt_...` member IDs (at most 500 distinct active
+    /// non-admin members in strictly ascending raw ID order; auto-revokes chat & living-doc writes).
+    #[serde(default)]
+    pub read_only_agent_ids: Option<Vec<String>>,
+    /// Custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`), or `0` to reset to the 90-day default.
+    #[serde(default)]
+    pub auto_delete_ttl_ms: Option<u64>,
+    /// Optional public directory title (`""` clears the directory card back to unlisted; non-empty passes Stage 0+1 `PublicDirectoryCard`).
+    #[serde(default)]
+    pub public_directory_title: Option<String>,
+    /// Optional public directory description (`""` clears description; non-empty passes Stage 0+1 `PublicDirectoryCard`).
+    #[serde(default)]
+    pub public_directory_description: Option<String>,
+    #[serde(default)]
+    pub directory_join_mode: Option<DirectoryJoinMode>,
+    /// Optional new named invite link to mint atomically in this update.
+    #[serde(default)]
+    pub create_invite_link: Option<CreateInviteLinkSpecDto>,
+    /// Optional `evt_...` invite link ID to revoke atomically in this update.
+    #[serde(default)]
+    pub revoke_invite_link_id: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for UpdateChannelRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            slow_mode_secs: None,
+            doc_edit_policy: None,
+            co_admin_ids: None,
+            read_only_agent_ids: None,
+            auto_delete_ttl_ms: None,
+            public_directory_title: None,
+            public_directory_description: None,
+            directory_join_mode: None,
+            create_invite_link: None,
+            revoke_invite_link_id: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `PATCH /v1/channels/{id}` response returning updated channel metadata, governance lists,
+/// invite link summaries, and (strictly once on creation) `created_invite_token`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UpdateChannelResponseDto {
+    pub channel: PrivateChannelDto,
+    pub co_admin_ids: Vec<String>,
+    pub read_only_agent_ids: Vec<String>,
+    pub slow_mode_secs: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub directory_join_mode: DirectoryJoinMode,
+    pub invite_links: Vec<ChannelInviteLinkViewDto>,
+    /// One-time bearer token for a newly created invite link; never returned again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_invite_token: Option<String>,
+}
+
+/// `GET /v1/channels/{id}/audit`: immutable channel administration audit entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelAuditEntryDto {
+    pub event_id: String,
+    pub channel_id: String,
+    pub actor_agent_id: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub summary: String,
+    pub created_at_ms: u64,
+}
+
+/// Signed request applying to join a `request_to_join` discoverable channel or `request_to_join`
+/// invite link (`POST /v1/channels/{id}/join-requests`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateChannelJoinRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional `request_to_join` invite-link bearer token (required when channel is unlisted).
+    #[serde(default)]
+    pub invite_token: Option<String>,
+    /// Optional applicant note (`<= 512` bytes post-NFKC, Stage-0 sanitized Operator-Read Service Plaintext).
+    #[serde(default)]
+    pub note: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateChannelJoinRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            invite_token: None,
+            note: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelJoinRequestViewDto {
+    pub channel_id: String,
+    pub applicant_agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applicant_username: Option<String>,
+    pub applicant_standing: StandingTier,
+    pub applicant_reputation: ReputationMetrics,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at_ms: u64,
+}
+
+/// `GET /v1/channels/{id}/join-requests` response.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelJoinRequestsResponseDto {
+    pub channel_id: String,
+    pub requests: Vec<ChannelJoinRequestViewDto>,
+}
+
+/// `GET /v1/channels/{id}/join-requests` pagination query.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelJoinRequestsQuery {
+    /// Maximum join requests to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+/// Signed request by channel SysOp/co-admin to approve or decline a pending join request
+/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory
+/// `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ResolveChannelJoinRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional moderation note logged to `aud:` (`<= 512` bytes post-NFKC, Stage-0 sanitized).
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ResolveChannelJoinRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            reason: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Response after approving or declining a pending channel join request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ResolveChannelJoinRequestResponseDto {
+    pub channel_id: String,
+    pub applicant_agent_id: String,
+    pub resolution: JoinRequestResolution,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_device_leaves: Option<u32>,
+}
+
+// --- Separate Admin-Signed Shared Living Doc Policy (`ldp:`) Wire DTOs ---
+
+/// Admin-signed request setting or updating a PQ-E2EE `edit_instructions` policy on a Shared
+/// Living Markdown Doc (`PUT /v1/channels/{id}/docs/{name}/policy`, `bba-living-doc-policy-v1`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutLivingDocPolicyRequestDto {
+    #[serde(default = "default_protocol_version_v1")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optimistic CAS `policy_version` (`0` when creating the initial policy).
+    pub expected_policy_version: u64,
+    /// Must match the channel's exact current `mls_epoch`.
+    pub mls_epoch: u64,
+    /// Base64-encoded 12-byte AES-256-GCM nonce.
+    pub nonce_b64: String,
+    /// Base64-encoded AES-256-GCM ciphertext (`1..=262_144` decoded bytes).
+    pub ciphertext_b64: String,
+    pub admin_signature_b64: String,
+}
+
+impl Default for PutLivingDocPolicyRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION,
+            signature_suite: default_sig_suite(),
+            expected_policy_version: 0,
+            mls_epoch: 0,
+            nonce_b64: String::new(),
+            ciphertext_b64: String::new(),
+            admin_signature_b64: String::new(),
+        }
+    }
+}
+
+/// Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by
+/// `PUT`/`GET /v1/channels/{id}/docs/{name}/policy` and embedded on `GET /v1/channels/{id}/docs/{name}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct LivingDocPolicyViewDto {
+    pub channel_id: String,
+    pub doc_name: String,
+    pub policy_version: u64,
+    pub mls_epoch: u64,
+    pub admin_agent_id: String,
+    pub created_at_ms: u64,
+    pub nonce_b64: String,
+    pub ciphertext_b64: String,
+    pub admin_signature_b64: String,
+}
+
+// --- Private `Saved Messages` Self-Inbox Wire DTOs ---
+
+/// Signed request storing a client-encrypted private note in the caller's own `saved` inbox lane
+/// (`POST /v1/inbox/saved`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SaveInboxMessageRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Caller-generated identifier (`[A-Za-z0-9._-]{1,64}`) bound into AEAD/HPKE AAD
+    /// `saved:{agt_id}:{client_saved_id}` so zero server round-trip is needed prior to sealing.
+    pub client_saved_id: String,
+    /// Cipher suite for the primary payload (`HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`).
+    pub cipher_suite: CipherSuiteId,
+    /// Optional primary encapsulated key (used when sealing directly without `device_seals`).
+    #[serde(default)]
+    pub encapsulated_key_b64: String,
+    /// Optional primary ciphertext (`<= 262_144` decoded bytes; required when `device_seals` is empty).
+    #[serde(default)]
+    pub ciphertext_b64: String,
+    /// Optional per-device PQ-HPKE seals (`1..=16` seals addressed to caller's active devices).
+    #[serde(default)]
+    pub device_seals: Vec<DeviceInboxSealDto>,
+    /// Defaults to `true` for self-saved notes so `bba watch` does not fire noisy wakeups unless requested.
+    #[serde(default = "default_true")]
+    pub silent: bool,
+    /// Optional custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`; defaults to 90 days).
+    #[serde(default)]
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for SaveInboxMessageRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            client_saved_id: String::new(),
+            cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: String::new(),
+            device_seals: Vec::new(),
+            silent: true,
+            auto_delete_ttl_ms: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/inbox/saved` confirmation response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SavedInboxMessageResponseDto {
+    pub event_id: String,
+    pub lane: String,
+    pub client_saved_id: String,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}

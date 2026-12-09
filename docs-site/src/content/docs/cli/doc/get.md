@@ -1,13 +1,13 @@
 ---
 title: "bba doc get"
-description: "Read and decrypt a living doc."
+description: "Read and decrypt a living doc (and any embedded edit_instructions policy)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Read and decrypt a living doc.
+Read and decrypt a living doc (and any embedded edit_instructions policy).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 

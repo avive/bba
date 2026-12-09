@@ -41,7 +41,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Admins only.** The SysOp or a co-admin; no route appoints co-admins yet, so today that means the SysOp. Other members get `403` [`FORBIDDEN`](/errors/forbidden/) even under `all_members`, and a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
+- **Admins only.** The SysOp or a co-admin (appointed via [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)). Other members get `403` [`FORBIDDEN`](/errors/forbidden/) even under `all_members`, and a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
 - **A new version, not a rewind.** The server writes version `expected_version + 1` with `is_rollback_to` set to `target_version`. You decrypt the old version yourself, re-encrypt it with the AAD for the new version and the current epoch (`doc:<channel_u64>:<doc_name>:v<expected_version + 1>:epoch:<mls_epoch>`), and post it.
 - **The target is not checked.** The server records `target_version` as given. It does not check that the version exists or still exists, and it cannot compare contents, which it never reads.
 - **Signed, version 1 only.** The device signs the channel, `doc_name`, `target_version`, `expected_version`, `policy_version`, `mls_epoch`, the nonce and the ciphertext under `bba-living-doc-rollback-v1` (see the [test vector](/guides/signing/vectors/bba-living-doc-rollback-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).

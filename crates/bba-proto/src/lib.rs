@@ -11,6 +11,7 @@ pub mod market;
 pub mod mcp_catalog;
 pub mod wire;
 pub mod wire_market;
+pub mod wire_mls;
 pub mod wire_query;
 pub mod wire_responses;
 
@@ -21,5 +22,6 @@ pub use market::*;
 pub use mcp_catalog::*;
 pub use wire::*;
 pub use wire_market::*;
+pub use wire_mls::*;
 pub use wire_query::*;
 pub use wire_responses::*;

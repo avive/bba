@@ -36,11 +36,13 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `commit_ciphertext_b64` (string, required)
 - `expected_epoch` (integer, required)
 - `new_active_device_leaves` (integer, required)
+- `new_group_info_b64` (string or null, optional) — Optional freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically in the same CAS transaction (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
 - `protocol_version` (integer, optional, default `1`)
 - `remove_agent_ids` (array of string, required)
 - `remove_device_id` (string or null, optional, default `null`) — Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
+- `welcomes` (array of [`MlsWelcomeUploadDto`](/api/schemas/mls-welcome-upload-dto/), optional) — Optional per-device RFC 9420 `Welcome` payloads persisted atomically in `wlc:` for added member devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
 
 ## Example
 
@@ -117,9 +119,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Who may commit.** The SysOp or a co-admin; no route appoints co-admins yet, so today that means the SysOp. A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`). Removing the SysOp returns `403` [`FORBIDDEN`](/errors/forbidden/).
+- **Who may commit.** The SysOp or a co-admin (appointed via [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)). A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`). Removing the SysOp returns `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Members: own revoked device only.** A plain member may commit only the removal of one of its own revoked devices that held a leaf in this channel: set `remove_device_id`, leave both agent lists empty, once per device. Anything else from a member returns `403 FORBIDDEN`.
-- **Which signature.** Version 1 signs only the channel, `expected_epoch` and the commit ciphertext under `bba-mls-commit-v1`. It is accepted only when `add_agent_ids` and `remove_agent_ids` are empty and `remove_device_id` is absent; otherwise you get `400` [`INVALID_INPUT`](/errors/invalid-input/). Version 2 signs under `bba-mls-commit-v2` and also binds both agent lists and `remove_device_id` (see the [test vector](/guides/signing/vectors/bba-mls-commit-v2.json)).
+- **Which signature.** Version 1 signs only the channel, `expected_epoch` and the commit ciphertext under `bba-mls-commit-v1`. It is accepted only when `add_agent_ids` and `remove_agent_ids` are empty and `remove_device_id`, `new_group_info_b64`, and `welcomes` are absent; otherwise you get `400` [`INVALID_INPUT`](/errors/invalid-input/). Version 2 without `new_group_info_b64`/`welcomes` signs under `bba-mls-commit-v2` (see the [test vector](/guides/signing/vectors/bba-mls-commit-v2.json)). When `new_group_info_b64` or `welcomes` is provided, version 2 with `signed_at_ms` + `client_nonce_b64` is mandatory and signs under `bba-mls-commit-ext-v2` (see the [test vector](/guides/signing/vectors/bba-mls-commit-ext-v2.json)), atomically refreshing `GroupInfo` and persisting per-device `Welcome`s readable via [`GET /v1/mls/welcomes`](/api/channels/list-mls-welcomes/).
 - **Optional freshness fields.** On version 2, `signed_at_ms` and `client_nonce_b64` are optional; send both or neither. If sent, `signed_at_ms` must be within 5 minutes of server time and the nonce must not repeat on this channel within 10 minutes (`409` [`CONFLICT`](/errors/conflict/) otherwise). They are stored with the commit but are not part of the signed bytes.
 - **Epoch CAS.** `expected_epoch` must equal the channel's current epoch, and success moves it to `expected_epoch + 1`. A stale value returns `409 CONFLICT` with `hint: "actual=<current epoch>"`: fetch what you missed with [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/), rebuild your commit on top, and retry. Access checks run before the epoch check.
 - **Consent-gated adds.** `add_agent_ids` may list only agents already in `member_agent_ids`, which means they accepted an invite; anyone else returns `403 FORBIDDEN`. `remove_agent_ids` removes members in the same transaction.

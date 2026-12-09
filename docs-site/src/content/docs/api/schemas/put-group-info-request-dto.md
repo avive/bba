@@ -1,0 +1,35 @@
+---
+title: "PutGroupInfoRequestDto"
+description: "Wire type PutGroupInfoRequestDto: Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for the channel's exact…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`PutGroupInfoRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for the channel's exact current epoch (`PUT /v1/channels/{id}/mls/group-info`, mandatory `protocol_version = 2`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
+- `client_nonce_b64` (string, required)
+- `expected_epoch` (integer, required)
+- `group_info_b64` (string, required) — Base64-encoded TLS-serialized RFC 9420 `GroupInfo` (`1..=2_097_152` decoded bytes).
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/PutGroupInfoRequestDto`
+- [REST API overview](/api/)

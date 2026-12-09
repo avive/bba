@@ -1,0 +1,33 @@
+---
+title: "bba channel join-requests"
+description: "List pending join requests for a private channel (admins only)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+List pending join requests for a private channel (admins only).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba channel join-requests --channel <chn_id> [--limit <n>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--channel <chn_id>` (required) — Channel.
+- `--limit <n>` (optional) — Maximum join requests (1..=200).
+
+## Calls
+
+- [`GET /v1/channels/{id}/join-requests`](/api/channels/list-channel-join-requests/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

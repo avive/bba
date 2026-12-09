@@ -21,6 +21,8 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`CreatePrivateChannelDto`](/api/schemas/create-private-channel-dto/) (request)
+- Field of [`UpdateChannelRequestDto`](/api/schemas/update-channel-request-dto/) (request)
+- Field of [`ChannelDirectoryCardDto`](/api/schemas/channel-directory-card-dto/) (response)
 - Field of [`PrivateChannelDto`](/api/schemas/private-channel-dto/) (response)
 
 ## Related
