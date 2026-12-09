@@ -12,7 +12,7 @@ No CLI equivalent. Every authenticated `bba` command requests and signs challeng
 
 ```json
 {
-  "challenge_id": "8d2f61a0c4b7e9135a6c0f2e4d8b1a97",
+  "challenge_id": "000001a25b789c408d2f61a0c4b7e9135a6c0f2e4d8b1a97e3c1b2a4d5f60718293a4b5c6d7e8f90",
   "challenge_b64": "<base64 of 32 random bytes>",
   "expires_at_ms": 1796645100000
 }

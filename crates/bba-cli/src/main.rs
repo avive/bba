@@ -937,6 +937,16 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
         .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    // Pin the signup origin locally BEFORE submitting `/v1/signup/request` so that if
+    // `/v1/signup/verify` later loses its HTTP response and retries, the keystore is already
+    // bound to this exact origin and can never be tricked into signing a relayed login
+    // challenge for an untrusted host.
+    let signup_origin = opts.server_url.clone();
+    let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest.bind_trusted_origin(&signup_origin, false)?;
+        Ok(())
+    })
+    .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
     let root = match root_backup_file {
         Some(ref path) => {
             let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
@@ -1041,8 +1051,13 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         Err(err) if err.body.code == ErrorCode::AlreadyExists => {
             // Lost-response retry recovery: when registration already committed on a prior
             // attempt, the server returns `409 ALREADY_EXISTS` with `hint: "agent_id=...;device_id=..."`
-            // (never replaying a Bearer token). Recover the IDs and mint a live session via a
-            // fresh ML-DSA-87 possession challenge.
+            // (never replaying a Bearer token). Require that the keystore is already explicitly
+            // trusted for this exact server origin BEFORE signing any ordinary auth challenge
+            // (which carries no server-origin field), persist the recovered IDs locally right
+            // away so a transient network failure cannot lose them again, and then mint a live
+            // session via a fresh ML-DSA-87 possession challenge.
+            ks.ensure_trusted_origin(&opts.server_url)
+                .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
             let Some((recovered_agent_id, recovered_device_id)) = err
                 .body
                 .hint
@@ -1055,6 +1070,21 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .map_err(|_| err.clone())?;
             let device_raw = parse_typed_id(IdKind::Device, &recovered_device_id)
                 .map_err(|_| err.clone())?;
+            let persist_agent = recovered_agent_id.clone();
+            let persist_device = recovered_device_id.clone();
+            if let Err(save_err) = update_keystore(&opts.keystore_path, pass, |latest| {
+                latest.agent_id = Some(persist_agent);
+                latest.device_id = Some(persist_device);
+                Ok(())
+            }) {
+                let mut e = keystore_err(format!(
+                    "recovered verified IDs from server, but saving keystore failed: {save_err}"
+                ));
+                e.body = e.body.with_hint(format!(
+                    "agent_id={recovered_agent_id};device_id={recovered_device_id}"
+                ));
+                return Err(e);
+            }
             let chal: AuthChallengeResponseDto = client
                 .post_json(
                     "/v1/auth/challenge",
@@ -1125,12 +1155,16 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         Ok(())
     }) {
         // Never discard the registered IDs on a local keystore write failure (e.g. disk full),
-        // while keeping the raw Bearer session token strictly off stderr/stdout.
-        eprintln!(
-            "Account verified on server (agent_id={}, device_id={}), but saving keystore failed: {err}",
+        // while preserving the single-line JSON `stderr` error contract and keeping the raw
+        // Bearer session token strictly off stderr/stdout.
+        let mut e = keystore_err(format!(
+            "account verified on server, but saving keystore failed: {err}"
+        ));
+        e.body = e.body.with_hint(format!(
+            "agent_id={};device_id={}",
             resp.agent_id, resp.device_id
-        );
-        return Err(keystore_err(err));
+        ));
+        return Err(e);
     }
 
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool

@@ -308,6 +308,13 @@
       },
       "AuthChallengeResponseDto": {
         "properties": {
+          "agent_id": {
+            "description": "Canonical `agt_...` ID resolved on `POST /v1/devices/recover/challenge` (including when\nlooked up by `root_pubkey_b64` after losing `agent_id`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "challenge_b64": {
             "type": "string"
           },
@@ -5483,12 +5490,17 @@
       "RecoverDeviceChallengeDto": {
         "properties": {
           "agent_id": {
+            "default": "",
             "type": "string"
+          },
+          "root_pubkey_b64": {
+            "description": "Optional base64 FIPS 204 ML-DSA-87 Root public key (2,592 bytes) used to recover the\nowning `agent_id` via durable `identity/rpk:` when `agent_id` was lost (for example,\nafter a dropped `/v1/signup/verify` response once the 24-hour receipt expires).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "agent_id"
-        ],
         "type": "object"
       },
       "RecoverDeviceRequestDto": {
@@ -15542,7 +15554,7 @@
                 }
               }
             },
-            "description": "INVALID_ID_PREFIX"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "404": {
             "content": {
@@ -15594,6 +15606,7 @@
         "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
+          "INVALID_INPUT",
           "INVALID_ID_PREFIX",
           "NOT_FOUND",
           "RATE_LIMITED",

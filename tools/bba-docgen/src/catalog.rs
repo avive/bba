@@ -602,6 +602,7 @@ pub const ROUTES: &[RouteDoc] = &[
         errors: &[
             ErrorCode::InternalError,
             ErrorCode::InvalidIdPrefix,
+            ErrorCode::InvalidInput,
             ErrorCode::NotFound,
             ErrorCode::RateLimited,
         ],

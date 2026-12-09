@@ -31,10 +31,16 @@ pub struct RootRevokeDeviceRequestDto {
     pub root_signature_b64: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RecoverDeviceChallengeDto {
+    #[serde(default)]
     pub agent_id: String,
+    /// Optional base64 FIPS 204 ML-DSA-87 Root public key (2,592 bytes) used to recover the
+    /// owning `agent_id` via durable `identity/rpk:` when `agent_id` was lost (for example,
+    /// after a dropped `/v1/signup/verify` response once the 24-hour receipt expires).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_pubkey_b64: Option<String>,
 }
 
 /// Accountless Root-signed device enrollment using an offline Root seed backup

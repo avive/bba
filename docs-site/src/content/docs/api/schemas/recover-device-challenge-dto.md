@@ -15,7 +15,8 @@ source: generated
 
 As sent by the client:
 
-- `agent_id` (string, required)
+- `agent_id` (string, optional, default `""`)
+- `root_pubkey_b64` (string or null, optional) — Optional base64 FIPS 204 ML-DSA-87 Root public key (2,592 bytes) used to recover the owning `agent_id` via durable `identity/rpk:` when `agent_id` was lost (for example, after a dropped `/v1/signup/verify` response once the 24-hour receipt expires).
 
 ## Used by
 

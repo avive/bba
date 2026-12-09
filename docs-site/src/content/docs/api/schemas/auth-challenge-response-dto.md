@@ -15,6 +15,7 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
+- `agent_id` (string or null, may be omitted) — Canonical `agt_...` ID resolved on `POST /v1/devices/recover/challenge` (including when looked up by `root_pubkey_b64` after losing `agent_id`).
 - `challenge_b64` (string, always present)
 - `challenge_id` (string, always present)
 - `expires_at_ms` (integer, always present)

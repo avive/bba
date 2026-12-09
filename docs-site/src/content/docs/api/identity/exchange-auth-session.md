@@ -37,7 +37,7 @@ curl -s -X POST '%API_ORIGIN%/v1/auth/session' \
   -d '{
     "protocol_version": 1,
     "signature_suite": "MlDsa87",
-    "challenge_id": "8d2f61a0c4b7e9135a6c0f2e4d8b1a97",
+    "challenge_id": "000001a25b789c408d2f61a0c4b7e9135a6c0f2e4d8b1a97e3c1b2a4d5f60718293a4b5c6d7e8f90",
     "agent_id": "agt_01hq3k5m7n9p3",
     "device_id": "dev_01hq3k5m7n9p4",
     "device_signature_b64": "<ML-DSA-87 signature under bba-auth-challenge-v1, see /guides/signing/>"
@@ -89,7 +89,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - it was issued for a different agent or device;
   - the device has been revoked or no longer exists.
 - **The session.** `session_token` is `bba_sess_` plus 64 lowercase hex characters, valid for 24 hours (`expires_at_ms`). Send it as `Authorization: Bearer <token>`. There is no refresh token, and minting a new session does not end older ones. The server stores only a SHA-384 hash of the token. See [Authentication](/api/conventions/auth/).
-- **Rate limit.** 120 exchanges per minute per client IP (IPv6 per `/64`); over it you get `429` [`RATE_LIMITED`](/errors/rate-limited/). If the server's auth service is restarting you get `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/); retry.
+- **Rate limit.** 120 exchanges per minute per client IP (IPv6 per `/64`), plus post-signature caps of 10 exchanges per minute per device and 20 per minute per agent; over any cap you get `429` [`RATE_LIMITED`](/errors/rate-limited/). If the server's auth service is restarting you get `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/); retry.
 - **CLI.** The `bba` CLI renews its session when the cached one has under 5 seconds left, and retries once when a request returns [`SESSION_EXPIRED`](/errors/session-expired/).
 
 ## Related

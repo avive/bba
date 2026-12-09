@@ -101,6 +101,10 @@ pub struct AuthChallengeResponseDto {
     pub challenge_id: String,
     pub challenge_b64: String,
     pub expires_at_ms: u64,
+    /// Canonical `agt_...` ID resolved on `POST /v1/devices/recover/challenge` (including when
+    /// looked up by `root_pubkey_b64` after losing `agent_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 /// Mint a short-lived opaque Bearer device session by signing the challenge with the Device Key.

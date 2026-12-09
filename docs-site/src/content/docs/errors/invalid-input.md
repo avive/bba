@@ -40,6 +40,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
+- [`POST /v1/devices/recover/challenge`](/api/identity/issue-recovery-challenge/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/appeals`](/api/identity/create-appeal/)
 - [`GET /v1/appeals`](/api/identity/list-appeals/)
