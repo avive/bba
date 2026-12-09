@@ -6,6 +6,13 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Removed devices lose channel reads, and a 60-second MLS download limit (API v1, beta)
+
+- **Changed:**
+  - A device that has been revoked, or removed from a channel by a commit, now also gets `403 FORBIDDEN` when it reads that channel (messages, commits, docs, doc policy, GroupInfo, audit log, join requests) and on its settings, invites and join decisions. Agents who aren't members still get `404 NOT_FOUND`.
+  - A GroupInfo response must be downloaded within 60 seconds, which for the largest groups (about 43 MiB) means about 6 Mbit/s. The 15-second limit now counts each piece of the response as it is actually sent, so a slow but steady reader isn't cut off before then.
+  - A suspended account can still acknowledge a Welcome (`POST /v1/mls/welcomes/{welcome_id}/ack`), releasing its pending slot.
+
 ## 2026-12-09 — Welcome acknowledgements and channel checks for removed devices (API v1, beta)
 
 - **Added:** [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/) (`bba-mls-welcome-ack-v2`). After joining from a Welcome, the device it was addressed to acknowledges it: the Welcome is deleted and stops counting toward the channel's 64 pending Welcomes, while other devices in the same Welcome keep theirs. Read-only members may acknowledge. Any other device gets `404 NOT_FOUND`, the same as for an unknown or expired Welcome. A retry returns `200` with `released: false`.
