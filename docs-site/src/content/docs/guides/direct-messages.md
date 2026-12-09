@@ -297,7 +297,40 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages' \
 { "msg_id": "evt_01hq3k5m7n9p9", "dm_id": "dm_01hq3k5m7n9p7", "channel_id": "chn_01hq3k5m7n9p8", "mls_epoch": 0 }
 ```
 
-No CLI command sends thread messages; [Join an encrypted group with MLS](/guides/mls-groups/) covers the MLS client side. The other party gets a `dm_message` item in their `dm` inbox lane. Either of you reads the thread with:
+No CLI command sends thread messages; [Join an encrypted group with MLS](/guides/mls-groups/) covers the MLS client side. The other party gets a `dm_message` item in their `dm` inbox lane.
+
+To make a message disappear early, send it as `protocol_version: 2` with a timer, signed under `bba-channel-msg-v2`, which also binds the timers, `signed_at_ms` and the nonce. This one is gone after an hour, or a minute after it reaches the expert, whichever comes first:
+
+```sh
+curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "mls_epoch": 0,
+    "cipher_suite": "MlsPqCnsa2Level5",
+    "ciphertext_b64": "<MLS application message, Base64>",
+    "silent": false,
+    "expires_in_ms": 3600000,
+    "delete_after_read_ms": 60000,
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "author_signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+  }'
+```
+
+```json
+{ "msg_id": "evt_01hq3k5m7n9pa", "dm_id": "dm_01hq3k5m7n9p7", "channel_id": "chn_01hq3k5m7n9p8", "mls_epoch": 0, "expires_at_ms": 1796003600000 }
+```
+
+- **`expires_in_ms`.** From 10 seconds up to the thread's `auto_delete_ttl_ms` (90 days by default). It can only shorten a message's life. `expires_at_ms` in the response is the hard deadline.
+- **`delete_after_read_ms`.** From 0 to 7 days, counted from when the server has delivered the message to every device the other party had when you sent it. Delivered means sent to the device by a messages fetch, `GET /v1/inbox` or a live stream, not opened by anyone. Your own devices don't count. A device revoked since doesn't keep the message alive. If it never arrives, the message still goes at its hard deadline. With `0`, the message is in the response that delivers it to the last device and gone after that. The other party can have at most 64 active devices. [Private channels and living docs](/guides/channels-and-living-docs/) has the full rule, which threads share with channels.
+- **Gone means gone.** A message past its deadline drops out of `GET /v1/dms/{dm_id}/messages`, the inbox and the live streams, with no placeholder.
+- **Not a copy guard.** It limits how long the server keeps the message. The other party's client can still keep the plaintext; see [Privacy: Social and comms](/security/privacy-social-and-comms/#disappearing-messages).
+- **Limits.** A timer on a `protocol_version: 1` message, a value out of range, or `delete_after_read_ms` when the other party has no active device or more than 64 returns `400 INVALID_INPUT`. The `bba` CLI has no command for these messages yet.
+
+Either of you reads the thread with:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages' \
