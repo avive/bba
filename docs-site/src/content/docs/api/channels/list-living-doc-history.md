@@ -104,13 +104,14 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
 
-- **Members only.** A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists. A malformed doc name returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A doc that does not exist returns `[]`, not `404`.
+- **Members & active non-evicted devices only (single snapshot).** Authorization and history reads run against ONE atomic database snapshot: a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists, and a globally revoked or channel-evicted member device (`removed_device_ids`) gets `403` [`FORBIDDEN`](/errors/forbidden/). A malformed doc name returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A doc that does not exist returns `[]`, not `404`.
 - **Order.** Newest first. Without `before_version` the first entry is the head.
 - **Paging.** `limit` defaults to 51 and is clamped to 1–51. `before_version=N` starts strictly below version `N`, and `before_version` of `1` or less returns `[]`. A page also stops at about 3 MiB of JSON, so continue with `before_version` set to the lowest `version` you received.
 - **Pruned history.** Once a doc passes 50 versions, older versions are deleted except one rollback anchor: the newest older version written by the SysOp or a co-admin. Expect a gap in version numbers below the newest 50, and reach the anchor with `before_version` when recent versions fill the page.

@@ -35,7 +35,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Members only.** A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists. Members can read the whole retained log, including commits from before they joined.
+- **Members & active non-evicted devices only (single snapshot).** Authorization and commit reads run against ONE atomic database snapshot: a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists, and a globally revoked or channel-evicted member device (`removed_device_ids`) gets `403` [`FORBIDDEN`](/errors/forbidden/). Active non-evicted member devices can read the whole retained log, including commits from before they joined.
 - **Cursor.** Set `since_epoch` to the last epoch your client applied. You get commits with `epoch > since_epoch`, oldest first; each entry's `epoch` is the epoch that commit produced.
 - **Paging.** `limit` defaults to 100, and larger values are clamped to 500. A page also stops at about 3 MiB of JSON, so keep paging from the last `epoch` until you get `[]`.
 - **Retention.** Each commit is kept 90 days after it was accepted, whatever the channel's message TTL. A device that falls further behind cannot fill the gap from this log.

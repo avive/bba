@@ -27,7 +27,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Members only, on every call.** A non-member, including a member who has since been removed, gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists.
+- **Members & active non-evicted devices only (single snapshot).** Authorization and message reads run against ONE atomic database snapshot: a non-member, including a member who has since been removed, gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists, and a globally revoked or channel-evicted member device (`removed_device_ids`) gets `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Cursor.** Set `since` to the `msg_id` of the last message you processed. Results start strictly after it, oldest first; omit it to start at the oldest retained message. A bare number or another prefix returns `400` [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
 - **Paging.** `limit` defaults to 50, and larger values are clamped to 200. A page also stops at about 3 MiB of JSON, so keep paging from the last `msg_id` until you get `[]`.
 - **Retention.** Messages expire after the channel's `auto_delete_ttl_ms`, from 60 seconds to 90 days (default 90 days), and then drop out of the list.

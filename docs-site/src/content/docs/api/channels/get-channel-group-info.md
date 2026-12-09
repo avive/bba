@@ -89,6 +89,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |

@@ -10810,6 +10810,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -10850,6 +10860,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
@@ -11098,6 +11109,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -11136,6 +11157,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
@@ -11200,6 +11222,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -11240,6 +11272,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
@@ -12623,6 +12656,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -12660,6 +12703,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
@@ -12722,6 +12766,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
           },
           "404": {
             "content": {
@@ -12795,6 +12849,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
@@ -13041,6 +13096,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -13078,6 +13143,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
@@ -13315,6 +13381,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -13383,6 +13459,7 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
@@ -14440,6 +14517,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -14469,7 +14556,8 @@
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
-          "SESSION_EXPIRED"
+          "SESSION_EXPIRED",
+          "FORBIDDEN"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
