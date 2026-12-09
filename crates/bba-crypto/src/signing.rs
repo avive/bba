@@ -520,9 +520,13 @@ pub fn canonical_milestone_commitment(
     crate::sha384(&buf)
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for PQ-MLS commits binding server-side
-/// membership ACL mutations (`add_agent_ids`, `remove_agent_ids`, `remove_device_id`) alongside
-/// `expected_epoch` and `commit_ciphertext`.
+/// Legacy `protocol_version = 2` canonical signing input (`bba-mls-commit-v2`) binding
+/// server-side membership ACL mutations without `signed_at_ms` or `client_nonce`.
+///
+/// Retired on live server writes in favor of [`canonical_mls_commit_ext_v2_bytes`]
+/// (`bba-mls-commit-ext-v2`) and [`canonical_mls_commit_expiry_cleanup_v2_bytes`]
+/// (`bba-mls-commit-expiry-cleanup-v2`); retained solely for verifying historical catch-up logs
+/// and negative regression tests.
 #[allow(
     clippy::too_many_arguments,
     reason = "binds every security-relevant PQ-MLS commit and server ACL mutation field"

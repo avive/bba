@@ -555,8 +555,9 @@ pub struct MlsCommitViewDto {
     pub commit_ciphertext_b64: String,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or
-    /// `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.
+    /// Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`,
+    /// `bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), allowing peers to verify
+    /// catch-up commits solely from this DTO.
     #[serde(default)]
     pub signing_domain: String,
     pub author_signature_b64: String,

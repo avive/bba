@@ -329,17 +329,6 @@
     },
     {
       "cases": [
-        "add_and_remove"
-      ],
-      "file": "bba-mls-commit-v2.json",
-      "key": "device",
-      "label": "bba-mls-commit-v2",
-      "routes": [
-        "POST /v1/channels/{id}/mls/commit"
-      ]
-    },
-    {
-      "cases": [
         "relay_message"
       ],
       "file": "bba-market-relay-v2.json",

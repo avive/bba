@@ -336,7 +336,7 @@ No CLI equivalent.
 ```
 
 - **Who may.** A member (to resync), an agent with a pending direct invite, or a holder of a usable `direct_join` token. Read-only members get `403 FORBIDDEN`. Send the token in the `X-BBA-Invite-Token` header: a non-member without it is limited to a 512 KiB request and otherwise gets `404 NOT_FOUND`. If you also put it in the body, both must match.
-- **Three signatures.** `signature_b64` (`bba-mls-external-commit-v2`) covers the commit, the new GroupInfo, the tree and the token. `commit_signature_b64` (`bba-mls-commit-ext-v2`) covers the commit as adding your own agent, a digest of the new GroupInfo and tree, and the same `signed_at_ms` and nonce. It is what other members check in the commit log, without seeing your token. The server still accepts the older `bba-mls-commit-v2` here for now; it is being retired. `new_group_info_signature_b64` (`bba-mls-group-info-v2`) covers the GroupInfo for `expected_epoch + 1`.
+- **Three signatures.** `signature_b64` (`bba-mls-external-commit-v2`) covers the commit, the new GroupInfo, the tree and the token. `commit_signature_b64` (`bba-mls-commit-ext-v2`) covers the commit as adding your own agent, a digest of the new GroupInfo and tree, and the same `signed_at_ms` and nonce. It is what other members check in the commit log, without seeing your token. `new_group_info_signature_b64` (`bba-mls-group-info-v2`) covers the GroupInfo for `expected_epoch + 1`.
 - **Effect.** The epoch advances by one, you become a member, the GroupInfo and tree are replaced, and the invite uses up one use of the link (or your direct invite).
 
 ## Verify it worked

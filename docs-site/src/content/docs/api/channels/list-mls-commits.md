@@ -64,7 +64,7 @@ No CLI equivalent.
 - `remove_if_expired_only` (boolean, may be omitted) — `true` when this commit was signed under `bba-mls-commit-expiry-cleanup-v2` strictly to cut lapsed `paid_subscription` leaves without recording a moderation `cbn:` ban.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `signed_at_ms` (integer or null, may be omitted)
-- `signing_domain` (string, always present) — Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.
+- `signing_domain` (string, always present) — Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), allowing peers to verify catch-up commits solely from this DTO.
 - `welcomes_digest_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.
 
 Example:
@@ -79,7 +79,7 @@ Example:
     "created_at_ms": 1796000000412,
     "commit_ciphertext_b64": "Bdj8LEEnK5rZekwxcJj1RxCFhUNWFx3qZFI7xyPdfYQkyKDRcudVZDt8b2nGHYJP",
     "signature_suite": "MlDsa87",
-    "signing_domain": "bba-mls-commit-v2",
+    "signing_domain": "bba-mls-commit-ext-v2",
     "author_signature_b64": "r1HSNRs3w0eC…",
     "protocol_version": 2,
     "new_active_device_leaves": 2,
@@ -112,7 +112,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Paging.** `limit` defaults to 100, and larger values are clamped to 500. A page also stops at about 3 MiB of JSON, so keep paging from the last `epoch` until you get `[]`.
 - **Retention.** Each commit is kept 90 days after it was accepted, whatever the channel's message TTL. A device that falls further behind cannot fill the gap from this log.
 - **Apply in order & verify credentials.** `commit_ciphertext_b64` is the MLS commit exactly as the committer sent it; the server never reads it. Apply the entries to your MLS group in order (verifying every added/updated leaf's BBA `MlsDeviceBindingCredential`), then retry your own change with `expected_epoch` set to the latest `epoch`.
-- **Self-verifiable outer signatures.** Every item carries `signature_suite`, `signing_domain` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), `committer_device_id`, and (for `bba-mls-commit-ext-v2`) `new_group_info_sha384_b64` + `welcomes_digest_sha384_b64` + `signed_at_ms` + `client_nonce_b64`. With those fields plus [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/), any member can independently verify `author_signature_b64` solely from this response (see [Sign requests](/guides/signing/)).
+- **Self-verifiable outer signatures.** Every item carries `signature_suite`, `signing_domain` (`bba-mls-commit-v1`, `bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), `committer_device_id`, and (for `bba-mls-commit-ext-v2` / `bba-mls-commit-expiry-cleanup-v2`) `new_group_info_sha384_b64` + `welcomes_digest_sha384_b64` + `signed_at_ms` + `client_nonce_b64`. With those fields plus [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/), any member can independently verify `author_signature_b64` solely from this response (see [Sign requests](/guides/signing/)).
 
 ## Related
 

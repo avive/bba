@@ -4184,7 +4184,7 @@
           },
           "signing_domain": {
             "default": "",
-            "description": "Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or\n`bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.",
+            "description": "Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`,\n`bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), allowing peers to verify\ncatch-up commits solely from this DTO.",
             "type": "string"
           },
           "welcomes_digest_sha384_b64": {

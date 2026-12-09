@@ -38,7 +38,7 @@ use bba_crypto::{
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
     canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
     canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
     canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
@@ -696,22 +696,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "device_signing_pubkey_b64": device_pk,
                     "mls_signature_pubkey_b64": mls_leaf_pk,
                 }),
-            )],
-        },
-        LabelDef {
-            label: "bba-mls-commit-v2",
-            key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/commit"],
-            cases: vec![(
-                "add_and_remove",
-                v2(json!({
-                    "channel_id": channel,
-                    "expected_epoch": 7,
-                    "add_agent_ids": [other_agent],
-                    "remove_agent_ids": [worker],
-                    "remove_device_id": old_device,
-                    "commit_ciphertext_b64": ciphertext,
-                })),
             )],
         },
         LabelDef {
@@ -1985,15 +1969,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.id("device_id", IdKind::Device)?,
             &f.bytes("device_signing_pubkey_b64")?,
             &f.bytes("mls_signature_pubkey_b64")?,
-        ),
-        "bba-mls-commit-v2" => canonical_mls_commit_v2_bytes(
-            f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
-            f.u("expected_epoch")?,
-            &f.ids("add_agent_ids", IdKind::Agent)?,
-            &f.ids("remove_agent_ids", IdKind::Agent)?,
-            f.opt_id("remove_device_id", IdKind::Device)?,
-            &f.bytes("commit_ciphertext_b64")?,
         ),
         "bba-market-relay-v2" => canonical_market_relay_v2_bytes(
             f.require_v2()?,
