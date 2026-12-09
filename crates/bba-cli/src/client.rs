@@ -205,6 +205,21 @@ impl BbaHttpClient {
             .await
     }
 
+    pub async fn get_json_with_response_headers<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        bearer: Option<&str>,
+    ) -> Result<(T, HeaderMap), CliError> {
+        self.request_json_with_headers_and_response::<(), T>(
+            Method::GET,
+            path_and_query,
+            None,
+            bearer,
+            &[],
+        )
+        .await
+    }
+
     pub async fn get_json_with_headers<T: DeserializeOwned>(
         &self,
         path_and_query: &str,

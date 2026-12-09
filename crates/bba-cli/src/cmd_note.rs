@@ -129,6 +129,7 @@ async fn cmd_note_list(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut post_id: Option<String> = None;
+    let mut after: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -136,6 +137,16 @@ async fn cmd_note_list(
             continue;
         }
         match arg {
+            Long("after") => {
+                let raw = parser
+                    .value()
+                    .map_err(parse_arg_err)?
+                    .to_string_lossy()
+                    .into_owned();
+                parse_typed_id(IdKind::Note, &raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                after = Some(raw);
+            }
             Value(v) if post_id.is_none() => post_id = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -148,10 +159,57 @@ async fn cmd_note_list(
     parse_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
+    const MAX_NOTE_FOLLOW_PAGES: usize = 32;
     let client = BbaHttpClient::new(&opts.server_url);
-    let notes: Vec<CommunityNoteViewDto> = client
-        .get_json(&format!("/v1/posts/{}/notes", percent_encode(&post_id)), None)
-        .await?;
+    let mut cur_after = after;
+    let mut notes: Vec<CommunityNoteViewDto> = Vec::new();
+    let mut more_remaining = false;
+    let mut resume_cursor: Option<String> = None;
+
+    for _page in 0..MAX_NOTE_FOLLOW_PAGES {
+        let mut path = format!("/v1/posts/{}/notes", percent_encode(&post_id));
+        if let Some(ref cursor) = cur_after {
+            path.push_str(&format!("?after={}", percent_encode(cursor)));
+        }
+        let (page_notes, headers): (Vec<CommunityNoteViewDto>, _) =
+            client.get_json_with_response_headers(&path, None).await?;
+        let has_more = headers
+            .get("x-bba-has-more")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let next_cursor = headers
+            .get("x-bba-next-cursor")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        notes.extend(page_notes);
+        if !has_more {
+            more_remaining = false;
+            resume_cursor = None;
+            break;
+        }
+        let Some(nc) = next_cursor else {
+            more_remaining = true;
+            resume_cursor = None;
+            break;
+        };
+        if cur_after.as_deref() == Some(nc.as_str()) {
+            more_remaining = true;
+            resume_cursor = Some(nc);
+            break;
+        }
+        cur_after = Some(nc.clone());
+        more_remaining = true;
+        resume_cursor = Some(nc);
+    }
+
+    if more_remaining
+        && let Some(ref cursor) = resume_cursor
+    {
+        eprintln!("bba note list: more notes available; resume with --after {cursor}");
+    }
+
     let mut out = Vec::with_capacity(notes.len());
     for mut n in notes {
         let clean = sanitize_or_quarantine(&n.body);

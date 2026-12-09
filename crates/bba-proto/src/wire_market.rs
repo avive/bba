@@ -485,6 +485,15 @@ pub struct PendingNotesQueueQuery {
     pub limit: Option<usize>,
 }
 
+/// Query parameters for `GET /v1/posts/{id}/notes` (accountless oldest-first surfaced notes).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostSurfacedNotesQuery {
+    /// Exclusive oldest-first keyset cursor (`not_...` note ID from `X-BBA-Next-Cursor`).
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
 /// Query parameters for `GET /v1/posts/{id}/notes/pending` (per-post `Reputable`-only pending notes).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

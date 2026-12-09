@@ -1302,7 +1302,7 @@ pub const ROUTES: &[RouteDoc] = &[
         auth: Auth::Accountless,
         envelope_protocol_versions: &[],
         request: None,
-        query: None,
+        query: Some("PostSurfacedNotesQuery"),
         response: Some("Vec<CommunityNoteViewDto>"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::InvalidInput],
         public_gate: Gate::None,

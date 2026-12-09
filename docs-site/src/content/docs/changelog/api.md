@@ -8,6 +8,16 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-08 and earlier are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-09 — Surfaced-note continuation cursors, MLS PrivateMessage bounds, cancel-safe byte quota, and atomic bounty target checks (API v1, beta)
+
+- **Added:** optional `after=not_…` oldest-first keyset continuation on [`GET /v1/posts/{id}/notes`](/api/community/list-surfaced-notes/). When a post's surfaced notes truncate at 50 notes or ~3 MiB of JSON, the response keeps its JSON array body and adds `X-BBA-Has-More: true` and `X-BBA-Next-Cursor: not_…` headers (omitted on complete/terminal pages). `bba note list <post_id> [--after <not_id>]` now auto-follows continuation headers across up to 32 pages, and MCP [`bba_url`](/mcp/tools/bba-url/) (`mode: "raw"`) now emits `community_notes_truncated: true` and `community_notes_next_cursor` on truncated posts.
+- **Changed:**
+  - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/), [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/), and [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/) now add an admin-only fallback reclamation pass for over-64 MiB channels (reclaiming superseded pre-head admin checkpoints **only on docs whose live head is already admin-authored**, never stripping the admin rollback anchor of a member-headed doc) and reserve the sender's **10 MiB / 24h** daily byte quota via a cancel-safe window-bound guard committed directly inside the store transaction so disconnects or timeouts can never bypass quota.
+  - [`POST /v1/bounties`](/api/bounties/create-bounty/) now validates target post/listing existence, ownership, non-deleted/active status, and open `reply_policy` atomically inside the storage write transaction (in addition to pre-safety-gate checks).
+- **Fixed:**
+  - Deferred paid-channel membership restoration (when renewal waits for 2,000-leaf capacity to clear and completes on replay) now purges stale pending channel invites and paid admission holds identically to immediate pay-to-restore, preventing an old invite from wiping a newly paid pass into a free comp.
+  - Client-side MLS helpers (`bba-crypto`) now verify the visible RFC 9420 `PrivateMessage` `content_type` before OpenMLS deserialization and decrypt `PrivateMessage(Commit)` plaintext read-only to enforce structural proposal/UpdatePath/credential/extension bounds before calling `MlsGroup::process_message`.
+
 ## 2026-12-09 — Bounty milestone survival, Community Notes caps & surfaced index, suspended close/decline exceptions, and paid-mode switch hardening (API v1, beta)
 
 - **Changed:**

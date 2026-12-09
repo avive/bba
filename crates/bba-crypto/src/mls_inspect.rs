@@ -474,14 +474,23 @@ pub(crate) fn validate_key_package_wire_bounds(raw: &[u8]) -> Result<(), CryptoE
     Ok(())
 }
 
-/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 Commit messages
-/// (`PublicMessage` or `PrivateMessage` with `ContentType::Commit`) rejecting any smuggled
-/// `ratchet_tree` (`0x0002`) extension inside inline proposals or `UpdatePath.leaf_node` before
-/// `MlsMessageIn::tls_deserialize_exact` allocates.
-pub(crate) fn validate_commit_message_wire_bounds(
+/// Zero-copy parsed fields of an RFC 9420 §6.3 `PrivateMessage` wire envelope.
+pub(crate) struct ParsedPrivateMessageRef<'a> {
+    pub(crate) group_id: &'a [u8],
+    pub(crate) epoch: u64,
+    pub(crate) content_type: u8,
+    pub(crate) authenticated_data: &'a [u8],
+    pub(crate) encrypted_sender_data: &'a [u8],
+    pub(crate) ciphertext: &'a [u8],
+}
+
+/// Zero-allocation RFC 9420 §6.3 `PrivateMessage` wire envelope parser validating exact wire
+/// version (`0x0001`), wire format (`0x0002`), visible `content_type` (`1` Application, `3` Commit),
+/// canonical TLS vector bounds, and zero trailing bytes before any OpenMLS deserialization.
+pub(crate) fn validate_private_message_envelope(
     raw: &[u8],
-    require_external_commit: bool,
-) -> Result<(), CryptoError> {
+    expected_content_type: u8,
+) -> Result<ParsedPrivateMessageRef<'_>, CryptoError> {
     let mut cur = WireCursor::new(raw);
     let wire_ver = cur.read_u16()?;
     if wire_ver != 0x0001 {
@@ -490,47 +499,42 @@ pub(crate) fn validate_commit_message_wire_bounds(
         )));
     }
     let wire_fmt = cur.read_u16()?;
-    if wire_fmt == 0x0002 {
-        if require_external_commit {
-            return Err(CryptoError::Mls(
-                "expected MLS PublicMessage for External Commit, got PrivateMessage".into(),
-            ));
-        }
-        // PrivateMessage body is opaque AEAD ciphertext — no unencrypted extensions or RatchetTree.
-        return Ok(());
-    }
-    if wire_fmt != 0x0001 {
+    if wire_fmt != 0x0002 {
         return Err(CryptoError::Mls(format!(
-            "expected MLS PublicMessage or PrivateMessage Commit, got wire format 0x{wire_fmt:04x}"
+            "expected MLS PrivateMessage (0x0002), got wire format 0x{wire_fmt:04x}"
         )));
     }
-    // FramedContent (RFC 9420 §6)
-    cur.skip_vec()?; // group_id<V>
-    let _epoch = cur.read_u64()?;
-    let sender_type = cur.read_u8()?;
-    match sender_type {
-        1 | 2 => {
-            let _idx = cur.read_u32()?;
-        }
-        3 | 4 => {}
-        other => {
-            return Err(CryptoError::Mls(format!(
-                "invalid MLS FramedContent sender_type {other}"
-            )));
-        }
-    }
-    if require_external_commit && sender_type != 4 {
-        return Err(CryptoError::Mls(
-            "External Commit PublicMessage must have sender NewMemberCommit".into(),
-        ));
-    }
-    cur.skip_vec()?; // authenticated_data<V>
+    let group_id = cur.read_vec()?;
+    let epoch = cur.read_u64()?;
     let content_type = cur.read_u8()?;
-    if content_type != 3 {
+    if content_type != expected_content_type {
+        return Err(CryptoError::Mls(format!(
+            "MLS PrivateMessage content_type mismatch: expected {expected_content_type}, got {content_type}"
+        )));
+    }
+    let authenticated_data = cur.read_vec()?;
+    let encrypted_sender_data = cur.read_vec()?;
+    let ciphertext = cur.read_vec()?;
+    if !cur.is_empty() {
         return Err(CryptoError::Mls(
-            "MLS PublicMessage must have content_type Commit".into(),
+            "trailing bytes after TLS-serialized PrivateMessage".into(),
         ));
     }
+    Ok(ParsedPrivateMessageRef {
+        group_id,
+        epoch,
+        content_type,
+        authenticated_data,
+        encrypted_sender_data,
+        ciphertext,
+    })
+}
+
+/// Zero-allocation structural validator over an RFC 9420 §12.4 `Commit` body (`proposals<V>` +
+/// `optional<UpdatePath>`), enforcing proposal count, `UpdatePath` node/ciphertext counts,
+/// extension count, `Basic`-only credentials, and forbidding smuggled `0x0002` `ratchet_tree`
+/// extensions across BOTH `PublicMessage(Commit)` and decrypted `PrivateMessage(Commit)` payloads.
+fn validate_commit_body_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
     // Commit.proposals<V> (RFC 9420 §12.4)
     let prop_bytes = cur.read_vec()?;
     let mut prop_cur = WireCursor::new(prop_bytes);
@@ -602,7 +606,7 @@ pub(crate) fn validate_commit_message_wire_bounds(
     match cur.read_u8()? {
         0 => {}
         1 => {
-            skip_leaf_node_wire(&mut cur)?;
+            skip_leaf_node_wire(cur)?;
             let nodes_slice = cur.read_vec()?;
             let mut nodes_cur = WireCursor::new(nodes_slice);
             let mut node_count = 0usize;
@@ -635,6 +639,88 @@ pub(crate) fn validate_commit_message_wire_bounds(
             )));
         }
     }
+    Ok(())
+}
+
+/// Zero-allocation structural bounds validator over decrypted RFC 9420 §6.3.1
+/// `PrivateMessageContent` bytes for `ContentType::Commit`:
+/// `Commit || FramedContentAuthData(signature<V>, confirmation_tag<V>) || zero_padding`.
+pub(crate) fn validate_private_commit_content_wire_bounds(raw: &[u8]) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    validate_commit_body_wire(&mut cur)?;
+    // FramedContentAuthData: signature<V> + confirmation_tag<V> (required for Commit)
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    // RFC 9420 §6.3.1: trailing padding in PrivateMessageContent MUST be strictly all-zero bytes.
+    if cur.rest.iter().any(|&b| b != 0) {
+        return Err(CryptoError::Mls(
+            "non-zero trailing padding after decrypted PrivateMessage Commit".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 Commit messages
+/// (`PublicMessage` or `PrivateMessage` with `ContentType::Commit`) rejecting any smuggled
+/// `ratchet_tree` (`0x0002`) extension inside inline proposals or `UpdatePath.leaf_node` before
+/// `MlsMessageIn::tls_deserialize_exact` allocates.
+pub(crate) fn validate_commit_message_wire_bounds(
+    raw: &[u8],
+    require_external_commit: bool,
+) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt == 0x0002 {
+        if require_external_commit {
+            return Err(CryptoError::Mls(
+                "expected MLS PublicMessage for External Commit, got PrivateMessage".into(),
+            ));
+        }
+        // Validate visible RFC 9420 §6.3 PrivateMessage framing and exact ContentType::Commit (3);
+        // recipient merge paths additionally decrypt and structurally bound the inner Commit body
+        // before handing the message to `MlsGroup::process_message`.
+        let _ = validate_private_message_envelope(raw, 3)?;
+        return Ok(());
+    }
+    if wire_fmt != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS PublicMessage or PrivateMessage Commit, got wire format 0x{wire_fmt:04x}"
+        )));
+    }
+    // FramedContent (RFC 9420 §6)
+    cur.skip_vec()?; // group_id<V>
+    let _epoch = cur.read_u64()?;
+    let sender_type = cur.read_u8()?;
+    match sender_type {
+        1 | 2 => {
+            let _idx = cur.read_u32()?;
+        }
+        3 | 4 => {}
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "invalid MLS FramedContent sender_type {other}"
+            )));
+        }
+    }
+    if require_external_commit && sender_type != 4 {
+        return Err(CryptoError::Mls(
+            "External Commit PublicMessage must have sender NewMemberCommit".into(),
+        ));
+    }
+    cur.skip_vec()?; // authenticated_data<V>
+    let content_type = cur.read_u8()?;
+    if content_type != 3 {
+        return Err(CryptoError::Mls(
+            "MLS PublicMessage must have content_type Commit".into(),
+        ));
+    }
+    validate_commit_body_wire(&mut cur)?;
     // FramedContentAuthData: signature<V> + confirmation_tag<V> (for Commit)
     cur.skip_vec()?;
     cur.skip_vec()?;

@@ -20432,6 +20432,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Exclusive oldest-first keyset cursor (`not_...` note ID from `X-BBA-Next-Cursor`).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": null,
+              "type": "string"
+            }
           }
         ],
         "responses": {

@@ -3142,7 +3142,7 @@
         "note",
         "list"
       ],
-      "summary": "List publicly surfaced Community Notes on a post (wrapped in a nonce fence).",
+      "summary": "List publicly surfaced Community Notes on a post (nonce-fenced), automatically following pagination cursors.",
       "account": "none",
       "args": [
         {
@@ -3152,7 +3152,18 @@
           "description": "Target public post."
         }
       ],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--after",
+          "value": "<note_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "not_01hq3k5m7n9p7",
+          "description": "Only surfaced notes strictly after this oldest-first note ID cursor (from X-BBA-Next-Cursor / stderr)."
+        }
+      ],
       "api": [
         "GET /v1/posts/{id}/notes"
       ],

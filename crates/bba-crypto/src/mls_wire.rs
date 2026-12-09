@@ -8,13 +8,13 @@ use crate::{
     inspect_ratchet_tree, sha384, verify_bound_mls_credential, CryptoError, MlsAgentClient,
     MlsDeviceBindingCredential, WelcomeReceipt, BBA_PQ_MLS_CIPHERSUITE, MAX_WELCOME_RECEIPTS,
 };
-use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
+use openmls::prelude::tls_codec::{Deserialize as _, SecretVLBytes, Serialize as _};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
-use openmls_traits::storage::StorageProvider as _;
+use openmls_traits::storage::{StorageProvider as _, CURRENT_VERSION as MLS_STORAGE_VERSION};
 use openmls_traits::types::HpkeCiphertext;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use zeroize::Zeroizing;
 
 fn push_tls_varint_vec(out: &mut Vec<u8>, data: &[u8]) -> Result<(), CryptoError> {
@@ -127,6 +127,402 @@ fn verify_welcome_decrypted_group_info_bounds(
             })?,
     );
     crate::mls_inspect::validate_group_info_body_wire_bounds(&gi_plain)
+}
+
+/// Read-only serde mirror of OpenMLS's persisted `MessageSecretsStore` used strictly to decrypt
+/// incoming `PrivateMessage(Commit)` payloads and validate their RFC 9420 structural bounds BEFORE
+/// handing them to `MlsGroup::process_message` (which would otherwise run unbounded `CommitIn`
+/// deserialization on attacker-controlled decrypted payloads).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredMlsSecret {
+    value: SecretVLBytes,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredSenderDataSecret {
+    secret: StoredMlsSecret,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredSecretTreeNode {
+    secret: StoredMlsSecret,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredAeadKey {
+    value: SecretVLBytes,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredRatchetSecret {
+    secret: StoredMlsSecret,
+    generation: u32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredDecryptionRatchet {
+    past_secrets: VecDeque<Option<(StoredAeadKey, [u8; 12])>>,
+    ratchet_head: StoredRatchetSecret,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+enum StoredSenderRatchet {
+    EncryptionRatchet(StoredRatchetSecret),
+    DecryptionRatchet(StoredDecryptionRatchet),
+    DualUse { ratchet_head: StoredRatchetSecret },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredSecretTree {
+    own_index: u32,
+    leaf_nodes: Vec<Option<StoredSecretTreeNode>>,
+    parent_nodes: Vec<Option<StoredSecretTreeNode>>,
+    handshake_sender_ratchets: Vec<Option<StoredSenderRatchet>>,
+    size: u32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredMessageSecrets {
+    sender_data_secret: StoredSenderDataSecret,
+    secret_tree: StoredSecretTree,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredMessageSecretsStore {
+    message_secrets: StoredMessageSecrets,
+}
+
+impl openmls_traits::storage::Entity<MLS_STORAGE_VERSION> for StoredMessageSecretsStore {}
+impl openmls_traits::storage::traits::MessageSecrets<MLS_STORAGE_VERSION>
+    for StoredMessageSecretsStore
+{
+}
+
+/// Maximum forward generation jump permitted by OpenMLS's default `SenderRatchetConfiguration`
+/// (`maximum_forward_distance = 1000`), bounding pre-validation ratchet CPU work.
+const MAX_RATCHET_FORWARD_DISTANCE: u32 = 1_000;
+
+fn kdf_expand_mls_label(
+    crypto: &impl openmls_traits::crypto::OpenMlsCrypto,
+    suite: Ciphersuite,
+    secret: &[u8],
+    label: &str,
+    context: &[u8],
+    length: usize,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let info = encode_mls_kdf_label(label, context, length)?;
+    let out = crypto
+        .hkdf_expand(suite.hash_algorithm(), secret, &info, length)
+        .map_err(|e| CryptoError::Mls(format!("MLS KDF expand({label}) failed: {e:?}")))?;
+    Ok(Zeroizing::new(out.as_slice().to_vec()))
+}
+
+fn derive_secret_tree_leaf_handshake_secret(
+    crypto: &impl openmls_traits::crypto::OpenMlsCrypto,
+    suite: Ciphersuite,
+    tree: &mut StoredSecretTree,
+    leaf_index: u32,
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+    let leaf_count = (tree.size / 2).saturating_add(1);
+    if leaf_index >= leaf_count || (leaf_index as usize) >= tree.leaf_nodes.len() {
+        return Err(CryptoError::Mls(
+            "PrivateMessage sender leaf_index out of SecretTree bounds".into(),
+        ));
+    }
+    if tree.leaf_nodes[leaf_index as usize].is_none() {
+        let root_tree_idx = tree.size / 2;
+        let mut cur = leaf_index
+            .checked_mul(2)
+            .ok_or_else(|| CryptoError::Mls("SecretTree leaf index overflow".into()))?;
+        let mut empty_parents = Vec::new();
+        while cur != root_tree_idx {
+            let k = cur.trailing_ones();
+            let b = (cur >> (k + 1)) & 1;
+            let parent_tree_idx = (cur | (1u32 << k)) ^ (b << (k + 1));
+            if parent_tree_idx.is_multiple_of(2) {
+                return Err(CryptoError::Mls("invalid SecretTree parent node index".into()));
+            }
+            let p_idx = ((parent_tree_idx - 1) / 2) as usize;
+            if p_idx >= tree.parent_nodes.len() {
+                return Err(CryptoError::Mls(
+                    "SecretTree parent index out of bounds".into(),
+                ));
+            }
+            empty_parents.push(parent_tree_idx);
+            if tree.parent_nodes[p_idx].is_some() {
+                break;
+            }
+            cur = parent_tree_idx;
+        }
+        let hash_len = suite.hash_length();
+        for p_tree_idx in empty_parents.into_iter().rev() {
+            let p_idx = ((p_tree_idx - 1) / 2) as usize;
+            let parent_secret = tree.parent_nodes[p_idx]
+                .as_ref()
+                .ok_or_else(|| CryptoError::Mls("missing ancestor node in SecretTree".into()))?
+                .secret
+                .value
+                .as_slice()
+                .to_vec();
+            let k = p_tree_idx.trailing_ones();
+            if k == 0 {
+                return Err(CryptoError::Mls("invalid SecretTree parent level 0".into()));
+            }
+            let left_tree_idx = p_tree_idx ^ (1u32 << (k - 1));
+            let right_tree_idx = p_tree_idx ^ (3u32 << (k - 1));
+            let left_secret =
+                kdf_expand_mls_label(crypto, suite, &parent_secret, "tree", b"left", hash_len)?;
+            let right_secret =
+                kdf_expand_mls_label(crypto, suite, &parent_secret, "tree", b"right", hash_len)?;
+            for (child_idx, child_sec) in [
+                (left_tree_idx, left_secret),
+                (right_tree_idx, right_secret),
+            ] {
+                if child_idx.is_multiple_of(2) {
+                    let li = (child_idx / 2) as usize;
+                    if li >= tree.leaf_nodes.len() {
+                        return Err(CryptoError::Mls(
+                            "SecretTree derived leaf out of bounds".into(),
+                        ));
+                    }
+                    tree.leaf_nodes[li] = Some(StoredSecretTreeNode {
+                        secret: StoredMlsSecret {
+                            value: SecretVLBytes::new(child_sec.to_vec()),
+                        },
+                    });
+                } else {
+                    let pi = ((child_idx - 1) / 2) as usize;
+                    if pi >= tree.parent_nodes.len() {
+                        return Err(CryptoError::Mls(
+                            "SecretTree derived parent out of bounds".into(),
+                        ));
+                    }
+                    tree.parent_nodes[pi] = Some(StoredSecretTreeNode {
+                        secret: StoredMlsSecret {
+                            value: SecretVLBytes::new(child_sec.to_vec()),
+                        },
+                    });
+                }
+            }
+        }
+    }
+    let leaf_secret = tree.leaf_nodes[leaf_index as usize]
+        .as_ref()
+        .ok_or_else(|| CryptoError::Mls("missing SecretTree leaf secret".into()))?
+        .secret
+        .value
+        .as_slice();
+    kdf_expand_mls_label(
+        crypto,
+        suite,
+        leaf_secret,
+        "handshake",
+        b"",
+        suite.hash_length(),
+    )
+}
+
+fn derive_handshake_key_nonce_readonly(
+    crypto: &impl openmls_traits::crypto::OpenMlsCrypto,
+    suite: Ciphersuite,
+    tree: &mut StoredSecretTree,
+    leaf_index: u32,
+    generation: u32,
+) -> Result<(Zeroizing<Vec<u8>>, [u8; 12]), CryptoError> {
+    if leaf_index == tree.own_index {
+        return Err(CryptoError::Mls(
+            "cannot process own PrivateMessage Commit via decryption ratchet".into(),
+        ));
+    }
+    let li = leaf_index as usize;
+    if li >= tree.handshake_sender_ratchets.len() {
+        return Err(CryptoError::Mls(
+            "PrivateMessage sender leaf_index out of handshake ratchet bounds".into(),
+        ));
+    }
+    let dec = match tree.handshake_sender_ratchets[li].take() {
+        Some(StoredSenderRatchet::DecryptionRatchet(dec)) => dec,
+        Some(StoredSenderRatchet::EncryptionRatchet(_) | StoredSenderRatchet::DualUse { .. }) => {
+            return Err(CryptoError::Mls(
+                "cannot process own PrivateMessage Commit via encryption ratchet".into(),
+            ));
+        }
+        None => {
+            let hs_secret = derive_secret_tree_leaf_handshake_secret(crypto, suite, tree, leaf_index)?;
+            StoredDecryptionRatchet {
+                past_secrets: VecDeque::new(),
+                ratchet_head: StoredRatchetSecret {
+                    secret: StoredMlsSecret {
+                        value: SecretVLBytes::new(hs_secret.to_vec()),
+                    },
+                    generation: 0,
+                },
+            }
+        }
+    };
+    let head_gen = dec.ratchet_head.generation;
+    if generation < head_gen {
+        let offset = head_gen
+            .checked_sub(generation)
+            .and_then(|d| d.checked_sub(1))
+            .ok_or_else(|| CryptoError::Mls("handshake ratchet generation underflow".into()))?
+            as usize;
+        let (key, nonce) = dec
+            .past_secrets
+            .get(offset)
+            .and_then(|slot| slot.as_ref())
+            .ok_or_else(|| {
+                CryptoError::Mls("handshake ratchet past generation unavailable or reused".into())
+            })?;
+        return Ok((Zeroizing::new(key.value.as_slice().to_vec()), *nonce));
+    }
+    let steps = generation - head_gen;
+    if steps > MAX_RATCHET_FORWARD_DISTANCE {
+        return Err(CryptoError::Mls(
+            "PrivateMessage Commit generation exceeds maximum forward ratchet distance".into(),
+        ));
+    }
+    let hash_len = suite.hash_length();
+    let key_len = suite.aead_key_length();
+    let nonce_len = suite.aead_nonce_length();
+    let mut cur_secret = Zeroizing::new(dec.ratchet_head.secret.value.as_slice().to_vec());
+    let mut cur_gen = head_gen;
+    for _ in 0..steps {
+        cur_secret = kdf_expand_mls_label(
+            crypto,
+            suite,
+            &cur_secret,
+            "secret",
+            &cur_gen.to_be_bytes(),
+            hash_len,
+        )?;
+        cur_gen = cur_gen
+            .checked_add(1)
+            .ok_or_else(|| CryptoError::Mls("handshake ratchet generation overflow".into()))?;
+    }
+    let gen_be = cur_gen.to_be_bytes();
+    let key = kdf_expand_mls_label(crypto, suite, &cur_secret, "key", &gen_be, key_len)?;
+    let nonce_vec = kdf_expand_mls_label(crypto, suite, &cur_secret, "nonce", &gen_be, nonce_len)?;
+    let nonce: [u8; 12] = nonce_vec
+        .as_slice()
+        .try_into()
+        .map_err(|_| CryptoError::Mls("unexpected MLS AEAD nonce length".into()))?;
+    Ok((key, nonce))
+}
+
+/// Decrypt an incoming RFC 9420 `PrivateMessage(Commit)` read-only using the group's persisted
+/// `MessageSecretsStore` and run our zero-allocation structural bounds validator over the
+/// decrypted `PrivateMessageContent` BEFORE `MlsGroup::process_message` deserializes `CommitIn`,
+/// preventing a malicious group member from smuggling unbounded proposals, `UpdatePath` nodes,
+/// X.509 credentials, or `0x0002` `ratchet_tree` extensions inside an encrypted Commit.
+fn verify_private_commit_plaintext_bounds(
+    group: &MlsGroup,
+    prov: &LibcruxMlsProvider,
+    commit_bytes: &[u8],
+) -> Result<(), CryptoError> {
+    if commit_bytes.len() < 4 || commit_bytes[0..4] != [0x00, 0x01, 0x00, 0x02] {
+        return Ok(());
+    }
+    let parsed = crate::mls_inspect::validate_private_message_envelope(commit_bytes, 3)?;
+    if parsed.group_id != group.group_id().as_slice() {
+        return Err(CryptoError::Mls(
+            "PrivateMessage Commit group_id does not match target group".into(),
+        ));
+    }
+    if parsed.epoch != group.epoch().as_u64() {
+        return Err(CryptoError::Mls(format!(
+            "PrivateMessage Commit epoch {} does not match group epoch {}",
+            parsed.epoch,
+            group.epoch().as_u64()
+        )));
+    }
+    let mut secrets_store = prov
+        .storage()
+        .message_secrets::<GroupId, StoredMessageSecretsStore>(group.group_id())
+        .map_err(|e| CryptoError::Mls(format!("read group message secrets failed: {e:?}")))?
+        .ok_or_else(|| CryptoError::Mls("missing persisted group message secrets".into()))?;
+    let suite = group.ciphersuite();
+    let crypto = prov.crypto();
+    let sample_len = parsed.ciphertext.len().min(suite.hash_length());
+    let sample = &parsed.ciphertext[..sample_len];
+    let sd_secret = secrets_store
+        .message_secrets
+        .sender_data_secret
+        .secret
+        .value
+        .as_slice();
+    let sd_key = kdf_expand_mls_label(
+        crypto,
+        suite,
+        sd_secret,
+        "key",
+        sample,
+        suite.aead_key_length(),
+    )?;
+    let sd_nonce = kdf_expand_mls_label(
+        crypto,
+        suite,
+        sd_secret,
+        "nonce",
+        sample,
+        suite.aead_nonce_length(),
+    )?;
+    let mut sd_aad = Vec::with_capacity(16 + parsed.group_id.len());
+    push_tls_varint_vec(&mut sd_aad, parsed.group_id)?;
+    sd_aad.extend_from_slice(&parsed.epoch.to_be_bytes());
+    sd_aad.push(parsed.content_type);
+    let sd_plain = Zeroizing::new(
+        crypto
+            .aead_decrypt(
+                suite.aead_algorithm(),
+                &sd_key,
+                parsed.encrypted_sender_data,
+                &sd_nonce,
+                &sd_aad,
+            )
+            .map_err(|e| {
+                CryptoError::Mls(format!("decrypt PrivateMessage sender_data failed: {e:?}"))
+            })?,
+    );
+    if sd_plain.len() != 12 {
+        return Err(CryptoError::Mls(
+            "malformed decrypted PrivateMessage MlsSenderData length".into(),
+        ));
+    }
+    let leaf_index = u32::from_be_bytes([sd_plain[0], sd_plain[1], sd_plain[2], sd_plain[3]]);
+    let generation = u32::from_be_bytes([sd_plain[4], sd_plain[5], sd_plain[6], sd_plain[7]]);
+    let reuse_guard = [sd_plain[8], sd_plain[9], sd_plain[10], sd_plain[11]];
+
+    let (msg_key, mut msg_nonce) = derive_handshake_key_nonce_readonly(
+        crypto,
+        suite,
+        &mut secrets_store.message_secrets.secret_tree,
+        leaf_index,
+        generation,
+    )?;
+    for i in 0..4 {
+        msg_nonce[i] ^= reuse_guard[i];
+    }
+    let mut content_aad =
+        Vec::with_capacity(24 + parsed.group_id.len() + parsed.authenticated_data.len());
+    push_tls_varint_vec(&mut content_aad, parsed.group_id)?;
+    content_aad.extend_from_slice(&parsed.epoch.to_be_bytes());
+    content_aad.push(parsed.content_type);
+    push_tls_varint_vec(&mut content_aad, parsed.authenticated_data)?;
+    let content_plain = Zeroizing::new(
+        crypto
+            .aead_decrypt(
+                suite.aead_algorithm(),
+                &msg_key,
+                parsed.ciphertext,
+                &msg_nonce,
+                &content_aad,
+            )
+            .map_err(|e| {
+                CryptoError::Mls(format!("decrypt PrivateMessage Commit payload failed: {e:?}"))
+            })?,
+    );
+    crate::mls_inspect::validate_private_commit_content_wire_bounds(&content_plain)
 }
 
 /// Expected certified BBA device identity for verifying an MLS leaf's `MlsDeviceBindingCredential`.
@@ -1005,6 +1401,7 @@ impl MlsAgentClient {
     {
         let prov = self.provider_for_group(group)?;
         crate::mls_inspect::validate_commit_message_wire_bounds(commit_bytes, false)?;
+        verify_private_commit_plaintext_bounds(group, prov, commit_bytes)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -1222,6 +1619,7 @@ impl MlsAgentClient {
     {
         let prov = self.provider_for_group(group)?;
         crate::mls_inspect::validate_commit_message_wire_bounds(commit_bytes, false)?;
+        verify_private_commit_plaintext_bounds(group, prov, commit_bytes)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -1287,11 +1685,11 @@ impl MlsAgentClient {
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         let prov = self.provider_for_group(group)?;
-        if ciphertext.len() < 4 || ciphertext[0..4] != [0x00, 0x01, 0x00, 0x02] {
-            return Err(CryptoError::Mls(
-                "application message must be TLS MLS 1.0 PrivateMessage (0x0002)".into(),
-            ));
-        }
+        // Enforce visible RFC 9420 §6.3 PrivateMessage framing and exact ContentType::Application
+        // (1) BEFORE calling OpenMLS `process_message` so an adversarial PrivateMessage(Commit) or
+        // PrivateMessage(Proposal) stuffed into an application-message channel can never trigger
+        // unbounded Commit/Proposal deserialization inside `process_message`.
+        let _ = crate::mls_inspect::validate_private_message_envelope(ciphertext, 1)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(ciphertext)
             .map_err(|e| CryptoError::Mls(format!("deserialize application message failed: {e:?}")))?;
         let proto = msg_in

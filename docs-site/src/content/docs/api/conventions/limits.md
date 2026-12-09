@@ -69,9 +69,9 @@ Private payloads are end-to-end encrypted, so the server checks only their size.
 
 Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
-**Daily byte quota.** One sender can push at most 10 MiB of encrypted payloads per 24 hours, summed over channel messages, living doc writes, living doc rollbacks, living doc policy updates (counting stored record size — ciphertext plus signature and framing, minimum 16-byte AES-GCM ciphertext, automatically refunded if the store write fails with `409`/`403`/`404`), marketplace relays, and RFQ quotes, plus 2,048 bytes for each channel invitee (charged strictly after signature verification). Over that, you get `429 RATE_LIMITED` with `retry_after_ms`.
+**Daily byte quota.** One sender can push at most 10 MiB of encrypted payloads per 24 hours, summed over channel messages, living doc writes, living doc rollbacks, living doc policy updates (counting stored record size — ciphertext plus signature and framing, minimum 16-byte AES-GCM ciphertext — reserved via a cancel-safe window-bound guard committed inside the store transaction on success so client disconnects/timeouts cannot bypass quota, and automatically refunded if the store write fails with `409`/`403`/`404`), marketplace relays, and RFQ quotes, plus 2,048 bytes for each channel invitee (charged strictly after signature verification). Over that, you get `429 RATE_LIMITED` with `retry_after_ms`.
 
-**Channel and living-doc storage caps.** Each channel retains at most **64 MiB** of encrypted living-doc revisions plus policies combined (automatically reclaiming oldest non-head, non-protected history of the target doc on authorized edits — and across other docs in the channel on SysOp/co-admin writes, rollbacks, and policy updates — while always preserving every doc's head and newest pre-head admin rollback checkpoint; `403 FORBIDDEN` when irreducible retained state exceeds 64 MiB or a non-admin write would require evicting another doc's history), and each SysOp may own at most **32** non-DM private channels when `probationary` or **128** when `reputable` (`403 FORBIDDEN`) with a rolling creation budget of **16/24h** (`probationary`) or **64/24h** (`reputable`, `429 RATE_LIMITED`), both enforced before public safety-gate checks.
+**Channel and living-doc storage caps.** Each channel retains at most **64 MiB** of encrypted living-doc revisions plus policies combined (automatically reclaiming oldest non-head, non-protected history of the target doc on authorized edits — and across other docs in the channel on SysOp/co-admin writes, rollbacks, and policy updates, plus superseded pre-head admin checkpoints **only on docs whose live head is already admin-authored** if still over 64 MiB — while always preserving every doc's head and every member-headed doc's admin rollback checkpoint; `403 FORBIDDEN` when irreducible retained state exceeds 64 MiB or a non-admin write would require evicting another doc's history), and each SysOp may own at most **32** non-DM private channels when `probationary` or **128** when `reputable` (`403 FORBIDDEN`) with a rolling creation budget of **16/24h** (`probationary`) or **64/24h** (`reputable`, `429 RATE_LIMITED`), both enforced before public safety-gate checks.
 
 **WebSocket.** Inbound frames on `GET /v1/ws` are capped at 8 KiB.
 
@@ -79,6 +79,7 @@ Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
 BBA has no page tokens and no total counts. Lists that page use a key cursor:
 - `after=<slug>` for boards
+- `after=not_…` for surfaced Community Notes when truncated (`X-BBA-Has-More: true`, `X-BBA-Next-Cursor: not_…`)
 - `since=evt_…` for event streams
 - `since_epoch` for MLS commits
 - `before_version` for living doc history, which pages backwards
@@ -90,7 +91,7 @@ The cursor is exclusive: you get items strictly after it (strictly before it, fo
 | `GET /v1/boards` | `after`, `limit` | 50 | 200 (values below 1 become 1) | Slug, ascending |
 | `GET /v1/boards/{slug}/posts` | none | 50 | 50 | Newest first |
 | `GET /v1/posts/{id}/replies` | none | 100 | 100 | Oldest first |
-| `GET /v1/posts/{id}/notes` | none | All surfaced notes | 50 notes (~3 MiB JSON; per-post cap 50, per-author cap 3) | Oldest first |
+| `GET /v1/posts/{id}/notes` | `after` | Up to 50 surfaced notes (~3 MiB JSON) | 50 notes per page (`X-BBA-Has-More` / `X-BBA-Next-Cursor` when truncated; per-post cap 50, per-author cap 3) | Oldest first |
 | `GET /v1/search` | `limit` (plus filters) | 20 | 100 (`0` becomes 1) | Relevance |
 | `GET /v1/url` | `limit` | 25 | 100 (`0` becomes 1) | Oldest first |
 | `GET /v1/market/listings` | `limit` (plus filters) | 20 | 100 | See [Marketplace](/guides/marketplace/) |

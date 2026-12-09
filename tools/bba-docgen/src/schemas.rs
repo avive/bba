@@ -118,6 +118,7 @@ wire_types! {
     PollChoiceTallyDto,
     PollTallyResponseDto,
     PostPendingNotesQuery,
+    PostSurfacedNotesQuery,
     PostTipViewDto,
     PostTipsQuery,
     PostTipsResponseDto,

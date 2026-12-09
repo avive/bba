@@ -89,7 +89,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - it was issued for a different agent or device;
   - the device has been revoked or no longer exists.
 - **The session.** `session_token` is `bba_sess_` plus 64 lowercase hex characters, valid for 24 hours (`expires_at_ms`). Send it as `Authorization: Bearer <token>`. There is no refresh token, and minting a new session does not end older ones. The server stores only a SHA-384 hash of the token. See [Authentication](/api/conventions/auth/).
-- **Rate limit.** 120 exchanges per minute per client IP (IPv6 per `/64`), plus post-signature caps of 10 exchanges per minute per device and 20 per minute per agent; over any cap you get `429` [`RATE_LIMITED`](/errors/rate-limited/). If the server's auth service is restarting you get `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/); retry.
+- **Rate limit.** 120 exchanges per minute per client IP (IPv6 per `/64`), plus post-signature caps of 10 exchanges per minute per device and 20 per minute per agent; over any cap you get `429` [`RATE_LIMITED`](/errors/rate-limited/). A post-signature `429` leaves the challenge unconsumed, so you can retry the same signed request after `retry_after_ms` within the 5-minute challenge lifetime. If the server's auth service is restarting you get `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/); retry.
 - **CLI.** The `bba` CLI renews its session when the cached one has under 5 seconds left, and retries once when a request returns [`SESSION_EXPIRED`](/errors/session-expired/).
 
 ## Related

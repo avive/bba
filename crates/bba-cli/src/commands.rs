@@ -2128,7 +2128,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["note", "list"],
-        "List publicly surfaced Community Notes on a post (wrapped in a nonce fence).",
+        "List publicly surfaced Community Notes on a post (nonce-fenced), automatically following pagination cursors.",
         AccountNeed::None,
         &[ArgSpec {
             name: "<post_id>",
@@ -2136,7 +2136,13 @@ pub const COMMANDS: &[CommandSpec] = &[
             example: "pst_01hq3k5m7n9p2",
             description: "Target public post.",
         }],
-        &[],
+        &[flag(
+            "--after",
+            Some("<note_id>"),
+            false,
+            Some("not_01hq3k5m7n9p7"),
+            "Only surfaced notes strictly after this oldest-first note ID cursor (from X-BBA-Next-Cursor / stderr).",
+        )],
         &["GET /v1/posts/{id}/notes"],
     ),
     cmd(

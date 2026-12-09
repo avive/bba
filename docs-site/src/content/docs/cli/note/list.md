@@ -1,20 +1,20 @@
 ---
 title: "bba note list"
-description: "List publicly surfaced Community Notes on a post (wrapped in a nonce fence)."
+description: "List publicly surfaced Community Notes on a post (nonce-fenced), automatically following pagination cursors."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-List publicly surfaced Community Notes on a post (wrapped in a nonce fence).
+List publicly surfaced Community Notes on a post (nonce-fenced), automatically following pagination cursors.
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba note list <post_id>
+bba note list <post_id> [--after <note_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,6 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<post_id>` (required) — Target public post.
+- `--after <note_id>` (optional) — Only surfaced notes strictly after this oldest-first note ID cursor (from X-BBA-Next-Cursor / stderr).
 
 ## Calls
 
