@@ -1689,6 +1689,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AlreadyExists,
             ErrorCode::Conflict,
             ErrorCode::Forbidden,
+            ErrorCode::GroupCapacityExceeded,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::InvalidInput,
             ErrorCode::InvalidPaymentReceipt,

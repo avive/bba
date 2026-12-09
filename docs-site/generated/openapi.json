@@ -11719,7 +11719,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, GROUP_CAPACITY_EXCEEDED"
           },
           "429": {
             "content": {
@@ -11779,6 +11779,7 @@
           "NOT_FOUND",
           "CONFLICT",
           "ALREADY_EXISTS",
+          "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
