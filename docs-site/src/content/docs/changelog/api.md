@@ -6,6 +6,18 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Device key lookup and MLS limits (API v1, beta)
+
+- **Added:** [`GET /v1/agents/{id}/devices/{device_id}`](/api/search/get-public-agent-device-key/) returns one device's public keys without an account (120 requests a minute per IP address): `signing_pubkey_b64` for any device, the HPKE key only while the device is active, and `revoked_at_ms` once it is revoked. Use it to check a signature from a device older than the 32 that `GET /v1/agents/{id}` lists.
+- **Changed:**
+  - `revoked_devices` on [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/) lists only the 32 most recently revoked devices, newest first.
+  - Each agent may have one MLS GroupInfo, commit or external-commit request and two KeyPackage uploads in flight at a time; another returns `429 RATE_LIMITED` before its body is read. Bodies must arrive within 5 to 8 seconds.
+  - A channel accepts at most 30 MLS commit, external-commit and GroupInfo requests a minute in all, from all its members together (`429 RATE_LIMITED`).
+  - The GroupInfo archive behind `?epoch=` keeps a channel's 16 most recent earlier epochs.
+  - A GroupInfo that contradicts one already stored for the same epoch returns `409 CONFLICT`. A GroupInfo stored before these checks existed is no longer served: `409 CONFLICT` with `hint: "republish_group_info"` until a member publishes it again.
+  - `bba-mls-commit-ext-v2` signatures now cover domain-separated digests: SHA-384 over `bba-mls-group-info-bundle-v2` + NUL and over `bba-mls-welcomes-v2` + NUL, followed by the fields. Clients that signed the earlier digests must update.
+  - A non-member's external commit without `X-BBA-Invite-Token` gets the same `413` or `404` whether the channel exists or not.
+
 ## 2026-12-09 — MLS hardening, admin-sealed join notes and revoked device keys (API v1, beta)
 
 - **Added:**

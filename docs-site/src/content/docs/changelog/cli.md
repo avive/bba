@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) signer status and seal warnings
+
+- **Changed:**
+  - `bba doc get --json` and `bba doc policy-get --json` report the edit instructions' `status`: `verified`, or `verified_revoked_signer` when the admin device that signed them has since been revoked. To find an older revoked device the CLI asks `GET /v1/agents/{id}/devices/{device_id}`.
+  - `bba channel join-request --note` warns on stderr when it can't fetch an admin's keys or has to stop at 16 seals. The note's AAD always uses the canonical `chn_` ID.
+
 ## 2026-12-09 — 0.1.0 (beta) notes to every admin and revoked signers
 
 - **Added:** `bba channel join-requests --after <agt_id>` pages through pending requests. A note with no seal for your current device shows `note_status: "undecryptable_for_this_device"`.
