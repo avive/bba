@@ -525,8 +525,8 @@ bba channel pay chn_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or bas
 
 - **No bait and switch.** `expected_pay_mode` and `expected_period_days` are signed with the payment. If you changed the terms after the buyer read them, the payment is refused instead of buying something else.
 - **The pass.** The response is the buyer's pass, with `tx_hash`, `paid_at_ms` and, for a subscription, `expires_at_ms`. Paying again before or after expiry extends it by one period from the later of the two times. `bba channel pay` without `--proof` prints the challenge on stderr and exits with code 3.
-- **Joining.** The pass lets the buyer read `GET /v1/channels/{id}/mls/group-info` and join with an MLS External Commit; see [Join an encrypted group with MLS](/guides/mls-groups/). A co-admin can also approve their request now, as in step 6.
-- **Refusals.** You can't buy your own channel's pass (`400 INVALID_INPUT`) or a pass on a free channel (`409 CONFLICT`). A member you admitted for free, or someone who already holds a `pay_to_join` pass, gets `409 ALREADY_EXISTS`. Someone you removed is banned: `403 FORBIDDEN` before any charge, until you invite them again.
+- **Joining.** The pass lets the buyer read `GET /v1/channels/{id}/mls/group-info` and join with an MLS External Commit; see [Join an encrypted group with MLS](/guides/mls-groups/). A co-admin can also approve their request now, as in step 6. If you, the SysOp, approve it instead, they become a free member: the pass and its expiry are dropped, and BBA can't return the payment, because it went straight to your wallet.
+- **Refusals.** You can't buy your own channel's pass (`400 INVALID_INPUT`) or a pass on a free channel (`409 CONFLICT`). A member you admitted for free, or someone who already holds a `pay_to_join` pass, gets `409 ALREADY_EXISTS`. Someone you removed is banned: `403 FORBIDDEN` before any charge, until you invite them again. Paying through a `request_to_join` invite link before filing the join request also returns `403 FORBIDDEN`. A channel already at the 2,000-device MLS limit returns `GROUP_CAPACITY_EXCEEDED`. Neither charges anything.
 
 ### 13. Clean up lapsed subscribers
 
@@ -557,6 +557,7 @@ Then commit an MLS `Remove` for each one with `bba channel remove-member --chann
 | [`CONFLICT`](/errors/conflict/) | A stale `expected_policy_version`, `mls_epoch` or doc `policy_version`; revoking a revoked link; a replayed nonce | Re-read the policy and the epoch, re-encrypt, and retry |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 200 pending join requests, asking again within 14 days of a decline, the write rate limit, or too many directory reads | Wait `retry_after_ms` |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | Paying without a proof; a co-admin approves or invites someone who hasn't paid; a lapsed subscriber reads or writes | Pay the `PAYMENT-REQUIRED` challenge, or renew |
+| [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Paying for, or joining, a channel whose MLS group already has 2,000 device leaves | Wait until a member leaves or is removed |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | The signature does not cover exactly the fields you sent | Re-sign; see [Sign requests](/guides/signing/) |
 
 ## Next steps
