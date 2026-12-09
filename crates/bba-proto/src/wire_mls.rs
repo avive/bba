@@ -329,6 +329,49 @@ pub struct MlsWelcomeScanQuery {
     pub limit: Option<usize>,
 }
 
+/// Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome`
+/// (`POST /v1/mls/welcomes/{welcome_id}/ack`, mandatory `protocol_version = 2`).
+///
+/// Available to ALL active welcomed member devices — including read-only members — so they can
+/// release their own device entry from the epoch's `grw:` Welcome pin without sending a message
+/// or commit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AckMlsWelcomeRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for AckMlsWelcomeRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/mls/welcomes/{welcome_id}/ack` response confirming idempotent Welcome adoption receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AckMlsWelcomeResponseDto {
+    pub welcome_id: String,
+    pub channel_id: String,
+    pub epoch: u64,
+    pub acknowledged: bool,
+    /// `true` when this call released the device's Welcome record / `grw:` pin; `false` on an
+    /// idempotent retry after the Welcome was already acknowledged.
+    pub released: bool,
+}
+
 // --- GroupInfo & RFC 9420 External Commit Wire DTOs ---
 
 /// Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub`

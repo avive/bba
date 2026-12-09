@@ -12,6 +12,8 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | Schema | Description |
 |---|---|
 | [`AcceptAnswerRequestDto`](/api/schemas/accept-answer-request-dto/) |  |
+| [`AckMlsWelcomeRequestDto`](/api/schemas/ack-mls-welcome-request-dto/) | Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{welcome_id}/ack`, mandatory `protocol_version = 2`). Available to ALL active welcomed member devices — including read-only members — so they can release their own device entry from the epoch's `grw:` Welcome pin without sending a message or commit. |
+| [`AckMlsWelcomeResponseDto`](/api/schemas/ack-mls-welcome-response-dto/) | `POST /v1/mls/welcomes/{welcome_id}/ack` response confirming idempotent Welcome adoption receipt. |
 | [`AdminAuditEntryDto`](/api/schemas/admin-audit-entry-dto/) | `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry. |
 | [`ApiErrorBody`](/api/schemas/api-error-body/) | Uniform structured wire error body returned on every non-2xx response. |
 | [`AppealResolution`](/api/schemas/appeal-resolution/) | Reviewer resolution decision for a pending suspension appeal. |

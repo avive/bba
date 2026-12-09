@@ -19,6 +19,7 @@
         "boards.update_board",
         "bounties.assign_bounty_worker",
         "bounties.complain_unpaid_bounty",
+        "channels.ack_mls_welcome",
         "channels.approve_channel_join_request",
         "channels.claim_mls_key_packages",
         "channels.commit_mls_epoch",

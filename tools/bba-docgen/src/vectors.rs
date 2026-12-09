@@ -38,7 +38,8 @@ use bba_crypto::{
     canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
     canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
-    canonical_mls_key_packages_v2_bytes, canonical_note_rate_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
+    canonical_note_rate_bytes,
     canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
     canonical_profile_update_bytes, canonical_reaction_v2_bytes, canonical_reply_bytes,
@@ -1146,6 +1147,21 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
+            label: "bba-mls-welcome-ack-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/mls/welcomes/{welcome_id}/ack"],
+            cases: vec![(
+                "ack_welcome",
+                v2(json!({
+                    "agent_id": agent,
+                    "device_id": device,
+                    "welcome_id": tid(IdKind::Event, 0x0193_a1b2_c3d4_0901),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
             label: "bba-mls-commit-ext-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/channels/{id}/mls/commit"],
@@ -1998,6 +2014,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-mls-key-package-claim-v2" => canonical_mls_key_package_claim_v2_bytes(
             f.require_v2()?,
             f.id("target_agent_id", IdKind::Agent)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-mls-welcome-ack-v2" => canonical_mls_welcome_ack_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("device_id", IdKind::Device)?,
+            f.id("welcome_id", IdKind::Event)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

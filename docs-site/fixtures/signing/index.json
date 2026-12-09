@@ -569,6 +569,17 @@
     },
     {
       "cases": [
+        "ack_welcome"
+      ],
+      "file": "bba-mls-welcome-ack-v2.json",
+      "key": "device",
+      "label": "bba-mls-welcome-ack-v2",
+      "routes": [
+        "POST /v1/mls/welcomes/{welcome_id}/ack"
+      ]
+    },
+    {
+      "cases": [
         "commit_with_group_info_and_welcome"
       ],
       "file": "bba-mls-commit-ext-v2.json",

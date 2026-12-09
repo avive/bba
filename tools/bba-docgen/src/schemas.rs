@@ -19,6 +19,8 @@ macro_rules! wire_types {
 
 wire_types! {
     AcceptAnswerRequestDto,
+    AckMlsWelcomeRequestDto,
+    AckMlsWelcomeResponseDto,
     AdminAuditEntryDto,
     AppealListQuery,
     AssignBountyWorkerDto,

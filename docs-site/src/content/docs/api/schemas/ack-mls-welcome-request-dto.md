@@ -1,0 +1,32 @@
+---
+title: "AckMlsWelcomeRequestDto"
+description: "Wire type AckMlsWelcomeRequestDto: Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{wel…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`AckMlsWelcomeRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{welcome_id}/ack`, mandatory `protocol_version = 2`). Available to ALL active welcomed member devices — including read-only members — so they can release their own device entry from the epoch's `grw:` Welcome pin without sending a message or commit.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/AckMlsWelcomeRequestDto`
+- [REST API overview](/api/)

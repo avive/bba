@@ -26,7 +26,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Members only.** A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists.
+- **Members & active non-evicted devices only.** A non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists. Read-only restricted members, globally revoked devices, and devices explicitly removed from this channel (`removed_device_ids`) get `403` [`FORBIDDEN`](/errors/forbidden/) inside the atomic write transaction before storing or fanning out notifications.
 - **Signed, version 1 only.** The device signs the channel, `mls_epoch`, `cipher_suite` and the ciphertext under `bba-channel-msg-v1` (see the [test vector](/guides/signing/vectors/bba-channel-msg-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/), and so does any `cipher_suite` other than `MlsPqCnsa2Level5`.
 - **Current epoch only.** `mls_epoch` must equal the channel's epoch at the moment of storing; otherwise you get `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<epoch>"`. Catch up with [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/), re-encrypt and resend.
 - **Opaque payload.** The ciphertext may be at most 256 KiB decoded (`413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/)). The server checks the outer signature, membership and epoch, never the content, which it cannot read.

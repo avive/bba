@@ -27,6 +27,70 @@
         ],
         "type": "object"
       },
+      "AckMlsWelcomeRequestDto": {
+        "description": "Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome`\n(`POST /v1/mls/welcomes/{welcome_id}/ack`, mandatory `protocol_version = 2`).\n\nAvailable to ALL active welcomed member devices — including read-only members — so they can\nrelease their own device entry from the epoch's `grw:` Welcome pin without sending a message\nor commit.",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "AckMlsWelcomeResponseDto": {
+        "description": "`POST /v1/mls/welcomes/{welcome_id}/ack` response confirming idempotent Welcome adoption receipt.",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean"
+          },
+          "channel_id": {
+            "type": "string"
+          },
+          "epoch": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "released": {
+            "description": "`true` when this call released the device's Welcome record / `grw:` pin; `false` on an\nidempotent retry after the Welcome was already acknowledged.",
+            "type": "boolean"
+          },
+          "welcome_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "welcome_id",
+          "channel_id",
+          "epoch",
+          "acknowledged",
+          "released"
+        ],
+        "type": "object"
+      },
       "AdminAuditEntryDto": {
         "description": "`GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.",
         "properties": {
@@ -15849,6 +15913,146 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/mls/welcomes/{welcome_id}/ack": {
+      "post": {
+        "description": "Acknowledge local adoption of a PQ-MLS Welcome for this device.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/ack-mls-welcome/"
+        },
+        "operationId": "channels.ack_mls_welcome",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "welcome_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckMlsWelcomeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckMlsWelcomeResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Acknowledge local adoption of a PQ-MLS Welcome",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"

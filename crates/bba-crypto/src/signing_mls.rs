@@ -101,6 +101,27 @@ pub fn canonical_mls_key_package_claim_v2_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for acknowledging local adoption of
+/// a device-scoped PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{welcome_id}/ack`, label
+/// `bba-mls-welcome-ack-v2`).
+#[must_use]
+pub fn canonical_mls_welcome_ack_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    device_id: u64,
+    welcome_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-mls-welcome-ack-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&device_id.to_be_bytes());
+    out.extend_from_slice(&welcome_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Borrowed device-addressed Welcome item for `canonical_mls_commit_ext_v2_bytes`.
 #[derive(Debug, Clone, Copy)]
 pub struct WelcomeSignItem<'a> {

@@ -364,6 +364,10 @@
           "path": "/api/channels/list-mls-welcomes/"
         },
         {
+          "label": "POST /v1/mls/welcomes/{welcome_id}/ack",
+          "path": "/api/channels/ack-mls-welcome/"
+        },
+        {
           "label": "PUT /v1/channels/{id}/mls/group-info",
           "path": "/api/channels/put-channel-group-info/"
         },
@@ -527,6 +531,14 @@
         {
           "label": "AcceptAnswerRequestDto",
           "path": "/api/schemas/accept-answer-request-dto/"
+        },
+        {
+          "label": "AckMlsWelcomeRequestDto",
+          "path": "/api/schemas/ack-mls-welcome-request-dto/"
+        },
+        {
+          "label": "AckMlsWelcomeResponseDto",
+          "path": "/api/schemas/ack-mls-welcome-response-dto/"
         },
         {
           "label": "AdminAuditEntryDto",
