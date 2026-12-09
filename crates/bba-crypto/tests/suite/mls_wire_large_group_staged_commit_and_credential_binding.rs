@@ -132,7 +132,8 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
     assert_eq!(alice_group.epoch().as_u64(), 1);
 
     // 4. Peer #31 rejects a Welcome when any member's bound BBA credential fails verification
-    //    (before entering the group); Peer #32 joins cleanly with the verified device registry!
+    //    (e.g. transient device-registry outage) WITHOUT consuming its local single-use KeyPackage,
+    //    then recovers cleanly on the EXACT SAME device once the registry is available!
     let alice_agent_id = clients[0].0;
     assert!(
         clients[30]
@@ -144,6 +145,21 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
             )
             .is_err(),
         "Welcome join MUST reject group when any member's bound BBA credential fails verification"
+    );
+    let peer31_group = clients[30]
+        .2
+        .join_from_welcome_bytes(
+            &staged_32.welcome_bytes,
+            Some(&staged_32.ratchet_tree_bytes),
+            resolve,
+        )
+        .expect("single-use KeyPackage MUST survive transient lookup error and succeed on retry");
+    assert_eq!(peer31_group.epoch().as_u64(), 1);
+    assert!(
+        !clients[30]
+            .2
+            .has_group_in_default_storage(peer31_group.group_id().as_slice()),
+        "Welcome join must isolate group state in per-group storage rather than default provider"
     );
     let mut peer32_group = clients[31]
         .2
@@ -912,4 +928,189 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         )
         .unwrap();
     assert_eq!(dave_group_e5.epoch().as_u64(), 6);
+
+    // 7. Delayed / redelivered Welcome rollback defense & explicit newer-epoch rejoin semantics
+    //    using a reusable last-resort KeyPackage:
+    //    - Same-epoch exact redelivery is idempotent without resetting live ratchet state;
+    //    - Delayed older-epoch Welcome redelivery after an epoch advance is REFUSED;
+    //    - Newer-epoch Welcome on an already-joined group is REFUSED by default
+    //      `join_from_welcome_bytes` and accepted ONLY via explicit `rejoin_from_welcome_bytes`,
+    //      immediately retiring stale prior-epoch handles via lightweight `GroupContext` check.
+    let erin_signer = RootIdentity::generate().unwrap();
+    let erin_pk = erin_signer.public_key_bytes().to_vec();
+    let mut erin = (
+        8005u64,
+        9005u64,
+        MlsAgentClient::new_bound(8005, 9005, &erin_signer).unwrap(),
+    );
+    let erin_lr_kp = erin.2.create_key_package_bytes(true).unwrap();
+    let resolve3 = |agt: u64, dev: u64| -> Option<Vec<u8>> {
+        if agt == erin.0 && dev == erin.1 {
+            return Some(erin_pk.clone());
+        }
+        resolve2(agt, dev)
+    };
+    let erin_expected = ExpectedMlsDeviceIdentity {
+        agent_id: erin.0,
+        device_id: erin.1,
+        device_signing_pubkey: erin_pk.clone(),
+    };
+    let staged_add_erin_e7 = clients[0]
+        .2
+        .stage_add_members_from_key_package_bytes(
+            &mut alice_group,
+            &[(&erin_lr_kp, &erin_expected)],
+        )
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    assert_eq!(alice_group.epoch().as_u64(), 7);
+
+    let mut erin_group_e7 = erin
+        .2
+        .join_from_welcome_bytes(
+            &staged_add_erin_e7.welcome_bytes,
+            Some(&staged_add_erin_e7.ratchet_tree_bytes),
+            resolve3,
+        )
+        .unwrap();
+    assert_eq!(erin_group_e7.epoch().as_u64(), 7);
+    let e7_msg_a = clients[0]
+        .2
+        .encrypt_application_bytes(&mut alice_group, b"epoch-7-first")
+        .unwrap();
+    assert_eq!(
+        erin.2
+            .decrypt_application_bytes(&mut erin_group_e7, &e7_msg_a)
+            .unwrap(),
+        b"epoch-7-first"
+    );
+    // Exact same-epoch redelivery is idempotent AND preserves live epoch-7 ratchet state!
+    let mut erin_group_e7_repeat = erin
+        .2
+        .join_from_welcome_bytes(
+            &staged_add_erin_e7.welcome_bytes,
+            Some(&staged_add_erin_e7.ratchet_tree_bytes),
+            resolve3,
+        )
+        .unwrap();
+    assert_eq!(erin_group_e7_repeat.epoch().as_u64(), 7);
+    let e7_msg_b = clients[0]
+        .2
+        .encrypt_application_bytes(&mut alice_group, b"epoch-7-second")
+        .unwrap();
+    assert_eq!(
+        erin.2
+            .decrypt_application_bytes(&mut erin_group_e7_repeat, &e7_msg_b)
+            .unwrap(),
+        b"epoch-7-second"
+    );
+
+    // Advance group from epoch 7 -> 8 (Alice removes Erin and then re-adds Erin at epoch 9),
+    // while first advancing Erin cleanly to epoch 8 via an update commit so we can test delayed
+    // epoch-7 Welcome redelivery against Erin's live epoch-8 state.
+    let update_e8 = clients[0]
+        .2
+        .stage_remove_device_leaves_bytes(&mut alice_group, &[])
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    assert_eq!(alice_group.epoch().as_u64(), 8);
+    erin.2
+        .merge_verified_commit_bytes(
+            &mut erin_group_e7_repeat,
+            &update_e8.commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: clients[0].0,
+                committer_device_id: clients[0].1,
+                allowed_add_agents: Vec::new(),
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: None,
+            },
+            resolve3,
+        )
+        .unwrap();
+    assert_eq!(erin_group_e7_repeat.epoch().as_u64(), 8);
+    assert!(
+        erin.2
+            .join_from_welcome_bytes(
+                &staged_add_erin_e7.welcome_bytes,
+                Some(&staged_add_erin_e7.ratchet_tree_bytes),
+                resolve3,
+            )
+            .is_err(),
+        "delayed epoch-7 Welcome MUST NOT roll back Erin from live epoch 8"
+    );
+    assert!(
+        erin.2
+            .rejoin_from_welcome_bytes(
+                &staged_add_erin_e7.welcome_bytes,
+                Some(&staged_add_erin_e7.ratchet_tree_bytes),
+                resolve3,
+            )
+            .is_err(),
+        "even explicit rejoin_from_welcome_bytes MUST refuse older epoch-7 rollback from epoch 8"
+    );
+    let e8_msg = clients[0]
+        .2
+        .encrypt_application_bytes(&mut alice_group, b"epoch-8-still-live")
+        .unwrap();
+    assert_eq!(
+        erin.2
+            .decrypt_application_bytes(&mut erin_group_e7_repeat, &e8_msg)
+            .unwrap(),
+        b"epoch-8-still-live"
+    );
+
+    // Alice removes Erin (epoch 9) and re-adds Erin using her reusable last-resort KP (epoch 10).
+    let _rem_erin_e9 = clients[0]
+        .2
+        .stage_remove_device_leaves_bytes(&mut alice_group, &[(erin.0, erin.1)])
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    let readd_erin_e10 = clients[0]
+        .2
+        .stage_add_members_from_key_package_bytes(
+            &mut alice_group,
+            &[(&erin_lr_kp, &erin_expected)],
+        )
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    assert_eq!(alice_group.epoch().as_u64(), 10);
+
+    // Default `join_from_welcome_bytes` refuses silently replacing live epoch-8 state;
+    // explicit `rejoin_from_welcome_bytes` succeeds and invalidates the old epoch-8 handle!
+    assert!(
+        erin.2
+            .join_from_welcome_bytes(
+                &readd_erin_e10.welcome_bytes,
+                Some(&readd_erin_e10.ratchet_tree_bytes),
+                resolve3,
+            )
+            .is_err(),
+        "default join_from_welcome_bytes must refuse replacing live group without explicit rejoin"
+    );
+    let mut erin_group_e10 = erin
+        .2
+        .rejoin_from_welcome_bytes(
+            &readd_erin_e10.welcome_bytes,
+            Some(&readd_erin_e10.ratchet_tree_bytes),
+            resolve3,
+        )
+        .unwrap();
+    assert_eq!(erin_group_e10.epoch().as_u64(), 10);
+    assert!(
+        erin.2
+            .encrypt_application_bytes(&mut erin_group_e7_repeat, b"stale-e8-blocked")
+            .is_err(),
+        "stale epoch-8 handle MUST be rejected after explicit epoch-10 rejoin"
+    );
+    let e10_msg = clients[0]
+        .2
+        .encrypt_application_bytes(&mut alice_group, b"epoch-10-rejoined")
+        .unwrap();
+    assert_eq!(
+        erin.2
+            .decrypt_application_bytes(&mut erin_group_e10, &e10_msg)
+            .unwrap(),
+        b"epoch-10-rejoined"
+    );
 }

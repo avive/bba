@@ -11,6 +11,8 @@ use crate::{
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
+use openmls_traits::storage::StorageProvider as _;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 /// Expected certified BBA device identity for verifying an MLS leaf's `MlsDeviceBindingCredential`.
@@ -364,14 +366,55 @@ impl MlsAgentClient {
     /// out-of-band `RatchetTree` fetched alongside `GroupInfo`), verifying EVERY member leaf's
     /// BBA [`MlsDeviceBindingCredential`] via `resolve_device_pk` BEFORE entering the group.
     ///
-    /// Materializes the joined group strictly inside a dedicated per-group `LibcruxMlsProvider`
-    /// in `self.group_providers` (retiring any prior provider or default-storage entry for the
-    /// same `group_id`) so subsequent resyncs or replacements immediately destroy old epoch keys.
+    /// Staging runs strictly inside a disposable per-group `LibcruxMlsProvider` so a transient
+    /// device-key lookup error NEVER consumes the local single-use `KeyPackage` in `self.provider`;
+    /// consumption is committed atomically ONLY after credential verification, rollback checks,
+    /// and group materialization all succeed.
+    ///
+    /// Rollback & replay semantics for an already-joined `group_id`:
+    /// - Exact redelivery at the same epoch with an identical TLS-serialized `GroupContext`:
+    ///   idempotent (returns the live authoritative `MlsGroup` without replacing the provider or
+    ///   resetting ratchet state).
+    /// - Older epoch or mismatched same-epoch `GroupContext`: rejected fail-closed.
+    /// - Newer epoch when already joined: rejected by default so an unexpected Welcome cannot
+    ///   silently overwrite live state; call [`Self::rejoin_from_welcome_bytes`] when explicitly
+    ///   authorizing a newer-epoch rejoin.
     pub fn join_from_welcome_bytes<F>(
         &mut self,
         welcome_bytes: &[u8],
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
+    ) -> Result<MlsGroup, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(welcome_bytes, ratchet_tree_bytes, resolve_device_pk, false)
+    }
+
+    /// Explicitly authorized newer-epoch rejoin from a TLS-serialized RFC 9420 `Welcome`.
+    ///
+    /// Identical to [`Self::join_from_welcome_bytes`] except that if this client is already joined
+    /// to `group_id` at an older epoch (`welcome_epoch > existing_epoch`), replacing the live
+    /// per-group provider is permitted strictly after every member leaf credential verifies.
+    /// Stale/older Welcomes and conflicting same-epoch Welcomes remain unconditionally refused.
+    pub fn rejoin_from_welcome_bytes<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        resolve_device_pk: F,
+    ) -> Result<MlsGroup, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(welcome_bytes, ratchet_tree_bytes, resolve_device_pk, true)
+    }
+
+    fn join_from_welcome_bytes_inner<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        resolve_device_pk: F,
+        allow_newer_rejoin: bool,
     ) -> Result<MlsGroup, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
@@ -390,10 +433,36 @@ impl MlsAgentClient {
             Some(raw) => Some(inspect_ratchet_tree(raw)?),
             None => None,
         };
+        // Locate the matching KeyPackageBundle in `self.provider` WITHOUT mutating it yet so
+        // transient lookup failures or rollback rejections never burn a single-use KeyPackage.
+        let mut matched_kp: Option<(KeyPackageRef, KeyPackageBundle)> = None;
+        for secret in welcome.secrets() {
+            let kp_ref = secret.new_member();
+            if let Some(bundle) = self
+                .provider
+                .storage()
+                .key_package::<KeyPackageRef, KeyPackageBundle>(&kp_ref)
+                .map_err(|e| CryptoError::Mls(format!("read local KeyPackage failed: {e:?}")))?
+            {
+                matched_kp = Some((kp_ref, bundle));
+                break;
+            }
+        }
+        let (matched_ref, matched_bundle) = matched_kp.ok_or_else(|| {
+            CryptoError::Mls("no local KeyPackage matches Welcome recipient".into())
+        })?;
+        let is_last_resort = matched_bundle.key_package().last_resort();
+
+        let grp_provider = self.new_group_provider()?;
+        grp_provider
+            .storage()
+            .write_key_package(&matched_ref, &matched_bundle)
+            .map_err(|e| CryptoError::Mls(format!("stage local KeyPackage copy failed: {e:?}")))?;
+
         let join_cfg = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(false)
             .build();
-        let staged = StagedWelcome::new_from_welcome(&self.provider, &join_cfg, welcome, tree_in)
+        let staged = StagedWelcome::new_from_welcome(&grp_provider, &join_cfg, welcome, tree_in)
             .map_err(|e| CryptoError::Mls(format!("stage Welcome failed: {e:?}")))?;
         for member in staged.members() {
             verify_member_leaf_with_resolver(
@@ -402,11 +471,99 @@ impl MlsAgentClient {
                 &resolve_device_pk,
             )?;
         }
-        let grp_provider = self.new_group_provider()?;
+
+        let welcome_ctx = staged.group_context();
+        let gid_obj = welcome_ctx.group_id().clone();
+        let gid = gid_obj.as_slice().to_vec();
+        let welcome_epoch = welcome_ctx.epoch();
+
+        // Check authoritative existing group state BEFORE replacing `self.group_providers` or
+        // deleting the local single-use KeyPackage.
+        let existing_prov: Option<&LibcruxMlsProvider> = if let Some(prov) =
+            self.group_providers.get(&gid)
+        {
+            Some(prov)
+        } else if self
+            .provider
+            .storage()
+            .group_context::<GroupId, GroupContext>(&gid_obj)
+            .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
+            .is_some()
+        {
+            Some(&self.provider)
+        } else {
+            None
+        };
+
+        if let Some(prov) = existing_prov {
+            let existing_ctx: GroupContext = prov
+                .storage()
+                .group_context(&gid_obj)
+                .map_err(|e| {
+                    CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
+                })?
+                .ok_or_else(|| {
+                    CryptoError::Mls(
+                        "authoritative per-group provider is missing its GroupContext".into(),
+                    )
+                })?;
+            match welcome_epoch.cmp(&existing_ctx.epoch()) {
+                Ordering::Equal => {
+                    let welcome_ctx_bytes = welcome_ctx.tls_serialize_detached().map_err(|e| {
+                        CryptoError::Mls(format!("serialize Welcome GroupContext failed: {e:?}"))
+                    })?;
+                    let existing_ctx_bytes =
+                        existing_ctx.tls_serialize_detached().map_err(|e| {
+                            CryptoError::Mls(format!(
+                                "serialize existing GroupContext failed: {e:?}"
+                            ))
+                        })?;
+                    if welcome_ctx_bytes != existing_ctx_bytes {
+                        return Err(CryptoError::Mls(
+                            "refusing conflicting same-epoch Welcome with mismatched GroupContext"
+                                .into(),
+                        ));
+                    }
+                    // Idempotent exact redelivery: keep the live provider and ratchet state intact.
+                    let existing_group = MlsGroup::load(prov.storage(), &gid_obj)
+                        .map_err(|e| {
+                            CryptoError::Mls(format!("load existing MlsGroup failed: {e:?}"))
+                        })?
+                        .ok_or_else(|| {
+                            CryptoError::Mls("existing authoritative MlsGroup missing".into())
+                        })?;
+                    return Ok(existing_group);
+                }
+                Ordering::Less => {
+                    return Err(CryptoError::Mls(format!(
+                        "refusing delayed Welcome rollback from epoch {} to {}",
+                        existing_ctx.epoch().as_u64(),
+                        welcome_epoch.as_u64()
+                    )));
+                }
+                Ordering::Greater => {
+                    if !allow_newer_rejoin {
+                        return Err(CryptoError::Mls(format!(
+                            "group already joined at epoch {}; explicit rejoin_from_welcome_bytes required to adopt epoch {}",
+                            existing_ctx.epoch().as_u64(),
+                            welcome_epoch.as_u64()
+                        )));
+                    }
+                }
+            }
+        }
+
         let group = staged
             .into_group(&grp_provider)
             .map_err(|e| CryptoError::Mls(format!("enter group from Welcome failed: {e:?}")))?;
-        let gid = group.group_id().as_slice().to_vec();
+        if !is_last_resort {
+            self.provider
+                .storage()
+                .delete_key_package(&matched_ref)
+                .map_err(|e| {
+                    CryptoError::Mls(format!("consume local single-use KeyPackage failed: {e:?}"))
+                })?;
+        }
         if let Ok(Some(mut old_default)) = MlsGroup::load(self.provider.storage(), group.group_id())
         {
             let _ = old_default.delete(self.provider.storage());
@@ -511,14 +668,38 @@ impl MlsAgentClient {
     }
 
     /// Atomically adopt a verified [`StagedExternalCommit`] into `self.group_providers` after
-    /// the server CAS External Commit succeeds (`200 OK`), immediately retiring any prior
-    /// per-group provider AND deleting any legacy default-storage state for `group_id` so prior
-    /// epoch secrets cannot outlive a resync.
+    /// the server CAS External Commit succeeds (`200 OK`), refusing epoch rollbacks against any
+    /// already-joined authoritative state and immediately retiring any prior per-group provider
+    /// AND legacy default-storage state for `group_id` so prior epoch secrets cannot outlive a
+    /// resync.
     pub fn promote_staged_external_commit(
         &mut self,
         staged: StagedExternalCommit,
     ) -> Result<MlsGroup, CryptoError> {
-        let gid = staged.group.group_id().as_slice().to_vec();
+        let gid_obj = staged.group.group_id().clone();
+        let gid = gid_obj.as_slice().to_vec();
+        let existing_ctx: Option<GroupContext> = if let Some(prov) = self.group_providers.get(&gid)
+        {
+            prov.storage()
+                .group_context(&gid_obj)
+                .map_err(|e| {
+                    CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
+                })?
+        } else {
+            self.provider
+                .storage()
+                .group_context(&gid_obj)
+                .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
+        };
+        if let Some(ctx) = existing_ctx
+            && staged.group.epoch() <= ctx.epoch()
+        {
+            return Err(CryptoError::Mls(format!(
+                "refusing External Commit rollback from epoch {} to {}",
+                ctx.epoch().as_u64(),
+                staged.group.epoch().as_u64()
+            )));
+        }
         if let Ok(Some(mut old_default)) =
             MlsGroup::load(self.provider.storage(), staged.group.group_id())
         {

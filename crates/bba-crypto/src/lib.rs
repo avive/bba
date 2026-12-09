@@ -40,6 +40,7 @@ use hpke_rs_libcrux::HpkeLibcrux;
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
+use openmls_traits::storage::StorageProvider as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -1077,9 +1078,10 @@ pub struct MlsAgentClient {
 }
 
 impl MlsAgentClient {
-    /// Return the authoritative [`LibcruxMlsProvider`] owning `group`, verifying that a stale
-    /// superseded `MlsGroup` handle from an earlier epoch cannot read or mutate a newer
-    /// promoted per-group provider.
+    /// Return the authoritative [`LibcruxMlsProvider`] owning `group`, verifying via a
+    /// lightweight O(1) `GroupContext` read (never deserializing the full ratchet tree or group
+    /// secrets) that the group still exists in authoritative storage and that a stale superseded
+    /// `MlsGroup` handle from an earlier epoch cannot read or mutate a newer promoted provider.
     pub(crate) fn provider_for_group(
         &self,
         group: &MlsGroup,
@@ -1088,13 +1090,23 @@ impl MlsAgentClient {
             .group_providers
             .get(group.group_id().as_slice())
             .unwrap_or(&self.provider);
-        if let Ok(Some(stored)) = MlsGroup::load(prov.storage(), group.group_id())
-            && stored.epoch() != group.epoch()
-        {
+        let stored_ctx: GroupContext = prov
+            .storage()
+            .group_context(group.group_id())
+            .map_err(|e| CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}")))?
+            .ok_or_else(|| {
+                CryptoError::Mls("authoritative group state missing from provider storage".into())
+            })?;
+        if stored_ctx.group_id() != group.group_id() {
+            return Err(CryptoError::Mls(
+                "authoritative GroupContext group_id mismatch".into(),
+            ));
+        }
+        if stored_ctx.epoch() != group.epoch() {
             return Err(CryptoError::Mls(format!(
                 "stale MlsGroup handle at epoch {} cannot access group storage at epoch {}",
                 group.epoch().as_u64(),
-                stored.epoch().as_u64()
+                stored_ctx.epoch().as_u64()
             )));
         }
         Ok(prov)

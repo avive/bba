@@ -704,9 +704,10 @@ async fn cmd_channel_join_request(
                     continue;
                 }
             };
-            if profile.active_devices.is_empty() && idx > 0 {
+            if profile.active_devices.is_empty() {
+                let role = if idx == 0 { "channel SysOp" } else { "co-admin" };
                 eprintln!(
-                    "warning: co-admin `{admin_id}` has zero active devices; that co-admin will not be able to decrypt --note"
+                    "warning: {role} `{admin_id}` has zero active devices; that admin will not be able to decrypt --note"
                 );
                 continue;
             }
@@ -753,8 +754,8 @@ async fn cmd_channel_join_request(
         }
         if sealed_items.is_empty() {
             return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                "channel admins have zero active devices; cannot seal --note",
+                ErrorCode::ServiceUnavailable,
+                "channel admins have zero active devices; cannot seal --note right now",
             ));
         }
     }
