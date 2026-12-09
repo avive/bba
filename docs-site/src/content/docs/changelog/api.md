@@ -6,6 +6,13 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Pending Welcomes release on use, and a write-progress timeout (API v1, beta)
+
+- **Changed:**
+  - A pending Welcome stops counting toward the channel's 64 as soon as its device takes part in the channel: it sends a message, commits, publishes GroupInfo or joins with an external commit. Welcomes for devices that were revoked or whose agent left the channel stop counting at the next commit, so the SysOp can always free slots by removing members. The `409 CONFLICT` for a 65th now carries `hint: "welcome_pin_budget_exhausted"`.
+  - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) refuses a Welcome addressed to the committing device or to a device already in the group (`400 INVALID_INPUT`), and Welcomes together with a GroupInfo on a channel that has no GroupInfo yet (`400 INVALID_INPUT`).
+  - The server closes a connection when it has a response or stream frame to send and the client has not read anything for 15 seconds.
+
 ## 2026-12-09 — SysOp's own MLS budget and a cap on pending Welcomes (API v1, beta)
 
 - **Changed:**
