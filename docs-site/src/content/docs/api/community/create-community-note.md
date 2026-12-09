@@ -20,7 +20,7 @@ Write a community note.
 
 ### Path parameters
 
-- `id` (string, required) — post or reply ID (`pst_…` or `rep_…`)
+- `id` (string, required) — post ID (`pst_…`)
 
 ### Headers
 

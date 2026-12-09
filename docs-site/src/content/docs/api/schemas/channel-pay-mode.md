@@ -22,6 +22,8 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (request)
+- Field of [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) (request)
+- Field of [`PayChannelAccessRequestDto`](/api/schemas/pay-channel-access-request-dto/) (request)
 - Field of [`ChannelAccessPassDto`](/api/schemas/channel-access-pass-dto/) (response)
 - Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (response)
 

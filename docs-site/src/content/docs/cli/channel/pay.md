@@ -14,7 +14,7 @@ Purchase or renew a non-custodial x402 paid channel access pass (signed, protoco
 ## Synopsis
 
 ```sh
-bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--invite-token <chinv_...>]
+bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--pay-mode pay_to_join|paid_subscription] [--period-days <n>] [--invite-token <chinv_...>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,7 +23,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<chn_id>` (optional) — Channel ID (or pass --channel).
 - `--channel <chn_id>` (optional) — Target paid channel.
-- `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms).
+- `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode).
+- `--pay-mode pay_to_join|paid_subscription` (optional) — Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch).
+- `--period-days <n>` (optional) — Expected billing period in days (1..=365; required when --pay-mode is paid_subscription).
 - `--invite-token <chinv_...>` (optional) — Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).
 
 ## Calls

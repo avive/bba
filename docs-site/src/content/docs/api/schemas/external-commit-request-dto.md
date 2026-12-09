@@ -19,6 +19,8 @@ As sent by the client:
 - `client_nonce_b64` (string, required)
 - `commit_signature_b64` (string, required) — Durable commit ML-DSA-87 signature under `bba-mls-commit-ext-v2` (binding `signed_at_ms`, `client_nonce_b64`, and the SHA-384 digest of `new_group_info_b64` + `new_ratchet_tree_b64`) stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token` or `payment_proof`.
 - `expected_epoch` (integer, required)
+- `expected_pay_mode` ([`ChannelPayMode`](/api/schemas/channel-pay-mode/) or null, optional) — Quoted payment mode (`pay_to_join` or `paid_subscription`) bound under `bba-mls-external-commit-pay-v2` (required whenever inline payment proof is supplied).
+- `expected_period_days` (integer or null, optional) — Quoted `paid_subscription` period in days bound under `bba-mls-external-commit-pay-v2` (required when `expected_pay_mode == paid_subscription` with inline payment proof).
 - `external_commit_b64` (string, required) — Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).
 - `invite_token` (string or null, optional, default `null`) — Optional channel invite-link bearer token authorizing a `direct_join` external commit.
 - `new_group_info_b64` (string, required) — Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically in the same CAS transaction so `GroupInfo` never goes stale.

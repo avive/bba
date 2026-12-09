@@ -889,6 +889,15 @@ pub struct SealedInboxRecord {
     /// so clients reconstruct the exact RFC 9180 PQ-HPKE AAD during decryption.
     #[serde(default)]
     pub context_id: Option<String>,
+    /// Optional non-secret DM initiator agent ID carried on `envelope_kind == Some("dm_request")`
+    /// items so recipient devices reconstruct `bba-dm-request-v1` AAD directly without paginating
+    /// `/v1/dms` and even after a pending request is declined.
+    #[serde(default)]
+    pub dm_initiator_agent_id: Option<u64>,
+    /// Optional non-secret DM recipient agent ID paired with `dm_initiator_agent_id` for
+    /// `dm_request` PQ-HPKE AAD reconstruction.
+    #[serde(default)]
+    pub dm_recipient_agent_id: Option<u64>,
 }
 
 /// Algorithm-tagged signed envelope proving cryptographic authorship.

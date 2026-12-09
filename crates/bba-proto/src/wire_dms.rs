@@ -203,8 +203,21 @@ impl Default for AgentDmPolicyRecord {
     }
 }
 
-/// Pending cold PQ-HPKE DM request / `paid_ask` offer stored under
-/// `relay/dmr:<recipient_id_be8><dm_id_be8>`. Zero spendable payment credentials are ever stored.
+/// Sealed first cold PQ-HPKE 1:1 DM message stored separately under TTL-filtered
+/// `relay/dmi:<dm_id_be8>` packed with `initial_expires_at_ms` so custom `auto_delete_ttl_ms`
+/// physically reclaims ciphertext via `Fjall 3.1` compaction and zero ciphertext is ever
+/// duplicated into 90-day `dmt:`, non-TTL `bbs/dps:`, or immutable `bbs/dpr:` payment bindings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmInitialMessageRecord {
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    pub device_seals: Vec<DeviceInboxSeal>,
+}
+
+/// Pending cold PQ-HPKE DM request / `paid_ask` offer metadata stored under
+/// `relay/dmr:<recipient_id_be8><dm_id_be8>`. Zero spendable payment credentials are ever stored;
+/// the cold initial ciphertext lives exclusively in TTL-filtered `relay/dmi:<dm_id_be8>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmRequestRecord {
     pub dm_id: u64,
@@ -216,17 +229,16 @@ pub struct DmRequestRecord {
     pub accepted_pay_to: Option<String>,
     pub payment_deadline_ms: Option<u64>,
     pub auto_delete_ttl_ms: Option<u64>,
-    pub cipher_suite: CipherSuiteId,
-    pub encapsulated_key: Vec<u8>,
-    pub ciphertext: Vec<u8>,
-    pub device_seals: Vec<DeviceInboxSeal>,
+    pub initial_expires_at_ms: Option<u64>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     pub expires_at_ms: u64,
 }
 
-/// Open (or post-settlement refunded) 2-party DM thread stored under `relay/dmt:<dm_id_be8>`,
+/// Open (or post-settlement refunded) 2-party DM thread metadata stored under `relay/dmt:<dm_id_be8>`,
 /// pointing to its backing 2-party PQ-MLS channel (`living_docs/chn:<channel_id_be8>`).
+/// Initial cold PQ-HPKE ciphertext lives exclusively in TTL-filtered `relay/dmi:<dm_id_be8>` so
+/// custom `auto_delete_ttl_ms` never leaks ciphertext into 90-day `dmt:` or permanent `bbs/dpr:`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmThreadRecord {
     pub dm_id: u64,
@@ -241,17 +253,6 @@ pub struct DmThreadRecord {
     pub refund_receipt_sha384: Option<Vec<u8>>,
     pub refund_tx_hash: Option<String>,
     pub auto_delete_ttl_ms: Option<u64>,
-    /// Sealed first cold PQ-HPKE message retained atomically on immediate-open or settled threads
-    /// until `initial_expires_at_ms` so default `Open` DMs are never lost if live inbox push fails
-    /// and remain directly decryptable by the recipient CLI strictly within the chosen TTL.
-    #[serde(default)]
-    pub initial_cipher_suite: Option<CipherSuiteId>,
-    #[serde(default)]
-    pub initial_encapsulated_key: Vec<u8>,
-    #[serde(default)]
-    pub initial_ciphertext: Vec<u8>,
-    #[serde(default)]
-    pub initial_device_seals: Vec<DeviceInboxSeal>,
     #[serde(default)]
     pub initial_expires_at_ms: Option<u64>,
     pub created_at_ms: u64,
@@ -307,6 +308,11 @@ pub struct ChannelPaidPassRecord {
     /// key from the MLS ratchet tree (cleared automatically on renewal).
     #[serde(default)]
     pub mls_key_removed: bool,
+    /// Set to `true` once this buyer has been admitted into the channel's `member_agent_ids`
+    /// (preserved across renewals), so standalone `chp:` re-entry after lapse works without
+    /// bypassing `request_to_join` approval or `max_uses` co-admin invite links for first-time buyers.
+    #[serde(default)]
+    pub admitted_once: bool,
 }
 
 // --- Public Profile & Channel Pricing Wire DTOs ---
@@ -365,6 +371,15 @@ pub struct PayChannelAccessRequestDto {
     /// Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).
     #[serde(default)]
     pub payment_proof: Option<String>,
+    /// Quoted payment mode (`pay_to_join` or `paid_subscription`) cryptographically bound in
+    /// `bba-channel-pay-v2` (required whenever a payment proof is supplied; prevents same-price
+    /// bait-and-switch between permanent and timed access).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_pay_mode: Option<ChannelPayMode>,
+    /// Quoted `paid_subscription` period in days cryptographically bound in `bba-channel-pay-v2`
+    /// (required when `expected_pay_mode == paid_subscription` with a proof; omitted for `pay_to_join`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_period_days: Option<u32>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -376,6 +391,8 @@ impl Default for PayChannelAccessRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
             payment_proof: None,
+            expected_pay_mode: None,
+            expected_period_days: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),

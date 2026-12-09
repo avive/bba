@@ -185,18 +185,24 @@ pub fn canonical_channel_update_with_pay_v2_bytes(
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/access/pay`
-/// (label `bba-channel-pay-v2`).
+/// (label `bba-channel-pay-v2`), binding quoted `expected_pay_mode` and `expected_period_days`
+/// alongside `payment_proof` so a same-price edit from `pay_to_join` to `paid_subscription` (or
+/// shortening `period_days`) cannot charge a buyer for worse terms.
 #[must_use]
 pub fn canonical_channel_pay_v2_bytes(
     suite: CipherSuiteId,
     channel_id: u64,
     payment_proof: &str,
+    expected_pay_mode: Option<ChannelPayMode>,
+    expected_period_days: Option<u32>,
     signed_at_ms: u64,
     client_nonce: &[u8],
 ) -> Vec<u8> {
     let mut out = begin_header("bba-channel-pay-v2", 2, suite);
     out.extend_from_slice(&channel_id.to_be_bytes());
     push_lp(&mut out, payment_proof.as_bytes());
+    push_opt_str(&mut out, expected_pay_mode.map(ChannelPayMode::as_str));
+    push_opt_u32(&mut out, expected_period_days);
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out
@@ -205,16 +211,21 @@ pub fn canonical_channel_pay_v2_bytes(
 /// Extended `protocol_version = 2` canonical signing input for inline paid
 /// `POST /v1/channels/{id}/mls/external-commit` when supplying `payment_proof` or
 /// `PAYMENT-SIGNATURE` (label `bba-mls-external-commit-pay-v2`), binding the full
-/// `bba-mls-external-commit-v2` payload plus `payment_proof`.
+/// `bba-mls-external-commit-v2` payload plus `payment_proof`, `expected_pay_mode`, and
+/// `expected_period_days`.
 #[must_use]
 pub fn canonical_mls_external_commit_with_pay_v2_bytes(
     base: &ExternalCommitV2SignInput<'_>,
     payment_proof: &str,
+    expected_pay_mode: Option<ChannelPayMode>,
+    expected_period_days: Option<u32>,
 ) -> Vec<u8> {
     let base_bytes = crate::signing_mls::canonical_mls_external_commit_v2_bytes(base);
     let mut out = begin_header("bba-mls-external-commit-pay-v2", 2, base.suite);
     push_lp(&mut out, &base_bytes);
     push_lp(&mut out, payment_proof.as_bytes());
+    push_opt_str(&mut out, expected_pay_mode.map(ChannelPayMode::as_str));
+    push_opt_u32(&mut out, expected_period_days);
     out
 }
 

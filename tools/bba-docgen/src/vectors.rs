@@ -37,7 +37,8 @@ use bba_crypto::{
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
     canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
-    canonical_mls_commit_bytes, canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
+    canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
     canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
@@ -1205,6 +1206,27 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
+            label: "bba-mls-commit-expiry-cleanup-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/mls/commit"],
+            cases: vec![(
+                "expired_subscriber_key_cut",
+                v2(json!({
+                    "channel_id": channel,
+                    "expected_epoch": 7,
+                    "add_agent_ids": [],
+                    "remove_agent_ids": [other_agent],
+                    "remove_if_expired_only": true,
+                    "commit_ciphertext_b64": ciphertext,
+                    "new_group_info_b64": encap,
+                    "new_ratchet_tree_b64": ciphertext,
+                    "welcomes": [],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
             label: "bba-mls-group-info-v2",
             key: KeyRole::Device,
             routes: &["PUT /v1/channels/{id}/mls/group-info"],
@@ -1407,15 +1429,29 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-channel-pay-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/channels/{id}/access/pay"],
-            cases: vec![(
-                "pay_channel_pass",
-                v2(json!({
-                    "channel_id": channel,
-                    "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
+            cases: vec![
+                (
+                    "pay_channel_pass_subscription",
+                    v2(json!({
+                        "channel_id": channel,
+                        "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                        "expected_pay_mode": "paid_subscription",
+                        "expected_period_days": 30,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "pay_channel_pass_one_time",
+                    v2(json!({
+                        "channel_id": channel,
+                        "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                        "expected_pay_mode": "pay_to_join",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-mls-external-commit-pay-v2",
@@ -1431,6 +1467,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "new_group_info_b64": encap,
                     "new_ratchet_tree_b64": ciphertext,
                     "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                    "expected_pay_mode": "paid_subscription",
+                    "expected_period_days": 30,
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -1611,6 +1649,11 @@ impl F<'_> {
     }
     fn parse<T: DeserializeOwned>(&self, k: &str) -> Result<T, String> {
         serde_json::from_value(self.req(k)?.clone()).map_err(|e| format!("`{k}`: {e}"))
+    }
+    fn opt_parse<T: DeserializeOwned>(&self, k: &str) -> Result<Option<T>, String> {
+        self.get(k)
+            .map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("`{k}`: {e}")))
+            .transpose()
     }
     fn pv(&self) -> Result<u16, String> {
         u16::try_from(self.u("protocol_version")?)
@@ -2211,7 +2254,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-mls-commit-ext-v2" => {
+        "bba-mls-commit-ext-v2" | "bba-mls-commit-expiry-cleanup-v2" => {
             let suite = f.require_v2()?;
             let adds = f.ids("add_agent_ids", IdKind::Agent)?;
             let removes = f.ids("remove_agent_ids", IdKind::Agent)?;
@@ -2244,7 +2287,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .collect();
             let welcomes_digest = (!sign_w.is_empty()).then(|| mls_welcomes_digest_sha384(&sign_w));
             let nonce = f.bytes("client_nonce_b64")?;
-            canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+            let sign_input = MlsCommitExtV2SignInput {
                 suite,
                 channel_id: f.id("channel_id", IdKind::Channel)?,
                 expected_epoch: f.u("expected_epoch")?,
@@ -2256,7 +2299,17 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 welcomes_digest_sha384: welcomes_digest.as_ref(),
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
-            })
+            };
+            if label == "bba-mls-commit-expiry-cleanup-v2" {
+                let remove_if_expired_only = f
+                    .get("remove_if_expired_only")
+                    .map(|_| f.b("remove_if_expired_only"))
+                    .transpose()?
+                    .unwrap_or(true);
+                canonical_mls_commit_expiry_cleanup_v2_bytes(&sign_input, remove_if_expired_only)
+            } else {
+                canonical_mls_commit_ext_v2_bytes(&sign_input)
+            }
         }
         "bba-mls-group-info-v2" => canonical_mls_group_info_v2_bytes(
             f.require_v2()?,
@@ -2547,19 +2600,33 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 },
             )
         }
-        "bba-channel-pay-v2" => canonical_channel_pay_v2_bytes(
-            f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
-            f.s("payment_proof")?,
-            f.u("signed_at_ms")?,
-            &f.bytes("client_nonce_b64")?,
-        ),
+        "bba-channel-pay-v2" => {
+            let expected_pay_mode = f.opt_parse::<ChannelPayMode>("expected_pay_mode")?;
+            let expected_period_days = match f.opt_u("expected_period_days")? {
+                Some(v) => Some(u32::try_from(v).map_err(|_| "expected_period_days exceeds u32")?),
+                None => None,
+            };
+            canonical_channel_pay_v2_bytes(
+                f.require_v2()?,
+                f.id("channel_id", IdKind::Channel)?,
+                f.s("payment_proof")?,
+                expected_pay_mode,
+                expected_period_days,
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
         "bba-mls-external-commit-pay-v2" => {
             let suite = f.require_v2()?;
             let ext_commit = f.bytes("external_commit_b64")?;
             let new_gi = f.bytes("new_group_info_b64")?;
             let new_tree = f.opt_bytes("new_ratchet_tree_b64")?;
             let nonce = f.bytes("client_nonce_b64")?;
+            let expected_pay_mode = f.opt_parse::<ChannelPayMode>("expected_pay_mode")?;
+            let expected_period_days = match f.opt_u("expected_period_days")? {
+                Some(v) => Some(u32::try_from(v).map_err(|_| "expected_period_days exceeds u32")?),
+                None => None,
+            };
             canonical_mls_external_commit_with_pay_v2_bytes(
                 &ExternalCommitV2SignInput {
                     suite,
@@ -2574,6 +2641,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     client_nonce: &nonce,
                 },
                 f.s("payment_proof")?,
+                expected_pay_mode,
+                expected_period_days,
             )
         }
         "bba-dm-request-v2" => {

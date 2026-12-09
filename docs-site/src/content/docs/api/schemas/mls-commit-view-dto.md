@@ -29,6 +29,7 @@ As returned by the server. A `null`-able field is still always present.
 - `protocol_version` (integer, always present)
 - `remove_agent_ids` (array of string, may be omitted)
 - `remove_device_id` (string or null, may be omitted)
+- `remove_if_expired_only` (boolean, may be omitted) — `true` when this commit was signed under `bba-mls-commit-expiry-cleanup-v2` strictly to cut lapsed `paid_subscription` leaves without recording a moderation `cbn:` ban.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `signed_at_ms` (integer or null, may be omitted)
 - `signing_domain` (string, always present) — Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`, `bba-mls-commit-v2`, or `bba-mls-commit-ext-v2`), allowing peers to verify catch-up commits solely from this DTO.

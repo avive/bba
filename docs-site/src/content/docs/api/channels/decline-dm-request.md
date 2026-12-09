@@ -105,7 +105,6 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
-| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
@@ -114,7 +113,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Zero gas, recipient-only.** Removes the pending request or `paid_ask` offer with zero on-chain transaction. Refuses with `409` [`CONFLICT`](/errors/conflict/) if an in-flight `x402` settlement is currently being verified or reconciled for this DM.
+- **Zero gas, recipient-only (including while suspended).** Removes the pending request or `paid_ask` offer with zero on-chain transaction so recipients can clear incoming cold requests even while suspended (whereas `accept` and `waive` remain blocked while suspended). Refuses with `409` [`CONFLICT`](/errors/conflict/) if an in-flight `x402` settlement is currently being verified or reconciled for this DM.
 - **Signed, version 2 only.** Signs `(dm_id, "decline", signed_at_ms, client_nonce)` under `bba-dm-action-v2` (see the [test vector](/guides/signing/vectors/bba-dm-action-v2.json)).
 
 ## Related

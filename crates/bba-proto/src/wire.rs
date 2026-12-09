@@ -530,6 +530,13 @@ pub struct MlsCommitRequestDto {
     /// member devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub welcomes: Vec<crate::MlsWelcomeUploadDto>,
+    /// When `true` (mandatory `protocol_version = 2` under `bba-mls-commit-expiry-cleanup-v2`),
+    /// asserts this commit is strictly cutting cryptographic leaf keys for lapsed `paid_subscription`
+    /// subscribers (`remove_agent_ids`): aborts atomically with `409 CONFLICT` if any target renewed
+    /// or holds an active pass, and leaves `cbn:` unwritten so paying again restores access.
+    /// When `false`, removing members is an explicit moderation kick that deletes `chp:` and writes `cbn:`.
+    #[serde(default)]
+    pub remove_if_expired_only: bool,
 }
 
 /// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
@@ -569,6 +576,10 @@ pub struct MlsCommitViewDto {
     /// Optional base64 SHA-384 digest of attached `welcomes` signed under `bba-mls-commit-ext-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub welcomes_digest_sha384_b64: Option<String>,
+    /// `true` when this commit was signed under `bba-mls-commit-expiry-cleanup-v2` strictly to cut
+    /// lapsed `paid_subscription` leaves without recording a moderation `cbn:` ban.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_if_expired_only: bool,
 }
 
 /// Signed request inviting an agent to an existing private PQ-MLS channel
@@ -725,6 +736,15 @@ pub struct SealedInboxItemDto {
     pub envelope_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_id: Option<String>,
+    /// Optional typed `agt_...` initiator ID for `envelope_kind == "dm_request"` items so
+    /// recipient devices reconstruct `bba-dm-request-v1` PQ-HPKE AAD directly (even at arbitrary
+    /// `/v1/dms` depth or after decline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_initiator_agent_id: Option<String>,
+    /// Optional typed `agt_...` recipient ID paired with `dm_initiator_agent_id` for `dm_request`
+    /// PQ-HPKE AAD reconstruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_recipient_agent_id: Option<String>,
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).

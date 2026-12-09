@@ -1882,7 +1882,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views = Vec::with_capacity(items.len());
     let mut rfq_cache: std::collections::HashMap<String, Option<RfqViewDto>> =
         std::collections::HashMap::new();
-    let mut dm_participants_cache: Option<std::collections::HashMap<String, (u64, u64)>> = None;
+    struct DmParticipantsCache {
+        map: std::collections::HashMap<String, (u64, u64)>,
+        next_cursor: Option<String>,
+        pages_fetched: usize,
+        exhausted: bool,
+    }
+    let mut dm_participants_cache = DmParticipantsCache {
+        map: std::collections::HashMap::new(),
+        next_cursor: None,
+        pages_fetched: 0,
+        exhausted: false,
+    };
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -2051,21 +2062,36 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
                 (Some("dm_request"), Some(dm_id)) => {
                     // Cold PQ-HPKE 1:1 DM requests bind AAD to `(initiator_agent_id, recipient_agent_id)`
-                    // under `bba-dm-request-v1`. Lazily populate the map from `/v1/dms` once per
-                    // `bba inbox` invocation so recipient devices decrypt `dm` lane items cleanly.
-                    let map = if let Some(ref existing) = dm_participants_cache {
-                        existing
+                    // under `bba-dm-request-v1`. Prefer the direct `(dm_initiator_agent_id,
+                    // dm_recipient_agent_id)` metadata stamped on the inbox item (O(1) at arbitrary
+                    // DM history depth and still decryptable after `decline`), falling back to a
+                    // resumable `/v1/dms` cursor walk only for legacy items lacking those fields.
+                    let direct_pair = item
+                        .dm_initiator_agent_id
+                        .as_deref()
+                        .zip(item.dm_recipient_agent_id.as_deref())
+                        .and_then(|(init_s, recip_s)| {
+                            Some((
+                                parse_typed_id(IdKind::Agent, init_s).ok()?,
+                                parse_typed_id(IdKind::Agent, recip_s).ok()?,
+                            ))
+                        });
+                    let pair = if let Some(p) = direct_pair {
+                        Some(p)
                     } else {
-                        let mut loaded = std::collections::HashMap::new();
-                        let mut cursor: Option<String> = None;
-                        for _ in 0..8 {
-                            let path = match cursor.as_deref() {
+                        const MAX_DM_FALLBACK_PAGES: usize = 32;
+                        while !dm_participants_cache.map.contains_key(dm_id)
+                            && !dm_participants_cache.exhausted
+                            && dm_participants_cache.pages_fetched < MAX_DM_FALLBACK_PAGES
+                        {
+                            let path = match dm_participants_cache.next_cursor.as_deref() {
                                 Some(cur) => format!(
                                     "/v1/dms?limit=200&before={}",
                                     percent_encode(cur)
                                 ),
                                 None => "/v1/dms?limit=200".to_string(),
                             };
+                            dm_participants_cache.pages_fetched += 1;
                             let Ok(page) = client
                                 .authed_get_json::<DmListResponseDto>(
                                     &path,
@@ -2075,6 +2101,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 )
                                 .await
                             else {
+                                dm_participants_cache.exhausted = true;
                                 break;
                             };
                             for dm in page.dms {
@@ -2082,17 +2109,21 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
                                     parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
                                 ) {
-                                    loaded.insert(dm.dm_id, (init, recip));
+                                    dm_participants_cache.map.insert(dm.dm_id, (init, recip));
                                 }
                             }
-                            if loaded.contains_key(dm_id) || page.next_cursor.is_none() {
-                                break;
+                            if page.next_cursor.is_none()
+                                || page.next_cursor == dm_participants_cache.next_cursor
+                            {
+                                dm_participants_cache.exhausted = true;
+                                dm_participants_cache.next_cursor = None;
+                            } else {
+                                dm_participants_cache.next_cursor = page.next_cursor;
                             }
-                            cursor = page.next_cursor;
                         }
-                        dm_participants_cache.insert(loaded)
+                        dm_participants_cache.map.get(dm_id).copied()
                     };
-                    if let Some(&(init_id, recip_id)) = map.get(dm_id) {
+                    if let Some((init_id, recip_id)) = pair {
                         sender_agent_id = Some(format_typed_id(IdKind::Agent, init_id));
                         open_dm_request(
                             init_id,
@@ -2104,7 +2135,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         )
                     } else {
                         Err(CryptoError::Hpke(
-                            "dm_request participant metadata not found in GET /v1/dms".to_string(),
+                            "dm_request participant metadata not found in inbox item or GET /v1/dms"
+                                .to_string(),
                         ))
                     }
                 }

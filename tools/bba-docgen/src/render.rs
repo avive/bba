@@ -137,6 +137,7 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
             "post, reply or listing ID (`pst_…`, `rep_…` or `mkt_…`)"
         }
         ("posts", _) if path.contains("/replies") => "parent post ID (`pst_…`)",
+        ("posts", _) if path.contains("/notes") => "post ID (`pst_…`)",
         ("posts", _) => "post or reply ID (`pst_…` or `rep_…`)",
         ("notes", _) => "community note ID (`not_…`)",
         ("flags", _) => "flagged item ID (`pst_…`, `rep_…`, or `mkt_…`)",

@@ -12,9 +12,10 @@ use crate::{
 use bba_crypto::{
     canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
     canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
-    mls_group_info_bundle_digest_sha384, random_bytes, ChannelPayConfigSignInput,
-    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, MlsCommitExtV2SignInput,
+    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
+    canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
+    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    MlsCommitExtV2SignInput,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAccessPassDto,
@@ -597,6 +598,8 @@ async fn cmd_channel_pay(
     let mut channel: Option<String> = None;
     let mut proof: Option<String> = None;
     let mut invite_token: Option<String> = None;
+    let mut expected_pay_mode: Option<ChannelPayMode> = None;
+    let mut expected_period_days: Option<u32> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -607,6 +610,18 @@ async fn cmd_channel_pay(
             Long("channel") => channel = Some(next_str(parser)?),
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
+            Long("pay-mode") => {
+                expected_pay_mode = Some(match next_str(parser)?.as_str() {
+                    "pay_to_join" => ChannelPayMode::PayToJoin,
+                    "paid_subscription" => ChannelPayMode::PaidSubscription,
+                    other => {
+                        return Err(bad_input(format!(
+                            "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
+                        )));
+                    }
+                });
+            }
+            Long("period-days") => expected_period_days = Some(next_parse(parser)?),
             Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -617,12 +632,40 @@ async fn cmd_channel_pay(
     }
     let channel = channel.ok_or_else(|| {
         bad_input(
-            "usage: bba channel pay <chn_id> [--proof <x402-proof>] [--invite-token <chinv_...>]",
+            "usage: bba channel pay <chn_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <chinv_...>]",
         )
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
+    if !effective_proof.is_empty() {
+        match expected_pay_mode {
+            Some(ChannelPayMode::PayToJoin) => {
+                if expected_period_days.is_some() {
+                    return Err(bad_input(
+                        "--period-days must be omitted when --pay-mode is pay_to_join",
+                    ));
+                }
+            }
+            Some(ChannelPayMode::PaidSubscription) => {
+                let days = expected_period_days.ok_or_else(|| {
+                    bad_input("--period-days <1..=365> is required when --pay-mode is paid_subscription")
+                })?;
+                if !(1..=365).contains(&days) {
+                    return Err(bad_input("--period-days must be between 1 and 365"));
+                }
+            }
+            Some(ChannelPayMode::Free) | None => {
+                return Err(bad_input(
+                    "--pay-mode pay_to_join|paid_subscription is required when passing --proof",
+                ));
+            }
+        }
+    } else if expected_pay_mode.is_some() || expected_period_days.is_some() {
+        return Err(bad_input(
+            "--pay-mode and --period-days require --proof <x402-proof>",
+        ));
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -632,6 +675,8 @@ async fn cmd_channel_pay(
         CipherSuiteId::MlDsa87,
         channel_raw,
         effective_proof,
+        expected_pay_mode,
+        expected_period_days,
         signed_at_ms,
         &client_nonce,
     );
@@ -644,6 +689,8 @@ async fn cmd_channel_pay(
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+        expected_pay_mode,
+        expected_period_days,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
@@ -738,6 +785,7 @@ async fn cmd_channel_remove_member(
     let mut group_info_file: Option<PathBuf> = None;
     let mut ratchet_tree_file: Option<PathBuf> = None;
     let mut new_active_device_leaves: Option<u32> = None;
+    let mut remove_if_expired_only = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -758,6 +806,7 @@ async fn cmd_channel_remove_member(
             Long("new-active-device-leaves") => {
                 new_active_device_leaves = Some(next_parse(parser)?);
             }
+            Long("expired-only") => remove_if_expired_only = true,
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to channel remove-member: {other:?}"
@@ -841,7 +890,7 @@ async fn cmd_channel_remove_member(
     } else {
         (None, None)
     };
-    let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+    let commit_sign_input = MlsCommitExtV2SignInput {
         suite: CipherSuiteId::MlDsa87,
         channel_id: channel_raw,
         expected_epoch,
@@ -853,7 +902,12 @@ async fn cmd_channel_remove_member(
         welcomes_digest_sha384: None,
         signed_at_ms: ts,
         client_nonce: &nonce,
-    });
+    };
+    let commit_sign = if remove_if_expired_only {
+        canonical_mls_commit_expiry_cleanup_v2_bytes(&commit_sign_input, true)
+    } else {
+        canonical_mls_commit_ext_v2_bytes(&commit_sign_input)
+    };
     let commit_sig = signer
         .sign_bytes(&commit_sign)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -869,6 +923,7 @@ async fn cmd_channel_remove_member(
         add_agent_ids: Vec::new(),
         remove_agent_ids: remove_strs,
         remove_device_id: None,
+        remove_if_expired_only,
         commit_ciphertext_b64: b64_encode(&commit_bytes),
         author_signature_b64: author_sig_b64,
         signed_at_ms,

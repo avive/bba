@@ -1042,7 +1042,21 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<x402-proof>"),
                 false,
                 Some("proof"),
-                "x402 v2 payment proof (omit to discover 402 payment terms).",
+                "x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode).",
+            ),
+            flag(
+                "--pay-mode",
+                Some("pay_to_join|paid_subscription"),
+                false,
+                Some("paid_subscription"),
+                "Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch).",
+            ),
+            flag(
+                "--period-days",
+                Some("<n>"),
+                false,
+                Some("30"),
+                "Expected billing period in days (1..=365; required when --pay-mode is paid_subscription).",
             ),
             flag(
                 "--invite-token",
@@ -1134,6 +1148,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("2"),
                 "Optional active leaf count after removal (derived from GroupInfo tree when supplied).",
+            ),
+            switch(
+                "--expired-only",
+                "Subscription-expiry key-cut only (signed under bba-mls-commit-expiry-cleanup-v2; rejects 409 if any target renewed and never writes a moderation ban).",
             ),
         ],
         &["POST /v1/channels/{id}/mls/commit"],

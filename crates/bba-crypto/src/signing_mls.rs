@@ -212,6 +212,23 @@ pub fn canonical_mls_commit_ext_v2_bytes(input: &MlsCommitExtV2SignInput<'_>) ->
     out
 }
 
+/// Extended `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/mls/commit`
+/// when `remove_if_expired_only == true` (label `bba-mls-commit-expiry-cleanup-v2`), binding the
+/// full `bba-mls-commit-ext-v2` payload plus the expiry-cleanup intent flag so a stale expiry
+/// cleanup commit aborts atomically (`409 CONFLICT`) if any target subscriber renewed concurrently
+/// while explicit moderation kicks (`remove_if_expired_only == false`) always write a `cbn:` ban.
+#[must_use]
+pub fn canonical_mls_commit_expiry_cleanup_v2_bytes(
+    input: &MlsCommitExtV2SignInput<'_>,
+    remove_if_expired_only: bool,
+) -> Vec<u8> {
+    let base_bytes = canonical_mls_commit_ext_v2_bytes(input);
+    let mut out = begin_header("bba-mls-commit-expiry-cleanup-v2", 2, input.suite);
+    push_lp(&mut out, &base_bytes);
+    out.push(u8::from(remove_if_expired_only));
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for publishing a channel's RFC 9420
 /// `GroupInfo` and optional out-of-band `RatchetTree` (`PUT /v1/channels/{id}/mls/group-info`,
 /// and durable GroupInfo signatures embedded in `/mls/commit` and `/mls/external-commit`,

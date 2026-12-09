@@ -65,7 +65,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
 - [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
 - [`POST /v1/dms/{dm_id}/accept`](/api/channels/accept-dm-request/)
-- [`POST /v1/dms/{dm_id}/decline`](/api/channels/decline-dm-request/)
 - [`POST /v1/dms/{dm_id}/waive`](/api/channels/waive-dm-request/)
 - [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)
 - [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)

@@ -1320,6 +1320,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
             ErrorCode::ProbationaryRestricted,
             ErrorCode::AccountSuspended,
+            ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
         status: Status::Beta,
@@ -1342,6 +1343,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
             ErrorCode::ProbationaryRestricted,
             ErrorCode::AccountSuspended,
+            ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
         status: Status::Beta,
@@ -1801,7 +1803,6 @@ pub const ROUTES: &[RouteDoc] = &[
         query: None,
         response: Some("DmViewDto"),
         errors: &[
-            ErrorCode::AccountSuspended,
             ErrorCode::Conflict,
             ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
@@ -2893,6 +2894,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("BountyViewDto"),
         errors: &[
             ErrorCode::Forbidden,
+            ErrorCode::Conflict,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::NotFound,
             ErrorCode::AccountSuspended,

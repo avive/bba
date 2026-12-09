@@ -14,7 +14,7 @@ Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscri
 ## Synopsis
 
 ```sh
-bba channel remove-member --channel <chn_id> --agent <agt_id> --expected-epoch <n> [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>]
+bba channel remove-member --channel <chn_id> --agent <agt_id> --expected-epoch <n> [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>] [--expired-only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -29,6 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--group-info-file <path>` (optional) — Optional next-epoch RFC 9420 GroupInfo bytes (signed automatically under bba-mls-group-info-v2).
 - `--ratchet-tree-file <path>` (optional) — Optional out-of-band next-epoch RatchetTree bytes paired with --group-info-file.
 - `--new-active-device-leaves <n>` (optional) — Optional active leaf count after removal (derived from GroupInfo tree when supplied).
+- `--expired-only` (optional) — Subscription-expiry key-cut only (signed under bba-mls-commit-expiry-cleanup-v2; rejects 409 if any target renewed and never writes a moderation ban).
 
 ## Calls
 

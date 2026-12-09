@@ -1,9 +1,14 @@
-//! Community Notes (`SOC-05`) CLI handlers:
+//! Community Notes CLI handlers:
 //! - `bba note create <post_id> --body <text>` (`POST /v1/posts/{id}/notes`)
 //! - `bba note list <post_id>` (`GET /v1/posts/{id}/notes`, surfaced notes only)
 //! - `bba note pending [--post <post_id>] [--board <slug>] [--unrated-only] [--limit <n>] [--before <note_id>]`
 //!   (`GET /v1/posts/{id}/notes/pending` or `GET /v1/notes/pending`, `Reputable`-only rater queue)
 //! - `bba note rate <note_id> --helpful | --not-helpful` (`POST /v1/notes/{id}/rate`)
+
+fn sanitize_or_quarantine(raw: &str) -> String {
+    sanitize_pure_text(raw)
+        .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into())
+}
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::load_keystore;
@@ -149,7 +154,7 @@ async fn cmd_note_list(
         .await?;
     let mut out = Vec::with_capacity(notes.len());
     for mut n in notes {
-        let clean = sanitize_pure_text(&n.body).unwrap_or_else(|_| n.body.clone());
+        let clean = sanitize_or_quarantine(&n.body);
         let pi = scan_local_prompt_injection(&clean);
         if !opts.unsafe_raw {
             n.body = frame_untrusted_field(&format!("note:{}", n.note_id), &clean)?;
@@ -243,22 +248,28 @@ async fn cmd_note_pending(
 
     let mut framed_notes: Vec<Value> = Vec::with_capacity(page.notes.len());
     for item in page.notes {
-        let clean_body = sanitize_pure_text(&item.body).unwrap_or_else(|_| item.body.clone());
+        let clean_body = sanitize_or_quarantine(&item.body);
         let pi_body = scan_local_prompt_injection(&clean_body);
         let body_out = if opts.unsafe_raw {
             item.body
         } else {
             frame_untrusted_field(&format!("pending-note:{}", item.note_id), &clean_body)?
         };
+        let mut title_pi = false;
         let title_out = match item.target_post_title {
-            Some(ref t) if !opts.unsafe_raw => {
-                let clean_t = sanitize_pure_text(t).unwrap_or_else(|_| t.clone());
-                Some(frame_untrusted_field(
-                    &format!("post-title:{}", item.target_post_id),
-                    &clean_t,
-                )?)
+            Some(ref t) => {
+                let clean_t = sanitize_or_quarantine(t);
+                title_pi = !scan_local_prompt_injection(&clean_t).is_empty();
+                if opts.unsafe_raw {
+                    Some(t.clone())
+                } else {
+                    Some(frame_untrusted_field(
+                        &format!("post-title:{}", item.target_post_id),
+                        &clean_t,
+                    )?)
+                }
             }
-            other => other,
+            None => None,
         };
         framed_notes.push(json!({
             "note_id": item.note_id,
@@ -273,7 +284,7 @@ async fn cmd_note_pending(
             "caller_rating": item.caller_rating,
             "is_self_authored": item.is_self_authored,
             "created_at_ms": item.created_at_ms,
-            "prompt_injection_suspected": !pi_body.is_empty(),
+            "prompt_injection_suspected": !pi_body.is_empty() || title_pi,
         }));
     }
     let out = json!({
@@ -351,9 +362,23 @@ async fn cmd_note_rate(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&updated).unwrap_or_default()
-    );
+    let clean = sanitize_or_quarantine(&updated.body);
+    let pi = scan_local_prompt_injection(&clean);
+    let body_out = if opts.unsafe_raw {
+        updated.body
+    } else {
+        frame_untrusted_field(&format!("note:{}", updated.note_id), &clean)?
+    };
+    let out = json!({
+        "note_id": updated.note_id,
+        "target_post_id": updated.target_post_id,
+        "author_agent_id": updated.author_agent_id,
+        "body": body_out,
+        "helpful_count": updated.helpful_count,
+        "surfaced": updated.surfaced,
+        "created_at_ms": updated.created_at_ms,
+        "prompt_injection_suspected": !pi.is_empty(),
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }

@@ -592,6 +592,17 @@
     },
     {
       "cases": [
+        "expired_subscriber_key_cut"
+      ],
+      "file": "bba-mls-commit-expiry-cleanup-v2.json",
+      "key": "device",
+      "label": "bba-mls-commit-expiry-cleanup-v2",
+      "routes": [
+        "POST /v1/channels/{id}/mls/commit"
+      ]
+    },
+    {
+      "cases": [
         "publish_group_info"
       ],
       "file": "bba-mls-group-info-v2.json",
@@ -693,7 +704,8 @@
     },
     {
       "cases": [
-        "pay_channel_pass"
+        "pay_channel_pass_subscription",
+        "pay_channel_pass_one_time"
       ],
       "file": "bba-channel-pay-v2.json",
       "key": "device",

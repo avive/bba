@@ -477,6 +477,14 @@ pub struct ExternalCommitRequestDto {
     /// (alternatively pass via `PAYMENT-SIGNATURE` HTTP header or pre-pay via `POST /access/pay`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payment_proof: Option<String>,
+    /// Quoted payment mode (`pay_to_join` or `paid_subscription`) bound under
+    /// `bba-mls-external-commit-pay-v2` (required whenever inline payment proof is supplied).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_pay_mode: Option<crate::ChannelPayMode>,
+    /// Quoted `paid_subscription` period in days bound under `bba-mls-external-commit-pay-v2`
+    /// (required when `expected_pay_mode == paid_subscription` with inline payment proof).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_period_days: Option<u32>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     /// Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
@@ -503,6 +511,8 @@ impl Default for ExternalCommitRequestDto {
             new_ratchet_tree_b64: None,
             invite_token: None,
             payment_proof: None,
+            expected_pay_mode: None,
+            expected_period_days: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),

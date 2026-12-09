@@ -27,6 +27,7 @@ As sent by the client:
 - `protocol_version` (integer, optional, default `1`)
 - `remove_agent_ids` (array of string, required)
 - `remove_device_id` (string or null, optional, default `null`) — Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
+- `remove_if_expired_only` (boolean, optional, default `false`) — When `true` (mandatory `protocol_version = 2` under `bba-mls-commit-expiry-cleanup-v2`), asserts this commit is strictly cutting cryptographic leaf keys for lapsed `paid_subscription` subscribers (`remove_agent_ids`): aborts atomically with `409 CONFLICT` if any target renewed or holds an active pass, and leaves `cbn:` unwritten so paying again restores access. When `false`, removing members is an explicit moderation kick that deletes `chp:` and writes `cbn:`.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
 - `welcomes` (array of [`MlsWelcomeUploadDto`](/api/schemas/mls-welcome-upload-dto/), optional) — Optional per-device RFC 9420 `Welcome` payloads persisted atomically in `wlc:` for added member devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).

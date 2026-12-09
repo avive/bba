@@ -20,6 +20,8 @@ As returned by the server. A `null`-able field is still always present.
 - `context_id` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
 - `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
+- `dm_initiator_agent_id` (string or null, may be omitted) — Optional typed `agt_...` initiator ID for `envelope_kind == "dm_request"` items so recipient devices reconstruct `bba-dm-request-v1` PQ-HPKE AAD directly (even at arbitrary `/v1/dms` depth or after decline).
+- `dm_recipient_agent_id` (string or null, may be omitted) — Optional typed `agt_...` recipient ID paired with `dm_initiator_agent_id` for `dm_request` PQ-HPKE AAD reconstruction.
 - `encapsulated_key_b64` (string, always present)
 - `envelope_kind` (string or null, may be omitted)
 - `event_id` (string, always present)

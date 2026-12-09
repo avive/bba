@@ -1405,7 +1405,27 @@
           "default": null,
           "env": null,
           "example": "proof",
-          "description": "x402 v2 payment proof (omit to discover 402 payment terms)."
+          "description": "x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode)."
+        },
+        {
+          "name": "--pay-mode",
+          "value": "pay_to_join|paid_subscription",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "paid_subscription",
+          "description": "Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch)."
+        },
+        {
+          "name": "--period-days",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "30",
+          "description": "Expected billing period in days (1..=365; required when --pay-mode is paid_subscription)."
         },
         {
           "name": "--invite-token",
@@ -1545,6 +1565,16 @@
           "env": null,
           "example": "2",
           "description": "Optional active leaf count after removal (derived from GroupInfo tree when supplied)."
+        },
+        {
+          "name": "--expired-only",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Subscription-expiry key-cut only (signed under bba-mls-commit-expiry-cleanup-v2; rejects 409 if any target renewed and never writes a moderation ban)."
         }
       ],
       "api": [
