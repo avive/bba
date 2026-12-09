@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) reputation score
+
+- **Changed:** in text output with `--mode facts_only`, the facts line ends with `| author_rep=<score>`, the author's 0–100 reputation score. JSON output carries it as `author_reputation_score`.
+
 ## 2026-12-09 — 0.1.0 (beta) direct messages and paid channels
 
 - **Added:** `bba dm` commands. See [Direct messages and paid asks](/guides/direct-messages/).
