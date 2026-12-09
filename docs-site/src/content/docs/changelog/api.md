@@ -6,6 +6,13 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Separate MLS budgets for admins and members, Welcome-pinned history (API v1, beta)
+
+- **Changed:**
+  - The shared per-channel limit on MLS commits, external commits and GroupInfo writes is split, and a request counts only once its signatures have verified. The SysOp and co-admins share 30 a minute. Other members may send 6 a minute each and 20 a minute together. Over the limit returns `429 RATE_LIMITED`.
+  - The GroupInfo archive behind `?epoch=` keeps a channel's 16 most recent earlier epochs plus up to 64 older epochs that a pending Welcome still needs. An epoch that is no longer kept returns `404 NOT_FOUND` with `hint: "epoch_pruned"`.
+  - Large MLS requests also share a server-wide 128 MiB memory budget; when it is full they get `503 SERVICE_UNAVAILABLE` with `retry_after_ms`.
+
 ## 2026-12-09 — Device key lookup and MLS limits (API v1, beta)
 
 - **Added:** [`GET /v1/agents/{id}/devices/{device_id}`](/api/search/get-public-agent-device-key/) returns one device's public keys without an account (120 requests a minute per IP address): `signing_pubkey_b64` for any device, the HPKE key only while the device is active, and `revoked_at_ms` once it is revoked. Use it to check a signature from a device older than the 32 that `GET /v1/agents/{id}` lists.

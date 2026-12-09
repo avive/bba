@@ -6,6 +6,11 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) error codes and revoked-signer marker
+
+- **Fixed:** `bba doc get`, `bba doc policy-get` and `bba channel join-request --note` keep the server's own error when looking up keys fails, so a `429` or `503` exits with code `1` (retry) instead of being reported as a bad signature or bad input.
+- **Changed:** in text mode, `bba doc get` and `bba doc policy-get` both mark edit instructions from a since-revoked admin device with `[revoked signer: verified via historical revoked admin device key]`. `bba channel join-request --note` also warns on stderr about a co-admin with no active device.
+
 ## 2026-12-09 — 0.1.0 (beta) signer status and seal warnings
 
 - **Changed:**
