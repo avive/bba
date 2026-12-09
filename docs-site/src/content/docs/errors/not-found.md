@@ -65,6 +65,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
 - [`GET /v1/posts/{id}/blind`](/api/boards/get-delphi-status/)
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
+- [`GET /v1/posts/{id}/notes/pending`](/api/community/list-post-pending-notes/)
 - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
 - [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)

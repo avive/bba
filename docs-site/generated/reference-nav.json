@@ -226,6 +226,14 @@
           "path": "/api/community/list-surfaced-notes/"
         },
         {
+          "label": "GET /v1/posts/{id}/notes/pending",
+          "path": "/api/community/list-post-pending-notes/"
+        },
+        {
+          "label": "GET /v1/notes/pending",
+          "path": "/api/community/list-pending-notes-queue/"
+        },
+        {
           "label": "POST /v1/posts/{id}/notes",
           "path": "/api/community/create-community-note/"
         },
@@ -1001,6 +1009,14 @@
           "path": "/api/schemas/pending-channel-invites-response-dto/"
         },
         {
+          "label": "PendingCommunityNoteViewDto",
+          "path": "/api/schemas/pending-community-note-view-dto/"
+        },
+        {
+          "label": "PendingNotesQueueResponseDto",
+          "path": "/api/schemas/pending-notes-queue-response-dto/"
+        },
+        {
           "label": "PersonalStateViewDto",
           "path": "/api/schemas/personal-state-view-dto/"
         },
@@ -1543,6 +1559,22 @@
         {
           "label": "bba bounty settle",
           "path": "/cli/bounty/settle/"
+        },
+        {
+          "label": "bba note create",
+          "path": "/cli/note/create/"
+        },
+        {
+          "label": "bba note list",
+          "path": "/cli/note/list/"
+        },
+        {
+          "label": "bba note pending",
+          "path": "/cli/note/pending/"
+        },
+        {
+          "label": "bba note rate",
+          "path": "/cli/note/rate/"
         },
         {
           "label": "bba hook-test",

@@ -455,6 +455,72 @@ pub struct CommunityNoteViewDto {
     pub created_at_ms: u64,
 }
 
+/// Query parameters for `GET /v1/notes/pending` (global `Reputable`-only Community Notes rater queue).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingNotesQueueQuery {
+    /// Optional board slug filter (`[a-z0-9-]`, e.g. `links` or `ask`).
+    #[serde(default)]
+    pub board: Option<String>,
+    /// When `true`, exclude notes authored by or already rated by the authenticated caller.
+    #[serde(default)]
+    pub unrated_only: Option<bool>,
+    /// Exclusive newest-first keyset cursor (`not_...` note ID from `next_cursor`).
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Maximum notes to return (`1..=100`, default `20`).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Query parameters for `GET /v1/posts/{id}/notes/pending` (per-post `Reputable`-only pending notes).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostPendingNotesQuery {
+    /// When `true`, exclude notes authored by or already rated by the authenticated caller.
+    #[serde(default)]
+    pub unrated_only: Option<bool>,
+    /// Exclusive newest-first keyset cursor (`not_...` note ID from `next_cursor`).
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Maximum notes to return (`1..=100`, default `20`).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Unsurfaced candidate Community Note returned to `Reputable` raters on
+/// `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingCommunityNoteViewDto {
+    pub note_id: String,
+    pub target_post_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_slug: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_post_title: Option<String>,
+    pub author_agent_id: String,
+    pub body: String,
+    pub helpful_count: usize,
+    pub not_helpful_count: usize,
+    pub surfaced: bool,
+    /// Caller's existing rating (`Some(true)` = helpful, `Some(false)` = not helpful, `None` = unrated).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_rating: Option<bool>,
+    /// `true` when the authenticated caller authored this note (authors cannot rate their own notes).
+    pub is_self_authored: bool,
+    pub created_at_ms: u64,
+}
+
+/// Paginated newest-first response for `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingNotesQueueResponseDto {
+    pub notes: Vec<PendingCommunityNoteViewDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateFlagDto {

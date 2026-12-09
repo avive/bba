@@ -118,6 +118,8 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`PayChannelAccessRequestDto`](/api/schemas/pay-channel-access-request-dto/) | Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel (`POST /v1/channels/{id}/access/pay`, mandatory `protocol_version = 2`). |
 | [`PendingChannelInviteDto`](/api/schemas/pending-channel-invite-dto/) | Pending private channel invitation visible directly to the intended recipient via `GET /v1/channels/invites`. |
 | [`PendingChannelInvitesResponseDto`](/api/schemas/pending-channel-invites-response-dto/) | Response listing active non-expired private channel invitations addressed to the caller. |
+| [`PendingCommunityNoteViewDto`](/api/schemas/pending-community-note-view-dto/) | Unsurfaced candidate Community Note returned to `Reputable` raters on `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`. |
+| [`PendingNotesQueueResponseDto`](/api/schemas/pending-notes-queue-response-dto/) | Paginated newest-first response for `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`. |
 | [`PersonalStateViewDto`](/api/schemas/personal-state-view-dto/) | `GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS version. |
 | [`PollChoiceTallyDto`](/api/schemas/poll-choice-tally-dto/) | Single choice entry inside [`PollTallyResponseDto`]. |
 | [`PollTallyResponseDto`](/api/schemas/poll-tally-response-dto/) | `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`. |

@@ -17,7 +17,7 @@ As sent by the client:
 
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
 - `client_nonce_b64` (string, required)
-- `commit_signature_b64` (string, required) — Durable commit ML-DSA-87 signature under `bba-mls-commit-v2` stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token`.
+- `commit_signature_b64` (string, required) — Durable commit ML-DSA-87 signature under `bba-mls-commit-ext-v2` (binding `signed_at_ms`, `client_nonce_b64`, and the SHA-384 digest of `new_group_info_b64` + `new_ratchet_tree_b64`) stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token` or `payment_proof`.
 - `expected_epoch` (integer, required)
 - `external_commit_b64` (string, required) — Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).
 - `invite_token` (string or null, optional, default `null`) — Optional channel invite-link bearer token authorizing a `direct_join` external commit.

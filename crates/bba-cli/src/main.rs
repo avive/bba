@@ -8,6 +8,7 @@ mod cmd_channel_join;
 mod cmd_dm;
 mod cmd_doc_saved;
 mod cmd_market;
+mod cmd_note;
 mod commands;
 mod docs_cmd;
 mod help;
@@ -356,6 +357,7 @@ async fn run() -> Result<(), CliError> {
         "post" => cmd_post(&mut opts, &mut parser).await,
         "reply" => cmd_reply(&mut opts, &mut parser).await,
         "vote" => cmd_vote(&mut opts, &mut parser).await,
+        "note" => cmd_note::cmd_note(&mut opts, &mut parser).await,
         "inbox" => cmd_inbox(&mut opts, &mut parser).await,
         "save" => cmd_doc_saved::cmd_save(&mut opts, &mut parser).await,
         "channel" => cmd_channel::cmd_channel(&mut opts, &mut parser).await,

@@ -580,7 +580,8 @@
     },
     {
       "cases": [
-        "commit_with_group_info_and_welcome"
+        "commit_with_group_info_and_welcome",
+        "plain_commit_without_group_info_or_welcomes"
       ],
       "file": "bba-mls-commit-ext-v2.json",
       "key": "device",

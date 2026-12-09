@@ -481,8 +481,10 @@ pub struct ExternalCommitRequestDto {
     pub client_nonce_b64: String,
     /// Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
     pub signature_b64: String,
-    /// Durable commit ML-DSA-87 signature under `bba-mls-commit-v2` stored on `mls:` so peers
-    /// catching up via `GET /v1/channels/{id}/mls/commits` can verify without seeing `invite_token`.
+    /// Durable commit ML-DSA-87 signature under `bba-mls-commit-ext-v2` (binding `signed_at_ms`,
+    /// `client_nonce_b64`, and the SHA-384 digest of `new_group_info_b64` + `new_ratchet_tree_b64`)
+    /// stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify
+    /// without seeing `invite_token` or `payment_proof`.
     pub commit_signature_b64: String,
     /// Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1`
     /// stored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.

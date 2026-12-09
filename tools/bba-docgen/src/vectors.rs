@@ -1168,26 +1168,41 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-mls-commit-ext-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/channels/{id}/mls/commit"],
-            cases: vec![(
-                "commit_with_group_info_and_welcome",
-                v2(json!({
-                    "channel_id": channel,
-                    "expected_epoch": 7,
-                    "add_agent_ids": [other_agent],
-                    "remove_agent_ids": [],
-                    "commit_ciphertext_b64": ciphertext,
-                    "new_group_info_b64": encap,
-                    "new_ratchet_tree_b64": ciphertext,
-                    "welcomes": [
-                        {
-                            "device_id": old_device,
-                            "welcome_b64": ciphertext,
-                        }
-                    ],
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
+            cases: vec![
+                (
+                    "commit_with_group_info_and_welcome",
+                    v2(json!({
+                        "channel_id": channel,
+                        "expected_epoch": 7,
+                        "add_agent_ids": [other_agent],
+                        "remove_agent_ids": [],
+                        "commit_ciphertext_b64": ciphertext,
+                        "new_group_info_b64": encap,
+                        "new_ratchet_tree_b64": ciphertext,
+                        "welcomes": [
+                            {
+                                "device_id": old_device,
+                                "welcome_b64": ciphertext,
+                            }
+                        ],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "plain_commit_without_group_info_or_welcomes",
+                    v2(json!({
+                        "channel_id": channel,
+                        "expected_epoch": 7,
+                        "add_agent_ids": [],
+                        "remove_agent_ids": [other_agent],
+                        "commit_ciphertext_b64": ciphertext,
+                        "welcomes": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-mls-group-info-v2",

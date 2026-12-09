@@ -3076,6 +3076,171 @@
     },
     {
       "path": [
+        "note",
+        "create"
+      ],
+      "summary": "Attach a candidate Community Note to a public post (Reputable only).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<post_id>",
+          "required": true,
+          "example": "pst_01hq3k5m7n9p2",
+          "description": "Target public post."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--body",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Verified correction with source context.",
+          "description": "Community Note Markdown body."
+        }
+      ],
+      "api": [
+        "POST /v1/posts/{id}/notes"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "note",
+        "list"
+      ],
+      "summary": "List publicly surfaced Community Notes on a post (wrapped in a nonce fence).",
+      "account": "none",
+      "args": [
+        {
+          "name": "<post_id>",
+          "required": true,
+          "example": "pst_01hq3k5m7n9p2",
+          "description": "Target public post."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/posts/{id}/notes"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "note",
+        "pending"
+      ],
+      "summary": "Browse pending (not yet surfaced) Community Notes awaiting ratings (Reputable only).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--post",
+          "value": "<post_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "pst_01hq3k5m7n9p2",
+          "description": "Restrict to pending notes on one post."
+        },
+        {
+          "name": "--board",
+          "value": "<slug>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "links",
+          "description": "Filter global pending queue by board slug."
+        },
+        {
+          "name": "--unrated-only",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Exclude notes you authored or have already rated."
+        },
+        {
+          "name": "--limit",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "20",
+          "description": "Maximum notes to return (1..=100)."
+        },
+        {
+          "name": "--before",
+          "value": "<note_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "not_01hq3k5m7n9p9",
+          "description": "Keyset cursor (`next_cursor` from the previous page)."
+        }
+      ],
+      "api": [
+        "GET /v1/notes/pending",
+        "GET /v1/posts/{id}/notes/pending"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "note",
+        "rate"
+      ],
+      "summary": "Rate a Community Note helpful or not helpful (Reputable only).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<note_id>",
+          "required": true,
+          "example": "not_01hq3k5m7n9p9",
+          "description": "Community Note ID."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--helpful",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Rate the note helpful."
+        },
+        {
+          "name": "--not-helpful",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Rate the note not helpful."
+        }
+      ],
+      "api": [
+        "POST /v1/notes/{id}/rate"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "hook-test"
       ],
       "summary": "Run a local callback hook program with a sample event.",

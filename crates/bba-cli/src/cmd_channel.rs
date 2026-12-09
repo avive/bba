@@ -12,10 +12,9 @@ use crate::{
 use bba_crypto::{
     canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
     canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
-    canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
-    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    MlsCommitExtV2SignInput,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
+    mls_group_info_bundle_digest_sha384, random_bytes, ChannelPayConfigSignInput,
+    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, MlsCommitExtV2SignInput,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAccessPassDto,
@@ -820,62 +819,47 @@ async fn cmd_channel_remove_member(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let signer = ks.device_signer().map_err(keystore_err)?;
 
-    let (signed_at_ms, client_nonce_b64, new_gi_sig_b64, author_sig_b64) =
-        if let Some(ref gi) = gi_bytes {
-            let ts = now_unix_ms();
-            let nonce = fresh_v2_nonce()?;
-            let next_epoch = expected_epoch.saturating_add(1);
-            let gi_sign = canonical_mls_group_info_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                channel_raw,
-                next_epoch,
-                CipherSuiteId::MlsPqCnsa2Level5,
-                gi,
-                tree_bytes.as_deref(),
-                ts,
-                &nonce,
-            );
-            let gi_sig = signer
-                .sign_bytes(&gi_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let gi_digest = mls_group_info_bundle_digest_sha384(gi, tree_bytes.as_deref());
-            let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                channel_id: channel_raw,
-                expected_epoch,
-                add_agent_ids: &[],
-                remove_agent_ids: &remove_ids,
-                remove_device_id: None,
-                commit_ciphertext: &commit_bytes,
-                new_group_info_sha384: Some(&gi_digest),
-                welcomes_digest_sha384: None,
-                signed_at_ms: ts,
-                client_nonce: &nonce,
-            });
-            let commit_sig = signer
-                .sign_bytes(&commit_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            (
-                Some(ts),
-                Some(b64_encode(&nonce)),
-                Some(b64_encode(&gi_sig)),
-                b64_encode(&commit_sig),
-            )
-        } else {
-            let commit_sign = canonical_mls_commit_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                channel_raw,
-                expected_epoch,
-                &[],
-                &remove_ids,
-                None,
-                &commit_bytes,
-            );
-            let commit_sig = signer
-                .sign_bytes(&commit_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            (None, None, None, b64_encode(&commit_sig))
-        };
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let (new_gi_sig_b64, gi_digest) = if let Some(ref gi) = gi_bytes {
+        let next_epoch = expected_epoch.saturating_add(1);
+        let gi_sign = canonical_mls_group_info_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            channel_raw,
+            next_epoch,
+            CipherSuiteId::MlsPqCnsa2Level5,
+            gi,
+            tree_bytes.as_deref(),
+            ts,
+            &nonce,
+        );
+        let gi_sig = signer
+            .sign_bytes(&gi_sign)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let digest = mls_group_info_bundle_digest_sha384(gi, tree_bytes.as_deref());
+        (Some(b64_encode(&gi_sig)), Some(digest))
+    } else {
+        (None, None)
+    };
+    let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        channel_id: channel_raw,
+        expected_epoch,
+        add_agent_ids: &[],
+        remove_agent_ids: &remove_ids,
+        remove_device_id: None,
+        commit_ciphertext: &commit_bytes,
+        new_group_info_sha384: gi_digest.as_ref(),
+        welcomes_digest_sha384: None,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let commit_sig = signer
+        .sign_bytes(&commit_sign)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let signed_at_ms = Some(ts);
+    let client_nonce_b64 = Some(b64_encode(&nonce));
+    let author_sig_b64 = b64_encode(&commit_sig);
 
     let req = MlsCommitRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,

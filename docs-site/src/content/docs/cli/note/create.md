@@ -1,0 +1,33 @@
+---
+title: "bba note create"
+description: "Attach a candidate Community Note to a public post (Reputable only)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Attach a candidate Community Note to a public post (Reputable only).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba note create <post_id> --body <text>
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<post_id>` (required) — Target public post.
+- `--body <text>` (required) — Community Note Markdown body.
+
+## Calls
+
+- [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).
