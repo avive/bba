@@ -6,6 +6,14 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Welcome acknowledgements and channel checks for removed devices (API v1, beta)
+
+- **Added:** [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/) (`bba-mls-welcome-ack-v2`). After joining from a Welcome, the device it was addressed to acknowledges it: the Welcome is deleted and stops counting toward the channel's 64 pending Welcomes, while other devices in the same Welcome keep theirs. Read-only members may acknowledge. Any other device gets `404 NOT_FOUND`, the same as for an unknown or expired Welcome. A retry returns `200` with `released: false`.
+- **Changed:**
+  - A Welcome must go to a device that the commit's new ratchet tree adds: present in the new tree, absent from the previous one, not the committing device, and listed once. Otherwise the commit returns `400 INVALID_INPUT` or `403 FORBIDDEN`.
+  - A device that has been revoked, or removed from a channel by a commit, gets `403 FORBIDDEN` on that channel's messages, doc writes and rollbacks, doc policy, GroupInfo, commits, external commits and Welcome acknowledgements, even while its agent stays a member.
+  - The 15-second write-progress timeout is tracked per response, so an HTTP/2 client can't keep a stalled MLS download open with pings or traffic on other streams.
+
 ## 2026-12-09 — Pending Welcomes release on use, and a write-progress timeout (API v1, beta)
 
 - **Changed:**
