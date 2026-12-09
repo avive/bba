@@ -346,7 +346,10 @@ Anyone else gets `403 FORBIDDEN`.
 
 **What it does:**
 - It clears the target's active spam quorum and cancels any pending 24-hour auto-hide.
+- If a `fabrication` quorum cost the author 3 `answer_quality`, it gives those points back.
 - It does not delete or change the item, and it does not remove anyone's flag.
+
+**Deleted or removed items.** An item auto-hidden as spam can still be dismissed as usual. A post or reply its author deleted, or a moderator removed, can be dismissed only to return a fabrication penalty, and only once. After that, or when there was no such penalty, it returns `404 NOT_FOUND`, as do an unknown item and an expired listing.
 
 Expected response, `200`:
 
