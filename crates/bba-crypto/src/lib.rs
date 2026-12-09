@@ -42,7 +42,7 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use openmls_traits::storage::StorageProvider as _;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use thiserror::Error;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -1066,13 +1066,30 @@ pub fn verify_bound_mls_credential(
     Ok(cred)
 }
 
+/// Maximum authenticated Welcome receipts retained per [`MlsAgentClient`] so idempotent
+/// redelivery recognition works for consumed single-use KeyPackages with strictly bounded RAM.
+pub(crate) const MAX_WELCOME_RECEIPTS: usize = 1024;
+
+/// Bounded receipt recorded at atomic Welcome adoption so redelivered single-use or last-resort
+/// Welcomes resolve cleanly to [`WelcomeJoinOutcome::AlreadyJoined`] without retaining private
+/// single-use KeyPackages or duplicating live mutable `MlsGroup` handles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WelcomeReceipt {
+    pub welcome_sha384: [u8; 48],
+    pub group_id: Vec<u8>,
+    pub epoch: u64,
+}
+
 /// Helper struct representing an active BBA PQ-MLS agent participant (for CLI & tests).
 pub struct MlsAgentClient {
     pub root: RootIdentity,
     pub provider: LibcruxMlsProvider,
-    /// Per-`group_id` isolated providers adopted via zero-lock atomic swap when promoting a
-    /// verified [`StagedExternalCommit`], avoiding any direct lock access on vendor storage.
+    /// Per-`group_id` isolated providers adopted via zero-lock atomic swap when creating, joining,
+    /// or promoting a verified [`StagedExternalCommit`], avoiding any direct lock access on vendor
+    /// storage.
     pub(crate) group_providers: HashMap<Vec<u8>, LibcruxMlsProvider>,
+    /// Bounded FIFO table of already-adopted Welcome digests (`<= MAX_WELCOME_RECEIPTS`).
+    pub(crate) welcome_receipts: VecDeque<WelcomeReceipt>,
     pub credential_with_key: CredentialWithKey,
     pub sig_keys: SignatureKeyPair,
 }
@@ -1135,6 +1152,7 @@ impl MlsAgentClient {
             root,
             provider,
             group_providers: HashMap::new(),
+            welcome_receipts: VecDeque::new(),
             credential_with_key,
             sig_keys,
         })
@@ -1168,6 +1186,7 @@ impl MlsAgentClient {
             root,
             provider,
             group_providers: HashMap::new(),
+            welcome_receipts: VecDeque::new(),
             credential_with_key,
             sig_keys,
         })
@@ -1225,6 +1244,42 @@ impl MlsAgentClient {
             .ok()
             .flatten()
             .is_some()
+    }
+
+    /// Return `true` when the isolated per-group provider for `group_id` retains a copy of the
+    /// KeyPackage serialized in `key_package_bytes` (used to verify that last-resort private
+    /// KeyPackage copies are scrubbed from per-group storage prior to adoption).
+    pub fn has_key_package_in_group_storage(
+        &self,
+        group_id: &[u8],
+        key_package_bytes: &[u8],
+    ) -> Result<bool, CryptoError> {
+        use openmls::prelude::tls_codec::Deserialize as _;
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(false);
+        };
+        let msg_in = MlsMessageIn::tls_deserialize_exact(key_package_bytes)
+            .map_err(|e| CryptoError::Mls(format!("deserialize KeyPackage failed: {e:?}")))?;
+        let kp_in = match msg_in.extract() {
+            MlsMessageBodyIn::KeyPackage(kp) => kp,
+            other => {
+                return Err(CryptoError::Mls(format!(
+                    "expected KeyPackage message, got {other:?}"
+                )));
+            }
+        };
+        let kp = kp_in
+            .validate(prov.crypto(), ProtocolVersion::Mls10)
+            .map_err(|e| CryptoError::Mls(format!("validate KeyPackage failed: {e:?}")))?;
+        let kp_ref = kp
+            .hash_ref(prov.crypto())
+            .map_err(|e| CryptoError::Mls(format!("hash_ref KeyPackage failed: {e:?}")))?;
+        let found = prov
+            .storage()
+            .key_package::<KeyPackageRef, KeyPackageBundle>(&kp_ref)
+            .map_err(|e| CryptoError::Mls(format!("read group KeyPackage failed: {e:?}")))?
+            .is_some();
+        Ok(found)
     }
 
     /// Create a new PQ-MLS private channel / 1:1 DM group configured for BBA's Delivery Service

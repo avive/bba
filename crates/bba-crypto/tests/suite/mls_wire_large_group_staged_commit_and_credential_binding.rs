@@ -153,7 +153,9 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
             Some(&staged_32.ratchet_tree_bytes),
             resolve,
         )
-        .expect("single-use KeyPackage MUST survive transient lookup error and succeed on retry");
+        .expect("single-use KeyPackage MUST survive transient lookup error and succeed on retry")
+        .into_group()
+        .unwrap();
     assert_eq!(peer31_group.epoch().as_u64(), 1);
     assert!(
         !clients[30]
@@ -161,6 +163,25 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
             .has_group_in_default_storage(peer31_group.group_id().as_slice()),
         "Welcome join must isolate group state in per-group storage rather than default provider"
     );
+    // Redelivering the exact same single-use Welcome MUST resolve idempotently to `AlreadyJoined`
+    // (via the bounded authenticated Welcome receipt) without returning a second mutable handle
+    // and while keeping the private single-use KeyPackage consumed!
+    let single_use_redelivery = clients[30]
+        .2
+        .join_from_welcome_bytes(
+            &staged_32.welcome_bytes,
+            Some(&staged_32.ratchet_tree_bytes),
+            resolve,
+        )
+        .expect("single-use Welcome redelivery must be recognized via authenticated receipt");
+    assert!(matches!(
+        single_use_redelivery,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined {
+            welcome_epoch: 1,
+            current_epoch: 1,
+            ..
+        }
+    ));
     let mut peer32_group = clients[31]
         .2
         .join_from_welcome_bytes(
@@ -168,6 +189,8 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
             Some(&staged_32.ratchet_tree_bytes),
             resolve,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
     assert_eq!(peer32_group.epoch().as_u64(), 1);
     assert!(
@@ -466,6 +489,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             Some(&staged_add_bob.ratchet_tree_bytes),
             resolve,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
 
     // 3. Carol stages an External Commit at epoch 1 -> 2. Server-side verifier accepts Carol's
@@ -779,6 +804,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             Some(&staged_add_dave.ratchet_tree_bytes),
             resolve2,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
     // Catch Dave up epoch 3 -> 4 (Bob resync) -> 5 (Bob dev2 added).
     clients[3]
@@ -812,6 +839,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             Some(&staged_add_b2.ratchet_tree_bytes),
             resolve2,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
     assert_eq!(bob_dev2_group.epoch().as_u64(), 5);
 
@@ -929,10 +958,13 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .unwrap();
     assert_eq!(dave_group_e5.epoch().as_u64(), 6);
 
-    // 7. Delayed / redelivered Welcome rollback defense & explicit newer-epoch rejoin semantics
-    //    using a reusable last-resort KeyPackage:
-    //    - Same-epoch exact redelivery is idempotent without resetting live ratchet state;
-    //    - Delayed older-epoch Welcome redelivery after an epoch advance is REFUSED;
+    // 7. Delayed / redelivered Welcome rollback defense, last-resort KeyPackage scrubbing, single
+    //    authoritative handle enforcement, and explicit newer-epoch rejoin semantics:
+    //    - Reusable last-resort KeyPackage copy is scrubbed from per-group storage before adoption;
+    //    - Same-epoch exact redelivery returns `AlreadyJoined` (never duplicating the live mutable
+    //      `MlsGroup` handle) while the single live handle keeps decrypting cleanly;
+    //    - Unseen delayed older-epoch Welcome after an epoch advance is REFUSED (even with
+    //      `rejoin_from_welcome_bytes`);
     //    - Newer-epoch Welcome on an already-joined group is REFUSED by default
     //      `join_from_welcome_bytes` and accepted ONLY via explicit `rejoin_from_welcome_bytes`,
     //      immediately retiring stale prior-epoch handles via lightweight `GroupContext` check.
@@ -944,9 +976,20 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         MlsAgentClient::new_bound(8005, 9005, &erin_signer).unwrap(),
     );
     let erin_lr_kp = erin.2.create_key_package_bytes(true).unwrap();
+    let frank_signer = RootIdentity::generate().unwrap();
+    let frank_pk = frank_signer.public_key_bytes().to_vec();
+    let mut frank = (
+        8006u64,
+        9006u64,
+        MlsAgentClient::new_bound(8006, 9006, &frank_signer).unwrap(),
+    );
+    let frank_lr_kp = frank.2.create_key_package_bytes(true).unwrap();
     let resolve3 = |agt: u64, dev: u64| -> Option<Vec<u8>> {
         if agt == erin.0 && dev == erin.1 {
             return Some(erin_pk.clone());
+        }
+        if agt == frank.0 && dev == frank.1 {
+            return Some(frank_pk.clone());
         }
         resolve2(agt, dev)
     };
@@ -955,11 +998,16 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         device_id: erin.1,
         device_signing_pubkey: erin_pk.clone(),
     };
+    let frank_expected = ExpectedMlsDeviceIdentity {
+        agent_id: frank.0,
+        device_id: frank.1,
+        device_signing_pubkey: frank_pk.clone(),
+    };
     let staged_add_erin_e7 = clients[0]
         .2
         .stage_add_members_from_key_package_bytes(
             &mut alice_group,
-            &[(&erin_lr_kp, &erin_expected)],
+            &[(&erin_lr_kp, &erin_expected), (&frank_lr_kp, &frank_expected)],
         )
         .unwrap();
     clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
@@ -972,8 +1020,17 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             Some(&staged_add_erin_e7.ratchet_tree_bytes),
             resolve3,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
     assert_eq!(erin_group_e7.epoch().as_u64(), 7);
+    assert!(
+        !erin
+            .2
+            .has_key_package_in_group_storage(erin_group_e7.group_id().as_slice(), &erin_lr_kp)
+            .unwrap(),
+        "reusable last-resort KeyPackage private copy MUST be scrubbed from per-group storage before adoption"
+    );
     let e7_msg_a = clients[0]
         .2
         .encrypt_application_bytes(&mut alice_group, b"epoch-7-first")
@@ -984,8 +1041,9 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .unwrap(),
         b"epoch-7-first"
     );
-    // Exact same-epoch redelivery is idempotent AND preserves live epoch-7 ratchet state!
-    let mut erin_group_e7_repeat = erin
+    // Exact same-epoch redelivery returns `AlreadyJoined` (no duplicate mutable handle!), and
+    // Erin's single live `erin_group_e7` continues decrypting epoch-7 messages cleanly!
+    let erin_e7_repeat = erin
         .2
         .join_from_welcome_bytes(
             &staged_add_erin_e7.welcome_bytes,
@@ -993,69 +1051,100 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             resolve3,
         )
         .unwrap();
-    assert_eq!(erin_group_e7_repeat.epoch().as_u64(), 7);
+    assert!(matches!(
+        erin_e7_repeat,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined {
+            welcome_epoch: 7,
+            current_epoch: 7,
+            ..
+        }
+    ));
     let e7_msg_b = clients[0]
         .2
         .encrypt_application_bytes(&mut alice_group, b"epoch-7-second")
         .unwrap();
     assert_eq!(
         erin.2
-            .decrypt_application_bytes(&mut erin_group_e7_repeat, &e7_msg_b)
+            .decrypt_application_bytes(&mut erin_group_e7, &e7_msg_b)
             .unwrap(),
         b"epoch-7-second"
     );
 
-    // Advance group from epoch 7 -> 8 (Alice removes Erin and then re-adds Erin at epoch 9),
-    // while first advancing Erin cleanly to epoch 8 via an update commit so we can test delayed
-    // epoch-7 Welcome redelivery against Erin's live epoch-8 state.
-    let update_e8 = clients[0]
+    // Frank ignores the epoch-7 Welcome and joins directly at epoch 8 via External Commit;
+    // then the UNSEEN delayed epoch-7 Welcome arrives at Frank and MUST be refused by both
+    // `join_from_welcome_bytes` AND `rejoin_from_welcome_bytes` (zero rollback)!
+    let frank_ext_e8 = frank
         .2
-        .stage_remove_device_leaves_bytes(&mut alice_group, &[])
-        .unwrap();
-    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
-    assert_eq!(alice_group.epoch().as_u64(), 8);
-    erin.2
-        .merge_verified_commit_bytes(
-            &mut erin_group_e7_repeat,
-            &update_e8.commit_bytes,
-            &ExpectedMlsCommitTransition {
-                committer_agent_id: clients[0].0,
-                committer_device_id: clients[0].1,
-                allowed_add_agents: Vec::new(),
-                allowed_remove_agents: Vec::new(),
-                allowed_remove_device: None,
-            },
+        .join_by_external_commit_bytes(
+            &staged_add_erin_e7.group_info_bytes,
+            Some(&staged_add_erin_e7.ratchet_tree_bytes),
             resolve3,
         )
         .unwrap();
-    assert_eq!(erin_group_e7_repeat.epoch().as_u64(), 8);
+    assert_eq!(frank_ext_e8.group.epoch().as_u64(), 8);
     assert!(
-        erin.2
+        frank
+            .2
             .join_from_welcome_bytes(
                 &staged_add_erin_e7.welcome_bytes,
                 Some(&staged_add_erin_e7.ratchet_tree_bytes),
                 resolve3,
             )
             .is_err(),
-        "delayed epoch-7 Welcome MUST NOT roll back Erin from live epoch 8"
+        "unseen delayed epoch-7 Welcome MUST be refused after joining at epoch 8"
     );
     assert!(
-        erin.2
+        frank
+            .2
             .rejoin_from_welcome_bytes(
                 &staged_add_erin_e7.welcome_bytes,
                 Some(&staged_add_erin_e7.ratchet_tree_bytes),
                 resolve3,
             )
             .is_err(),
-        "even explicit rejoin_from_welcome_bytes MUST refuse older epoch-7 rollback from epoch 8"
+        "even explicit rejoin_from_welcome_bytes MUST refuse unseen older epoch-7 rollback from epoch 8"
     );
+
+    // Advance Alice and Erin to epoch 8 via Frank's External Commit, confirming already-adopted
+    // epoch-7 Welcome redelivery to Erin resolves idempotently to `AlreadyJoined` without rollback!
+    let frank_ext_tx = ExpectedMlsCommitTransition {
+        committer_agent_id: frank.0,
+        committer_device_id: frank.1,
+        allowed_add_agents: Vec::new(),
+        allowed_remove_agents: Vec::new(),
+        allowed_remove_device: Some((frank.0, frank.1)),
+    };
+    clients[0]
+        .2
+        .merge_verified_commit_bytes(&mut alice_group, &frank_ext_e8.commit_bytes, &frank_ext_tx, resolve3)
+        .unwrap();
+    erin.2
+        .merge_verified_commit_bytes(&mut erin_group_e7, &frank_ext_e8.commit_bytes, &frank_ext_tx, resolve3)
+        .unwrap();
+    assert_eq!(erin_group_e7.epoch().as_u64(), 8);
+    let erin_post_advance_redelivery = erin
+        .2
+        .join_from_welcome_bytes(
+            &staged_add_erin_e7.welcome_bytes,
+            Some(&staged_add_erin_e7.ratchet_tree_bytes),
+            resolve3,
+        )
+        .unwrap();
+    assert!(matches!(
+        erin_post_advance_redelivery,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined {
+            welcome_epoch: 7,
+            current_epoch: 8,
+            ..
+        }
+    ));
     let e8_msg = clients[0]
         .2
         .encrypt_application_bytes(&mut alice_group, b"epoch-8-still-live")
         .unwrap();
     assert_eq!(
         erin.2
-            .decrypt_application_bytes(&mut erin_group_e7_repeat, &e8_msg)
+            .decrypt_application_bytes(&mut erin_group_e7, &e8_msg)
             .unwrap(),
         b"epoch-8-still-live"
     );
@@ -1077,7 +1166,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     assert_eq!(alice_group.epoch().as_u64(), 10);
 
     // Default `join_from_welcome_bytes` refuses silently replacing live epoch-8 state;
-    // explicit `rejoin_from_welcome_bytes` succeeds and invalidates the old epoch-8 handle!
+    // explicit `rejoin_from_welcome_bytes` succeeds, scrubs the last-resort KP copy from epoch-10
+    // storage, and invalidates the old epoch-8 handle!
     assert!(
         erin.2
             .join_from_welcome_bytes(
@@ -1095,11 +1185,20 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             Some(&readd_erin_e10.ratchet_tree_bytes),
             resolve3,
         )
+        .unwrap()
+        .into_group()
         .unwrap();
     assert_eq!(erin_group_e10.epoch().as_u64(), 10);
     assert!(
+        !erin
+            .2
+            .has_key_package_in_group_storage(erin_group_e10.group_id().as_slice(), &erin_lr_kp)
+            .unwrap(),
+        "rejoin_from_welcome_bytes MUST also scrub the last-resort KP copy from per-group storage"
+    );
+    assert!(
         erin.2
-            .encrypt_application_bytes(&mut erin_group_e7_repeat, b"stale-e8-blocked")
+            .encrypt_application_bytes(&mut erin_group_e7, b"stale-e8-blocked")
             .is_err(),
         "stale epoch-8 handle MUST be rejected after explicit epoch-10 rejoin"
     );

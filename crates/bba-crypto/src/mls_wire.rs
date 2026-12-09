@@ -5,8 +5,8 @@
 //! device-bound credential & ACL transition verification across every leaf.
 
 use crate::{
-    inspect_ratchet_tree, verify_bound_mls_credential, CryptoError, MlsAgentClient,
-    MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
+    inspect_ratchet_tree, sha384, verify_bound_mls_credential, CryptoError, MlsAgentClient,
+    MlsDeviceBindingCredential, WelcomeReceipt, BBA_PQ_MLS_CIPHERSUITE, MAX_WELCOME_RECEIPTS,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -67,6 +67,45 @@ pub struct StagedExternalCommit {
     pub ratchet_tree_bytes: Vec<u8>,
     group: MlsGroup,
     staging_provider: LibcruxMlsProvider,
+}
+
+/// Outcome of processing an RFC 9420 `Welcome` message on [`MlsAgentClient`].
+///
+/// Returning [`Self::AlreadyJoined`] on idempotent redeliveries prevents a caller from acquiring a
+/// second mutable `MlsGroup` handle pointing at the same per-group storage and message ratchet.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Joined transfers direct ownership of the single authoritative MlsGroup handle"
+)]
+pub enum WelcomeJoinOutcome {
+    /// First-time join (or explicitly authorized newer-epoch rejoin) transferring the single
+    /// authoritative owned [`MlsGroup`] handle for this group.
+    Joined(MlsGroup),
+    /// Idempotent redelivery of an already-adopted Welcome (for either a consumed single-use
+    /// KeyPackage or a reusable last-resort KeyPackage). Live group storage and ratchet state are
+    /// untouched and no duplicate mutable handle is returned.
+    AlreadyJoined {
+        group_id: Vec<u8>,
+        welcome_epoch: u64,
+        current_epoch: u64,
+    },
+}
+
+impl WelcomeJoinOutcome {
+    /// Extract the owned [`MlsGroup`] when this Welcome produced a fresh join/rejoin, failing if
+    /// the Welcome was an idempotent redelivery for an already-joined group.
+    pub fn into_group(self) -> Result<MlsGroup, CryptoError> {
+        match self {
+            Self::Joined(group) => Ok(group),
+            Self::AlreadyJoined {
+                welcome_epoch,
+                current_epoch,
+                ..
+            } => Err(CryptoError::Mls(format!(
+                "Welcome at epoch {welcome_epoch} was already joined (live epoch {current_epoch})"
+            ))),
+        }
+    }
 }
 
 /// Outputs produced by joining an existing PQ-MLS group via an offline-admin RFC 9420 External
@@ -369,13 +408,17 @@ impl MlsAgentClient {
     /// Staging runs strictly inside a disposable per-group `LibcruxMlsProvider` so a transient
     /// device-key lookup error NEVER consumes the local single-use `KeyPackage` in `self.provider`;
     /// consumption is committed atomically ONLY after credential verification, rollback checks,
-    /// and group materialization all succeed.
+    /// and group materialization all succeed, and the staged KeyPackage copy (including any
+    /// reusable last-resort private init key) is scrubbed from `grp_provider` before adoption.
     ///
-    /// Rollback & replay semantics for an already-joined `group_id`:
-    /// - Exact redelivery at the same epoch with an identical TLS-serialized `GroupContext`:
-    ///   idempotent (returns the live authoritative `MlsGroup` without replacing the provider or
-    ///   resetting ratchet state).
-    /// - Older epoch or mismatched same-epoch `GroupContext`: rejected fail-closed.
+    /// Rollback & replay semantics:
+    /// - Exact redelivery of a previously adopted Welcome (single-use OR last-resort KeyPackage)
+    ///   when the live group is at or past that epoch: returns [`WelcomeJoinOutcome::AlreadyJoined`]
+    ///   without mutating live ratchet state or returning a duplicate mutable `MlsGroup` handle.
+    /// - Unseen same-epoch Welcome with an identical TLS-serialized `GroupContext`: also returns
+    ///   [`WelcomeJoinOutcome::AlreadyJoined`] without duplicating handles.
+    /// - Unseen delayed older-epoch Welcome or conflicting same-epoch `GroupContext`: rejected
+    ///   fail-closed.
     /// - Newer epoch when already joined: rejected by default so an unexpected Welcome cannot
     ///   silently overwrite live state; call [`Self::rejoin_from_welcome_bytes`] when explicitly
     ///   authorizing a newer-epoch rejoin.
@@ -384,11 +427,16 @@ impl MlsAgentClient {
         welcome_bytes: &[u8],
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
-    ) -> Result<MlsGroup, CryptoError>
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        self.join_from_welcome_bytes_inner(welcome_bytes, ratchet_tree_bytes, resolve_device_pk, false)
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            false,
+        )
     }
 
     /// Explicitly authorized newer-epoch rejoin from a TLS-serialized RFC 9420 `Welcome`.
@@ -402,11 +450,34 @@ impl MlsAgentClient {
         welcome_bytes: &[u8],
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
-    ) -> Result<MlsGroup, CryptoError>
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        self.join_from_welcome_bytes_inner(welcome_bytes, ratchet_tree_bytes, resolve_device_pk, true)
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            true,
+        )
+    }
+
+    fn record_welcome_receipt(&mut self, welcome_sha384: [u8; 48], group_id: Vec<u8>, epoch: u64) {
+        if self
+            .welcome_receipts
+            .iter()
+            .any(|r| r.welcome_sha384 == welcome_sha384)
+        {
+            return;
+        }
+        if self.welcome_receipts.len() >= MAX_WELCOME_RECEIPTS {
+            let _ = self.welcome_receipts.pop_front();
+        }
+        self.welcome_receipts.push_back(WelcomeReceipt {
+            welcome_sha384,
+            group_id,
+            epoch,
+        });
     }
 
     fn join_from_welcome_bytes_inner<F>(
@@ -415,10 +486,46 @@ impl MlsAgentClient {
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
         allow_newer_rejoin: bool,
-    ) -> Result<MlsGroup, CryptoError>
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
+        let welcome_sha384 = sha384(welcome_bytes);
+        if let Some(receipt) = self
+            .welcome_receipts
+            .iter()
+            .find(|r| r.welcome_sha384 == welcome_sha384)
+            .cloned()
+        {
+            let gid_obj = GroupId::from_slice(&receipt.group_id);
+            let existing_ctx: Option<GroupContext> =
+                if let Some(prov) = self.group_providers.get(&receipt.group_id) {
+                    prov.storage()
+                        .group_context(&gid_obj)
+                        .map_err(|e| {
+                            CryptoError::Mls(format!(
+                                "read authoritative GroupContext failed: {e:?}"
+                            ))
+                        })?
+                } else {
+                    self.provider
+                        .storage()
+                        .group_context(&gid_obj)
+                        .map_err(|e| {
+                            CryptoError::Mls(format!("read default GroupContext failed: {e:?}"))
+                        })?
+                };
+            if let Some(ctx) = existing_ctx
+                && ctx.epoch().as_u64() >= receipt.epoch
+            {
+                return Ok(WelcomeJoinOutcome::AlreadyJoined {
+                    group_id: receipt.group_id,
+                    welcome_epoch: receipt.epoch,
+                    current_epoch: ctx.epoch().as_u64(),
+                });
+            }
+        }
+
         let msg_in = MlsMessageIn::tls_deserialize_exact(welcome_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize Welcome failed: {e:?}")))?;
         let welcome = match msg_in.extract() {
@@ -524,15 +631,15 @@ impl MlsAgentClient {
                                 .into(),
                         ));
                     }
-                    // Idempotent exact redelivery: keep the live provider and ratchet state intact.
-                    let existing_group = MlsGroup::load(prov.storage(), &gid_obj)
-                        .map_err(|e| {
-                            CryptoError::Mls(format!("load existing MlsGroup failed: {e:?}"))
-                        })?
-                        .ok_or_else(|| {
-                            CryptoError::Mls("existing authoritative MlsGroup missing".into())
-                        })?;
-                    return Ok(existing_group);
+                    // Idempotent same-epoch Welcome: never load or return a duplicate `MlsGroup`
+                    // handle that could fork sender generations against the live handle.
+                    let ep = welcome_epoch.as_u64();
+                    self.record_welcome_receipt(welcome_sha384, gid.clone(), ep);
+                    return Ok(WelcomeJoinOutcome::AlreadyJoined {
+                        group_id: gid,
+                        welcome_epoch: ep,
+                        current_epoch: existing_ctx.epoch().as_u64(),
+                    });
                 }
                 Ordering::Less => {
                     return Err(CryptoError::Mls(format!(
@@ -556,6 +663,16 @@ impl MlsAgentClient {
         let group = staged
             .into_group(&grp_provider)
             .map_err(|e| CryptoError::Mls(format!("enter group from Welcome failed: {e:?}")))?;
+        // Scrub the staged KeyPackage copy from `grp_provider` BEFORE adopting it so reusable
+        // last-resort KeyPackage private init keys remain exclusively in `self.provider`.
+        grp_provider
+            .storage()
+            .delete_key_package(&matched_ref)
+            .map_err(|e| {
+                CryptoError::Mls(format!(
+                    "scrub staged KeyPackage from group provider failed: {e:?}"
+                ))
+            })?;
         if !is_last_resort {
             self.provider
                 .storage()
@@ -568,8 +685,9 @@ impl MlsAgentClient {
         {
             let _ = old_default.delete(self.provider.storage());
         }
-        self.group_providers.insert(gid, grp_provider);
-        Ok(group)
+        self.group_providers.insert(gid.clone(), grp_provider);
+        self.record_welcome_receipt(welcome_sha384, gid, welcome_epoch.as_u64());
+        Ok(WelcomeJoinOutcome::Joined(group))
     }
 
     /// Stage an offline-admin RFC 9420 External Commit inside an isolated ephemeral
