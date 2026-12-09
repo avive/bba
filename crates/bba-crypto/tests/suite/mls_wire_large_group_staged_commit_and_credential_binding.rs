@@ -1355,4 +1355,280 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             "expected PublicMessage Commit 0x0002 rejection pre-OpenMLS, got: {err}"
         );
     }
+
+    // (g) Passing a `GroupInfo` blank-node bomb into `join_from_welcome_bytes` MUST fail
+    //     pre-OpenMLS at `validate_welcome_wire_bounds` (0x0003 required)!
+    let gi_as_welcome_err = erin
+        .2
+        .join_from_welcome_bytes(&inline_gi_bomb, None, |a, d| registry.get(&(a, d)).cloned())
+        .err()
+        .expect("GroupInfo passed as Welcome must fail")
+        .to_string();
+    assert!(
+        gi_as_welcome_err.contains("expected MLS Welcome wire format (0x0003)"),
+        "expected Welcome wire_format rejection before OpenMLS, got: {gi_as_welcome_err}"
+    );
+
+    // (h) `Welcome.secrets` carrying > 2,000 empty 3-byte `EncryptedGroupSecrets` fails pre-OpenMLS!
+    let mut welcome_sec_bomb = Vec::new();
+    welcome_sec_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    welcome_sec_bomb.extend_from_slice(&0x0003u16.to_be_bytes()); // mls_welcome
+    welcome_sec_bomb.extend_from_slice(&0x0907u16.to_be_bytes()); // CNSA 2.0 Level-5
+    let sec_payload = vec![0u8; 2_001 * 3]; // 2,001 empty [0, 0, 0] EncryptedGroupSecrets
+    welcome_sec_bomb
+        .extend_from_slice(&((sec_payload.len() as u16) | 0x4000).to_be_bytes());
+    welcome_sec_bomb.extend_from_slice(&sec_payload);
+    welcome_sec_bomb.extend_from_slice(&[1, 0xAA]); // encrypted_group_info<V>
+    let wsec_err = bba_crypto::validate_welcome_wire_bounds(&welcome_sec_bomb)
+        .err()
+        .expect("2,001 EncryptedGroupSecrets must fail")
+        .to_string();
+    assert!(
+        wsec_err.contains("maximum leaf cap"),
+        "expected Welcome secrets leaf cap rejection, got: {wsec_err}"
+    );
+
+    // (i) Real HPKE + AES-256-GCM encrypted `Welcome` carrying an inner `GroupInfo` body with a
+    //     128 KiB inline `0x0002` blank-node `RatchetTree` bomb MUST be decrypted and rejected at
+    //     `maximum node slot cap` BEFORE `StagedWelcome::new_from_welcome` allocates!
+    {
+        use openmls::prelude::tls_codec::Deserialize as _;
+        use openmls::prelude::{MlsMessageBodyIn, MlsMessageIn, OpenMlsProvider as _};
+        use openmls_traits::crypto::OpenMlsCrypto as _;
+
+        let push_varvec = |out: &mut Vec<u8>, data: &[u8]| {
+            let l = data.len();
+            if l < 64 {
+                out.push(l as u8);
+            } else if l < 16_384 {
+                out.extend_from_slice(&((l as u16) | 0x4000).to_be_bytes());
+            } else {
+                out.extend_from_slice(&(u32::try_from(l).unwrap() | 0x8000_0000).to_be_bytes());
+            }
+            out.extend_from_slice(data);
+        };
+        let kdf_label = |label: &str, length: usize| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&(length as u16).to_be_bytes());
+            push_varvec(&mut out, format!("MLS 1.0 {label}").as_bytes());
+            push_varvec(&mut out, &[]);
+            out
+        };
+
+        let target_kp_bytes = erin.2.create_key_package_bytes(false).unwrap();
+        let kp_msg = MlsMessageIn::tls_deserialize_exact(&target_kp_bytes).unwrap();
+        let kp_in = match kp_msg.extract() {
+            MlsMessageBodyIn::KeyPackage(kp) => kp,
+            other => panic!("expected KeyPackage, got {other:?}"),
+        };
+        let prov = openmls_libcrux_crypto::Provider::new().unwrap();
+        let crypto = prov.crypto();
+        let kp = kp_in
+            .validate(crypto, openmls::prelude::ProtocolVersion::Mls10)
+            .unwrap();
+        let suite = kp.ciphersuite();
+        let kp_ref = kp.hash_ref(crypto).unwrap();
+        let init_pub = kp.hpke_init_key().as_slice();
+
+        // Build decrypted GroupInfo body (inline_gi_bomb without the 4-byte MLSMessage header).
+        let gi_body_bomb = &inline_gi_bomb[4..];
+        let joiner_secret = vec![0x42u8; suite.hash_length()];
+        let zero_psk = vec![0u8; suite.hash_length()];
+        let intermediate = crypto
+            .hkdf_extract(suite.hash_algorithm(), &joiner_secret, &zero_psk)
+            .unwrap();
+        let welcome_secret = crypto
+            .hkdf_expand(
+                suite.hash_algorithm(),
+                intermediate.as_slice(),
+                &kdf_label("welcome", suite.hash_length()),
+                suite.hash_length(),
+            )
+            .unwrap();
+        let welcome_key = crypto
+            .hkdf_expand(
+                suite.hash_algorithm(),
+                welcome_secret.as_slice(),
+                &kdf_label("key", suite.aead_key_length()),
+                suite.aead_key_length(),
+            )
+            .unwrap();
+        let welcome_nonce = crypto
+            .hkdf_expand(
+                suite.hash_algorithm(),
+                welcome_secret.as_slice(),
+                &kdf_label("nonce", suite.aead_nonce_length()),
+                suite.aead_nonce_length(),
+            )
+            .unwrap();
+        let encrypted_gi = crypto
+            .aead_encrypt(
+                suite.aead_algorithm(),
+                welcome_key.as_slice(),
+                gi_body_bomb,
+                welcome_nonce.as_slice(),
+                &[],
+            )
+            .unwrap();
+
+        // GroupSecrets { joiner_secret<V>, path_secret = None (0), psks<V> = empty (0) }
+        let mut gs_plain = Vec::new();
+        push_varvec(&mut gs_plain, &joiner_secret);
+        gs_plain.push(0); // no PathSecret
+        gs_plain.push(0); // no PSKs
+        let mut encrypt_ctx = Vec::new();
+        push_varvec(&mut encrypt_ctx, b"MLS 1.0 Welcome");
+        push_varvec(&mut encrypt_ctx, &encrypted_gi);
+        let hpke_ct = crypto
+            .hpke_seal(suite.hpke_config(), init_pub, &encrypt_ctx, &[], &gs_plain)
+            .unwrap();
+
+        let mut egs_bytes = Vec::new();
+        push_varvec(&mut egs_bytes, kp_ref.as_slice());
+        push_varvec(&mut egs_bytes, hpke_ct.kem_output.as_slice());
+        push_varvec(&mut egs_bytes, hpke_ct.ciphertext.as_slice());
+
+        let mut encrypted_welcome_bomb = Vec::new();
+        encrypted_welcome_bomb.extend_from_slice(&0x0001u16.to_be_bytes());
+        encrypted_welcome_bomb.extend_from_slice(&0x0003u16.to_be_bytes());
+        let suite_raw: u16 = suite.into();
+        encrypted_welcome_bomb.extend_from_slice(&suite_raw.to_be_bytes());
+        push_varvec(&mut encrypted_welcome_bomb, &egs_bytes);
+        push_varvec(&mut encrypted_welcome_bomb, &encrypted_gi);
+
+        let inner_err = erin
+            .2
+            .join_from_welcome_bytes(&encrypted_welcome_bomb, None, |a, d| {
+                registry.get(&(a, d)).cloned()
+            })
+            .err()
+            .expect("encrypted Welcome carrying blank-node GroupInfo bomb must fail")
+            .to_string();
+        assert!(
+            inner_err.contains("maximum node slot cap"),
+            "encrypted Welcome inner GroupInfo blank-node bomb must abort pre-StagedWelcome, got: {inner_err}"
+        );
+    }
+
+    // (j) Amplification bombs in `extensions` (> 64), `Commit.proposals` (> 4,096), `UpdatePath`
+    //     (> 16 nodes and > 2,000 HPKECiphertexts), and X.509 (`0x0002`) LeafNode credentials MUST
+    //     all be rejected pre-OpenMLS!
+    // j1. > 64 unknown extensions in GroupInfo.extensions
+    let mut ext65 = Vec::new();
+    for _ in 0..65 {
+        ext65.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        ext65.push(0);
+    }
+    let mut gi_ext_bomb = Vec::new();
+    gi_ext_bomb.extend_from_slice(&0x0001u16.to_be_bytes());
+    gi_ext_bomb.extend_from_slice(&0x0004u16.to_be_bytes());
+    gi_ext_bomb.extend_from_slice(&0x0001u16.to_be_bytes());
+    gi_ext_bomb.extend_from_slice(&0x0907u16.to_be_bytes());
+    gi_ext_bomb.extend_from_slice(&[1, b'g']);
+    gi_ext_bomb.extend_from_slice(&1u64.to_be_bytes());
+    gi_ext_bomb.push(0);
+    gi_ext_bomb.push(0);
+    gi_ext_bomb.push(0);
+    gi_ext_bomb.extend_from_slice(&((ext65.len() as u16) | 0x4000).to_be_bytes());
+    gi_ext_bomb.extend_from_slice(&ext65);
+    gi_ext_bomb.push(0);
+    gi_ext_bomb.extend_from_slice(&0u32.to_be_bytes());
+    gi_ext_bomb.push(0);
+    assert!(
+        bba_crypto::inspect_mls_group_info(&gi_ext_bomb)
+            .unwrap_err()
+            .to_string()
+            .contains("extensions vector exceeds maximum count")
+    );
+
+    // j2. > 4,096 ProposalRef entries in PublicMessage Commit
+    let mut props_4097 = Vec::with_capacity(4_097 * 2);
+    for _ in 0..4_097 {
+        props_4097.push(2); // ProposalOrRef::Reference
+        props_4097.push(0); // empty ref
+    }
+    let mut prop_bomb = Vec::new();
+    prop_bomb.extend_from_slice(&0x0001u16.to_be_bytes());
+    prop_bomb.extend_from_slice(&0x0001u16.to_be_bytes());
+    prop_bomb.extend_from_slice(&[1, b'g']);
+    prop_bomb.extend_from_slice(&1u64.to_be_bytes());
+    prop_bomb.push(4);
+    prop_bomb.push(0);
+    prop_bomb.push(3);
+    prop_bomb.extend_from_slice(&((props_4097.len() as u16) | 0x4000).to_be_bytes());
+    prop_bomb.extend_from_slice(&props_4097);
+    prop_bomb.push(0);
+    prop_bomb.push(0);
+    prop_bomb.push(0);
+    assert!(
+        bba_crypto::inspect_mls_commit_message(&prop_bomb)
+            .unwrap_err()
+            .to_string()
+            .contains("proposals vector exceeds maximum count")
+    );
+
+    // j3. UpdatePath carrying 17 empty UpdatePathNodes AND UpdatePathNode carrying 2,001 HPKECiphertexts
+    let minimal_leaf = |cred_type: u16| -> Vec<u8> {
+        let mut l = Vec::new();
+        l.push(0); // encryption_key<V>
+        l.push(0); // signature_key<V>
+        l.extend_from_slice(&cred_type.to_be_bytes());
+        l.push(0); // cred body<V>
+        l.extend_from_slice(&[0, 0, 0, 0, 0]); // Capabilities 5x<V>
+        l.push(2); // LeafNodeSource::update
+        l.push(0); // extensions<V>
+        l.push(0); // signature<V>
+        l
+    };
+    let build_commit_with_path = |leaf: &[u8], nodes_body: &[u8]| -> Vec<u8> {
+        let mut c = Vec::new();
+        c.extend_from_slice(&0x0001u16.to_be_bytes());
+        c.extend_from_slice(&0x0001u16.to_be_bytes());
+        c.extend_from_slice(&[1, b'g']);
+        c.extend_from_slice(&1u64.to_be_bytes());
+        c.push(4);
+        c.push(0);
+        c.push(3);
+        c.push(0); // empty proposals<V>
+        c.push(1); // Some(UpdatePath)
+        c.extend_from_slice(leaf);
+        let nl = nodes_body.len();
+        if nl < 64 {
+            c.push(nl as u8);
+        } else {
+            c.extend_from_slice(&((nl as u16) | 0x4000).to_be_bytes());
+        }
+        c.extend_from_slice(nodes_body);
+        c.push(0); // sig
+        c.push(0); // confirmation_tag
+        c
+    };
+    let up17 = build_commit_with_path(&minimal_leaf(0x0001), &[0u8; 17 * 2]);
+    assert!(
+        bba_crypto::inspect_mls_commit_message(&up17)
+            .unwrap_err()
+            .to_string()
+            .contains("UpdatePath exceeds maximum node count")
+    );
+    let mut hpke2001_node = Vec::new();
+    hpke2001_node.push(0); // encryption_key<V>
+    let cts = vec![0u8; 2_001 * 2];
+    hpke2001_node.extend_from_slice(&((cts.len() as u16) | 0x4000).to_be_bytes());
+    hpke2001_node.extend_from_slice(&cts);
+    let up_hpke = build_commit_with_path(&minimal_leaf(0x0001), &hpke2001_node);
+    assert!(
+        bba_crypto::inspect_mls_commit_message(&up_hpke)
+            .unwrap_err()
+            .to_string()
+            .contains("encrypted_path_secret exceeds maximum leaf cap")
+    );
+
+    // j4. X.509 (`0x0002`) credential rejected pre-OpenMLS in LeafNode!
+    let x509_commit = build_commit_with_path(&minimal_leaf(0x0002), &[]);
+    assert!(
+        bba_crypto::inspect_mls_commit_message(&x509_commit)
+            .unwrap_err()
+            .to_string()
+            .contains("Basic (0x0001) required")
+    );
 }

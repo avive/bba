@@ -12,8 +12,122 @@ use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use openmls_traits::storage::StorageProvider as _;
+use openmls_traits::types::HpkeCiphertext;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use zeroize::Zeroizing;
+
+fn push_tls_varint_vec(out: &mut Vec<u8>, data: &[u8]) -> Result<(), CryptoError> {
+    let len = data.len();
+    if len < 64 {
+        out.push(len as u8);
+    } else if len < 16_384 {
+        out.extend_from_slice(&((len as u16) | 0x4000).to_be_bytes());
+    } else if let Ok(len_u32) = u32::try_from(len)
+        && len_u32 < (1u32 << 30)
+    {
+        out.extend_from_slice(&(len_u32 | 0x8000_0000).to_be_bytes());
+    } else {
+        return Err(CryptoError::Mls("TLS vector length exceeds 30-bit varint".into()));
+    }
+    out.extend_from_slice(data);
+    Ok(())
+}
+
+fn encode_mls_kdf_label(
+    label: &str,
+    context: &[u8],
+    length: usize,
+) -> Result<Vec<u8>, CryptoError> {
+    let len_u16 = u16::try_from(length)
+        .map_err(|_| CryptoError::Mls("MLS KDF output length exceeds u16".into()))?;
+    let full_label = format!("MLS 1.0 {label}");
+    let mut out = Vec::with_capacity(2 + 4 + full_label.len() + 4 + context.len());
+    out.extend_from_slice(&len_u16.to_be_bytes());
+    push_tls_varint_vec(&mut out, full_label.as_bytes())?;
+    push_tls_varint_vec(&mut out, context)?;
+    Ok(out)
+}
+
+/// Decrypt `Welcome.encrypted_group_info` using `matched_bundle.init_private_key()` and validate
+/// its decrypted `GroupInfo` body (including any embedded inline `0x0002` `ratchet_tree`
+/// extension) with our zero-allocation structural bounds validator BEFORE handing the `Welcome`
+/// to `StagedWelcome::new_from_welcome`, preventing an adversarial committer from sneaking a
+/// blank-node OOM bomb inside an encrypted Welcome payload.
+fn verify_welcome_decrypted_group_info_bounds(
+    crypto: &impl openmls_traits::crypto::OpenMlsCrypto,
+    suite: Ciphersuite,
+    init_private_key: &[u8],
+    kem_output: &[u8],
+    ciphertext: &[u8],
+    encrypted_group_info: &[u8],
+) -> Result<(), CryptoError> {
+    let mut encrypt_ctx = Vec::with_capacity(32 + encrypted_group_info.len());
+    push_tls_varint_vec(&mut encrypt_ctx, b"MLS 1.0 Welcome")?;
+    push_tls_varint_vec(&mut encrypt_ctx, encrypted_group_info)?;
+    let hpke_ct = HpkeCiphertext {
+        kem_output: kem_output.into(),
+        ciphertext: ciphertext.into(),
+    };
+    let gs_plain = Zeroizing::new(
+        crypto
+            .hpke_open(
+                suite.hpke_config(),
+                &hpke_ct,
+                init_private_key,
+                &encrypt_ctx,
+                &[],
+            )
+            .map_err(|e| CryptoError::Mls(format!("decrypt Welcome GroupSecrets failed: {e:?}")))?,
+    );
+    let joiner_secret = Zeroizing::new(crate::mls_inspect::extract_welcome_joiner_secret(&gs_plain)?);
+    let hash_len = suite.hash_length();
+    let zero_psk = vec![0u8; hash_len];
+    let intermediate = crypto
+        .hkdf_extract(suite.hash_algorithm(), &joiner_secret, &zero_psk)
+        .map_err(|e| CryptoError::Mls(format!("Welcome HKDF-Extract failed: {e:?}")))?;
+    let welcome_label = encode_mls_kdf_label("welcome", &[], hash_len)?;
+    let welcome_secret = crypto
+        .hkdf_expand(
+            suite.hash_algorithm(),
+            intermediate.as_slice(),
+            &welcome_label,
+            hash_len,
+        )
+        .map_err(|e| CryptoError::Mls(format!("Welcome secret derive failed: {e:?}")))?;
+    let key_label = encode_mls_kdf_label("key", &[], suite.aead_key_length())?;
+    let welcome_key = crypto
+        .hkdf_expand(
+            suite.hash_algorithm(),
+            welcome_secret.as_slice(),
+            &key_label,
+            suite.aead_key_length(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("Welcome AEAD key derive failed: {e:?}")))?;
+    let nonce_label = encode_mls_kdf_label("nonce", &[], suite.aead_nonce_length())?;
+    let welcome_nonce = crypto
+        .hkdf_expand(
+            suite.hash_algorithm(),
+            welcome_secret.as_slice(),
+            &nonce_label,
+            suite.aead_nonce_length(),
+        )
+        .map_err(|e| CryptoError::Mls(format!("Welcome AEAD nonce derive failed: {e:?}")))?;
+    let gi_plain = Zeroizing::new(
+        crypto
+            .aead_decrypt(
+                suite.aead_algorithm(),
+                welcome_key.as_slice(),
+                encrypted_group_info,
+                welcome_nonce.as_slice(),
+                &[],
+            )
+            .map_err(|e| {
+                CryptoError::Mls(format!("decrypt Welcome encrypted_group_info failed: {e:?}"))
+            })?,
+    );
+    crate::mls_inspect::validate_group_info_body_wire_bounds(&gi_plain)
+}
 
 /// Expected certified BBA device identity for verifying an MLS leaf's `MlsDeviceBindingCredential`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +641,7 @@ impl MlsAgentClient {
             }
         }
 
+        let parsed_welcome = crate::validate_welcome_wire_bounds(welcome_bytes)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(welcome_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize Welcome failed: {e:?}")))?;
         let welcome = match msg_in.extract() {
@@ -543,8 +658,8 @@ impl MlsAgentClient {
         };
         // Locate the matching KeyPackageBundle in `self.provider` WITHOUT mutating it yet so
         // transient lookup failures or rollback rejections never burn a single-use KeyPackage.
-        let mut matched_kp: Option<(KeyPackageRef, KeyPackageBundle)> = None;
-        for secret in welcome.secrets() {
+        let mut matched_kp: Option<(usize, KeyPackageRef, KeyPackageBundle)> = None;
+        for (idx, secret) in welcome.secrets().iter().enumerate() {
             let kp_ref = secret.new_member();
             if let Some(bundle) = self
                 .provider
@@ -552,13 +667,28 @@ impl MlsAgentClient {
                 .key_package::<KeyPackageRef, KeyPackageBundle>(&kp_ref)
                 .map_err(|e| CryptoError::Mls(format!("read local KeyPackage failed: {e:?}")))?
             {
-                matched_kp = Some((kp_ref, bundle));
+                matched_kp = Some((idx, kp_ref, bundle));
                 break;
             }
         }
-        let (matched_ref, matched_bundle) = matched_kp.ok_or_else(|| {
+        let (matched_idx, matched_ref, matched_bundle) = matched_kp.ok_or_else(|| {
             CryptoError::Mls("no local KeyPackage matches Welcome recipient".into())
         })?;
+        // Decrypt `Welcome.encrypted_group_info` and validate its structural bounds (including any
+        // embedded `0x0002` `ratchet_tree` extension) BEFORE `StagedWelcome::new_from_welcome`
+        // runs OpenMLS's unrestricted `VerifiableGroupInfo::tls_deserialize`.
+        let &(_kp_ref_bytes, kem_output, secret_ct) =
+            parsed_welcome.secrets.get(matched_idx).ok_or_else(|| {
+                CryptoError::Mls("Welcome secrets index mismatch".into())
+            })?;
+        verify_welcome_decrypted_group_info_bounds(
+            self.provider.crypto(),
+            welcome.ciphersuite(),
+            matched_bundle.init_private_key().as_ref(),
+            kem_output,
+            secret_ct,
+            parsed_welcome.encrypted_group_info,
+        )?;
         let is_last_resort = matched_bundle.key_package().last_resort();
 
         let grp_provider = self.new_group_provider()?;

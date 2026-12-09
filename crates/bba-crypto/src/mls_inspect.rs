@@ -21,6 +21,16 @@ pub const MAX_MLS_TREE_ACTIVE_LEAVES: usize = 2_000;
 /// (`2^13 - 1 = 8,191`, covering up to 4,096 leaf slots with zero blank-node OOM amplification).
 pub const MAX_RATCHET_TREE_NODES: usize = 8_191;
 
+/// Hard upper bound on RFC 9420 `Extension` entries inside any single `extensions<V>` vector.
+pub const MAX_MLS_EXTENSIONS: usize = 64;
+
+/// Hard upper bound on `ProposalOrRef` entries inside a single RFC 9420 `PublicMessage(Commit)`.
+pub const MAX_MLS_COMMIT_PROPOSALS: usize = 4_096;
+
+/// Hard upper bound on `UpdatePathNode` entries inside a single RFC 9420 `UpdatePath`
+/// (tree height for `<= 8,191` nodes is `<= 12`).
+pub const MAX_MLS_UPDATE_PATH_NODES: usize = 16;
+
 /// Zero-allocation cursor for pre-OpenMLS RFC 9420 TLS wire validation.
 struct WireCursor<'a> {
     rest: &'a [u8],
@@ -115,7 +125,14 @@ fn validate_extensions_wire(
     allow_ratchet_tree: bool,
 ) -> Result<(), CryptoError> {
     let mut ext_cur = WireCursor::new(ext_bytes);
+    let mut ext_count = 0usize;
     while !ext_cur.is_empty() {
+        ext_count = ext_count.saturating_add(1);
+        if ext_count > MAX_MLS_EXTENSIONS {
+            return Err(CryptoError::Mls(format!(
+                "MLS extensions vector exceeds maximum count ({MAX_MLS_EXTENSIONS})"
+            )));
+        }
         let ext_type = ext_cur.read_u16()?;
         let ext_data = ext_cur.read_vec()?;
         if ext_type == 0x0002 {
@@ -133,16 +150,16 @@ fn validate_extensions_wire(
 fn skip_leaf_node_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
     cur.skip_vec()?; // encryption_key<V>
     cur.skip_vec()?; // signature_key<V>
-    // Credential (RFC 9420 §5.3)
+    // Credential (RFC 9420 §5.3): BBA strictly requires CredentialType::Basic (0x0001)
+    // carrying `MlsDeviceBindingCredential`; reject X.509 (0x0002) and unknown variants
+    // pre-OpenMLS so empty inner Certificate vectors cannot amplify allocations.
     let cred_type = cur.read_u16()?;
-    match cred_type {
-        0x0001 | 0x0002 => cur.skip_vec()?, // Basic identity<V> or X509 certificates<V>
-        _ => {
-            return Err(CryptoError::Mls(format!(
-                "unsupported MLS LeafNode credential type 0x{cred_type:04x}"
-            )));
-        }
+    if cred_type != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS LeafNode credential type 0x{cred_type:04x}; Basic (0x0001) required"
+        )));
     }
+    cur.skip_vec()?; // Basic identity<V>
     // Capabilities (RFC 9420 §7.2): versions, ciphersuites, extensions, proposals, credentials
     cur.skip_vec()?;
     cur.skip_vec()?;
@@ -283,24 +300,11 @@ pub fn validate_ratchet_tree_wire_bounds(raw: &[u8]) -> Result<(usize, usize), C
     Ok((total_nodes, non_blank_leaves))
 }
 
-/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(GroupInfo)`.
-/// Walks the `GroupInfo.extensions` list and enforces [`validate_ratchet_tree_wire_bounds`] on
-/// any inline `ratchet_tree` extension (`0x0002`) BEFORE `MlsMessageIn::tls_deserialize_exact`
-/// can allocate a blank-node bomb.
-pub fn validate_group_info_wire_bounds(gi_raw: &[u8]) -> Result<(), CryptoError> {
-    let mut cur = WireCursor::new(gi_raw);
-    let wire_ver = cur.read_u16()?;
-    if wire_ver != 0x0001 {
-        return Err(CryptoError::Mls(format!(
-            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
-        )));
-    }
-    let wire_fmt = cur.read_u16()?;
-    if wire_fmt != 0x0004 {
-        return Err(CryptoError::Mls(format!(
-            "expected MLS GroupInfo wire format (0x0004), got 0x{wire_fmt:04x}"
-        )));
-    }
+/// Zero-allocation pre-OpenMLS validator over a raw TLS-serialized RFC 9420 `GroupInfo` body
+/// (without the 4-byte `MLSMessage` version/wire_format header — shared by outer `GroupInfo`
+/// messages and decrypted `Welcome.encrypted_group_info` plaintext).
+pub(crate) fn validate_group_info_body_wire_bounds(gi_body: &[u8]) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(gi_body);
     // GroupContext (RFC 9420 §8.1)
     let ctx_ver = cur.read_u16()?;
     if ctx_ver != 0x0001 {
@@ -329,6 +333,119 @@ pub fn validate_group_info_wire_bounds(gi_raw: &[u8]) -> Result<(), CryptoError>
         ));
     }
     Ok(())
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(GroupInfo)`.
+/// Walks both `GroupContext.extensions` and `GroupInfo.extensions` and enforces
+/// [`validate_ratchet_tree_wire_bounds`] on any inline `ratchet_tree` extension (`0x0002`)
+/// BEFORE `MlsMessageIn::tls_deserialize_exact` can allocate a blank-node bomb.
+pub fn validate_group_info_wire_bounds(gi_raw: &[u8]) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(gi_raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt != 0x0004 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS GroupInfo wire format (0x0004), got 0x{wire_fmt:04x}"
+        )));
+    }
+    validate_group_info_body_wire_bounds(cur.rest)
+}
+
+/// Zero-copy borrowed view over a pre-validated RFC 9420 `MLSMessage(Welcome)` wire payload.
+pub struct ParsedWelcomeWire<'a> {
+    pub cipher_suite_raw: u16,
+    /// `(new_member_kp_ref, kem_output, ciphertext)` slices for each `EncryptedGroupSecrets`.
+    pub secrets: Vec<(&'a [u8], &'a [u8], &'a [u8])>,
+    pub encrypted_group_info: &'a [u8],
+}
+
+/// Zero-allocation-guarded pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(Welcome)`
+/// (`wire_format == 0x0003`), rejecting non-Welcome messages (e.g. `GroupInfo` blank-node bombs
+/// smuggled into a Welcome slot) and unbounded `EncryptedGroupSecrets` vectors (`> 2,000` entries)
+/// BEFORE `MlsMessageIn::tls_deserialize_exact` runs.
+pub fn validate_welcome_wire_bounds<'a>(raw: &'a [u8]) -> Result<ParsedWelcomeWire<'a>, CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt != 0x0003 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS Welcome wire format (0x0003), got 0x{wire_fmt:04x}"
+        )));
+    }
+    let cipher_suite_raw = cur.read_u16()?;
+    let secrets_slice = cur.read_vec()?;
+    let mut sec_cur = WireCursor::new(secrets_slice);
+    let mut secrets = Vec::new();
+    while !sec_cur.is_empty() {
+        if secrets.len() >= MAX_MLS_TREE_ACTIVE_LEAVES {
+            return Err(CryptoError::Mls(format!(
+                "MLS Welcome EncryptedGroupSecrets exceeds maximum leaf cap ({MAX_MLS_TREE_ACTIVE_LEAVES})"
+            )));
+        }
+        let new_member = sec_cur.read_vec()?;
+        let kem_output = sec_cur.read_vec()?;
+        let ciphertext = sec_cur.read_vec()?;
+        secrets.push((new_member, kem_output, ciphertext));
+    }
+    if secrets.is_empty() {
+        return Err(CryptoError::Mls(
+            "MLS Welcome contains zero EncryptedGroupSecrets".into(),
+        ));
+    }
+    let encrypted_group_info = cur.read_vec()?;
+    if encrypted_group_info.is_empty() {
+        return Err(CryptoError::Mls(
+            "MLS Welcome contains empty encrypted_group_info".into(),
+        ));
+    }
+    if !cur.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after TLS-serialized Welcome message".into(),
+        ));
+    }
+    Ok(ParsedWelcomeWire {
+        cipher_suite_raw,
+        secrets,
+        encrypted_group_info,
+    })
+}
+
+/// Extract `joiner_secret` from decrypted RFC 9420 `GroupSecrets` plaintext, rejecting any
+/// non-empty `psks<V>` vector (unsupported in BBA groups) and trailing bytes.
+pub(crate) fn extract_welcome_joiner_secret(raw: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    let joiner_secret = cur.read_vec()?.to_vec();
+    match cur.read_u8()? {
+        0 => {}
+        1 => cur.skip_vec()?, // PathSecret
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "invalid MLS GroupSecrets optional<PathSecret> discriminant {other}"
+            )));
+        }
+    }
+    let psks = cur.read_vec()?;
+    if !psks.is_empty() {
+        return Err(CryptoError::Mls(
+            "unexpected PreSharedKeyID entries in BBA Welcome GroupSecrets".into(),
+        ));
+    }
+    if !cur.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after decrypted MLS GroupSecrets".into(),
+        ));
+    }
+    Ok(joiner_secret)
 }
 
 /// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(KeyPackage)`
@@ -417,7 +534,14 @@ pub(crate) fn validate_commit_message_wire_bounds(
     // Commit.proposals<V> (RFC 9420 §12.4)
     let prop_bytes = cur.read_vec()?;
     let mut prop_cur = WireCursor::new(prop_bytes);
+    let mut prop_count = 0usize;
     while !prop_cur.is_empty() {
+        prop_count = prop_count.saturating_add(1);
+        if prop_count > MAX_MLS_COMMIT_PROPOSALS {
+            return Err(CryptoError::Mls(format!(
+                "MLS Commit proposals vector exceeds maximum count ({MAX_MLS_COMMIT_PROPOSALS})"
+            )));
+        }
         match prop_cur.read_u8()? {
             1 => {
                 // Inline Proposal (RFC 9420 §12.1)
@@ -479,7 +603,31 @@ pub(crate) fn validate_commit_message_wire_bounds(
         0 => {}
         1 => {
             skip_leaf_node_wire(&mut cur)?;
-            cur.skip_vec()?; // UpdatePathNode nodes<V> (no extensions/RatchetTree inside)
+            let nodes_slice = cur.read_vec()?;
+            let mut nodes_cur = WireCursor::new(nodes_slice);
+            let mut node_count = 0usize;
+            while !nodes_cur.is_empty() {
+                node_count = node_count.saturating_add(1);
+                if node_count > MAX_MLS_UPDATE_PATH_NODES {
+                    return Err(CryptoError::Mls(format!(
+                        "MLS Commit UpdatePath exceeds maximum node count ({MAX_MLS_UPDATE_PATH_NODES})"
+                    )));
+                }
+                nodes_cur.skip_vec()?; // encryption_key<V>
+                let ct_slice = nodes_cur.read_vec()?;
+                let mut ct_cur = WireCursor::new(ct_slice);
+                let mut ct_count = 0usize;
+                while !ct_cur.is_empty() {
+                    ct_count = ct_count.saturating_add(1);
+                    if ct_count > MAX_MLS_TREE_ACTIVE_LEAVES {
+                        return Err(CryptoError::Mls(format!(
+                            "MLS UpdatePathNode encrypted_path_secret exceeds maximum leaf cap ({MAX_MLS_TREE_ACTIVE_LEAVES})"
+                        )));
+                    }
+                    ct_cur.skip_vec()?; // kem_output<V>
+                    ct_cur.skip_vec()?; // ciphertext<V>
+                }
+            }
         }
         other => {
             return Err(CryptoError::Mls(format!(
