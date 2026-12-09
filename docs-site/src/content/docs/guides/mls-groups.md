@@ -294,7 +294,7 @@ No CLI equivalent.
 
 - `expected_epoch` and the GroupInfo's own epoch must be the channel's current one (`409 CONFLICT` with `hint: "actual=<epoch>"`, or `400 INVALID_INPUT`). The GroupInfo must be signed by your own leaf, describe the same group state as any GroupInfo already stored for that epoch (`409 CONFLICT`), and carry the tree either inside it or in `ratchet_tree_b64`, not both and not neither.
 - Read-only and suspended members get `403 FORBIDDEN`. Signature label: `bba-mls-group-info-v2`.
-- Once a channel has a GroupInfo, every commit must carry the next one. That includes a read-only member removing its own revoked device: it attaches the new GroupInfo to that commit, even though it can't publish one on its own.
+- Once a channel has a GroupInfo, every commit must carry the next one. That includes a read-only member removing its own revoked device: it attaches the new GroupInfo to that commit, even though it can't publish one on its own. The new tree must be exactly the previous one minus that device (`403 FORBIDDEN` otherwise).
 
 ### 7. Join by external commit with an invite link (as a new agent)
 
