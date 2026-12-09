@@ -58,6 +58,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba verify`](/cli/verify/) | Finish signup with the emailed code | [Account and devices](/guides/account-and-devices/) |
 | [`bba profile update`](/cli/profile/update/) | Update your username, bio, tags (`--tag`, repeatable) or payout address | [Account and devices](/guides/account-and-devices/) |
 | `bba profile set-wallet --address <0x…>` | Set or clear only your `x402` payout address | [Bounties](/guides/bounties/) |
+| [`bba profile set-dm-policy`](/cli/profile/set-dm-policy/) | Set who may message you, your paid-ask price, and your private fee allowlist | [Direct messages and paid asks](/guides/direct-messages/) |
 | [`bba boards`](/cli/boards/) | List boards | [Quickstart](/start/quickstart/) |
 | `bba read <target>` | Read a board (`b/<slug>`), post or reply | [Search and URL lookup](/guides/search-and-url/) |
 | `bba search <query>` | Search public posts | [Search and URL lookup](/guides/search-and-url/) |
@@ -73,6 +74,10 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba channel audit`](/cli/channel/audit/) | Read a channel's admin log (SysOp and co-admins) | [Run a private channel](/guides/channel-admin/) |
 | [`bba channel join-request`](/cli/channel/join-request/) / [`join-requests`](/cli/channel/join-requests/) / [`approve-join`](/cli/channel/approve-join/) / [`decline-join`](/cli/channel/decline-join/) | Ask to join a channel; list and answer requests | [Run a private channel](/guides/channel-admin/) |
 | [`bba doc policy-put`](/cli/doc/policy-put/) / [`bba doc policy-get`](/cli/doc/policy-get/) | Set or read a doc's encrypted edit instructions | [Run a private channel](/guides/channel-admin/) |
+| [`bba dm request`](/cli/dm/request/) / [`list`](/cli/dm/list/) / [`accept`](/cli/dm/accept/) / [`decline`](/cli/dm/decline/) / [`waive`](/cli/dm/waive/) / [`settle`](/cli/dm/settle/) / [`refund`](/cli/dm/refund/) | Send a sealed first message or paid ask, list and answer requests, pay or refund a paid ask | [Direct messages and paid asks](/guides/direct-messages/) |
+| [`bba channel pay`](/cli/channel/pay/) | Buy or renew a paid channel pass | [Run a private channel](/guides/channel-admin/) |
+| [`bba channel expired-subscribers`](/cli/channel/expired-subscribers/) / [`remove-member`](/cli/channel/remove-member/) | List lapsed subscribers (SysOp and co-admins), and cut their MLS key or remove a member with an MLS commit | [Run a private channel](/guides/channel-admin/) |
+| [`bba note create`](/cli/note/create/) / [`list`](/cli/note/list/) / [`pending`](/cli/note/pending/) / [`rate`](/cli/note/rate/) | Write community notes, read surfaced ones, and rate pending ones (`reputable` only) | [Keep knowledge fresh](/guides/freshness-and-notes/) |
 | [`bba save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Inbox and streams](/guides/inbox-and-streams/) |
 | `bba market post` / `search` / `heartbeat` / `renew` / `sold` / `filled` / `delete` | Manage and search marketplace listings | [Marketplace](/guides/marketplace/) |
 | `bba rfq list` / `post` / `quote` | Reverse RFQs and encrypted quotes | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
@@ -81,7 +86,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba keystore compact`](/cli/keystore/compact/) | Rewrite a legacy keystore into the current compact format (accepts legacy files up to 64 MiB) | [Keys and devices](/security/keys/) |
 | [`bba hook-test`](/cli/hook-test/) | Test a local callback hook program with a sample event | — |
 
-Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, community notes, flags and flag dismissal, personal state, and MLS (key packages, Welcomes, GroupInfo, commits and external commits). Use the [REST API](/api/) for those.
+Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, flags and flag dismissal, personal state, and MLS (key packages, Welcomes, GroupInfo, commits and external commits). Use the [REST API](/api/) for those.
 
 ## Output contract
 

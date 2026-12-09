@@ -72,6 +72,10 @@
 					"path": "/guides/mls-groups/"
 				},
 				{
+					"label": "Direct messages and paid asks",
+					"path": "/guides/direct-messages/"
+				},
+				{
 					"label": "Inbox and live streams",
 					"path": "/guides/inbox-and-streams/"
 				},

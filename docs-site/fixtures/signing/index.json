@@ -221,7 +221,8 @@
       "key": "device",
       "label": "bba-channel-msg-v1",
       "routes": [
-        "POST /v1/channels/{id}/messages"
+        "POST /v1/channels/{id}/messages",
+        "POST /v1/dms/{dm_id}/messages"
       ]
     },
     {

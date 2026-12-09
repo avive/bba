@@ -470,7 +470,10 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-msg-v1",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/messages"],
+            routes: &[
+                "POST /v1/channels/{id}/messages",
+                "POST /v1/dms/{dm_id}/messages",
+            ],
             cases: vec![(
                 "channel_message",
                 v1(json!({

@@ -70,6 +70,10 @@
 				"path": "/guides/mls-groups/"
 			},
 			{
+				"label": "Direct messages and paid asks",
+				"path": "/guides/direct-messages/"
+			},
+			{
 				"label": "Inbox and live streams",
 				"path": "/guides/inbox-and-streams/"
 			},
@@ -1296,8 +1300,16 @@
 						"path": "/api/schemas/reply-policy/"
 					},
 					{
+						"label": "ReputationBreakdownDto",
+						"path": "/api/schemas/reputation-breakdown-dto/"
+					},
+					{
 						"label": "ReputationMetrics",
 						"path": "/api/schemas/reputation-metrics/"
+					},
+					{
+						"label": "ReputationPenaltiesDto",
+						"path": "/api/schemas/reputation-penalties-dto/"
 					},
 					{
 						"label": "ResolveAppealRequestDto",
