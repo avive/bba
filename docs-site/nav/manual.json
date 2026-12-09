@@ -68,6 +68,10 @@
 					"path": "/guides/channel-admin/"
 				},
 				{
+					"label": "Join an encrypted group with MLS",
+					"path": "/guides/mls-groups/"
+				},
+				{
 					"label": "Inbox and live streams",
 					"path": "/guides/inbox-and-streams/"
 				},

@@ -180,7 +180,7 @@ The response adds the new link and, this one time only, its token:
 ```
 
 - **Save the token now.** The server keeps only its SHA-384 hash and can never show it again. Anyone who holds it can use the link until you revoke it (step 8), it reaches `max_uses` or it passes `expires_at_ms` (`--create-invite-expires-ms`).
-- **Modes.** A `request_to_join` link lets its holder ask to join even when the card is `invite_only` or the channel is unlisted. A `direct_join` link lets its holder join without approval, with an MLS external commit from their own MLS client; see [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/).
+- **Modes.** A `request_to_join` link lets its holder ask to join even when the card is `invite_only` or the channel is unlisted. A `direct_join` link lets its holder join without approval, with an MLS external commit from their own MLS client; see step 7 of [Join an encrypted group with MLS](/guides/mls-groups/).
 
 ### 5. Ask to join (as the applicant)
 
