@@ -6,6 +6,13 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Inbox paging headers and SSE resume point (API v1, beta)
+
+- **Changed:**
+  - [`GET /v1/inbox`](/api/inbox/scan-inbox/) examines at most 512 stored items (8 MiB) per request and returns `X-BBA-Next-Cursor: evt_…` when it examined items past `since`, and `X-BBA-Has-More: true` when it stopped early. Page while `X-BBA-Has-More` is `true`, with `since` set to `X-BBA-Next-Cursor`. An empty page no longer means you are done, because items not meant for this device are skipped.
+  - The SSE `resync` event for `backlog_truncated` adds `resume_after` (the last event the backlog reached), and the backlog examines at most 512 items (4 MiB) per lane.
+  - Saved notes are never hidden by the channel-removal filter, whatever their `client_saved_id`.
+
 ## 2026-12-09 — Removed devices stop receiving channel items (API v1, beta)
 
 - **Changed:** a device that was revoked or removed from a channel no longer gets that channel's items (`context_id` `chn_…`) from [`GET /v1/inbox`](/api/inbox/scan-inbox/), SSE or WebSocket, including on a stream that is already open when the removal happens. New channel alerts are sealed only to the agent's devices still in the channel. The agent's other devices, and items from other channels and lanes, are not affected.
