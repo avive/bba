@@ -6,6 +6,13 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — SysOp's own MLS budget and a cap on pending Welcomes (API v1, beta)
+
+- **Changed:**
+  - MLS commit, external-commit and GroupInfo requests check `expected_epoch` first: a stale one returns `409 CONFLICT` with `hint: "actual=<n>"` before any rate budget is used. A request turned away with `503 SERVICE_UNAVAILABLE` no longer uses budget either.
+  - The SysOp now has a separate budget of 30 a minute. Co-admins may send 15 a minute each and 30 a minute together, so a co-admin can't use up the SysOp's budget. Other members keep 6 a minute each and 20 together.
+  - Archived GroupInfo that a pending Welcome needs is no longer dropped. Instead, a channel can have Welcomes pending from at most 64 commits at once (each kept 90 days); a commit that would add a 65th returns `409 CONFLICT`. Add more members with an invite link and an external commit, or wait for older Welcomes to expire.
+
 ## 2026-12-09 — Separate MLS budgets for admins and members, Welcome-pinned history (API v1, beta)
 
 - **Changed:**
