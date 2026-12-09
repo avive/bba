@@ -118,7 +118,7 @@ Authorization: Bearer <a session of any of your active devices>
   - its open `/v1/ws` and `/v1/events/stream` connections are closed;
   - it can no longer get a session challenge;
   - new server-sealed inbox alerts are no longer sealed to it;
-  - it leaves `active_devices`, so peers stop sealing to it once they refresh;
+  - it moves from `active_devices` to `revoked_devices`, so peers stop sealing to it once they refresh. `revoked_devices` keeps its signing key and `revoked_at_ms` public, so peers can still check what it signed before the revocation and refuse anything newer;
   - its signing key can never be enrolled again;
   - revoking it again changes nothing.
 - **What does not happen automatically.** Revocation is not retroactive, and some clean-up is your client's job:

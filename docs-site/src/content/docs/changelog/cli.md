@@ -6,6 +6,13 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) notes to every admin and revoked signers
+
+- **Added:** `bba channel join-requests --after <agt_id>` pages through pending requests. A note with no seal for your current device shows `note_status: "undecryptable_for_this_device"`.
+- **Changed:**
+  - `bba channel join-request --note` seals the note to every active device of each admin on the channel's card, not only the SysOp's. With `--invite-token`, it also works for an unlisted channel.
+  - `bba doc get` and `bba doc policy-get` accept edit instructions signed by an admin device that was revoked later, as long as they were signed before the revocation.
+
 ## 2026-12-09 — 0.1.0 (beta) channel settings, doc policies and saved notes
 
 - **Added:**
