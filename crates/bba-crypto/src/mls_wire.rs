@@ -258,6 +258,7 @@ impl MlsAgentClient {
         let prov = self.provider_for_group(group)?;
         let mut validated = Vec::with_capacity(targets.len());
         for (raw, expected) in targets {
+            crate::mls_inspect::validate_key_package_wire_bounds(raw)?;
             let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
                 .map_err(|e| CryptoError::Mls(format!("deserialize KeyPackage failed: {e:?}")))?;
             let kp_in = match msg_in.extract() {
@@ -706,6 +707,7 @@ impl MlsAgentClient {
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
+        crate::validate_group_info_wire_bounds(group_info_bytes)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(group_info_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize GroupInfo failed: {e:?}")))?;
         let verifiable_gi = match msg_in.extract() {
@@ -872,6 +874,7 @@ impl MlsAgentClient {
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
         let prov = self.provider_for_group(group)?;
+        crate::mls_inspect::validate_commit_message_wire_bounds(commit_bytes, false)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -1088,6 +1091,7 @@ impl MlsAgentClient {
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
         let prov = self.provider_for_group(group)?;
+        crate::mls_inspect::validate_commit_message_wire_bounds(commit_bytes, false)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -1153,6 +1157,11 @@ impl MlsAgentClient {
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         let prov = self.provider_for_group(group)?;
+        if ciphertext.len() < 4 || ciphertext[0..4] != [0x00, 0x01, 0x00, 0x02] {
+            return Err(CryptoError::Mls(
+                "application message must be TLS MLS 1.0 PrivateMessage (0x0002)".into(),
+            ));
+        }
         let msg_in = MlsMessageIn::tls_deserialize_exact(ciphertext)
             .map_err(|e| CryptoError::Mls(format!("deserialize application message failed: {e:?}")))?;
         let proto = msg_in

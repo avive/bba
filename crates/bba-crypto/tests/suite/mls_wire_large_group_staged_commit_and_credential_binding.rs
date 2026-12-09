@@ -1212,4 +1212,147 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .unwrap(),
         b"epoch-10-rejoined"
     );
+
+    // Pre-OpenMLS zero-alloc RFC 9420 wire bounds:
+    // (a) Real exported out-of-band RatchetTree and GroupInfo pass cleanly.
+    let (nodes, leaves) =
+        bba_crypto::validate_ratchet_tree_wire_bounds(&readd_erin_e10.ratchet_tree_bytes)
+            .expect("real OpenMLS RatchetTree must pass pre-deserialization wire bounds");
+    assert!(leaves >= 2 && nodes <= bba_crypto::MAX_RATCHET_TREE_NODES);
+    bba_crypto::validate_group_info_wire_bounds(&readd_erin_e10.group_info_bytes)
+        .expect("real OpenMLS GroupInfo must pass pre-deserialization wire bounds");
+
+    // (b) 1 MiB all-blank RatchetTree bomb (1,048,576 blank `0x00` nodes!) aborts immediately
+    //     at `MAX_RATCHET_TREE_NODES + 1` with zero OpenMLS deserialization!
+    let mut blank_bomb = Vec::with_capacity(4 + 1_048_576);
+    let bomb_len = 1_048_576u32 | 0x8000_0000;
+    blank_bomb.extend_from_slice(&bomb_len.to_be_bytes());
+    blank_bomb.resize(4 + 1_048_576, 0x00);
+    let bomb_err = bba_crypto::inspect_ratchet_tree(&blank_bomb)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        bomb_err.contains("maximum node slot cap"),
+        "expected slot-cap abort on 1 MiB blank bomb, got: {bomb_err}"
+    );
+
+    // (c) Inline `ratchet_tree` (extension 0x0002) blank-node bomb inside an MLSMessage(GroupInfo)
+    //     is rejected BEFORE `MlsMessageIn::tls_deserialize_exact` runs across all GroupInfo inspectors!
+    let mut inline_gi_bomb = Vec::new();
+    inline_gi_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    inline_gi_bomb.extend_from_slice(&0x0004u16.to_be_bytes()); // mls_group_info
+    // Minimal GroupContext
+    inline_gi_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    inline_gi_bomb.extend_from_slice(&0x0007u16.to_be_bytes()); // ciphersuite
+    inline_gi_bomb.extend_from_slice(&[1, b'g']); // group_id<V>
+    inline_gi_bomb.extend_from_slice(&1u64.to_be_bytes()); // epoch
+    inline_gi_bomb.push(0); // tree_hash<V>
+    inline_gi_bomb.push(0); // confirmed_transcript_hash<V>
+    inline_gi_bomb.push(0); // GroupContext.extensions<V>
+    // GroupInfo.extensions<V> containing extension 0x0002 with `blank_bomb` as extension_data<V>
+    let mut ext_entry = Vec::with_capacity(2 + 4 + blank_bomb.len());
+    ext_entry.extend_from_slice(&0x0002u16.to_be_bytes());
+    ext_entry.extend_from_slice(&(u32::try_from(blank_bomb.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    ext_entry.extend_from_slice(&blank_bomb);
+    inline_gi_bomb.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    inline_gi_bomb.extend_from_slice(&ext_entry);
+    inline_gi_bomb.push(0); // confirmation_tag<V>
+    inline_gi_bomb.extend_from_slice(&0u32.to_be_bytes()); // signer
+    inline_gi_bomb.push(0); // signature<V>
+    for res in [
+        bba_crypto::inspect_mls_group_info(&inline_gi_bomb).map(|_| ()),
+        bba_crypto::inspect_mls_group_info_context_sha384(&inline_gi_bomb).map(|_| ()),
+        bba_crypto::inspect_mls_group_info_state_sha384(&inline_gi_bomb).map(|_| ()),
+        bba_crypto::inspect_mls_group_info_with_tree(&inline_gi_bomb, None, None).map(|_| ()),
+    ] {
+        let err = res.unwrap_err().to_string();
+        assert!(
+            err.contains("maximum node slot cap"),
+            "inline ratchet_tree blank bomb must abort at slot cap before OpenMLS: {err}"
+        );
+    }
+
+    // (d) Trailing blank-node padding appended to a real small RatchetTree is rejected!
+    let mut padded_inner = readd_erin_e10.ratchet_tree_bytes.clone();
+    // Strip outer <V> prefix and append 200 blank 0x00 nodes.
+    let prefix_len = match padded_inner[0] >> 6 {
+        0 => 1,
+        1 => 2,
+        _ => 4,
+    };
+    let mut inner_body = padded_inner.split_off(prefix_len);
+    inner_body.extend(std::iter::repeat_n(0u8, 200));
+    let mut padded_tree = Vec::with_capacity(4 + inner_body.len());
+    let new_len = inner_body.len();
+    if new_len < 64 {
+        padded_tree.push(new_len as u8);
+    } else if new_len < 16_384 {
+        padded_tree.extend_from_slice(&((new_len as u16) | 0x4000).to_be_bytes());
+    } else {
+        padded_tree.extend_from_slice(&((new_len as u32) | 0x8000_0000).to_be_bytes());
+    }
+    padded_tree.extend_from_slice(&inner_body);
+    let pad_err = bba_crypto::inspect_ratchet_tree(&padded_tree)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        pad_err.contains("trailing blank nodes"),
+        "expected trailing blank-node rejection, got: {pad_err}"
+    );
+
+    // (e) Smuggled `0x0002` ratchet_tree extension inside `GroupContext.extensions` is rejected
+    //     pre-OpenMLS before `MlsMessageIn::tls_deserialize_exact` can allocate.
+    let mut gctx_bomb = Vec::new();
+    gctx_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    gctx_bomb.extend_from_slice(&0x0004u16.to_be_bytes()); // mls_group_info
+    gctx_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    gctx_bomb.extend_from_slice(&0x0007u16.to_be_bytes()); // ciphersuite
+    gctx_bomb.extend_from_slice(&[1, b'g']); // group_id<V>
+    gctx_bomb.extend_from_slice(&1u64.to_be_bytes()); // epoch
+    gctx_bomb.push(0); // tree_hash<V>
+    gctx_bomb.push(0); // confirmed_transcript_hash<V>
+    gctx_bomb.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    gctx_bomb.extend_from_slice(&ext_entry); // smuggled 0x0002 inside GroupContext.extensions!
+    gctx_bomb.push(0); // GroupInfo.extensions<V>
+    gctx_bomb.push(0); // confirmation_tag<V>
+    gctx_bomb.extend_from_slice(&0u32.to_be_bytes()); // signer
+    gctx_bomb.push(0); // signature<V>
+    let gctx_err = bba_crypto::inspect_mls_group_info(&gctx_bomb)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        gctx_err.contains("outside GroupInfo"),
+        "expected GroupContext.extensions 0x0002 rejection, got: {gctx_err}"
+    );
+
+    // (f) Smuggled `0x0002` ratchet_tree extension inside a PublicMessage Commit's
+    //     `GroupContextExtensions` proposal (type 0x0007) is rejected pre-OpenMLS!
+    let mut gce_prop = Vec::with_capacity(1 + 2 + 4 + ext_entry.len());
+    gce_prop.push(1); // ProposalOrRef::Proposal
+    gce_prop.extend_from_slice(&0x0007u16.to_be_bytes()); // GroupContextExtensions
+    gce_prop.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    gce_prop.extend_from_slice(&ext_entry);
+    let mut commit_bomb = Vec::new();
+    commit_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
+    commit_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls_public_message
+    commit_bomb.extend_from_slice(&[1, b'g']); // group_id<V>
+    commit_bomb.extend_from_slice(&1u64.to_be_bytes()); // epoch
+    commit_bomb.push(4); // Sender::NewMemberCommit
+    commit_bomb.push(0); // authenticated_data<V>
+    commit_bomb.push(3); // ContentType::Commit
+    commit_bomb.extend_from_slice(&(u32::try_from(gce_prop.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    commit_bomb.extend_from_slice(&gce_prop);
+    commit_bomb.push(0); // optional<UpdatePath> = None
+    commit_bomb.push(0); // signature<V>
+    commit_bomb.push(0); // confirmation_tag<V>
+    for res in [
+        bba_crypto::inspect_mls_commit_message(&commit_bomb).map(|_| ()),
+        bba_crypto::inspect_mls_external_commit(&commit_bomb).map(|_| ()),
+    ] {
+        let err = res.unwrap_err().to_string();
+        assert!(
+            err.contains("outside GroupInfo"),
+            "expected PublicMessage Commit 0x0002 rejection pre-OpenMLS, got: {err}"
+        );
+    }
 }

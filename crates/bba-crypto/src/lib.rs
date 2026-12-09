@@ -1260,6 +1260,7 @@ impl MlsAgentClient {
         let Some(prov) = self.group_providers.get(group_id) else {
             return Ok(false);
         };
+        mls_inspect::validate_key_package_wire_bounds(key_package_bytes)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(key_package_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize KeyPackage failed: {e:?}")))?;
         let kp_in = match msg_in.extract() {

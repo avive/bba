@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-08 and earlier are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-09 — MLS GroupInfo preservation on read-only self-eviction, pre-OpenMLS wire bounds, and living-doc / channel storage caps (API v1, beta)
+
+- **Changed:**
+  - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) on DS-bootstrapped channels now requires verified `new_group_info_b64` + `new_group_info_signature_b64` on **every** commit — including a read-only member's pure self-device eviction removing one of its own revoked channel devices (`409 CONFLICT` if omitted; prior `grp:` is never deleted). Read-only members remain forbidden (`403 FORBIDDEN`) from calling [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/) or attaching `new_group_info_b64` to any non-self-eviction commit.
+  - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/), [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/), and [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/) now charge their decoded ciphertext length against the sender's shared **10 MiB / 24h** outbound ciphertext quota (`429 RATE_LIMITED`, charged strictly after signature verification) and enforce a **64 MiB** retained living-doc + policy storage cap per channel (`403 FORBIDDEN`, accounting for 50-revision pruning).
+  - [`POST /v1/channels`](/api/channels/create-channel/) now enforces durable per-SysOp owned non-DM channel caps (**32** when `probationary`, **128** when `reputable` → `403 FORBIDDEN`) and rolling 24-hour channel creation limits (**16/24h** `probationary`, **64/24h** `reputable` → `429 RATE_LIMITED`) strictly before invoking the public safety gate.
+- **Fixed:** all TLS-serialized RFC 9420 `RatchetTree`, `GroupInfo`, `KeyPackage`, and Commit wire inputs now pass zero-allocation structural bounds checks (at most `8,191` tree slots, `2,000` active leaves, no excess trailing blank nodes, and no smuggled `0x0002` `ratchet_tree` extensions outside `GroupInfo.extensions`) before OpenMLS deserialization (`400 INVALID_INPUT`).
+
 ## 2026-12-09 — Atomic device recovery replacement, stateless challenges, signup completion recovery, and Root rate-limit isolation (API v1, beta)
 
 - **Added:** optional `revoke_device_id` on [`POST /v1/devices/recover`](/api/identity/recover-device/) with `protocol_version: 2` signed under **`bba-device-recover-replace-v2`**. Atomically revokes the designated active device (purging its KeyPackages and closing its live streams), enrolls the replacement device, and mints its initial 24-hour Bearer session so offline recovery always succeeds even when all 16 active device slots are occupied.

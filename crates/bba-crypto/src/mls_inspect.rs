@@ -13,6 +13,494 @@ use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use std::collections::HashSet;
 
+/// Hard upper bound on active non-blank device leaves accepted in any RFC 9420 `RatchetTree`.
+pub const MAX_MLS_TREE_ACTIVE_LEAVES: usize = 2_000;
+
+/// Hard upper bound on total `optional<Node>` entries (leaves + interior parents + blanks)
+/// accepted in any RFC 9420 `RatchetTree` before invoking OpenMLS deserialization
+/// (`2^13 - 1 = 8,191`, covering up to 4,096 leaf slots with zero blank-node OOM amplification).
+pub const MAX_RATCHET_TREE_NODES: usize = 8_191;
+
+/// Zero-allocation cursor for pre-OpenMLS RFC 9420 TLS wire validation.
+struct WireCursor<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> WireCursor<'a> {
+    fn new(raw: &'a [u8]) -> Self {
+        Self { rest: raw }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn read_exact(&mut self, n: usize) -> Result<&'a [u8], CryptoError> {
+        if self.rest.len() < n {
+            return Err(CryptoError::Mls(
+                "truncated TLS-serialized MLS structure".into(),
+            ));
+        }
+        let (head, tail) = self.rest.split_at(n);
+        self.rest = tail;
+        Ok(head)
+    }
+
+    fn read_u8(&mut self) -> Result<u8, CryptoError> {
+        Ok(self.read_exact(1)?[0])
+    }
+
+    fn read_u16(&mut self) -> Result<u16, CryptoError> {
+        let b = self.read_exact(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, CryptoError> {
+        let b = self.read_exact(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn read_u64(&mut self) -> Result<u64, CryptoError> {
+        let b = self.read_exact(8)?;
+        Ok(u64::from_be_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    /// Decode an RFC 9420 §2.1.2 canonical QUIC-style variable-length vector byte count (`<V>`).
+    fn read_varint_len(&mut self) -> Result<usize, CryptoError> {
+        let b0 = self.read_u8()?;
+        match b0 >> 6 {
+            0 => Ok(usize::from(b0 & 0x3f)),
+            1 => {
+                let b1 = self.read_u8()?;
+                let v = usize::from(u16::from_be_bytes([b0 & 0x3f, b1]));
+                if v < 64 {
+                    return Err(CryptoError::Mls(
+                        "non-canonical 2-byte TLS varint length".into(),
+                    ));
+                }
+                Ok(v)
+            }
+            2 => {
+                let tail = self.read_exact(3)?;
+                let v_u32 = u32::from_be_bytes([b0 & 0x3f, tail[0], tail[1], tail[2]]);
+                if v_u32 < 16_384 {
+                    return Err(CryptoError::Mls(
+                        "non-canonical 4-byte TLS varint length".into(),
+                    ));
+                }
+                usize::try_from(v_u32)
+                    .map_err(|_| CryptoError::Mls("TLS varint length overflows usize".into()))
+            }
+            _ => Err(CryptoError::Mls(
+                "unsupported 8-byte TLS variable-length vector prefix".into(),
+            )),
+        }
+    }
+
+    fn read_vec(&mut self) -> Result<&'a [u8], CryptoError> {
+        let len = self.read_varint_len()?;
+        self.read_exact(len)
+    }
+
+    fn skip_vec(&mut self) -> Result<(), CryptoError> {
+        let _ = self.read_vec()?;
+        Ok(())
+    }
+}
+
+fn validate_extensions_wire(
+    ext_bytes: &[u8],
+    allow_ratchet_tree: bool,
+) -> Result<(), CryptoError> {
+    let mut ext_cur = WireCursor::new(ext_bytes);
+    while !ext_cur.is_empty() {
+        let ext_type = ext_cur.read_u16()?;
+        let ext_data = ext_cur.read_vec()?;
+        if ext_type == 0x0002 {
+            if !allow_ratchet_tree {
+                return Err(CryptoError::Mls(
+                    "unexpected MLS ratchet_tree extension (0x0002) outside GroupInfo".into(),
+                ));
+            }
+            let _ = validate_ratchet_tree_wire_bounds(ext_data)?;
+        }
+    }
+    Ok(())
+}
+
+fn skip_leaf_node_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
+    cur.skip_vec()?; // encryption_key<V>
+    cur.skip_vec()?; // signature_key<V>
+    // Credential (RFC 9420 §5.3)
+    let cred_type = cur.read_u16()?;
+    match cred_type {
+        0x0001 | 0x0002 => cur.skip_vec()?, // Basic identity<V> or X509 certificates<V>
+        _ => {
+            return Err(CryptoError::Mls(format!(
+                "unsupported MLS LeafNode credential type 0x{cred_type:04x}"
+            )));
+        }
+    }
+    // Capabilities (RFC 9420 §7.2): versions, ciphersuites, extensions, proposals, credentials
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    // leaf_node_source (RFC 9420 §7.2)
+    match cur.read_u8()? {
+        1 => {
+            let _ = cur.read_exact(16)?; // Lifetime { not_before: u64, not_after: u64 }
+        }
+        2 => {} // update
+        3 => cur.skip_vec()?, // commit parent_hash<V>
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "invalid MLS LeafNode source {other}"
+            )));
+        }
+    }
+    let leaf_ext = cur.read_vec()?; // extensions<V>
+    validate_extensions_wire(leaf_ext, false)?;
+    cur.skip_vec()?; // signature<V>
+    Ok(())
+}
+
+fn skip_parent_node_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
+    cur.skip_vec()?; // encryption_key<V>
+    cur.skip_vec()?; // parent_hash<V>
+    let unmerged = cur.read_vec()?; // unmerged_leaves<V> (u32 elements)
+    if !unmerged.len().is_multiple_of(4) || unmerged.len() > MAX_MLS_TREE_ACTIVE_LEAVES * 4 {
+        return Err(CryptoError::Mls(
+            "MLS ParentNode unmerged_leaves exceeds active leaf cap or alignment".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn skip_key_package_body_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
+    let kp_ver = cur.read_u16()?;
+    if kp_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS KeyPackage version 0x{kp_ver:04x}"
+        )));
+    }
+    let _suite = cur.read_u16()?;
+    cur.skip_vec()?; // init_key<V>
+    skip_leaf_node_wire(cur)?;
+    let kp_ext = cur.read_vec()?; // extensions<V>
+    validate_extensions_wire(kp_ext, false)?;
+    cur.skip_vec()?; // signature<V>
+    Ok(())
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `RatchetTree`
+/// (`optional<Node> ratchet_tree<V>`).
+///
+/// Enforces strict structural slot bounds BEFORE `RatchetTreeIn::tls_deserialize_exact` or
+/// `PublicGroup::from_external` allocates `Vec<Option<Node>>` so a dense 1-byte-per-blank-node
+/// payload (e.g. 2 MiB of `0x00` bytes) aborts immediately after `MAX_RATCHET_TREE_NODES` slots
+/// with zero heap allocation instead of expanding into hundreds of MiB of blank nodes.
+///
+/// Returns `(total_nodes, non_blank_leaves)` on success.
+pub fn validate_ratchet_tree_wire_bounds(raw: &[u8]) -> Result<(usize, usize), CryptoError> {
+    let mut outer = WireCursor::new(raw);
+    let tree_slice = outer.read_vec()?;
+    if !outer.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after TLS-serialized RatchetTree vector".into(),
+        ));
+    }
+    let mut cur = WireCursor::new(tree_slice);
+    let mut total_nodes = 0usize;
+    let mut non_blank_leaves = 0usize;
+    let mut rightmost_non_blank_leaf: Option<usize> = None;
+    while !cur.is_empty() {
+        let node_idx = total_nodes;
+        total_nodes = total_nodes.saturating_add(1);
+        if total_nodes > MAX_RATCHET_TREE_NODES {
+            return Err(CryptoError::Mls(format!(
+                "MLS RatchetTree exceeds maximum node slot cap ({MAX_RATCHET_TREE_NODES})"
+            )));
+        }
+        match cur.read_u8()? {
+            0 => {}
+            1 => match cur.read_u8()? {
+                1 => {
+                    if !node_idx.is_multiple_of(2) {
+                        return Err(CryptoError::Mls(
+                            "MLS RatchetTree contains LeafNode at odd parent index".into(),
+                        ));
+                    }
+                    non_blank_leaves = non_blank_leaves.saturating_add(1);
+                    if non_blank_leaves > MAX_MLS_TREE_ACTIVE_LEAVES {
+                        return Err(CryptoError::Mls(format!(
+                            "MLS RatchetTree exceeds maximum active leaf cap ({MAX_MLS_TREE_ACTIVE_LEAVES})"
+                        )));
+                    }
+                    rightmost_non_blank_leaf = Some(node_idx / 2);
+                    skip_leaf_node_wire(&mut cur)?;
+                }
+                2 => {
+                    if node_idx.is_multiple_of(2) {
+                        return Err(CryptoError::Mls(
+                            "MLS RatchetTree contains ParentNode at even leaf index".into(),
+                        ));
+                    }
+                    skip_parent_node_wire(&mut cur)?;
+                }
+                other => {
+                    return Err(CryptoError::Mls(format!(
+                        "invalid MLS RatchetTree node_type {other}"
+                    )));
+                }
+            },
+            other => {
+                return Err(CryptoError::Mls(format!(
+                    "invalid MLS RatchetTree optional<Node> discriminant {other}"
+                )));
+            }
+        }
+    }
+    let Some(rightmost_leaf) = rightmost_non_blank_leaf else {
+        return Err(CryptoError::Mls(
+            "MLS RatchetTree contains zero non-blank leaves".into(),
+        ));
+    };
+    let max_trimmed_nodes = rightmost_leaf
+        .saturating_add(1)
+        .next_power_of_two()
+        .saturating_mul(2)
+        .saturating_sub(1)
+        .min(MAX_RATCHET_TREE_NODES);
+    if total_nodes > max_trimmed_nodes {
+        return Err(CryptoError::Mls(format!(
+            "MLS RatchetTree contains excess trailing blank nodes ({total_nodes} > {max_trimmed_nodes})"
+        )));
+    }
+    Ok((total_nodes, non_blank_leaves))
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(GroupInfo)`.
+/// Walks the `GroupInfo.extensions` list and enforces [`validate_ratchet_tree_wire_bounds`] on
+/// any inline `ratchet_tree` extension (`0x0002`) BEFORE `MlsMessageIn::tls_deserialize_exact`
+/// can allocate a blank-node bomb.
+pub fn validate_group_info_wire_bounds(gi_raw: &[u8]) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(gi_raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt != 0x0004 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS GroupInfo wire format (0x0004), got 0x{wire_fmt:04x}"
+        )));
+    }
+    // GroupContext (RFC 9420 §8.1)
+    let ctx_ver = cur.read_u16()?;
+    if ctx_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS GroupContext version 0x{ctx_ver:04x}"
+        )));
+    }
+    let _suite = cur.read_u16()?;
+    cur.skip_vec()?; // group_id<V>
+    let _epoch = cur.read_u64()?;
+    cur.skip_vec()?; // tree_hash<V>
+    cur.skip_vec()?; // confirmed_transcript_hash<V>
+    let ctx_ext = cur.read_vec()?; // GroupContext.extensions<V>
+    validate_extensions_wire(ctx_ext, false)?;
+
+    // GroupInfo.extensions<V> (RFC 9420 §12.4.3 / §17.3)
+    let ext_bytes = cur.read_vec()?;
+    validate_extensions_wire(ext_bytes, true)?;
+
+    cur.skip_vec()?; // confirmation_tag<V>
+    let _signer = cur.read_u32()?;
+    cur.skip_vec()?; // signature<V>
+    if !cur.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after TLS-serialized GroupInfo message".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(KeyPackage)`
+/// blocking smuggled `ratchet_tree` (`0x0002`) extensions inside `LeafNode` or `KeyPackage`
+/// before `MlsMessageIn::tls_deserialize_exact` allocates.
+pub(crate) fn validate_key_package_wire_bounds(raw: &[u8]) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt != 0x0005 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS KeyPackage wire format (0x0005), got 0x{wire_fmt:04x}"
+        )));
+    }
+    skip_key_package_body_wire(&mut cur)?;
+    if !cur.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after TLS-serialized KeyPackage message".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 Commit messages
+/// (`PublicMessage` or `PrivateMessage` with `ContentType::Commit`) rejecting any smuggled
+/// `ratchet_tree` (`0x0002`) extension inside inline proposals or `UpdatePath.leaf_node` before
+/// `MlsMessageIn::tls_deserialize_exact` allocates.
+pub(crate) fn validate_commit_message_wire_bounds(
+    raw: &[u8],
+    require_external_commit: bool,
+) -> Result<(), CryptoError> {
+    let mut cur = WireCursor::new(raw);
+    let wire_ver = cur.read_u16()?;
+    if wire_ver != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "unsupported MLS wire protocol version 0x{wire_ver:04x}"
+        )));
+    }
+    let wire_fmt = cur.read_u16()?;
+    if wire_fmt == 0x0002 {
+        if require_external_commit {
+            return Err(CryptoError::Mls(
+                "expected MLS PublicMessage for External Commit, got PrivateMessage".into(),
+            ));
+        }
+        // PrivateMessage body is opaque AEAD ciphertext — no unencrypted extensions or RatchetTree.
+        return Ok(());
+    }
+    if wire_fmt != 0x0001 {
+        return Err(CryptoError::Mls(format!(
+            "expected MLS PublicMessage or PrivateMessage Commit, got wire format 0x{wire_fmt:04x}"
+        )));
+    }
+    // FramedContent (RFC 9420 §6)
+    cur.skip_vec()?; // group_id<V>
+    let _epoch = cur.read_u64()?;
+    let sender_type = cur.read_u8()?;
+    match sender_type {
+        1 | 2 => {
+            let _idx = cur.read_u32()?;
+        }
+        3 | 4 => {}
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "invalid MLS FramedContent sender_type {other}"
+            )));
+        }
+    }
+    if require_external_commit && sender_type != 4 {
+        return Err(CryptoError::Mls(
+            "External Commit PublicMessage must have sender NewMemberCommit".into(),
+        ));
+    }
+    cur.skip_vec()?; // authenticated_data<V>
+    let content_type = cur.read_u8()?;
+    if content_type != 3 {
+        return Err(CryptoError::Mls(
+            "MLS PublicMessage must have content_type Commit".into(),
+        ));
+    }
+    // Commit.proposals<V> (RFC 9420 §12.4)
+    let prop_bytes = cur.read_vec()?;
+    let mut prop_cur = WireCursor::new(prop_bytes);
+    while !prop_cur.is_empty() {
+        match prop_cur.read_u8()? {
+            1 => {
+                // Inline Proposal (RFC 9420 §12.1)
+                let prop_type = prop_cur.read_u16()?;
+                match prop_type {
+                    1 => skip_key_package_body_wire(&mut prop_cur)?, // Add
+                    2 => skip_leaf_node_wire(&mut prop_cur)?,        // Update
+                    3 => {
+                        let _removed = prop_cur.read_u32()?;
+                    } // Remove
+                    4 => {
+                        // PreSharedKey
+                        match prop_cur.read_u8()? {
+                            1 => prop_cur.skip_vec()?, // external psk_id<V>
+                            2 => {
+                                let _usage = prop_cur.read_u8()?;
+                                prop_cur.skip_vec()?; // psk_group_id<V>
+                                let _psk_epoch = prop_cur.read_u64()?;
+                            }
+                            other => {
+                                return Err(CryptoError::Mls(format!(
+                                    "invalid MLS PreSharedKey type {other}"
+                                )));
+                            }
+                        }
+                        prop_cur.skip_vec()?; // psk_nonce<V>
+                    }
+                    5 => {
+                        // ReInit
+                        prop_cur.skip_vec()?; // group_id<V>
+                        let _ver = prop_cur.read_u16()?;
+                        let _suite = prop_cur.read_u16()?;
+                        let reinit_ext = prop_cur.read_vec()?;
+                        validate_extensions_wire(reinit_ext, false)?;
+                    }
+                    6 => prop_cur.skip_vec()?, // ExternalInit kem_output<V>
+                    7 => {
+                        // GroupContextExtensions
+                        let gce_ext = prop_cur.read_vec()?;
+                        validate_extensions_wire(gce_ext, false)?;
+                    }
+                    other => {
+                        return Err(CryptoError::Mls(format!(
+                            "unsupported MLS Commit inline proposal type 0x{other:04x}"
+                        )));
+                    }
+                }
+            }
+            2 => prop_cur.skip_vec()?, // ProposalRef<V>
+            other => {
+                return Err(CryptoError::Mls(format!(
+                    "invalid MLS ProposalOrRef type {other}"
+                )));
+            }
+        }
+    }
+    // optional<UpdatePath> path (RFC 9420 §12.4)
+    match cur.read_u8()? {
+        0 => {}
+        1 => {
+            skip_leaf_node_wire(&mut cur)?;
+            cur.skip_vec()?; // UpdatePathNode nodes<V> (no extensions/RatchetTree inside)
+        }
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "invalid MLS Commit optional<UpdatePath> discriminant {other}"
+            )));
+        }
+    }
+    // FramedContentAuthData: signature<V> + confirmation_tag<V> (for Commit)
+    cur.skip_vec()?;
+    cur.skip_vec()?;
+    if sender_type == 1 {
+        cur.skip_vec()?; // membership_tag<V>
+    }
+    if !cur.is_empty() {
+        return Err(CryptoError::Mls(
+            "trailing bytes after TLS-serialized PublicMessage Commit".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Public RFC 9420 `KeyPackage` framing metadata inspected by the Delivery Service without
 /// accessing any private key material.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +618,7 @@ fn inspect_mls_key_package_with_provider(
     expected_owner: Option<&ExpectedMlsDeviceIdentity>,
     now_secs: Option<u64>,
 ) -> Result<MlsKeyPackageMeta, CryptoError> {
+    validate_key_package_wire_bounds(raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized KeyPackage: {e:?}")))?;
     let kp_in = match msg_in.extract() {
@@ -236,6 +725,7 @@ pub fn inspect_mls_key_packages_batch(
 /// Inspect a TLS-serialized RFC 9420 `GroupInfo` (`MlsMessageIn::GroupInfo`), extracting its
 /// unencrypted `group_id`, `epoch`, `ciphersuite`, and whether an inline ratchet tree is present.
 pub fn inspect_mls_group_info(raw: &[u8]) -> Result<MlsGroupInfoMeta, CryptoError> {
+    validate_group_info_wire_bounds(raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
     let vgi = match msg_in.extract() {
@@ -263,6 +753,7 @@ pub fn inspect_mls_group_info(raw: &[u8]) -> Result<MlsGroupInfoMeta, CryptoErro
 
 /// Validate a TLS-serialized out-of-band RFC 9420 `RatchetTreeIn`.
 pub fn inspect_ratchet_tree(raw: &[u8]) -> Result<RatchetTreeIn, CryptoError> {
+    let _ = validate_ratchet_tree_wire_bounds(raw)?;
     RatchetTreeIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized RatchetTree: {e:?}")))
 }
@@ -272,6 +763,7 @@ fn load_verified_public_group(
     gi_raw: &[u8],
     external_tree_raw: Option<&[u8]>,
 ) -> Result<(PublicGroup, GroupInfo, bool), CryptoError> {
+    validate_group_info_wire_bounds(gi_raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(gi_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
     let vgi = match msg_in.extract() {
@@ -363,6 +855,7 @@ pub fn mls_group_info_state_sha384(
 /// embedded in a `GroupInfo` message (fast header-only check that never decodes an external
 /// `RatchetTree`).
 pub fn inspect_mls_group_info_context_sha384(gi_raw: &[u8]) -> Result<[u8; 48], CryptoError> {
+    validate_group_info_wire_bounds(gi_raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(gi_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
     let vgi = match msg_in.extract() {
@@ -384,6 +877,7 @@ pub fn inspect_mls_group_info_context_sha384(gi_raw: &[u8]) -> Result<[u8; 48], 
 /// `external_pub`, AND `ConfirmationTag` without decoding any out-of-band `RatchetTree`, for
 /// transactional same-epoch fork detection and External Commit parent CAS.
 pub fn inspect_mls_group_info_state_sha384(gi_raw: &[u8]) -> Result<[u8; 48], CryptoError> {
+    validate_group_info_wire_bounds(gi_raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(gi_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
     let vgi = match msg_in.extract() {
@@ -572,6 +1066,7 @@ pub fn inspect_mls_group_info_with_tree(
 /// Inspect a TLS-serialized RFC 9420 Commit message (`PublicMessage` or `PrivateMessage` with
 /// `ContentType::Commit`), extracting its `group_id` and `epoch`.
 pub fn inspect_mls_commit_message(raw: &[u8]) -> Result<MlsCommitMessageMeta, CryptoError> {
+    validate_commit_message_wire_bounds(raw, false)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized MLS Commit: {e:?}")))?;
     match msg_in.extract() {
@@ -608,6 +1103,7 @@ pub fn inspect_mls_commit_message(raw: &[u8]) -> Result<MlsCommitMessageMeta, Cr
 /// Inspect a TLS-serialized RFC 9420 External Commit (`MlsMessageIn::PublicMessage` with
 /// `ContentType::Commit` and `Sender::NewMemberCommit`), extracting its `group_id` and `epoch`.
 pub fn inspect_mls_external_commit(raw: &[u8]) -> Result<MlsExternalCommitMeta, CryptoError> {
+    validate_commit_message_wire_bounds(raw, true)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized External Commit: {e:?}")))?;
     let pub_msg = match msg_in.extract() {
@@ -655,6 +1151,7 @@ pub fn inspect_and_verify_external_commit(
         .map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
     let (current_pg, current_gi, _) =
         load_verified_public_group(&provider, current_gi_raw, current_tree_raw)?;
+    validate_commit_message_wire_bounds(ext_commit_raw, true)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(ext_commit_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized External Commit: {e:?}")))?;
     let pub_msg = match msg_in.extract() {

@@ -69,7 +69,9 @@ Private payloads are end-to-end encrypted, so the server checks only their size.
 
 Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
-**Daily byte quota.** One sender can push at most 10 MiB of ciphertext per 24 hours, summed over channel messages, marketplace relays and RFQ quotes, plus 2,048 bytes for each channel invitee. Over that, you get `429 RATE_LIMITED` with `retry_after_ms`.
+**Daily byte quota.** One sender can push at most 10 MiB of ciphertext per 24 hours, summed over channel messages, living doc writes, living doc rollbacks, living doc policy updates, marketplace relays, and RFQ quotes, plus 2,048 bytes for each channel invitee (charged strictly after signature verification). Over that, you get `429 RATE_LIMITED` with `retry_after_ms`.
+
+**Channel and living-doc storage caps.** Each channel retains at most **64 MiB** of encrypted living-doc revisions plus policies combined (`403 FORBIDDEN` when a write would exceed 64 MiB after history pruning), and each SysOp may own at most **32** non-DM private channels when `probationary` or **128** when `reputable` (`403 FORBIDDEN`) with a rolling creation budget of **16/24h** (`probationary`) or **64/24h** (`reputable`, `429 RATE_LIMITED`), both enforced before public safety-gate checks.
 
 **WebSocket.** Inbound frames on `GET /v1/ws` are capped at 8 KiB.
 

@@ -208,7 +208,7 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
 - **Not available.** There is no interactive prompt today. OS keychain support is **Planned**.
 - **Hooks.** `bba watch` hooks start with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `BBA_*` variable reaches them.
 
-**Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded when `bba verify` stores the first session.
+**Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded by `bba signup` before it sends anything; `bba verify` requires it.
 - **Before every authenticated command,** the CLI compares `--server` or `BBA_SERVER` with the bound origin. On a mismatch it stops before sending a token or signing a challenge.
 - **`bba signup` and `bba verify`** against a different origin are refused with `FORBIDDEN` (exit `3`), and so is `bba trust-origin` without `--force`.
 - **Older keystores** with no recorded origin fail closed until you bind them.
