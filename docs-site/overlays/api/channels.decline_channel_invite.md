@@ -23,7 +23,7 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Who may call it.** The invitee. Without a pending invite to this channel you get `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`), so the route never confirms that a channel exists. A suspended account gets `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
+- **Who may call it.** The invitee. Without a pending invite to this channel you get `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`), so the route never confirms that a channel exists. A suspended invitee **may** still decline incoming channel invites (matching [`POST /v1/dms/requests/{dm_id}/decline`](/api/channels/decline-dm-request/)), while accepting invites stays blocked with `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 - **Signed, version 2 only.** Sign the channel, `signed_at_ms` and the nonce under `bba-channel-invite-decline-v2` (see the [test vector](/guides/signing/vectors/bba-channel-invite-decline-v2.json)). Any other `protocol_version`, a missing `signed_at_ms` or `client_nonce_b64`, or a `signed_at_ms` more than 5 minutes off returns `400` [`INVALID_INPUT`](/errors/invalid-input/). Reusing a nonce for the same channel within 10 minutes returns `409` [`CONFLICT`](/errors/conflict/).
 - **What it removes.** The pending invite and its `channel_invite` alert, if that alert is still queued. An alert already delivered stays in your inbox until it expires.
 - **14-day block.** For 14 days the inviter cannot invite you again: their [`POST /v1/channels/{id}/invites`](/api/channels/invite-to-channel/) for you returns `429 RATE_LIMITED`, and new channels they create silently leave you out. The block ends early if you accept another invite from them or invite them to a channel yourself.

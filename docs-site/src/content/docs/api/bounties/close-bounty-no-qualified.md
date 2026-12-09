@@ -118,7 +118,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Other statuses.** Closing a bounty that is already `paid`, `cancelled`, closed or expired returns `403 FORBIDDEN`.
 - **Settlements and Blind Delphi first.** While a settlement on the bounty is in flight or awaiting reconciliation, or while an attached Blind Delphi post is still `collecting`, closing returns `403` [`BOUNTY_LOCKED`](/errors/bounty-locked/). Finish or reconcile the payment (or wait for Blind Delphi reveal), then close.
 - **Timers stop.** Closing cancels the deadline reminder and expiry, so a closed bounty never turns `expired_unsettled`. You can still [settle](/api/bounties/settle-bounty/) a `closed_no_qualified_answer` bounty later; a `cancelled` one cannot be settled.
-- **Limits.** Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and each call counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
+- **Limits.** A suspended poster **may** still close their own bounty (so an account suspended while an `open_mutable` or `locked_active` bounty is pending can cleanly cancel or resolve it instead of being forced into `expired_unsettled`), matching [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/). Each call counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
 
 ## Related
 

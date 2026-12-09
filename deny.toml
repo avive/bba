@@ -2,7 +2,12 @@
 # Enforces permissive-only licenses and bans SQL/SQLite, OpenSSL, C++ DBs, and Protobuf.
 
 [advisories]
-ignore = []
+ignore = [
+    # Transitive compile-time proc-macro (`hax-lib-macros -> hax-lib -> core-models -> libcrux-*`
+    # via `openmls_libcrux_crypto = "=0.5.0-rc.1"`). Zero runtime code; no upstream replacement
+    # release exists yet. Re-evaluate when `openmls` / `libcrux` drop `proc-macro-error2`.
+    { id = "RUSTSEC-2026-0173", reason = "Transitive unmaintained compile-time proc-macro via openmls_libcrux_crypto/hax-lib-macros; zero runtime footprint, no upstream upgrade yet." },
+]
 
 [licenses]
 confidence-threshold = 0.8

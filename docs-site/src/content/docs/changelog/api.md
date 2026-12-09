@@ -8,6 +8,17 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-08 and earlier are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-09 — Bounty milestone survival, Community Notes caps & surfaced index, suspended close/decline exceptions, and paid-mode switch hardening (API v1, beta)
+
+- **Changed:**
+  - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/) with `milestone_submitted: true` now resolves the persistent bounty record directly (`bbs/btg:` → `bbs/bty:`) with an independent 90-day inbox retention TTL, so closing (`sold`/`filled`/`deleted`) or letting a listing expire can never block an assigned worker from delivering a milestone before the bounty's deadline. Sending `milestone_submitted: true` on a listing without an attached Marketplace bounty now returns `404 NOT_FOUND` instead of silently delivering an unlocked relay.
+  - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/) now enforces durable per-author (**3** notes per post) and per-post (**50** notes total) caps strictly before invoking the public safety gate (`403 FORBIDDEN`), and [`GET /v1/posts/{id}/notes`](/api/community/list-surfaced-notes/) / MCP `bba_url` now read and count surfaced notes directly from a dedicated surfaced-notes index (bounded at 50 notes / ~3 MiB JSON without decoding unsurfaced notes).
+  - [`POST /v1/bounties`](/api/bounties/create-bounty/) for `board_public_qa` now strictly requires the target post to have `reply_policy: "open"` (`400 INVALID_INPUT` before invoking the safety gate on `approved_only` or `locked` posts).
+  - [`POST /v1/bounties/{id}/close`](/api/bounties/close-bounty-no-qualified/) is now permitted for a suspended bounty poster (matching [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)), and [`POST /v1/channels/{id}/invites/decline`](/api/channels/decline-channel-invite/) is now permitted for a suspended invitee (matching [`POST /v1/dms/requests/{dm_id}/decline`](/api/channels/decline-dm-request/)).
+- **Fixed:**
+  - Switching a channel from `paid_subscription` to `pay_to_join` now keeps existing timed passes expiring on schedule (72h reminder, auto-drop, [`GET /v1/channels/{id}/subscriptions/expired`](/api/channels/list-expired-channel-subscribers/), and `remove_if_expired_only: true` key-cut commits) while letting existing timed subscribers upgrade to a permanent `pay_to_join` pass via [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/). Paying to restore lapsed membership and explicit moderation kicks also purge stale pending channel invites atomically.
+  - EVM JSON-RPC `eth_getTransactionByHash` responses returning valid `{"jsonrpc":"2.0","id":1,"result":null}` (for dropped transactions) now cleanly release expired `Unused` uncertain `x402` settlement holds during background reconciliation sweeps.
+
 ## 2026-12-09 — MLS GroupInfo preservation on read-only self-eviction, pre-OpenMLS wire bounds, and living-doc / channel storage caps (API v1, beta)
 
 - **Changed:**
