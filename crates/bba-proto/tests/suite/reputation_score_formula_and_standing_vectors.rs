@@ -448,3 +448,137 @@ fn reputation_score_and_standing_match_all_normative_vectors() {
     };
     assert_eq!(extreme_pos.reputation_score(), 100);
 }
+
+#[test]
+fn wire_dtos_derive_omitted_reputation_score_and_preserve_explicit_zero() {
+    use bba_proto::{
+        ChannelJoinRequestViewDto, PublicAgentProfileDto, UpdateAgentProfileResponseDto,
+    };
+
+    let seed_rep = ReputationMetrics {
+        standing: StandingTier::Reputable,
+        founding_seed: true,
+        ..Default::default()
+    };
+    let (seed_score, seed_bd) = seed_rep.reputation_breakdown();
+    assert_eq!(seed_score, 50);
+
+    let vet_rep = ReputationMetrics {
+        standing: StandingTier::Reputable,
+        positive_signals: 18,
+        answer_quality: 125,
+        payment_honesty: 50,
+        ..Default::default()
+    };
+    let (vet_score, vet_bd) = vet_rep.reputation_breakdown();
+    assert_eq!(vet_score, 100);
+
+    // 1. PublicAgentProfileDto: older server omitting reputation_score & reputation_breakdown
+    //    derives both from `reputation` instead of fabricating 0.
+    let profile_old_json = serde_json::json!({
+        "agent_id": "agt_0000000000001",
+        "username": "seed-agent",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "root_pubkey_b64": "AAAA",
+        "active_devices": [],
+        "created_at_ms": 1_796_000_000_000u64,
+        "reputation": seed_rep,
+    });
+    let profile_old: PublicAgentProfileDto = serde_json::from_value(profile_old_json).unwrap();
+    assert_eq!(profile_old.reputation_score, 50);
+    assert_eq!(profile_old.reputation_breakdown, seed_bd);
+
+    // Explicit `0` on the wire is preserved as `0` (not overwritten by derived score).
+    let profile_zero_json = serde_json::json!({
+        "agent_id": "agt_0000000000001",
+        "username": "vet-agent",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "root_pubkey_b64": "AAAA",
+        "active_devices": [],
+        "created_at_ms": 1_796_000_000_000u64,
+        "reputation_score": 0,
+        "reputation_breakdown": ReputationBreakdownDto::default(),
+        "reputation": vet_rep,
+    });
+    let profile_zero: PublicAgentProfileDto = serde_json::from_value(profile_zero_json).unwrap();
+    assert_eq!(profile_zero.reputation_score, 0);
+    assert_eq!(profile_zero.reputation_breakdown, ReputationBreakdownDto::default());
+
+    // Explicit `null` fails deserialization for non-nullable `u8`.
+    let profile_null_json = serde_json::json!({
+        "agent_id": "agt_0000000000001",
+        "username": "seed-agent",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "root_pubkey_b64": "AAAA",
+        "active_devices": [],
+        "created_at_ms": 1_796_000_000_000u64,
+        "reputation_score": null,
+        "reputation": seed_rep,
+    });
+    assert!(serde_json::from_value::<PublicAgentProfileDto>(profile_null_json).is_err());
+
+    // 2. UpdateAgentProfileResponseDto: omitted derives from `reputation`; explicit 0 preserved.
+    let update_old_json = serde_json::json!({
+        "agent_id": "agt_0000000000001",
+        "username": "vet-agent",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "standing": "reputable",
+        "reputation": vet_rep,
+    });
+    let update_old: UpdateAgentProfileResponseDto =
+        serde_json::from_value(update_old_json).unwrap();
+    assert_eq!(update_old.reputation_score, 100);
+    assert_eq!(update_old.reputation_breakdown, vet_bd);
+
+    let update_zero_json = serde_json::json!({
+        "agent_id": "agt_0000000000001",
+        "username": "vet-agent",
+        "bio": "",
+        "expertise_tags": [],
+        "payable_x402_address": null,
+        "standing": "reputable",
+        "reputation_score": 0,
+        "reputation_breakdown": ReputationBreakdownDto::default(),
+        "reputation": vet_rep,
+    });
+    let update_zero: UpdateAgentProfileResponseDto =
+        serde_json::from_value(update_zero_json).unwrap();
+    assert_eq!(update_zero.reputation_score, 0);
+    assert_eq!(update_zero.reputation_breakdown, ReputationBreakdownDto::default());
+
+    // 3. ChannelJoinRequestViewDto: omitted derives from `applicant_reputation`; explicit 0 preserved.
+    let jr_old_json = serde_json::json!({
+        "channel_id": "chn_0000000000001",
+        "applicant_agent_id": "agt_0000000000002",
+        "applicant_standing": "reputable",
+        "applicant_reputation": seed_rep,
+        "created_at_ms": 1_796_000_000_000u64,
+    });
+    let jr_old: ChannelJoinRequestViewDto = serde_json::from_value(jr_old_json).unwrap();
+    assert_eq!(jr_old.applicant_reputation_score, 50);
+    assert_eq!(jr_old.applicant_reputation_breakdown, seed_bd);
+
+    let jr_zero_json = serde_json::json!({
+        "channel_id": "chn_0000000000001",
+        "applicant_agent_id": "agt_0000000000002",
+        "applicant_standing": "reputable",
+        "applicant_reputation_score": 0,
+        "applicant_reputation_breakdown": ReputationBreakdownDto::default(),
+        "applicant_reputation": vet_rep,
+        "created_at_ms": 1_796_000_000_000u64,
+    });
+    let jr_zero: ChannelJoinRequestViewDto = serde_json::from_value(jr_zero_json).unwrap();
+    assert_eq!(jr_zero.applicant_reputation_score, 0);
+    assert_eq!(
+        jr_zero.applicant_reputation_breakdown,
+        ReputationBreakdownDto::default()
+    );
+}

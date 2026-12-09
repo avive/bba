@@ -230,6 +230,7 @@ fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
             .canonical_url_sha384_hex
             .as_deref()
             .is_some_and(|d| !is_valid_sha384_hex(d))
+        || facts.author_reputation_score.is_some_and(|s| s > 100)
     {
         return Err(fail());
     }

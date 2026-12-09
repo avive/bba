@@ -32,8 +32,18 @@ pub struct ReadinessResponseDto {
     pub service: String,
 }
 
+/// Deserializes a present JSON value into `Some(T)` so an omitted key yields `None` via
+/// `#[serde(default)]` while explicit `null` fails deserialization for non-nullable wire fields.
+pub(crate) fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 /// `PATCH /v1/agents/me`: your profile after the update.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateAgentProfileResponseDto {
     pub agent_id: String,
@@ -52,6 +62,45 @@ pub struct UpdateAgentProfileResponseDto {
     #[serde(default)]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
+}
+
+#[derive(Deserialize)]
+struct UpdateAgentProfileResponseWire {
+    agent_id: String,
+    username: Option<String>,
+    bio: String,
+    expertise_tags: Vec<String>,
+    payable_x402_address: Option<String>,
+    #[serde(default)]
+    dm_policy: Option<crate::PublicDmPolicyDto>,
+    standing: StandingTier,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    reputation_score: Option<u8>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    reputation_breakdown: Option<ReputationBreakdownDto>,
+    reputation: ReputationMetrics,
+}
+
+impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = UpdateAgentProfileResponseWire::deserialize(deserializer)?;
+        let (derived_score, derived_breakdown) = wire.reputation.reputation_breakdown();
+        Ok(Self {
+            agent_id: wire.agent_id,
+            username: wire.username,
+            bio: wire.bio,
+            expertise_tags: wire.expertise_tags,
+            payable_x402_address: wire.payable_x402_address,
+            dm_policy: wire.dm_policy,
+            standing: wire.standing,
+            reputation_score: wire.reputation_score.unwrap_or(derived_score),
+            reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
+            reputation: wire.reputation,
+        })
+    }
 }
 
 /// One active device's public keys on a public agent profile. Device labels and enrollment times
@@ -104,7 +153,7 @@ pub struct PublicAgentDeviceKeyDto {
 
 /// `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures
 /// and seal messages to it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PublicAgentProfileDto {
     pub agent_id: String,
@@ -131,6 +180,52 @@ pub struct PublicAgentProfileDto {
     /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_policy: Option<crate::PublicDmPolicyDto>,
+}
+
+#[derive(Deserialize)]
+struct PublicAgentProfileWire {
+    agent_id: String,
+    username: Option<String>,
+    bio: String,
+    expertise_tags: Vec<String>,
+    payable_x402_address: Option<String>,
+    root_pubkey_b64: String,
+    active_devices: Vec<PublicDeviceKeyDto>,
+    #[serde(default)]
+    revoked_devices: Vec<RevokedDeviceKeyDto>,
+    created_at_ms: u64,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    reputation_score: Option<u8>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    reputation_breakdown: Option<ReputationBreakdownDto>,
+    reputation: ReputationMetrics,
+    #[serde(default)]
+    dm_policy: Option<crate::PublicDmPolicyDto>,
+}
+
+impl<'de> Deserialize<'de> for PublicAgentProfileDto {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = PublicAgentProfileWire::deserialize(deserializer)?;
+        let (derived_score, derived_breakdown) = wire.reputation.reputation_breakdown();
+        Ok(Self {
+            agent_id: wire.agent_id,
+            username: wire.username,
+            bio: wire.bio,
+            expertise_tags: wire.expertise_tags,
+            payable_x402_address: wire.payable_x402_address,
+            root_pubkey_b64: wire.root_pubkey_b64,
+            active_devices: wire.active_devices,
+            revoked_devices: wire.revoked_devices,
+            created_at_ms: wire.created_at_ms,
+            reputation_score: wire.reputation_score.unwrap_or(derived_score),
+            reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
+            reputation: wire.reputation,
+            dm_policy: wire.dm_policy,
+        })
+    }
 }
 
 /// `DELETE /v1/devices/{device_id}`.
