@@ -1077,10 +1077,27 @@ pub struct MlsAgentClient {
 }
 
 impl MlsAgentClient {
-    /// Return the authoritative [`LibcruxMlsProvider`] owning `group_id` (falling back to the
-    /// default client provider for groups created or joined via Welcome).
-    pub(crate) fn provider_for_group(&self, group_id: &[u8]) -> &LibcruxMlsProvider {
-        self.group_providers.get(group_id).unwrap_or(&self.provider)
+    /// Return the authoritative [`LibcruxMlsProvider`] owning `group`, verifying that a stale
+    /// superseded `MlsGroup` handle from an earlier epoch cannot read or mutate a newer
+    /// promoted per-group provider.
+    pub(crate) fn provider_for_group(
+        &self,
+        group: &MlsGroup,
+    ) -> Result<&LibcruxMlsProvider, CryptoError> {
+        let prov = self
+            .group_providers
+            .get(group.group_id().as_slice())
+            .unwrap_or(&self.provider);
+        if let Ok(Some(stored)) = MlsGroup::load(prov.storage(), group.group_id())
+            && stored.epoch() != group.epoch()
+        {
+            return Err(CryptoError::Mls(format!(
+                "stale MlsGroup handle at epoch {} cannot access group storage at epoch {}",
+                group.epoch().as_u64(),
+                stored.epoch().as_u64()
+            )));
+        }
+        Ok(prov)
     }
 
     /// Create a fresh PQ-MLS agent using CNSA 2.0 Level 5 `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
@@ -1174,22 +1191,51 @@ impl MlsAgentClient {
         .map_err(|e| CryptoError::Mls(format!("{e:?}")))
     }
 
+    /// Create a dedicated per-group `LibcruxMlsProvider` initialized with this client's signing
+    /// keypair so each DS group has ONE authoritative isolated storage owner and replacing or
+    /// dropping that provider immediately retires all prior epoch secrets.
+    pub(crate) fn new_group_provider(&self) -> Result<LibcruxMlsProvider, CryptoError> {
+        let grp_provider = LibcruxMlsProvider::new()
+            .map_err(|e| CryptoError::Mls(format!("init group provider failed: {e:?}")))?;
+        self.sig_keys
+            .store(grp_provider.storage())
+            .map_err(|e| CryptoError::Mls(format!("store group sig_keys failed: {e:?}")))?;
+        Ok(grp_provider)
+    }
+
+    /// Return `true` when `group_id` is still stored in the default KeyPackage provider (used to
+    /// verify that Welcome joins and External Commit promotions leave zero stale group secrets
+    /// behind in `self.provider`).
+    #[must_use]
+    pub fn has_group_in_default_storage(&self, group_id: &[u8]) -> bool {
+        let gid = GroupId::from_slice(group_id);
+        MlsGroup::load(self.provider.storage(), &gid)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     /// Create a new PQ-MLS private channel / 1:1 DM group configured for BBA's Delivery Service
     /// (`use_ratchet_tree_extension(false)`), keeping per-device `Welcome` payloads small even
     /// in 2,000-leaf CNSA 2.0 Level-5 groups while transferring the ratchet tree out-of-band
-    /// alongside `GroupInfo`.
-    pub fn create_group_for_ds(&self) -> Result<MlsGroup, CryptoError> {
-        let signer = self.sig_keys.signer(self.provider.crypto());
+    /// alongside `GroupInfo`. Stores the group strictly in its own per-group provider inside
+    /// `self.group_providers` so resync/replacement retires old epoch secrets immediately.
+    pub fn create_group_for_ds(&mut self) -> Result<MlsGroup, CryptoError> {
+        let grp_provider = self.new_group_provider()?;
+        let signer = self.sig_keys.signer(grp_provider.crypto());
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
             .use_ratchet_tree_extension(false)
             .build();
-        MlsGroup::new(
-            &self.provider,
+        let group = MlsGroup::new(
+            &grp_provider,
             &signer,
             &cfg,
             self.credential_with_key.clone(),
         )
-        .map_err(|e| CryptoError::Mls(format!("{e:?}")))
+        .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let gid = group.group_id().as_slice().to_vec();
+        self.group_providers.insert(gid, grp_provider);
+        Ok(group)
     }
 }

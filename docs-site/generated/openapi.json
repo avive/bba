@@ -7233,7 +7233,10 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
-          "bba save"
+          "bba save",
+          "bba channel join-request",
+          "bba doc get",
+          "bba doc policy-get"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -7331,7 +7334,10 @@
           "search"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba doc get",
+          "bba doc policy-get"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -10668,7 +10674,8 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
-          "bba channel directory"
+          "bba channel directory",
+          "bba channel join-request"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [

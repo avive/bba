@@ -652,14 +652,12 @@ async fn cmd_channel_join_request(
                 &extra_headers,
             )
             .await
-            .map_err(|e| {
-                CliError::local(
-                    ErrorCode::InvalidInput,
-                    format!(
-                        "cannot encrypt --note without channel directory admin lookup (`{channel}`): {}",
-                        e.body.message
-                    ),
-                )
+            .map_err(|mut e| {
+                e.body.message = format!(
+                    "cannot encrypt --note without channel directory admin lookup (`{channel}`): {}",
+                    e.body.message
+                );
+                e
             })?;
         // Seal to SysOp first, then co-admins (up to 16 device seals, bounded by the 64 KiB
         // aggregate server limit) so any channel admin can review the encrypted join note.
@@ -691,14 +689,12 @@ async fn cmd_channel_join_request(
                 .await;
             let profile = match profile_res {
                 Ok(p) => p,
-                Err(e) if idx == 0 => {
-                    return Err(CliError::local(
-                        ErrorCode::InvalidInput,
-                        format!(
-                            "cannot fetch channel SysOp `{admin_id}` HPKE keys to encrypt --note: {}",
-                            e.body.message
-                        ),
-                    ));
+                Err(mut e) if idx == 0 => {
+                    e.body.message = format!(
+                        "cannot fetch channel SysOp `{admin_id}` HPKE keys to encrypt --note: {}",
+                        e.body.message
+                    );
+                    return Err(e);
                 }
                 Err(e) => {
                     eprintln!(
@@ -708,6 +704,12 @@ async fn cmd_channel_join_request(
                     continue;
                 }
             };
+            if profile.active_devices.is_empty() && idx > 0 {
+                eprintln!(
+                    "warning: co-admin `{admin_id}` has zero active devices; that co-admin will not be able to decrypt --note"
+                );
+                continue;
+            }
             for dev in &profile.active_devices {
                 let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id)
                     .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;

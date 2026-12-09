@@ -12,9 +12,13 @@
 use bba_crypto::{
     inspect_and_verify_external_commit, inspect_mls_commit_message, inspect_mls_external_commit,
     inspect_mls_group_info, inspect_mls_group_info_context_sha384,
-    inspect_mls_group_info_with_tree, inspect_mls_key_package, inspect_mls_key_packages_batch,
-    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
+    inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree,
+    inspect_mls_key_package, inspect_mls_key_packages_batch, mls_group_info_state_sha384,
+    verify_mls_tree_leaves_credentials, ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity,
+    MlsAgentClient, RootIdentity,
 };
+use openmls::prelude::tls_codec::{Deserialize as _, Size as _};
+use openmls::prelude::RatchetTreeIn;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -43,6 +47,12 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
 
     // 2. Reject spoofed BBA device identity before staging Add.
     let mut alice_group = clients[0].2.create_group_for_ds().unwrap();
+    assert!(
+        !clients[0]
+            .2
+            .has_group_in_default_storage(alice_group.group_id().as_slice()),
+        "DS group creation must isolate group state in per-group storage rather than default provider"
+    );
     let wrong_expected = ExpectedMlsDeviceIdentity {
         agent_id: clients[2].0,
         device_id: clients[2].1,
@@ -110,15 +120,6 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
         "32-member compact-v2 RatchetTree ({} B) MUST scale cleanly within 32 MiB 2,000-leaf budget",
         staged_32.ratchet_tree_bytes.len()
     );
-    // Measure exact compact-v2 per-leaf size and verify 2,000 leaves + worst-case 1,999 populated
-    // ML-KEM-1024 internal parent nodes (~1,600 B each) stay strictly under the 32 MiB cap!
-    let leaf_bytes_32 = staged_32.ratchet_tree_bytes.len();
-    let per_leaf_upper = leaf_bytes_32.div_ceil(32);
-    let projected_2000_full_tree = per_leaf_upper * 2_000 + 1_999 * 1_650;
-    assert!(
-        projected_2000_full_tree < 32 * 1024 * 1024,
-        "measured compact-v2 32-leaf tree ({leaf_bytes_32} B, {per_leaf_upper} B/leaf) projects 2,000-leaf full tree with populated parent nodes to {projected_2000_full_tree} B (>= 32 MiB)"
-    );
     let gi_meta = inspect_mls_group_info(&staged_32.group_info_bytes).unwrap();
     assert_eq!(gi_meta.epoch, 1);
     assert!(!gi_meta.has_inline_ratchet_tree);
@@ -132,13 +133,14 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
 
     // 4. Peer #31 rejects a Welcome when any member's bound BBA credential fails verification
     //    (before entering the group); Peer #32 joins cleanly with the verified device registry!
+    let alice_agent_id = clients[0].0;
     assert!(
         clients[30]
             .2
             .join_from_welcome_bytes(
                 &staged_32.welcome_bytes,
                 Some(&staged_32.ratchet_tree_bytes),
-                |agt, dev| if agt == clients[0].0 { None } else { resolve(agt, dev) },
+                |agt, dev| if agt == alice_agent_id { None } else { resolve(agt, dev) },
             )
             .is_err(),
         "Welcome join MUST reject group when any member's bound BBA credential fails verification"
@@ -152,6 +154,12 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
         )
         .unwrap();
     assert_eq!(peer32_group.epoch().as_u64(), 1);
+    assert!(
+        !clients[31]
+            .2
+            .has_group_in_default_storage(peer32_group.group_id().as_slice()),
+        "Welcome join must isolate group state in per-group storage rather than default provider"
+    );
 
     // 5. Peer #33 joins via offline-admin External Commit using out-of-band RatchetTree.
     let ext_wire = clients[32]
@@ -163,6 +171,29 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
         )
         .unwrap();
     assert_eq!(ext_wire.group.epoch().as_u64(), 2);
+    // Measure ACTUAL serialized LeafNode and populated ML-KEM-1024 ParentNode byte sizes directly
+    // from the real 33-member External Commit RatchetTree (whose UpdatePath populates parent nodes
+    // along the entire tree height) to prove a fully populated 2,000-leaf tree stays < 32 MiB.
+    let ext_tree_in = RatchetTreeIn::tls_deserialize_exact(&ext_wire.ratchet_tree_bytes).unwrap();
+    let max_leaf_bytes = ext_tree_in
+        .leaves()
+        .map(|l| l.tls_serialized_len() + 2)
+        .max()
+        .expect("33-member tree must contain leaves");
+    let populated_parents: Vec<usize> = ext_tree_in
+        .parents()
+        .map(|p| p.tls_serialized_len() + 2)
+        .collect();
+    assert!(
+        !populated_parents.is_empty(),
+        "External Commit UpdatePath must populate real ML-KEM-1024 internal parent nodes"
+    );
+    let max_parent_bytes = *populated_parents.iter().max().unwrap();
+    let projected_2000_full_tree = 4 + max_leaf_bytes * 2_000 + max_parent_bytes * 1_999;
+    assert!(
+        projected_2000_full_tree < 32 * 1024 * 1024,
+        "measured compact-v2 leaf ({max_leaf_bytes} B) + real populated ML-KEM-1024 parent ({max_parent_bytes} B) projects 2,000-leaf full tree to {projected_2000_full_tree} B (>= 32 MiB)"
+    );
     let ext_meta = inspect_mls_external_commit(&ext_wire.commit_bytes).unwrap();
     assert_eq!(ext_meta.group_id, gi_meta.group_id);
     assert_eq!(ext_meta.epoch, 1);
@@ -244,11 +275,18 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         clients.push((agent_id, device_id, client));
     }
     let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
-    let expected_of = |idx: usize| ExpectedMlsDeviceIdentity {
-        agent_id: clients[idx].0,
-        device_id: clients[idx].1,
-        device_signing_pubkey: registry[&(clients[idx].0, clients[idx].1)].clone(),
-    };
+    let expected_ids_vec: Vec<ExpectedMlsDeviceIdentity> = clients
+        .iter()
+        .map(|(agt, dev, _)| ExpectedMlsDeviceIdentity {
+            agent_id: *agt,
+            device_id: *dev,
+            device_signing_pubkey: registry[&(*agt, *dev)].clone(),
+        })
+        .collect();
+    let alice_expected = expected_ids_vec[0].clone();
+    let bob_expected = expected_ids_vec[1].clone();
+    let carol_expected = expected_ids_vec[2].clone();
+    let dave_expected = expected_ids_vec[3].clone();
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -271,8 +309,6 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .2
         .create_key_package_with_lifetime_bytes(false, now_secs + 3600, now_secs + 7200)
         .unwrap();
-    let bob_expected = expected_of(1);
-    let carol_expected = expected_of(2);
 
     let batch_ok = inspect_mls_key_packages_batch(
         &[(kp_valid.as_slice(), false), (kp_lr.as_slice(), true)],
@@ -333,7 +369,6 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .unwrap();
     let commit_meta = inspect_mls_commit_message(&staged_add_bob.commit_bytes).unwrap();
     assert_eq!(commit_meta.epoch, 0);
-    let alice_expected = expected_of(0);
     let gi1_verified = inspect_mls_group_info_with_tree(
         &staged_add_bob.group_info_bytes,
         Some(&staged_add_bob.ratchet_tree_bytes),
@@ -342,6 +377,57 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     .unwrap();
     assert_eq!(gi1_verified.epoch, 1);
     assert_eq!(gi1_verified.leaf_count, 2);
+    // Verify ALL leaves' BBA credentials against the registered device registry, and confirm
+    // missing or forged non-publisher leaf keys are rejected!
+    verify_mls_tree_leaves_credentials(&gi1_verified.member_leaf_credentials, resolve).unwrap();
+    assert!(
+        verify_mls_tree_leaves_credentials(&gi1_verified.member_leaf_credentials, |agt, dev| {
+            if agt == clients[1].0 {
+                None
+            } else {
+                resolve(agt, dev)
+            }
+        })
+        .is_err(),
+        "verify_mls_tree_leaves_credentials must reject tree with unregistered non-publisher leaf"
+    );
+    assert!(
+        verify_mls_tree_leaves_credentials(&gi1_verified.member_leaf_credentials, |agt, dev| {
+            if agt == clients[1].0 {
+                resolve(clients[2].0, clients[2].1)
+            } else {
+                resolve(agt, dev)
+            }
+        })
+        .is_err(),
+        "verify_mls_tree_leaves_credentials must reject tree with forged non-publisher device pubkey"
+    );
+    assert_eq!(
+        inspect_mls_group_info_state_sha384(&staged_add_bob.group_info_bytes).unwrap(),
+        gi1_verified.join_state_sha384,
+        "header-only join_state_sha384 must exactly match full GroupInfo verification digest"
+    );
+    // Verify flipping external_pub or ConfirmationTag changes join_state_sha384 even with identical GroupContext.
+    let mut bad_ext_pub = gi1_verified.external_pub_bytes.clone();
+    bad_ext_pub[0] ^= 0x01;
+    assert_ne!(
+        mls_group_info_state_sha384(
+            &gi1_verified.group_context_bytes,
+            &bad_ext_pub,
+            &gi1_verified.confirmation_tag_bytes,
+        ),
+        gi1_verified.join_state_sha384
+    );
+    let mut bad_conf_tag = gi1_verified.confirmation_tag_bytes.clone();
+    bad_conf_tag[0] ^= 0x01;
+    assert_ne!(
+        mls_group_info_state_sha384(
+            &gi1_verified.group_context_bytes,
+            &gi1_verified.external_pub_bytes,
+            &bad_conf_tag,
+        ),
+        gi1_verified.join_state_sha384
+    );
     assert!(
         inspect_mls_group_info_with_tree(&staged_add_bob.group_info_bytes, None, Some(&alice_expected))
             .is_err(),
@@ -389,7 +475,6 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     assert_eq!(verified_ext.new_epoch, 2);
     assert!(!verified_ext.removed_self_leaf);
 
-    let dave_expected = expected_of(3);
     assert!(
         inspect_and_verify_external_commit(
             &staged_add_bob.group_info_bytes,
@@ -596,6 +681,20 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .promote_staged_external_commit(live_resync)
         .unwrap();
     assert_eq!(bob_resynced.epoch().as_u64(), 4);
+    assert!(
+        !clients[1]
+            .2
+            .has_group_in_default_storage(bob_resynced.group_id().as_slice()),
+        "promote_staged_external_commit must not leave prior Welcome-joined group state in default storage"
+    );
+    // Old epoch-3 handle can no longer find its superseded provider entry under clients[1].
+    assert!(
+        clients[1]
+            .2
+            .encrypt_application_bytes(&mut bob_group, b"stale-epoch-3-handle")
+            .is_err(),
+        "superseded epoch-3 group handle must fail once per-group provider was replaced by epoch-4 promotion"
+    );
     let ct_e4 = clients[1]
         .2
         .encrypt_application_bytes(&mut bob_resynced, b"resynced-at-epoch-4")
@@ -608,19 +707,29 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         b"resynced-at-epoch-4"
     );
 
-    // 6. Verify `inspect_mls_group_info_context_sha384` binds parent & successor GroupContext,
-    //    and verify `merge_verified_commit_bytes` enforces removal postconditions for BOTH
-    //    omitted device eviction AND partial multi-device account removal!
+    // 6. Verify `inspect_mls_group_info_context_sha384` and `inspect_mls_group_info_state_sha384`
+    //    bind parent & successor GroupInfo state, and verify `merge_verified_commit_bytes` enforces
+    //    removal postconditions for BOTH omitted device eviction AND partial multi-device removal!
     assert_eq!(
         inspect_mls_group_info_context_sha384(&gi3).unwrap(),
         resync_verified.parent_group_context_sha384
     );
     assert_eq!(
-        inspect_mls_group_info_context_sha384(
-            &clients[0].2.export_group_info_and_tree_bytes(&alice_group).unwrap().0
-        )
-        .unwrap(),
+        inspect_mls_group_info_state_sha384(&gi3).unwrap(),
+        resync_verified.parent_join_state_sha384
+    );
+    let (alice_gi4, _) = clients[0]
+        .2
+        .export_group_info_and_tree_bytes(&alice_group)
+        .unwrap();
+    assert_eq!(
+        inspect_mls_group_info_context_sha384(&alice_gi4).unwrap(),
         resync_verified.new_group_context_sha384
+    );
+    assert_eq!(
+        inspect_mls_group_info_state_sha384(&alice_gi4).unwrap(),
+        resync_verified.new_join_state_sha384,
+        "Alice's independently exported epoch-4 GroupInfo (signed by Alice) must match Bob's epoch-4 join_state_sha384"
     );
 
     // Enroll a second device for Bob (`bob_dev2`) into the group at epoch 4 -> 5 alongside
@@ -630,7 +739,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     let bob_dev2 = 49_999u64;
     let bob_dev2_signer = RootIdentity::generate().unwrap();
     registry.insert((bob_agent, bob_dev2), bob_dev2_signer.public_key_bytes().to_vec());
-    let bob_dev2_client = MlsAgentClient::new_bound(bob_agent, bob_dev2, &bob_dev2_signer).unwrap();
+    let mut bob_dev2_client =
+        MlsAgentClient::new_bound(bob_agent, bob_dev2, &bob_dev2_signer).unwrap();
     let resolve2 = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
     let kp_bob_dev2 = bob_dev2_client.create_key_package_bytes(false).unwrap();
     let exp_bob_dev2 = ExpectedMlsDeviceIdentity {
@@ -700,7 +810,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         bob_dev2_client
             .merge_verified_commit_bytes(
                 &mut bob_dev2_group,
-                &omitted_remove_commit,
+                &omitted_remove_commit.commit_bytes,
                 &ExpectedMlsCommitTransition {
                     committer_agent_id: clients[0].0,
                     committer_device_id: clients[0].1,
@@ -727,7 +837,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .2
             .merge_verified_commit_bytes(
                 &mut dave_group_e5,
-                &partial_remove_commit,
+                &partial_remove_commit.commit_bytes,
                 &ExpectedMlsCommitTransition {
                     committer_agent_id: clients[0].0,
                     committer_device_id: clients[0].1,
@@ -742,9 +852,9 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     );
     assert_eq!(dave_group_e5.epoch().as_u64(), 5);
 
-    // (c) Complete multi-device removal: Alice removes BOTH `bob_dev1` AND `bob_dev2`!
-    //     Create a fresh joiner (or use Bob dev1's resynced group? No, Bob is being removed;
-    //     re-export a clean fresh group or use a fresh peer to merge the complete removal cleanly).
+    // (c) Complete multi-device removal: Alice stages removing BOTH `bob_dev1` AND `bob_dev2` and
+    //     inspects the staged successor `GroupInfo` + `RatchetTree` BEFORE calling
+    //     `merge_pending_commit` so a DS-bootstrapped removal request never merges pre-CAS!
     let full_remove_commit = clients[0]
         .2
         .stage_remove_device_leaves_bytes(
@@ -752,6 +862,26 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             &[(bob_agent, bob_dev1), (bob_agent, bob_dev2)],
         )
         .unwrap();
+    assert_eq!(
+        alice_group.epoch().as_u64(),
+        5,
+        "stage_remove_device_leaves_bytes must NOT merge pending commit before server CAS"
+    );
+    let staged_rem_gi = inspect_mls_group_info_with_tree(
+        &full_remove_commit.group_info_bytes,
+        Some(&full_remove_commit.ratchet_tree_bytes),
+        Some(&alice_expected),
+    )
+    .unwrap();
+    assert_eq!(staged_rem_gi.epoch, 6);
+    assert!(
+        staged_rem_gi
+            .member_devices
+            .iter()
+            .all(|(agt, _)| *agt != bob_agent),
+        "staged removal GroupInfo RatchetTree must already omit all removed Bob leaves before merge"
+    );
+    verify_mls_tree_leaves_credentials(&staged_rem_gi.member_leaf_credentials, resolve2).unwrap();
     clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
     assert_eq!(alice_group.epoch().as_u64(), 6);
     assert!(
@@ -770,7 +900,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .2
         .merge_verified_commit_bytes(
             &mut dave_group_e5,
-            &full_remove_commit,
+            &full_remove_commit.commit_bytes,
             &ExpectedMlsCommitTransition {
                 committer_agent_id: clients[0].0,
                 committer_device_id: clients[0].1,

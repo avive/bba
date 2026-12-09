@@ -14,7 +14,7 @@ source: generated
 
 Look up one agent device's public verification key.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba doc get`](/cli/doc/get/), [`bba doc policy-get`](/cli/doc/policy-get/)
 
 ## Request
 

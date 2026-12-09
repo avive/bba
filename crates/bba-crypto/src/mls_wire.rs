@@ -45,6 +45,16 @@ pub struct StagedMlsAddCommit {
     pub ratchet_tree_bytes: Vec<u8>,
 }
 
+/// Staged TLS-serialized wire outputs produced when removing device leaves (or committing an
+/// update) on a DS-bootstrapped PQ-MLS group BEFORE merging `pending_commit` locally, including
+/// the successor `GroupInfo` + out-of-band `RatchetTree` required by `POST /v1/channels/{id}/mls/commit`.
+#[derive(Debug, Clone)]
+pub struct StagedMlsRemoveCommit {
+    pub commit_bytes: Vec<u8>,
+    pub group_info_bytes: Vec<u8>,
+    pub ratchet_tree_bytes: Vec<u8>,
+}
+
 /// Isolated RFC 9420 External Commit staged inside an ephemeral `LibcruxMlsProvider` so that
 /// credential-verification errors or server `403`/`409` rejections never pollute
 /// [`MlsAgentClient::provider`]. Call [`MlsAgentClient::promote_staged_external_commit`] ONLY
@@ -161,7 +171,7 @@ impl MlsAgentClient {
         &self,
         group: &MlsGroup,
     ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let signer = self.sig_keys.signer(prov.crypto());
         let gi = group
             .export_group_info(prov.crypto(), &signer, false)
@@ -179,7 +189,7 @@ impl MlsAgentClient {
     /// Export a TLS-serialized RFC 9420 `GroupInfo` carrying an inline ratchet tree and
     /// `external_pub` extension (convenient for small standalone groups).
     pub fn export_group_info_bytes(&self, group: &MlsGroup) -> Result<Vec<u8>, CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let signer = self.sig_keys.signer(prov.crypto());
         let gi = group
             .export_group_info(prov.crypto(), &signer, true)
@@ -204,7 +214,7 @@ impl MlsAgentClient {
         if targets.is_empty() {
             return Err(CryptoError::Mls("add_members requires at least one KeyPackage".into()));
         }
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let mut validated = Vec::with_capacity(targets.len());
         for (raw, expected) in targets {
             let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
@@ -278,13 +288,14 @@ impl MlsAgentClient {
 
     /// Stage an RFC 9420 `Remove` commit removing the specified `(agent_id, device_id)` leaves
     /// (or empty slice to produce an update-only commit for negative testing) WITHOUT merging
-    /// locally until the server CAS commit succeeds.
+    /// locally until the server CAS commit succeeds, returning the staged commit plus successor
+    /// `GroupInfo` and out-of-band `RatchetTree` required by DS-bootstrapped channels.
     pub fn stage_remove_device_leaves_bytes(
         &self,
         group: &mut MlsGroup,
         targets: &[(u64, u64)],
-    ) -> Result<Vec<u8>, CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+    ) -> Result<StagedMlsRemoveCommit, CryptoError> {
+        let prov = self.provider_for_group(group)?;
         let mut to_remove = Vec::with_capacity(targets.len());
         for member in group.members() {
             let parsed =
@@ -305,15 +316,36 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("remove commit build failed: {e:?}")))?
             .stage_commit(prov)
             .map_err(|e| CryptoError::Mls(format!("remove commit stage_commit failed: {e:?}")))?;
-        bundle
+        let commit_bytes = bundle
             .commit()
             .tls_serialize_detached()
-            .map_err(|e| CryptoError::Mls(format!("serialize remove commit failed: {e:?}")))
+            .map_err(|e| CryptoError::Mls(format!("serialize remove commit failed: {e:?}")))?;
+        let gi = bundle
+            .group_info()
+            .ok_or_else(|| CryptoError::Mls("Remove commit did not produce GroupInfo".into()))?;
+        let group_info_bytes = MlsMessageOut::from(gi.clone())
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize GroupInfo failed: {e:?}")))?;
+        let pending = group
+            .pending_commit()
+            .ok_or_else(|| CryptoError::Mls("missing pending commit after staging Remove".into()))?;
+        let staged_tree = pending
+            .export_ratchet_tree(prov.crypto(), group.export_ratchet_tree())
+            .map_err(|e| CryptoError::Mls(format!("export staged ratchet tree failed: {e:?}")))?
+            .ok_or_else(|| CryptoError::Mls("staged commit lacked member ratchet tree".into()))?;
+        let ratchet_tree_bytes = staged_tree
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize staged RatchetTree failed: {e:?}")))?;
+        Ok(StagedMlsRemoveCommit {
+            commit_bytes,
+            group_info_bytes,
+            ratchet_tree_bytes,
+        })
     }
 
     /// Merge a previously staged pending commit locally after the server CAS commit succeeds.
     pub fn merge_pending_commit(&self, group: &mut MlsGroup) -> Result<(), CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         group
             .merge_pending_commit(prov)
             .map_err(|e| CryptoError::Mls(format!("merge_pending_commit failed: {e:?}")))
@@ -322,7 +354,7 @@ impl MlsAgentClient {
     /// Discard a staged pending commit (e.g. after a server `409 CONFLICT` epoch race) so the
     /// group remains cleanly at its parent epoch and can merge the winning commit.
     pub fn clear_pending_commit(&self, group: &mut MlsGroup) -> Result<(), CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         group
             .clear_pending_commit(prov.storage())
             .map_err(|e| CryptoError::Mls(format!("clear_pending_commit failed: {e:?}")))
@@ -331,8 +363,12 @@ impl MlsAgentClient {
     /// Join an existing PQ-MLS group from a TLS-serialized RFC 9420 `Welcome` (plus optional
     /// out-of-band `RatchetTree` fetched alongside `GroupInfo`), verifying EVERY member leaf's
     /// BBA [`MlsDeviceBindingCredential`] via `resolve_device_pk` BEFORE entering the group.
+    ///
+    /// Materializes the joined group strictly inside a dedicated per-group `LibcruxMlsProvider`
+    /// in `self.group_providers` (retiring any prior provider or default-storage entry for the
+    /// same `group_id`) so subsequent resyncs or replacements immediately destroy old epoch keys.
     pub fn join_from_welcome_bytes<F>(
-        &self,
+        &mut self,
         welcome_bytes: &[u8],
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
@@ -366,9 +402,17 @@ impl MlsAgentClient {
                 &resolve_device_pk,
             )?;
         }
-        staged
-            .into_group(&self.provider)
-            .map_err(|e| CryptoError::Mls(format!("enter group from Welcome failed: {e:?}")))
+        let grp_provider = self.new_group_provider()?;
+        let group = staged
+            .into_group(&grp_provider)
+            .map_err(|e| CryptoError::Mls(format!("enter group from Welcome failed: {e:?}")))?;
+        let gid = group.group_id().as_slice().to_vec();
+        if let Ok(Some(mut old_default)) = MlsGroup::load(self.provider.storage(), group.group_id())
+        {
+            let _ = old_default.delete(self.provider.storage());
+        }
+        self.group_providers.insert(gid, grp_provider);
+        Ok(group)
     }
 
     /// Stage an offline-admin RFC 9420 External Commit inside an isolated ephemeral
@@ -467,14 +511,19 @@ impl MlsAgentClient {
     }
 
     /// Atomically adopt a verified [`StagedExternalCommit`] into `self.group_providers` after
-    /// the server CAS External Commit succeeds (`200 OK`), replacing any prior provider for the
-    /// same `group_id` via single-owner state swap with zero lock access and fallible work done
-    /// before swap.
+    /// the server CAS External Commit succeeds (`200 OK`), immediately retiring any prior
+    /// per-group provider AND deleting any legacy default-storage state for `group_id` so prior
+    /// epoch secrets cannot outlive a resync.
     pub fn promote_staged_external_commit(
         &mut self,
         staged: StagedExternalCommit,
     ) -> Result<MlsGroup, CryptoError> {
         let gid = staged.group.group_id().as_slice().to_vec();
+        if let Ok(Some(mut old_default)) =
+            MlsGroup::load(self.provider.storage(), staged.group.group_id())
+        {
+            let _ = old_default.delete(self.provider.storage());
+        }
         self.group_providers.insert(gid, staged.staging_provider);
         Ok(staged.group)
     }
@@ -523,7 +572,7 @@ impl MlsAgentClient {
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -739,7 +788,7 @@ impl MlsAgentClient {
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -789,7 +838,7 @@ impl MlsAgentClient {
         group: &mut MlsGroup,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let signer = self.sig_keys.signer(prov.crypto());
         let msg = group
             .create_message(prov, &signer, plaintext)
@@ -804,7 +853,7 @@ impl MlsAgentClient {
         group: &mut MlsGroup,
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
-        let prov = self.provider_for_group(group.group_id().as_slice());
+        let prov = self.provider_for_group(group)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(ciphertext)
             .map_err(|e| CryptoError::Mls(format!("deserialize application message failed: {e:?}")))?;
         let proto = msg_in

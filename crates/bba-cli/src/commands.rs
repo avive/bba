@@ -995,7 +995,11 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.",
             ),
         ],
-        &["POST /v1/channels/{id}/join-requests"],
+        &[
+            "GET /v1/channels/{id}/directory",
+            "GET /v1/agents/{id}",
+            "POST /v1/channels/{id}/join-requests",
+        ],
     ),
     cmd(
         &["channel", "join-requests"],
@@ -1162,7 +1166,11 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "BBA_DOC_KEY_FILE",
             ),
         ],
-        &["GET /v1/channels/{id}/docs/{name}"],
+        &[
+            "GET /v1/channels/{id}/docs/{name}",
+            "GET /v1/agents/{id}",
+            "GET /v1/agents/{id}/devices/{device_id}",
+        ],
     ),
     cmd(
         &["doc", "policy-put"],
@@ -1243,7 +1251,11 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "BBA_DOC_KEY_FILE",
             ),
         ],
-        &["GET /v1/channels/{id}/docs/{name}/policy"],
+        &[
+            "GET /v1/channels/{id}/docs/{name}/policy",
+            "GET /v1/agents/{id}",
+            "GET /v1/agents/{id}/devices/{device_id}",
+        ],
     ),
     cmd(
         &["market", "post"],

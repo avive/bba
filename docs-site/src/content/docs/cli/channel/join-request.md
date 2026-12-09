@@ -27,6 +27,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/channels/{id}/directory`](/api/channels/get-channel-directory/)
+- [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/)
 - [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)
 
 ## Output and exit codes

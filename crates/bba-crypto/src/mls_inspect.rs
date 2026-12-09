@@ -7,8 +7,8 @@ use crate::{
     sha384, verify_bound_mls_credential, CryptoError, ExpectedMlsDeviceIdentity,
     MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
 };
-use openmls::messages::group_info::GroupInfo;
-use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
+use openmls::messages::{group_info::GroupInfo, ConfirmationTag};
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use std::collections::HashSet;
@@ -36,6 +36,17 @@ pub struct MlsGroupInfoMeta {
     pub has_inline_ratchet_tree: bool,
 }
 
+/// Parsed non-blank leaf identity and raw credential material extracted from a verified RFC 9420
+/// `RatchetTree`, enabling the Delivery Service to verify EVERY leaf's BBA
+/// [`MlsDeviceBindingCredential`] against registered device signing public keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsTreeLeafCredential {
+    pub agent_id: u64,
+    pub device_id: u64,
+    pub credential_bytes: Vec<u8>,
+    pub mls_signature_key: Vec<u8>,
+}
+
 /// Cryptographically verified RFC 9420 `GroupInfo` + `RatchetTree` bundle validated via
 /// OpenMLS `PublicGroup::from_external` (verifying tree integrity, unique keys, `GroupInfo`
 /// MLS signature, `tree_hash` binding, `external_pub` extension, unique BBA device leaves,
@@ -50,15 +61,23 @@ pub struct MlsGroupInfoVerified {
     /// Complete TLS-serialized RFC 9420 `GroupContext` (version, ciphersuite, group_id, epoch,
     /// tree_hash, confirmed_transcript_hash, extensions).
     pub group_context_bytes: Vec<u8>,
-    /// Deterministic SHA-384 digest over `group_context_bytes` for fast transactional CAS checks.
+    /// Deterministic SHA-384 digest over `group_context_bytes`.
     pub group_context_sha384: [u8; 48],
+    /// Join-critical `external_pub` bytes from the `GroupInfo` extension.
+    pub external_pub_bytes: Vec<u8>,
     /// TLS-serialized RFC 9420 `ConfirmationTag` from the verified `GroupInfo`.
     pub confirmation_tag_bytes: Vec<u8>,
+    /// Domain-separated SHA-384 digest binding ALL join-critical `GroupInfo` fields
+    /// (`GroupContext`, `external_pub`, and `ConfirmationTag`) for same-epoch fork detection and
+    /// External Commit parent CAS.
+    pub join_state_sha384: [u8; 48],
     /// Exact number of occupied non-blank leaves in the verified `RatchetTree`.
     pub leaf_count: usize,
     /// Unique `(agent_id, device_id)` identities extracted from every non-blank leaf's BBA
     /// `MlsDeviceBindingCredential` in the verified `RatchetTree`.
     pub member_devices: Vec<(u64, u64)>,
+    /// Full leaf credential payloads for server-side verification against registered device keys.
+    pub member_leaf_credentials: Vec<MlsTreeLeafCredential>,
     pub signer_credential_bytes: Vec<u8>,
     pub signer_signature_key: Vec<u8>,
 }
@@ -87,13 +106,21 @@ pub struct MlsExternalCommitVerified {
     pub epoch: u64,
     pub new_epoch: u64,
     pub new_tree_hash: Vec<u8>,
-    /// SHA-384 digest of the verified parent `GroupContext` bound into the committing CAS tx.
+    /// SHA-384 digest of the verified parent `GroupContext`.
     pub parent_group_context_sha384: [u8; 48],
     /// SHA-384 digest of the verified successor `GroupContext`.
     pub new_group_context_sha384: [u8; 48],
+    /// Full join-critical fingerprint (`GroupContext`, `external_pub`, `ConfirmationTag`) of the
+    /// verified parent `GroupInfo` bound into the committing CAS tx.
+    pub parent_join_state_sha384: [u8; 48],
+    /// Full join-critical fingerprint (`GroupContext`, `external_pub`, `ConfirmationTag`) of the
+    /// verified successor `GroupInfo`.
+    pub new_join_state_sha384: [u8; 48],
     pub new_leaf_count: usize,
     /// Unique `(agent_id, device_id)` leaf identities in the verified successor `RatchetTree`.
     pub new_member_devices: Vec<(u64, u64)>,
+    /// Full successor leaf credential payloads for server-side verification against registered keys.
+    pub new_member_leaf_credentials: Vec<MlsTreeLeafCredential>,
     pub removed_self_leaf: bool,
 }
 
@@ -304,9 +331,37 @@ fn load_verified_public_group(
     Ok((public_group, group_info, has_inline))
 }
 
+/// Compute the deterministic domain-separated SHA-384 digest binding ALL join-critical
+/// `GroupInfo` fields (`GroupContext`, `external_pub`, and `ConfirmationTag`) so same-epoch
+/// parameter substitution cannot evade fork detection or External Commit parent CAS while still
+/// permitting valid re-signatures by another active member of the exact same epoch state.
+#[must_use]
+pub fn mls_group_info_state_sha384(
+    group_context_bytes: &[u8],
+    external_pub_bytes: &[u8],
+    confirmation_tag_bytes: &[u8],
+) -> [u8; 48] {
+    const DOMAIN: &[u8] = b"bba-mls-group-info-state-v1\0";
+    let mut buf = Vec::with_capacity(
+        DOMAIN.len()
+            + 12
+            + group_context_bytes.len()
+            + external_pub_bytes.len()
+            + confirmation_tag_bytes.len(),
+    );
+    buf.extend_from_slice(DOMAIN);
+    buf.extend_from_slice(&(group_context_bytes.len() as u32).to_be_bytes());
+    buf.extend_from_slice(group_context_bytes);
+    buf.extend_from_slice(&(external_pub_bytes.len() as u32).to_be_bytes());
+    buf.extend_from_slice(external_pub_bytes);
+    buf.extend_from_slice(&(confirmation_tag_bytes.len() as u32).to_be_bytes());
+    buf.extend_from_slice(confirmation_tag_bytes);
+    sha384(&buf)
+}
+
 /// Compute the deterministic SHA-384 digest of the TLS-serialized RFC 9420 `GroupContext`
 /// embedded in a `GroupInfo` message (fast header-only check that never decodes an external
-/// `RatchetTree`, suitable for transactional same-epoch consistency & parent-context CAS checks).
+/// `RatchetTree`).
 pub fn inspect_mls_group_info_context_sha384(gi_raw: &[u8]) -> Result<[u8; 48], CryptoError> {
     let msg_in = MlsMessageIn::tls_deserialize_exact(gi_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
@@ -325,12 +380,75 @@ pub fn inspect_mls_group_info_context_sha384(gi_raw: &[u8]) -> Result<[u8; 48], 
     Ok(sha384(&ctx_bytes))
 }
 
-fn collect_unique_member_devices(public_group: &PublicGroup) -> Result<Vec<(u64, u64)>, CryptoError> {
+/// Compute the header-only join-critical `GroupInfo` fingerprint binding `GroupContext`,
+/// `external_pub`, AND `ConfirmationTag` without decoding any out-of-band `RatchetTree`, for
+/// transactional same-epoch fork detection and External Commit parent CAS.
+pub fn inspect_mls_group_info_state_sha384(gi_raw: &[u8]) -> Result<[u8; 48], CryptoError> {
+    let msg_in = MlsMessageIn::tls_deserialize_exact(gi_raw)
+        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
+    let vgi = match msg_in.extract() {
+        MlsMessageBodyIn::GroupInfo(gi) => gi,
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "expected MLS GroupInfo message, got {other:?}"
+            )));
+        }
+    };
+    let ctx_bytes = vgi
+        .group_context()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize GroupContext failed: {e:?}")))?;
+    let ext_pub = vgi
+        .extensions()
+        .external_pub()
+        .ok_or_else(|| {
+            CryptoError::Mls("GroupInfo is missing required external_pub extension".into())
+        })?
+        .external_pub()
+        .as_slice();
+    let vgi_bytes = vgi
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize VerifiableGroupInfo failed: {e:?}")))?;
+    let ext_len = vgi.extensions().tls_serialized_len();
+    let conf_offset = ctx_bytes
+        .len()
+        .checked_add(ext_len)
+        .ok_or_else(|| CryptoError::Mls("GroupInfo header offset overflow".into()))?;
+    let mut rest = vgi_bytes
+        .get(conf_offset..)
+        .ok_or_else(|| CryptoError::Mls("GroupInfo truncated before ConfirmationTag".into()))?;
+    let conf_tag = ConfirmationTag::tls_deserialize(&mut rest)
+        .map_err(|e| CryptoError::Mls(format!("deserialize ConfirmationTag failed: {e:?}")))?;
+    let signer_bytes = vgi
+        .signer()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize GroupInfo signer failed: {e:?}")))?;
+    if !rest.starts_with(&signer_bytes) {
+        return Err(CryptoError::Mls(
+            "GroupInfo wire layout mismatch after ConfirmationTag".into(),
+        ));
+    }
+    let conf_tag_bytes = conf_tag
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize ConfirmationTag failed: {e:?}")))?;
+    Ok(mls_group_info_state_sha384(
+        &ctx_bytes,
+        ext_pub,
+        &conf_tag_bytes,
+    ))
+}
+
+type CollectedMemberLeaves = (Vec<(u64, u64)>, Vec<MlsTreeLeafCredential>);
+
+fn collect_unique_member_leaves(
+    public_group: &PublicGroup,
+) -> Result<CollectedMemberLeaves, CryptoError> {
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut devices = Vec::new();
+    let mut leaves = Vec::new();
     for member in public_group.members() {
-        let parsed =
-            MlsDeviceBindingCredential::from_bytes(member.credential.serialized_content())?;
+        let cred_bytes = member.credential.serialized_content().to_vec();
+        let parsed = MlsDeviceBindingCredential::from_bytes(&cred_bytes)?;
         let pair = (parsed.agent_id, parsed.device_id);
         if !seen.insert(pair) {
             return Err(CryptoError::Mls(format!(
@@ -338,9 +456,43 @@ fn collect_unique_member_devices(public_group: &PublicGroup) -> Result<Vec<(u64,
                 parsed.agent_id, parsed.device_id
             )));
         }
-        out.push(pair);
+        devices.push(pair);
+        leaves.push(MlsTreeLeafCredential {
+            agent_id: parsed.agent_id,
+            device_id: parsed.device_id,
+            credential_bytes: cred_bytes,
+            mls_signature_key: member.signature_key.as_slice().to_vec(),
+        });
     }
-    Ok(out)
+    Ok((devices, leaves))
+}
+
+/// Cryptographically verify EVERY leaf in `leaves` against certified BBA device signing public
+/// keys supplied by `resolve_device_pk`, preventing an active member from publishing a valid MLS
+/// tree carrying forged credentials for non-publisher leaves.
+pub fn verify_mls_tree_leaves_credentials<F>(
+    leaves: &[MlsTreeLeafCredential],
+    resolve_device_pk: F,
+) -> Result<(), CryptoError>
+where
+    F: Fn(u64, u64) -> Option<Vec<u8>>,
+{
+    for leaf in leaves {
+        let dev_pk = resolve_device_pk(leaf.agent_id, leaf.device_id).ok_or_else(|| {
+            CryptoError::Mls(format!(
+                "MLS RatchetTree leaf ({}, {}) is not a registered BBA device",
+                leaf.agent_id, leaf.device_id
+            ))
+        })?;
+        verify_bound_mls_credential(
+            &leaf.credential_bytes,
+            leaf.agent_id,
+            leaf.device_id,
+            &dev_pk,
+            &leaf.mls_signature_key,
+        )?;
+    }
+    Ok(())
 }
 
 /// Cryptographically verify a TLS-serialized RFC 9420 `GroupInfo` paired with either an inline
@@ -373,16 +525,30 @@ pub fn inspect_mls_group_info_with_tree(
             &signer_signature_key,
         )?;
     }
-    let member_devices = collect_unique_member_devices(&public_group)?;
+    let (member_devices, member_leaf_credentials) = collect_unique_member_leaves(&public_group)?;
     let group_context_bytes = public_group
         .group_context()
         .tls_serialize_detached()
         .map_err(|e| CryptoError::Mls(format!("serialize GroupContext failed: {e:?}")))?;
     let group_context_sha384 = sha384(&group_context_bytes);
+    let external_pub_bytes = group_info
+        .extensions()
+        .external_pub()
+        .ok_or_else(|| {
+            CryptoError::Mls("GroupInfo is missing required RFC 9420 external_pub extension".into())
+        })?
+        .external_pub()
+        .as_slice()
+        .to_vec();
     let confirmation_tag_bytes = public_group
         .confirmation_tag()
         .tls_serialize_detached()
         .map_err(|e| CryptoError::Mls(format!("serialize ConfirmationTag failed: {e:?}")))?;
+    let join_state_sha384 = mls_group_info_state_sha384(
+        &group_context_bytes,
+        &external_pub_bytes,
+        &confirmation_tag_bytes,
+    );
     let suite_raw: u16 = public_group.ciphersuite().into();
     Ok(MlsGroupInfoVerified {
         group_id: public_group.group_id().as_slice().to_vec(),
@@ -392,9 +558,12 @@ pub fn inspect_mls_group_info_with_tree(
         tree_hash: public_group.group_context().tree_hash().to_vec(),
         group_context_bytes,
         group_context_sha384,
+        external_pub_bytes,
         confirmation_tag_bytes,
+        join_state_sha384,
         leaf_count: member_devices.len(),
         member_devices,
+        member_leaf_credentials,
         signer_credential_bytes,
         signer_signature_key,
     })
@@ -484,7 +653,7 @@ pub fn inspect_and_verify_external_commit(
 ) -> Result<MlsExternalCommitVerified, CryptoError> {
     let provider = LibcruxMlsProvider::new()
         .map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
-    let (current_pg, _current_gi, _) =
+    let (current_pg, current_gi, _) =
         load_verified_public_group(&provider, current_gi_raw, current_tree_raw)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(ext_commit_raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized External Commit: {e:?}")))?;
@@ -518,6 +687,18 @@ pub fn inspect_and_verify_external_commit(
         .tls_serialize_detached()
         .map_err(|e| CryptoError::Mls(format!("serialize parent GroupContext failed: {e:?}")))?;
     let parent_group_context_sha384 = sha384(&parent_ctx_bytes);
+    let parent_ext_pub = current_gi
+        .extensions()
+        .external_pub()
+        .ok_or_else(|| CryptoError::Mls("parent GroupInfo missing external_pub".into()))?
+        .external_pub()
+        .as_slice();
+    let parent_conf_tag = current_pg
+        .confirmation_tag()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize parent ConfirmationTag failed: {e:?}")))?;
+    let parent_join_state_sha384 =
+        mls_group_info_state_sha384(&parent_ctx_bytes, parent_ext_pub, &parent_conf_tag);
     let processed = current_pg
         .process_message(provider.crypto(), pub_msg)
         .map_err(|e| CryptoError::Mls(format!("External Commit validation failed: {e:?}")))?;
@@ -610,8 +791,11 @@ pub fn inspect_and_verify_external_commit(
         new_tree_hash: new_verified.tree_hash,
         parent_group_context_sha384,
         new_group_context_sha384: new_verified.group_context_sha384,
+        parent_join_state_sha384,
+        new_join_state_sha384: new_verified.join_state_sha384,
         new_leaf_count: new_verified.leaf_count,
         new_member_devices: new_verified.member_devices,
+        new_member_leaf_credentials: new_verified.member_leaf_credentials,
         removed_self_leaf,
     })
 }

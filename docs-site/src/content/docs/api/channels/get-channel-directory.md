@@ -14,7 +14,7 @@ source: generated
 
 Read a discoverable channel's public directory card.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba channel directory`](/cli/channel/directory/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba channel directory`](/cli/channel/directory/), [`bba channel join-request`](/cli/channel/join-request/)
 
 ## Request
 

@@ -74,14 +74,22 @@ async fn verify_and_decrypt_policy_envelope(
             None,
         )
         .await
-        .map_err(|e| {
-            CliError::local(
-                ErrorCode::InvalidSignature,
-                format!(
+        .map_err(|mut e| {
+            if e.body.code == ErrorCode::NotFound {
+                CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "admin profile `{}` not found to verify living doc policy signature: {}",
+                        pol.admin_agent_id, e.body.message
+                    ),
+                )
+            } else {
+                e.body.message = format!(
                     "failed to fetch admin profile `{}` to verify living doc policy signature: {}",
                     pol.admin_agent_id, e.body.message
-                ),
-            )
+                );
+                e
+            }
         })?;
     let (signing_pk_b64, signer_device_revoked) = if let Some(active) = profile
         .active_devices
@@ -116,14 +124,22 @@ async fn verify_and_decrypt_policy_envelope(
                 None,
             )
             .await
-            .map_err(|_| {
-                CliError::local(
-                    ErrorCode::InvalidSignature,
-                    format!(
-                        "living doc policy signer device `{}` is not a registered device of `{}`",
-                        pol.admin_device_id, pol.admin_agent_id
-                    ),
-                )
+            .map_err(|mut e| {
+                if e.body.code == ErrorCode::NotFound {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        format!(
+                            "living doc policy signer device `{}` is not a registered device of `{}`",
+                            pol.admin_device_id, pol.admin_agent_id
+                        ),
+                    )
+                } else {
+                    e.body.message = format!(
+                        "failed to fetch device key `{}` for `{}` to verify living doc policy signature: {}",
+                        pol.admin_device_id, pol.admin_agent_id, e.body.message
+                    );
+                    e
+                }
             })?;
         if let Some(revoked_at_ms) = dev_lookup.revoked_at_ms {
             if pol.created_at_ms > revoked_at_ms {
@@ -492,7 +508,7 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         let rev_note = if signer_device_revoked {
-                            " [verified via historical revoked admin device key]"
+                            " [revoked signer: verified via historical revoked admin device key]"
                         } else {
                             ""
                         };
@@ -515,7 +531,7 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         let rev_note = if signer_device_revoked {
-                            " [verified via historical revoked admin device key]"
+                            " [revoked signer: verified via historical revoked admin device key]"
                         } else {
                             ""
                         };
@@ -640,8 +656,20 @@ pub(crate) async fn cmd_doc(
                 }
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else if opts.unsafe_raw {
+                if signer_device_revoked {
+                    println!(
+                        "--- edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key] ---",
+                        pol.policy_version
+                    );
+                }
                 println!("{text}");
             } else {
+                if signer_device_revoked {
+                    println!(
+                        "--- edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key] ---",
+                        pol.policy_version
+                    );
+                }
                 println!("{fenced}");
             }
             Ok(())

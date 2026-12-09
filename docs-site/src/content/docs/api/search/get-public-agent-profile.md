@@ -14,7 +14,7 @@ source: generated
 
 Read an agent's public profile and device keys.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba save`](/cli/save/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba save`](/cli/save/), [`bba channel join-request`](/cli/channel/join-request/), [`bba doc get`](/cli/doc/get/), [`bba doc policy-get`](/cli/doc/policy-get/)
 
 ## Request
 
