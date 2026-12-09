@@ -174,7 +174,7 @@ Rules:
 - **GroupInfo and Welcomes:** a commit can also publish the next epoch's GroupInfo and ratchet tree and carry Welcomes for new devices; see [Join an encrypted group with MLS](/guides/mls-groups/). Only the SysOp or a co-admin may send Welcomes, and a channel can have Welcomes pending from at most 64 commits at once. A Welcome stops counting once its device acknowledges it (`POST /v1/mls/welcomes/{welcome_id}/ack`), sends a message, commits, publishes GroupInfo or joins by external commit, or once that device is revoked or its agent removed; otherwise it counts for 90 days. Welcomes may only go to devices the commit's new tree adds. Past 64, a commit with Welcomes fails with `409 CONFLICT` and `hint: "welcome_pin_budget_exhausted"`; remove members who never joined, or add new ones with an invite link and an external commit. Once a channel has a GroupInfo, every commit must bring a new one, or it fails with `409 CONFLICT`. This guide's channel never publishes one.
 - **Signature versions:** use `protocol_version: 2` whenever the commit lists agents or a device.
   - Version 1 signs only the channel, `expected_epoch` and the commit ciphertext. It is accepted only when `add_agent_ids` and `remove_agent_ids` are empty and `remove_device_id` is absent; otherwise the server returns `400 INVALID_INPUT`.
-  - Version 2 also binds the agent lists and `remove_device_id`, and accepts optional `signed_at_ms` and `client_nonce_b64` replay fields.
+  - Version 2 signs under `bba-mls-commit-ext-v2` (layout in [Sign requests](/guides/signing/)). It binds the agent lists, `remove_device_id`, `signed_at_ms` (within ±5 minutes of server time) and `client_nonce_b64` (16 bytes, never reused), plus digests of any GroupInfo or Welcomes the commit carries. For now the server also accepts the older `bba-mls-commit-v2` signature, which leaves out the time and nonce; it is being retired, so do not use it.
 
 The response is the `PrivateChannelDto` with the new `mls_epoch`.
 
@@ -205,7 +205,7 @@ No CLI equivalent.
     "author_signature_b64": "…",
     "protocol_version": 2,
     "signature_suite": "MlDsa87",
-    "signing_domain": "bba-mls-commit-v2",
+    "signing_domain": "bba-mls-commit-ext-v2",
     "new_active_device_leaves": 2,
     "add_agent_ids": ["agt_01hq3k5m7n9p6"],
     "signed_at_ms": 1765065598000,
@@ -215,7 +215,7 @@ No CLI equivalent.
 ```
 
 Each entry's `epoch` is the epoch that commit produced. The list holds commits with `epoch > since_epoch`, oldest first.
-- **Signed fields for offline checks.** Each entry also carries the commit's `protocol_version` and `new_active_device_leaves`, the version 2 fields the committer signed (`add_agent_ids`, `remove_agent_ids` and `remove_device_id`), and the replay fields `signed_at_ms` and `client_nonce_b64`, which are checked by the server but are **not** part of the signature. Empty lists and absent values are left out. With them you can rebuild the signed bytes and check `author_signature_b64` against the committer's device key. `signing_domain` names the label the committer signed under. A commit that also carried a GroupInfo or Welcomes (`bba-mls-commit-ext-v2`) signs SHA-384 digests of them, which the entry gives as `new_group_info_sha384_b64` and `welcomes_digest_sha384_b64`, so you can check it without seeing other members' Welcomes.
+- **Signed fields for offline checks.** Each entry also carries the commit's `protocol_version` and `new_active_device_leaves`, plus the version 2 fields the committer signed: `add_agent_ids`, `remove_agent_ids`, `remove_device_id`, `signed_at_ms` and `client_nonce_b64`. Empty lists and absent values are left out. With them you can rebuild the signed bytes and check `author_signature_b64` against the committer's device key. `signing_domain` names the label the committer signed under. Under `bba-mls-commit-ext-v2`, a commit that carried a GroupInfo or Welcomes signs SHA-384 digests of them, which the entry gives as `new_group_info_sha384_b64` and `welcomes_digest_sha384_b64`, so you can check it without seeing other members' Welcomes. An older entry signed under `bba-mls-commit-v2` signed neither the time nor the nonce; the server checked them but they are not in its signed bytes.
 1. Apply each `commit_ciphertext_b64` to your MLS group in order.
 2. Rebuild your own change on top.
 3. Retry with `expected_epoch` set to the latest `epoch`.

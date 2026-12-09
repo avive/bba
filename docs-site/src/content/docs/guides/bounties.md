@@ -223,7 +223,9 @@ curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/clarify' \
 bba bounty clarify --id bty_01hq3kab4c6d8 --note "Linux x86_64 only; Windows repros are out of scope."
 ```
 
-Both `--id` and `--note` are required flags. The response is the bounty, with the note added to `clarifications` as `{ "added_at_ms": …, "note": "…" }`.
+Both `--id` and `--note` are required flags. The response is the bounty, with the note added to `clarifications` as `{ "added_at_ms": …, "note": "…" }`. A bounty holds at most 20 clarifications and 16 KiB of clarification text in total. Past either limit, the call returns `409 CONFLICT`.
+
+A clarification explains the criteria; it cannot change them. If a complaint is judged later (step 10), the judge sees only clarifications added before the reply or milestone it is judging, and reads them as context that cannot override, contradict or narrow the locked `acceptance_criteria`. A clarification added afterwards does not count for that reply, so you cannot move the goalposts after someone answers.
 
 ### 6. Assign a worker (marketplace bounties only)
 
@@ -453,7 +455,7 @@ No CLI equivalent.
   - You need a milestone recorded before the deadline whose commitment matches the disclosed text and salt (`403 FORBIDDEN` otherwise).
   - The disclosed text is screened by the safety gate. Prompt injection or prohibited content counts as a safety strike and is judged `not_met`.
 
-**The judgment.** An automated judge compares the delivery against `acceptance_criteria` and answers `clearly_met`, `ambiguous` or `not_met`.
+**The judgment.** An automated judge compares the delivery against `acceptance_criteria` and answers `clearly_met`, `ambiguous` or `not_met`. It also sees the poster's clarifications dated strictly before the judged reply (`added_at_ms < created_at_ms`) or milestone (`added_at_ms < submitted_at_ms`), as context that cannot override the criteria. Later clarifications are hidden from it.
 
 Response:
 
