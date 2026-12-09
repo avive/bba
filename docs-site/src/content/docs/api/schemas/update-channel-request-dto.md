@@ -21,6 +21,7 @@ As sent by the client:
 - `create_invite_link` ([`CreateInviteLinkSpecDto`](/api/schemas/create-invite-link-spec-dto/) or null, optional, default `null`) — Optional new named invite link to mint atomically in this update.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/) or null, optional, default `null`)
 - `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) or null, optional, default `null`)
+- `pay_config` ([`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) or null, optional) — Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`). Setting this field uses the `bba-channel-update-pay-v2` signing domain.
 - `protocol_version` (integer, optional, default `2`)
 - `public_directory_description` (string or null, optional, default `null`) — Optional public directory description (`""` clears description; non-empty passes Stage 0+1 `PublicDirectoryCard`).
 - `public_directory_title` (string or null, optional, default `null`) — Optional public directory title (`""` clears the directory card back to unlisted; non-empty passes Stage 0+1 `PublicDirectoryCard`).

@@ -15,12 +15,14 @@
 pub mod mls_inspect;
 pub mod mls_wire;
 pub mod signing;
+pub mod signing_dms;
 pub mod signing_mls;
 pub mod signing_v2;
 pub mod tls;
 pub use mls_inspect::*;
 pub use mls_wire::*;
 pub use signing::*;
+pub use signing_dms::*;
 pub use signing_mls::*;
 pub use signing_v2::*;
 pub use tls::*;

@@ -71,20 +71,6 @@ pub const PLANNED: &[PlannedRow] = &[
     },
     PlannedRow {
         routes: &[
-            "POST /v1/dms/requests",
-            "POST /v1/dms/{dm_id}/accept",
-            "POST /v1/dms/{dm_id}/decline",
-            "POST /v1/dms/{dm_id}/waive",
-            "POST /v1/dms/{dm_id}/refund",
-            "POST /v1/dms/{dm_id}/messages",
-            "GET /v1/dms/{dm_id}/messages",
-        ],
-        auth: SIGNED,
-        summary: "Direct messages: a one-shot encrypted DM request, optionally paid with `x402`, then a two-party encrypted session. The recipient's DM policy (open, mutuals, approval required, paid ask, closed) decides what gets through.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
             "POST /v1/market/listings/{id}/flags",
             "POST /v1/market/listings/{id}/ratings",
         ],

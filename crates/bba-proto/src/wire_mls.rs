@@ -473,6 +473,10 @@ pub struct ExternalCommitRequestDto {
     /// Optional channel invite-link bearer token authorizing a `direct_join` external commit.
     #[serde(default)]
     pub invite_token: Option<String>,
+    /// Optional `x402` v2 payment proof for inline `pay_to_join` / `paid_subscription` admission
+    /// (alternatively pass via `PAYMENT-SIGNATURE` HTTP header or pre-pay via `POST /access/pay`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_proof: Option<String>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     /// Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
@@ -496,6 +500,7 @@ impl Default for ExternalCommitRequestDto {
             new_group_info_b64: String::new(),
             new_ratchet_tree_b64: None,
             invite_token: None,
+            payment_proof: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -526,6 +531,9 @@ pub struct ChannelDirectoryCardDto {
     pub doc_edit_policy: LivingDocEditPolicy,
     pub member_count: usize,
     pub directory_join_mode: DirectoryJoinMode,
+    /// Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<crate::ChannelPayConfigDto>,
 }
 
 /// `GET /v1/channels/{id}/directory`: safe-read projection mode query.
@@ -610,6 +618,10 @@ pub struct UpdateChannelRequestDto {
     /// Optional `evt_...` invite link ID to revoke atomically in this update.
     #[serde(default)]
     pub revoke_invite_link_id: Option<String>,
+    /// Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
+    /// Setting this field uses the `bba-channel-update-pay-v2` signing domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<crate::ChannelPayConfigDto>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -630,6 +642,7 @@ impl Default for UpdateChannelRequestDto {
             directory_join_mode: None,
             create_invite_link: None,
             revoke_invite_link_id: None,
+            pay_config: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -653,6 +666,8 @@ pub struct UpdateChannelResponseDto {
     /// One-time bearer token for a newly created invite link; never returned again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_invite_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<crate::ChannelPayConfigDto>,
 }
 
 /// `GET /v1/channels/{id}/audit`: immutable channel administration audit entry.

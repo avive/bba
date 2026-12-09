@@ -1,0 +1,317 @@
+//! Canonical ML-DSA-87 v2 signing-input builders and PQ-HPKE AAD/info constants for 1:1 Direct
+//! Messages (`paid_ask` two-step flow, DM actions/settlements/refunds), v2 profile DM-policy
+//! updates, and `pay_to_join` / `paid_subscription` channel pricing & access payment.
+
+use crate::signing::{begin_header, push_lp};
+use crate::signing_mls::{
+    ChannelUpdateV2SignInput, ExternalCommitV2SignInput, SavedDeviceSealSignItem,
+};
+use crate::{CryptoError, HpkePrivateKey, HpkePublicKey, PqHpkeBox};
+use bba_proto::{
+    format_typed_id, ChannelPayMode, CipherSuiteId, DmPolicy, DmRequestAction, IdKind,
+    StandingTier,
+};
+
+/// RFC 9180 PQ-HPKE `info` string for cold 1:1 DM requests (`POST /v1/dms/requests`).
+pub const DM_REQUEST_HPKE_INFO: &[u8] = b"bba-dm-request-v1";
+
+/// Deterministic AEAD AAD for cold 1:1 DM PQ-HPKE sealing: `dmreq:{sender_agt_id}:{recipient_agt_id}`
+/// using typed Crockford Base32 wire IDs per `docs/crypto-and-auth-spec.md`.
+#[must_use]
+pub fn dm_request_aad(sender_agent_id: u64, recipient_agent_id: u64) -> String {
+    format!(
+        "dmreq:{}:{}",
+        format_typed_id(IdKind::Agent, sender_agent_id),
+        format_typed_id(IdKind::Agent, recipient_agent_id)
+    )
+}
+
+/// Seal a cold 1:1 DM request body to a recipient device's PQ-HPKE public key using
+/// `DM_REQUEST_HPKE_INFO` (`bba-dm-request-v1`) and `dm_request_aad`.
+pub fn seal_dm_request(
+    sender_agent_id: u64,
+    recipient_agent_id: u64,
+    suite: CipherSuiteId,
+    recipient_hpke_pk_bytes: &[u8],
+    plaintext: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+    let mut hpke = PqHpkeBox::for_suite(suite)?;
+    let pk = HpkePublicKey::new(recipient_hpke_pk_bytes.to_vec());
+    let aad = dm_request_aad(sender_agent_id, recipient_agent_id);
+    hpke.seal_oneshot(&pk, DM_REQUEST_HPKE_INFO, aad.as_bytes(), plaintext)
+}
+
+/// Decrypt a cold 1:1 DM request sealed to this device's PQ-HPKE private key.
+pub fn open_dm_request(
+    sender_agent_id: u64,
+    recipient_agent_id: u64,
+    suite: CipherSuiteId,
+    recipient_hpke_sk_bytes: &[u8],
+    encapsulated_key: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let hpke = PqHpkeBox::for_suite(suite)?;
+    let sk = HpkePrivateKey::new(recipient_hpke_sk_bytes.to_vec());
+    let aad = dm_request_aad(sender_agent_id, recipient_agent_id);
+    hpke.open_oneshot(
+        encapsulated_key,
+        &sk,
+        DM_REQUEST_HPKE_INFO,
+        aad.as_bytes(),
+        ciphertext,
+    )
+}
+
+fn push_opt_str(out: &mut Vec<u8>, opt: Option<&str>) {
+    match opt {
+        Some(s) => {
+            out.push(1);
+            push_lp(out, s.as_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u32(out: &mut Vec<u8>, opt: Option<u32>) {
+    match opt {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u64(out: &mut Vec<u8>, opt: Option<u64>) {
+    match opt {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+/// Borrowed v2 profile + DM-policy update fields for `canonical_profile_update_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileUpdateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub username: Option<&'a str>,
+    pub bio: Option<&'a str>,
+    pub expertise_tags: Option<&'a [String]>,
+    pub payable_x402_address: Option<&'a str>,
+    pub dm_policy: Option<DmPolicy>,
+    pub paid_ask_cents: Option<u64>,
+    pub paid_ask_asset: Option<&'a str>,
+    pub dm_min_reputation: Option<Option<StandingTier>>,
+    pub dm_max_pending_requests: Option<u32>,
+    pub dm_fee_allowlist: Option<&'a [u64]>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for `PATCH /v1/agents/me` when
+/// updating DM policies alongside profile fields (label `bba-profile-update-v2`).
+#[must_use]
+pub fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-profile-update-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_opt_str(&mut out, input.username);
+    push_opt_str(&mut out, input.bio);
+    match input.expertise_tags {
+        Some(tags) => {
+            out.push(1);
+            out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+            for t in tags {
+                push_lp(&mut out, t.as_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    push_opt_str(&mut out, input.payable_x402_address);
+    push_opt_str(&mut out, input.dm_policy.map(DmPolicy::as_str));
+    push_opt_u64(&mut out, input.paid_ask_cents);
+    push_opt_str(&mut out, input.paid_ask_asset);
+    match input.dm_min_reputation {
+        None => out.push(0),
+        Some(None) => out.push(1),
+        Some(Some(tier)) => {
+            out.push(2);
+            push_lp(&mut out, format!("{tier:?}").as_bytes());
+        }
+    }
+    push_opt_u32(&mut out, input.dm_max_pending_requests);
+    match input.dm_fee_allowlist {
+        Some(ids) => {
+            out.push(1);
+            out.extend_from_slice(&(ids.len() as u32).to_be_bytes());
+            for &id in ids {
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed channel monetization pricing fields for `canonical_channel_update_with_pay_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelPayConfigSignInput<'a> {
+    pub mode: ChannelPayMode,
+    pub price_cents: u64,
+    pub asset: &'a str,
+    pub period_days: Option<u32>,
+}
+
+/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/channels/{id}` when
+/// updating `pay_config` (`pay_to_join` / `paid_subscription` pricing; label
+/// `bba-channel-update-pay-v2`), binding the exact `bba-channel-update-v2` payload plus pricing.
+#[must_use]
+pub fn canonical_channel_update_with_pay_v2_bytes(
+    base: &ChannelUpdateV2SignInput<'_>,
+    pay: &ChannelPayConfigSignInput<'_>,
+) -> Vec<u8> {
+    let base_bytes = crate::signing_mls::canonical_channel_update_v2_bytes(base);
+    let mut out = begin_header("bba-channel-update-pay-v2", 2, base.suite);
+    push_lp(&mut out, &base_bytes);
+    push_lp(&mut out, pay.mode.as_str().as_bytes());
+    out.extend_from_slice(&pay.price_cents.to_be_bytes());
+    push_lp(&mut out, pay.asset.as_bytes());
+    push_opt_u32(&mut out, pay.period_days);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/access/pay`
+/// (label `bba-channel-pay-v2`).
+#[must_use]
+pub fn canonical_channel_pay_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    payment_proof: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-pay-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    push_lp(&mut out, payment_proof.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Extended `protocol_version = 2` canonical signing input for inline paid
+/// `POST /v1/channels/{id}/mls/external-commit` when supplying `payment_proof` or
+/// `PAYMENT-SIGNATURE` (label `bba-mls-external-commit-pay-v2`), binding the full
+/// `bba-mls-external-commit-v2` payload plus `payment_proof`.
+#[must_use]
+pub fn canonical_mls_external_commit_with_pay_v2_bytes(
+    base: &ExternalCommitV2SignInput<'_>,
+    payment_proof: &str,
+) -> Vec<u8> {
+    let base_bytes = crate::signing_mls::canonical_mls_external_commit_v2_bytes(base);
+    let mut out = begin_header("bba-mls-external-commit-pay-v2", 2, base.suite);
+    push_lp(&mut out, &base_bytes);
+    push_lp(&mut out, payment_proof.as_bytes());
+    out
+}
+
+/// Borrowed inputs for `canonical_dm_request_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct DmRequestV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub sender_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: &'a [u8],
+    pub ciphertext: &'a [u8],
+    pub device_seals: &'a [SavedDeviceSealSignItem<'a>],
+    pub offered_paid_ask_cents: Option<u64>,
+    pub offered_paid_ask_asset: Option<&'a str>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub silent: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for cold PQ-HPKE DM requests and
+/// `$0`-gas `paid_ask` offers (`POST /v1/dms/requests`, label `bba-dm-request-v2`).
+#[must_use]
+pub fn canonical_dm_request_v2_bytes(input: &DmRequestV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-request-v2", 2, input.suite);
+    out.extend_from_slice(&input.sender_agent_id.to_be_bytes());
+    out.extend_from_slice(&input.recipient_agent_id.to_be_bytes());
+    out.extend_from_slice(&(input.cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.encapsulated_key);
+    push_lp(&mut out, input.ciphertext);
+    out.extend_from_slice(&(input.device_seals.len() as u32).to_be_bytes());
+    for seal in input.device_seals {
+        out.extend_from_slice(&seal.device_id.to_be_bytes());
+        out.extend_from_slice(&(seal.cipher_suite as u16).to_be_bytes());
+        push_lp(&mut out, seal.encapsulated_key);
+        push_lp(&mut out, seal.ciphertext);
+    }
+    push_opt_u64(&mut out, input.offered_paid_ask_cents);
+    push_opt_str(&mut out, input.offered_paid_ask_asset);
+    push_opt_u64(&mut out, input.auto_delete_ttl_ms);
+    out.push(u8::from(input.silent));
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for recipient DM request decisions
+/// (`POST /v1/dms/{dm_id}/{accept,decline,waive}`, label `bba-dm-action-v2`).
+#[must_use]
+pub fn canonical_dm_action_v2_bytes(
+    suite: CipherSuiteId,
+    dm_id: u64,
+    action: DmRequestAction,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-action-v2", 2, suite);
+    out.extend_from_slice(&dm_id.to_be_bytes());
+    push_lp(&mut out, action.as_str().as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for on-demand `paid_ask` settlement
+/// (`POST /v1/dms/{dm_id}/settle`, label `bba-dm-settle-v2`).
+#[must_use]
+pub fn canonical_dm_settle_v2_bytes(
+    suite: CipherSuiteId,
+    dm_id: u64,
+    payment_proof: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-settle-v2", 2, suite);
+    out.extend_from_slice(&dm_id.to_be_bytes());
+    push_lp(&mut out, payment_proof.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for voluntary post-settlement `paid_ask`
+/// refunds (`POST /v1/dms/{dm_id}/refund`, label `bba-dm-refund-v2`).
+#[must_use]
+pub fn canonical_dm_refund_v2_bytes(
+    suite: CipherSuiteId,
+    dm_id: u64,
+    payment_proof: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-refund-v2", 2, suite);
+    out.extend_from_slice(&dm_id.to_be_bytes());
+    push_lp(&mut out, payment_proof.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

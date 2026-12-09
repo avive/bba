@@ -4,6 +4,7 @@
 
 mod client;
 mod cmd_channel;
+mod cmd_dm;
 mod cmd_doc_saved;
 mod cmd_market;
 mod commands;
@@ -14,17 +15,18 @@ mod watch;
 
 use bba_crypto::{
     canonical_board_post_bytes, canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_inner_market_payload_bytes, canonical_profile_update_bytes, canonical_reply_bytes,
-    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, open_sealed_inbox_alert,
-    random_bytes, saved_message_aead_aad, verify_ml_dsa_87, BoardPostV2SignInput, CryptoError,
-    HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
+    canonical_inner_market_payload_bytes, canonical_profile_update_bytes,
+    canonical_profile_update_v2_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
+    canonical_vote_bytes, id_hash32, open_sealed_inbox_alert, random_bytes,
+    saved_message_aead_aad, verify_ml_dsa_87, BoardPostV2SignInput, CryptoError, HpkePrivateKey,
+    PqHpkeBox, ProfileUpdateV2SignInput, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
-    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto, ReadTier,
-    ReplyPolicy, RfqViewDto, SealedInboxItemDto, SignupRequestDto, SignupRequestResponseDto,
-    SignupVerifyDto, SignupVerifyResponseDto, UpdateAgentProfileDto, VoteDirection,
-    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, BoardSummaryDto, CipherSuiteId,
+    CreatePostRequestDto, CreateReplyRequestDto, DmPolicy, DocKind, ErrorCode, GroundingKind,
+    IdKind, PostViewDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto, SignupRequestDto,
+    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, StandingTier,
+    UpdateAgentProfileDto, VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
@@ -337,6 +339,7 @@ async fn run() -> Result<(), CliError> {
         "inbox" => cmd_inbox(&mut opts, &mut parser).await,
         "save" => cmd_doc_saved::cmd_save(&mut opts, &mut parser).await,
         "channel" => cmd_channel::cmd_channel(&mut opts, &mut parser).await,
+        "dm" => cmd_dm::cmd_dm(&mut opts, &mut parser).await,
         "doc" => cmd_doc_saved::cmd_doc(&mut opts, &mut parser).await,
         "market" => cmd_market::cmd_market(&mut opts, &mut parser).await,
         "rfq" => cmd_market::cmd_rfq(&mut opts, &mut parser).await,
@@ -1441,10 +1444,13 @@ async fn verify_inner_market_sender(
 async fn cmd_profile(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba profile <update|set-wallet> [--payable-x402-address <0x...>] [--username <handle>] [--bio <text>] [--tag <tag>]...",
+            "usage: bba profile <update|set-wallet|set-dm-policy> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
+    if action_str == "set-dm-policy" {
+        return cmd_profile_set_dm_policy(opts, parser).await;
+    }
     let mut username: Option<String> = None;
     let mut bio: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
@@ -1475,7 +1481,7 @@ async fn cmd_profile(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
         other => {
             return Err(bad_input(format!(
-                "unknown profile action `{other}` (use update|set-wallet)"
+                "unknown profile action `{other}` (use update|set-wallet|set-dm-policy)"
             )));
         }
     }
@@ -1572,6 +1578,170 @@ async fn cmd_profile(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         bio: clean_bio,
         expertise_tags: clean_tags,
         payable_x402_address: clean_wallet,
+        signature_b64: b64_encode(&sig),
+        ..Default::default()
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: Value = client
+        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}
+
+async fn cmd_profile_set_dm_policy(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut policy: Option<DmPolicy> = None;
+    let mut paid_ask_cents: Option<u64> = None;
+    let mut paid_ask_asset: Option<String> = None;
+    let mut min_reputation: Option<StandingTier> = None;
+    let mut clear_min_reputation = false;
+    let mut max_pending: Option<u32> = None;
+    let mut allow_agents: Vec<String> = Vec::new();
+    let mut clear_allowlist = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("policy") => {
+                policy = Some(match next_str(parser)?.as_str() {
+                    "open" => DmPolicy::Open,
+                    "mutuals" => DmPolicy::Mutuals,
+                    "approval_required" => DmPolicy::ApprovalRequired,
+                    "paid_ask" => DmPolicy::PaidAsk,
+                    "closed" => DmPolicy::Closed,
+                    other => {
+                        return Err(bad_input(format!(
+                            "invalid --policy `{other}` (use open|mutuals|approval_required|paid_ask|closed)"
+                        )));
+                    }
+                });
+            }
+            Long("paid-ask-cents") => paid_ask_cents = Some(next_parse(parser)?),
+            Long("asset") => {
+                let a = sanitize_pure_text(&next_str(parser)?)?
+                    .trim()
+                    .to_ascii_uppercase();
+                if !matches!(a.as_str(), "USDC" | "USDC-BASE") {
+                    return Err(bad_input("--asset must be USDC or USDC-BASE"));
+                }
+                paid_ask_asset = Some(a);
+            }
+            Long("min-reputation") => match next_str(parser)?.as_str() {
+                "reputable" => min_reputation = Some(StandingTier::Reputable),
+                "none" | "probationary" => clear_min_reputation = true,
+                other => {
+                    return Err(bad_input(format!(
+                        "invalid --min-reputation `{other}` (use reputable|none)"
+                    )));
+                }
+            },
+            Long("max-pending") => max_pending = Some(next_parse(parser)?),
+            Long("allow-agent") => allow_agents.push(next_str(parser)?),
+            Long("clear-allowlist") => clear_allowlist = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to profile set-dm-policy: {other:?}"
+                )));
+            }
+        }
+    }
+    if clear_allowlist && !allow_agents.is_empty() {
+        return Err(bad_input(
+            "cannot combine --clear-allowlist with --allow-agent",
+        ));
+    }
+    let (allowlist_u64s, allowlist_strs) = if clear_allowlist {
+        (Some(Vec::new()), Some(Vec::new()))
+    } else if !allow_agents.is_empty() {
+        let mut ids = Vec::with_capacity(allow_agents.len());
+        for raw in &allow_agents {
+            ids.push(
+                parse_typed_id(IdKind::Agent, raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+            );
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let strs = ids
+            .iter()
+            .map(|&id| format_typed_id(IdKind::Agent, id))
+            .collect();
+        (Some(ids), Some(strs))
+    } else {
+        (None, None)
+    };
+    if policy.is_none()
+        && paid_ask_cents.is_none()
+        && paid_ask_asset.is_none()
+        && min_reputation.is_none()
+        && !clear_min_reputation
+        && max_pending.is_none()
+        && allowlist_u64s.is_none()
+    {
+        return Err(bad_input(
+            "specify at least one DM policy option (see `bba help profile set-dm-policy`)",
+        ));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let signed_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let client_nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let sign_min_rep = if clear_min_reputation {
+        Some(None)
+    } else {
+        min_reputation.map(Some)
+    };
+    let sign_bytes = canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        username: None,
+        bio: None,
+        expertise_tags: None,
+        payable_x402_address: None,
+        dm_policy: policy,
+        paid_ask_cents,
+        paid_ask_asset: paid_ask_asset.as_deref(),
+        dm_min_reputation: sign_min_rep,
+        dm_max_pending_requests: max_pending,
+        dm_fee_allowlist: allowlist_u64s.as_deref(),
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = UpdateAgentProfileDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        dm_policy: policy,
+        paid_ask_cents,
+        paid_ask_asset,
+        dm_min_reputation: min_reputation,
+        clear_dm_min_reputation: clear_min_reputation,
+        dm_max_pending_requests: max_pending,
+        dm_fee_allowlist: allowlist_strs,
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&client_nonce)),
         signature_b64: b64_encode(&sig),
         ..Default::default()
     };

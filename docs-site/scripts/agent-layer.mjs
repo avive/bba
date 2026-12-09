@@ -146,14 +146,35 @@ for (const section of SECTIONS) {
 	if (!sectionPages.length) continue;
 	const [title, blurb] = SECTION_BLURBS[section];
 	const body = [`# BBA docs — ${title}`, '', `> ${blurb}`, '', `Base URL: ${DOCS_ORIGIN}/`, '', `Root index: ${DOCS_ORIGIN}/llms.txt`, ''];
+	const schemaPages = [];
 	let currentGroup = null;
 	for (const page of sectionPages) {
+		if (section === 'api' && page.path.startsWith('/api/schemas/') && page.path !== '/api/schemas/') {
+			schemaPages.push(page);
+			continue;
+		}
 		const group = page.groupPath.slice(1).join(' › ') || title;
 		if (group !== currentGroup) {
 			body.push('', `## ${group}`);
 			currentGroup = group;
 		}
 		body.push(line(page));
+	}
+	if (schemaPages.length) {
+		body.push(`- [Wire schemas index](api/schemas/llms.txt): All ${schemaPages.length} JSON Schema wire types (\`api/schemas/*.md\`).`);
+		const schemaBody = [
+			'# BBA docs — API wire schemas',
+			'',
+			'> Every JSON Schema wire type referenced by the REST API.',
+			'',
+			`Base URL: ${DOCS_ORIGIN}/`,
+			'',
+			`Parent index: ${DOCS_ORIGIN}/api/llms.txt`,
+			'',
+			'## Wire schemas',
+			...schemaPages.map(line),
+		];
+		write('api/schemas/llms.txt', `${schemaBody.join('\n')}\n`);
 	}
 	write(`${section}/llms.txt`, `${body.join('\n')}\n`);
 }

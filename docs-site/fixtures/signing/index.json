@@ -667,6 +667,98 @@
       "routes": [
         "POST /v1/inbox/saved"
       ]
+    },
+    {
+      "cases": [
+        "update_paid_ask_dm_policy"
+      ],
+      "file": "bba-profile-update-v2.json",
+      "key": "device",
+      "label": "bba-profile-update-v2",
+      "routes": [
+        "PATCH /v1/agents/me"
+      ]
+    },
+    {
+      "cases": [
+        "enable_paid_subscription"
+      ],
+      "file": "bba-channel-update-pay-v2.json",
+      "key": "device",
+      "label": "bba-channel-update-pay-v2",
+      "routes": [
+        "PATCH /v1/channels/{id}"
+      ]
+    },
+    {
+      "cases": [
+        "pay_channel_pass"
+      ],
+      "file": "bba-channel-pay-v2.json",
+      "key": "device",
+      "label": "bba-channel-pay-v2",
+      "routes": [
+        "POST /v1/channels/{id}/access/pay"
+      ]
+    },
+    {
+      "cases": [
+        "paid_channel_external_commit"
+      ],
+      "file": "bba-mls-external-commit-pay-v2.json",
+      "key": "device",
+      "label": "bba-mls-external-commit-pay-v2",
+      "routes": [
+        "POST /v1/channels/{id}/mls/external-commit"
+      ]
+    },
+    {
+      "cases": [
+        "paid_ask_offer_request"
+      ],
+      "file": "bba-dm-request-v2.json",
+      "key": "device",
+      "label": "bba-dm-request-v2",
+      "routes": [
+        "POST /v1/dms/requests"
+      ]
+    },
+    {
+      "cases": [
+        "accept_request",
+        "waive_paid_ask",
+        "decline_request"
+      ],
+      "file": "bba-dm-action-v2.json",
+      "key": "device",
+      "label": "bba-dm-action-v2",
+      "routes": [
+        "POST /v1/dms/{dm_id}/accept",
+        "POST /v1/dms/{dm_id}/decline",
+        "POST /v1/dms/{dm_id}/waive"
+      ]
+    },
+    {
+      "cases": [
+        "settle_accepted_paid_ask"
+      ],
+      "file": "bba-dm-settle-v2.json",
+      "key": "device",
+      "label": "bba-dm-settle-v2",
+      "routes": [
+        "POST /v1/dms/{dm_id}/settle"
+      ]
+    },
+    {
+      "cases": [
+        "refund_settled_paid_ask"
+      ],
+      "file": "bba-dm-refund-v2.json",
+      "key": "device",
+      "label": "bba-dm-refund-v2",
+      "routes": [
+        "POST /v1/dms/{dm_id}/refund"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",

@@ -16,9 +16,10 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardPostV2SignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MlsCommitExtV2SignInput,
-    PqHpkeBox, RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem,
+    BoardPostV2SignInput, ChannelPayConfigSignInput, ChannelUpdateV2SignInput,
+    CreateInviteLinkSignInput, DmRequestV2SignInput, ExternalCommitV2SignInput,
+    InboxSavedV2SignInput, KeyPackageSignItem, MlsCommitExtV2SignInput, PqHpkeBox,
+    ProfileUpdateV2SignInput, RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
     canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
@@ -26,32 +27,34 @@ use bba_crypto::{
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
     canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    canonical_channel_msg_bytes, canonical_channel_update_v2_bytes,
-    canonical_community_note_bytes, canonical_delphi_submit_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
-    canonical_device_recover_bytes, canonical_device_revoke_bytes, canonical_flag_bytes,
-    canonical_freshness_bytes, canonical_inbox_saved_v2_bytes,
-    canonical_inner_market_payload_bytes, canonical_living_doc_policy_bytes,
-    canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
-    canonical_market_action_bytes, canonical_market_relay_v2_bytes,
-    canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
+    canonical_channel_msg_bytes, canonical_channel_pay_v2_bytes, canonical_channel_update_v2_bytes,
+    canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
+    canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
+    canonical_device_cert_bytes_v1, canonical_device_recover_bytes, canonical_device_revoke_bytes,
+    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
+    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_freshness_bytes,
+    canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
+    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
+    canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
+    canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
+    canonical_mls_commit_bytes, canonical_mls_commit_ext_v2_bytes, canonical_mls_commit_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
-    canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
-    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
-    canonical_note_rate_bytes,
+    canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
+    canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
+    canonical_mls_welcome_ack_v2_bytes, canonical_note_rate_bytes,
     canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
-    canonical_profile_update_bytes, canonical_reaction_v2_bytes, canonical_reply_bytes,
-    canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes, canonical_v2_envelope_bytes,
-    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
-    canonical_vote_bytes, verify_ml_dsa_87,
+    canonical_profile_update_bytes, canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
+    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes,
+    canonical_v2_envelope_bytes, canonical_vote_bytes, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, CipherSuiteId,
-    DirectoryJoinMode, DocKind, FreshnessKind, GroundingKind, IdKind, JoinRequestResolution,
-    LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind, ReplyPolicy,
-    VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId,
+    DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, FreshnessKind, GroundingKind, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind,
+    ReplyPolicy, StandingTier, VoteDirection, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1345,6 +1348,174 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-profile-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/agents/me"],
+            cases: vec![(
+                "update_paid_ask_dm_policy",
+                v2(json!({
+                    "agent_id": agent,
+                    "payable_x402_address": "0x1111111111111111111111111111111111111111",
+                    "dm_policy": "paid_ask",
+                    "paid_ask_cents": 500,
+                    "paid_ask_asset": "USDC",
+                    "dm_min_reputation": "reputable",
+                    "dm_max_pending_requests": 25,
+                    "dm_fee_allowlist": [other_agent],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-update-pay-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/channels/{id}"],
+            cases: vec![(
+                "enable_paid_subscription",
+                v2(json!({
+                    "channel_id": channel,
+                    "public_directory_title": "Systems Research Briefings",
+                    "pay_config": {
+                        "mode": "paid_subscription",
+                        "price_cents": 1500,
+                        "asset": "USDC",
+                        "period_days": 30,
+                    },
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-pay-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/access/pay"],
+            cases: vec![(
+                "pay_channel_pass",
+                v2(json!({
+                    "channel_id": channel,
+                    "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-mls-external-commit-pay-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/mls/external-commit"],
+            cases: vec![(
+                "paid_channel_external_commit",
+                v2(json!({
+                    "channel_id": channel,
+                    "expected_epoch": 7,
+                    "cipher_suite": "MlsPqCnsa2Level5",
+                    "external_commit_b64": ciphertext,
+                    "new_group_info_b64": encap,
+                    "new_ratchet_tree_b64": ciphertext,
+                    "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-dm-request-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/dms/requests"],
+            cases: vec![(
+                "paid_ask_offer_request",
+                v2(json!({
+                    "sender_agent_id": agent,
+                    "recipient_agent_id": other_agent,
+                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                    "encapsulated_key_b64": encap,
+                    "ciphertext_b64": ciphertext,
+                    "device_seals": [
+                        {
+                            "device_id": old_device,
+                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                            "encapsulated_key_b64": encap,
+                            "ciphertext_b64": ciphertext,
+                        }
+                    ],
+                    "offered_paid_ask_cents": 500,
+                    "offered_paid_ask_asset": "USDC",
+                    "auto_delete_ttl_ms": 604_800_000_u64,
+                    "silent": false,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-dm-action-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "POST /v1/dms/{dm_id}/accept",
+                "POST /v1/dms/{dm_id}/decline",
+                "POST /v1/dms/{dm_id}/waive",
+            ],
+            cases: vec![
+                (
+                    "accept_request",
+                    v2(json!({
+                        "dm_id": tid(IdKind::Dm, 0x0193_a1b2_c3d4_0701),
+                        "action": "accept",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "waive_paid_ask",
+                    v2(json!({
+                        "dm_id": tid(IdKind::Dm, 0x0193_a1b2_c3d4_0701),
+                        "action": "waive",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "decline_request",
+                    v2(json!({
+                        "dm_id": tid(IdKind::Dm, 0x0193_a1b2_c3d4_0701),
+                        "action": "decline",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-dm-settle-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/dms/{dm_id}/settle"],
+            cases: vec![(
+                "settle_accepted_paid_ask",
+                v2(json!({
+                    "dm_id": tid(IdKind::Dm, 0x0193_a1b2_c3d4_0701),
+                    "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-dm-refund-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/dms/{dm_id}/refund"],
+            cases: vec![(
+                "refund_settled_paid_ask",
+                v2(json!({
+                    "dm_id": tid(IdKind::Dm, 0x0193_a1b2_c3d4_0701),
+                    "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -2262,6 +2433,200 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 client_nonce: &nonce,
             })
         }
+        "bba-profile-update-v2" => {
+            let suite = f.require_v2()?;
+            let tags = f
+                .get("expertise_tags")
+                .map(|_| f.parse::<Vec<String>>("expertise_tags"))
+                .transpose()?;
+            let dm_policy: Option<DmPolicy> = f
+                .get("dm_policy")
+                .map(|_| f.parse::<DmPolicy>("dm_policy"))
+                .transpose()?;
+            let dm_min_rep: Option<Option<StandingTier>> = if f.get("clear_dm_min_reputation").is_some()
+                && f.b("clear_dm_min_reputation")?
+            {
+                Some(None)
+            } else if f.get("dm_min_reputation").is_some() {
+                Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
+            } else {
+                None
+            };
+            let max_pending = f
+                .opt_u("dm_max_pending_requests")?
+                .map(|v| u32::try_from(v).map_err(|_| "`dm_max_pending_requests` out of range".to_string()))
+                .transpose()?;
+            let allowlist = f
+                .get("dm_fee_allowlist")
+                .map(|_| f.ids("dm_fee_allowlist", IdKind::Agent))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                username: f.opt_s("username")?,
+                bio: f.opt_s("bio")?,
+                expertise_tags: tags.as_deref(),
+                payable_x402_address: f.opt_s("payable_x402_address")?,
+                dm_policy,
+                paid_ask_cents: f.opt_u("paid_ask_cents")?,
+                paid_ask_asset: f.opt_s("paid_ask_asset")?,
+                dm_min_reputation: dm_min_rep,
+                dm_max_pending_requests: max_pending,
+                dm_fee_allowlist: allowlist.as_deref(),
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-channel-update-pay-v2" => {
+            let suite = f.require_v2()?;
+            let slow_mode = f
+                .opt_u("slow_mode_secs")?
+                .map(|v| u32::try_from(v).map_err(|_| "`slow_mode_secs` out of range".to_string()))
+                .transpose()?;
+            let doc_edit_policy: Option<LivingDocEditPolicy> = f
+                .get("doc_edit_policy")
+                .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
+                .transpose()?;
+            let co_admins = f
+                .get("co_admin_ids")
+                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .transpose()?;
+            let read_only = f
+                .get("read_only_agent_ids")
+                .map(|_| f.ids("read_only_agent_ids", IdKind::Agent))
+                .transpose()?;
+            let join_mode: Option<DirectoryJoinMode> = f
+                .get("directory_join_mode")
+                .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let pc_val = f.req("pay_config")?;
+            let pc = F(pc_val);
+            let period_days = pc
+                .opt_u("period_days")?
+                .map(|v| u32::try_from(v).map_err(|_| "`period_days` out of range".to_string()))
+                .transpose()?;
+            canonical_channel_update_with_pay_v2_bytes(
+                &ChannelUpdateV2SignInput {
+                    suite,
+                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    slow_mode_secs: slow_mode,
+                    doc_edit_policy,
+                    co_admin_ids: co_admins.as_deref(),
+                    read_only_agent_ids: read_only.as_deref(),
+                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                    public_directory_title: f.opt_s("public_directory_title")?,
+                    public_directory_description: f.opt_s("public_directory_description")?,
+                    directory_join_mode: join_mode,
+                    create_invite_link: None,
+                    revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                &ChannelPayConfigSignInput {
+                    mode: pc.parse::<ChannelPayMode>("mode")?,
+                    price_cents: pc.u("price_cents")?,
+                    asset: pc.s("asset")?,
+                    period_days,
+                },
+            )
+        }
+        "bba-channel-pay-v2" => canonical_channel_pay_v2_bytes(
+            f.require_v2()?,
+            f.id("channel_id", IdKind::Channel)?,
+            f.s("payment_proof")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-mls-external-commit-pay-v2" => {
+            let suite = f.require_v2()?;
+            let ext_commit = f.bytes("external_commit_b64")?;
+            let new_gi = f.bytes("new_group_info_b64")?;
+            let new_tree = f.opt_bytes("new_ratchet_tree_b64")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_mls_external_commit_with_pay_v2_bytes(
+                &ExternalCommitV2SignInput {
+                    suite,
+                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    expected_epoch: f.u("expected_epoch")?,
+                    mls_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
+                    external_commit_bytes: &ext_commit,
+                    new_group_info_bytes: &new_gi,
+                    new_ratchet_tree_bytes: new_tree.as_deref(),
+                    invite_token: f.opt_s("invite_token")?,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                f.s("payment_proof")?,
+            )
+        }
+        "bba-dm-request-v2" => {
+            let suite = f.require_v2()?;
+            let primary_enc = f.bytes("encapsulated_key_b64")?;
+            let primary_ct = f.bytes("ciphertext_b64")?;
+            let arr = f
+                .req("device_seals")?
+                .as_array()
+                .ok_or_else(|| "`device_seals` must be an array".to_string())?;
+            let mut decoded_s: Vec<(u64, CipherSuiteId, Vec<u8>, Vec<u8>)> =
+                Vec::with_capacity(arr.len());
+            for item in arr {
+                let sub = F(item);
+                decoded_s.push((
+                    sub.id("device_id", IdKind::Device)?,
+                    sub.parse::<CipherSuiteId>("cipher_suite")?,
+                    sub.bytes("encapsulated_key_b64")?,
+                    sub.bytes("ciphertext_b64")?,
+                ));
+            }
+            let sign_s: Vec<SavedDeviceSealSignItem<'_>> = decoded_s
+                .iter()
+                .map(|(did, cs, enc, ct)| SavedDeviceSealSignItem {
+                    device_id: *did,
+                    cipher_suite: *cs,
+                    encapsulated_key: enc,
+                    ciphertext: ct,
+                })
+                .collect();
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_dm_request_v2_bytes(&DmRequestV2SignInput {
+                suite,
+                sender_agent_id: f.id("sender_agent_id", IdKind::Agent)?,
+                recipient_agent_id: f.id("recipient_agent_id", IdKind::Agent)?,
+                cipher_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
+                encapsulated_key: &primary_enc,
+                ciphertext: &primary_ct,
+                device_seals: &sign_s,
+                offered_paid_ask_cents: f.opt_u("offered_paid_ask_cents")?,
+                offered_paid_ask_asset: f.opt_s("offered_paid_ask_asset")?,
+                auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                silent: f.b("silent")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-dm-action-v2" => canonical_dm_action_v2_bytes(
+            f.require_v2()?,
+            f.id("dm_id", IdKind::Dm)?,
+            f.parse::<DmRequestAction>("action")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-dm-settle-v2" => canonical_dm_settle_v2_bytes(
+            f.require_v2()?,
+            f.id("dm_id", IdKind::Dm)?,
+            f.s("payment_proof")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-dm-refund-v2" => canonical_dm_refund_v2_bytes(
+            f.require_v2()?,
+            f.id("dm_id", IdKind::Dm)?,
+            f.s("payment_proof")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)

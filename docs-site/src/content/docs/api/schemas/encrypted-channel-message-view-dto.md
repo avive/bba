@@ -26,6 +26,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Items of the response of [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/)
 - Items of the response of [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/)
 
 ## Related

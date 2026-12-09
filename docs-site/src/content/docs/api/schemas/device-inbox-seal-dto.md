@@ -32,8 +32,10 @@ A `null`-able field is still always present.
 ## Used by
 
 - Field of [`CreateChannelJoinRequestDto`](/api/schemas/create-channel-join-request-dto/) (request)
+- Field of [`CreateDmRequestDto`](/api/schemas/create-dm-request-dto/) (request)
 - Field of [`SaveInboxMessageRequestDto`](/api/schemas/save-inbox-message-request-dto/) (request)
 - Field of [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) (response)
+- Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
 - Field of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) (response)
 
 ## Related

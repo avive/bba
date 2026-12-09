@@ -21,6 +21,7 @@ As returned by the server. A `null`-able field is still always present.
 - `created_invite_token` (string or null, may be omitted) — One-time bearer token for a newly created invite link; never returned again.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
 - `invite_links` (array of [`ChannelInviteLinkViewDto`](/api/schemas/channel-invite-link-view-dto/), always present)
+- `pay_config` ([`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) or null, may be omitted)
 - `read_only_agent_ids` (array of string, always present)
 - `slow_mode_secs` (integer, always present)
 

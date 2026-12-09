@@ -8,18 +8,21 @@ use crate::{
 };
 use bba_crypto::{
     canonical_channel_create_v2_bytes, canonical_channel_join_request_v2_bytes,
-    canonical_channel_join_resolve_v2_bytes, canonical_channel_update_v2_bytes,
-    channel_join_note_aead_aad, random_bytes, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem, CHANNEL_JOIN_NOTE_HPKE_INFO,
+    canonical_channel_join_resolve_v2_bytes, canonical_channel_pay_v2_bytes,
+    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
+    channel_join_note_aead_aad, random_bytes, ChannelPayConfigSignInput, ChannelUpdateV2SignInput,
+    CreateInviteLinkSignInput, HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem,
+    CHANNEL_JOIN_NOTE_HPKE_INFO,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAuditEntryDto,
-    ChannelDirectoryCardDto, ChannelInviteLinkMode, ChannelJoinRequestsResponseDto, CipherSuiteId,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAccessPassDto,
+    ChannelAuditEntryDto, ChannelDirectoryCardDto, ChannelInviteLinkMode,
+    ChannelJoinRequestsResponseDto, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
     CreateChannelJoinRequestDto, CreateInviteLinkSpecDto, CreatePrivateChannelDto,
     DeviceInboxSealDto, DirectoryJoinMode, ErrorCode, IdKind, JoinRequestResolution,
-    LivingDocEditPolicy, PrivateChannelDto, PublicAgentProfileDto, ResolveChannelJoinRequestDto,
-    ResolveChannelJoinRequestResponseDto, UpdateChannelRequestDto, UpdateChannelResponseDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    LivingDocEditPolicy, PayChannelAccessRequestDto, PrivateChannelDto, PublicAgentProfileDto,
+    ResolveChannelJoinRequestDto, ResolveChannelJoinRequestResponseDto, UpdateChannelRequestDto,
+    UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -117,19 +120,31 @@ fn frame_directory_card(
     Ok(card)
 }
 
+fn parse_channel_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
+    match raw {
+        "free" => Ok(ChannelPayMode::Free),
+        "pay_to_join" => Ok(ChannelPayMode::PayToJoin),
+        "paid_subscription" => Ok(ChannelPayMode::PaidSubscription),
+        other => Err(bad_input(format!(
+            "invalid --pay-mode `{other}` (use free|pay_to_join|paid_subscription)"
+        ))),
+    }
+}
+
 pub(crate) async fn cmd_channel(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba channel <create|directory|update|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: bba channel <create|directory|update|pay|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_channel_create(opts, parser).await,
         "directory" => cmd_channel_directory(opts, parser).await,
         "update" => cmd_channel_update(opts, parser).await,
+        "pay" => cmd_channel_pay(opts, parser).await,
         "audit" => cmd_channel_audit(opts, parser).await,
         "join-request" => cmd_channel_join_request(opts, parser).await,
         "join-requests" => cmd_channel_join_requests(opts, parser).await,
@@ -140,7 +155,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|directory|update|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown channel action `{other}` (use create|directory|update|pay|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
@@ -306,6 +321,10 @@ async fn cmd_channel_update(
     let mut create_invite_max_uses: Option<u32> = None;
     let mut create_invite_expires_ms: Option<u64> = None;
     let mut revoke_invite_link_id: Option<String> = None;
+    let mut pay_mode: Option<ChannelPayMode> = None;
+    let mut price_cents: Option<u64> = None;
+    let mut pay_asset: Option<String> = None;
+    let mut period_days: Option<u32> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -337,6 +356,18 @@ async fn cmd_channel_update(
                 create_invite_expires_ms = Some(next_parse(parser)?);
             }
             Long("revoke-invite-link") => revoke_invite_link_id = Some(next_str(parser)?),
+            Long("pay-mode") => pay_mode = Some(parse_channel_pay_mode(&next_str(parser)?)?),
+            Long("price-cents") => price_cents = Some(next_parse(parser)?),
+            Long("asset") => {
+                let a = sanitize_pure_text(&next_str(parser)?)?
+                    .trim()
+                    .to_ascii_uppercase();
+                if !matches!(a.as_str(), "USDC" | "USDC-BASE") {
+                    return Err(bad_input("--asset must be USDC or USDC-BASE"));
+                }
+                pay_asset = Some(a);
+            }
+            Long("period-days") => period_days = Some(next_parse(parser)?),
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to channel update: {other:?}"
@@ -431,6 +462,23 @@ async fn cmd_channel_update(
         None => None,
     };
 
+    let pay_config = match pay_mode {
+        Some(mode) => Some(ChannelPayConfigDto {
+            mode,
+            price_cents: price_cents.unwrap_or(0),
+            asset: pay_asset.unwrap_or_else(|| "USDC".to_string()),
+            period_days,
+        }),
+        None => {
+            if price_cents.is_some() || pay_asset.is_some() || period_days.is_some() {
+                return Err(bad_input(
+                    "--pay-mode <free|pay_to_join|paid_subscription> is required when setting --price-cents, --asset, or --period-days",
+                ));
+            }
+            None
+        }
+    };
+
     if slow_mode_secs.is_none()
         && doc_edit_policy.is_none()
         && co_admin_u64s.is_none()
@@ -441,6 +489,7 @@ async fn cmd_channel_update(
         && join_mode.is_none()
         && create_invite_link.is_none()
         && revoke_link_raw.is_none()
+        && pay_config.is_none()
     {
         return Err(bad_input(
             "specify at least one channel setting to update (see `bba help channel update`)",
@@ -457,7 +506,7 @@ async fn cmd_channel_update(
         max_uses: l.max_uses,
         expires_at_ms: l.expires_at_ms,
     });
-    let sign_bytes = canonical_channel_update_v2_bytes(&ChannelUpdateV2SignInput {
+    let base_sign_input = ChannelUpdateV2SignInput {
         suite: CipherSuiteId::MlDsa87,
         channel_id: channel_raw,
         slow_mode_secs,
@@ -472,7 +521,20 @@ async fn cmd_channel_update(
         revoke_invite_link_id: revoke_link_raw,
         signed_at_ms,
         client_nonce: &client_nonce,
-    });
+    };
+    let sign_bytes = if let Some(ref pc) = pay_config {
+        canonical_channel_update_with_pay_v2_bytes(
+            &base_sign_input,
+            &ChannelPayConfigSignInput {
+                mode: pc.mode,
+                price_cents: pc.price_cents,
+                asset: &pc.asset,
+                period_days: pc.period_days,
+            },
+        )
+    } else {
+        canonical_channel_update_v2_bytes(&base_sign_input)
+    };
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -492,6 +554,7 @@ async fn cmd_channel_update(
         directory_join_mode: join_mode,
         create_invite_link,
         revoke_invite_link_id,
+        pay_config,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
@@ -520,6 +583,73 @@ async fn cmd_channel_update(
             link.label = frame_untrusted_field(&format!("{channel}:link:{lid}"), &link.label)?;
         }
     }
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}
+
+async fn cmd_channel_pay(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    let mut proof: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel = Some(next_str(parser)?),
+            Long("proof") => proof = Some(next_str(parser)?),
+            Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel pay: {other:?}"
+                )));
+            }
+        }
+    }
+    let channel =
+        channel.ok_or_else(|| bad_input("usage: bba channel pay <chn_id> [--proof <x402-proof>]"))?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_pay_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        channel_raw,
+        effective_proof,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = PayChannelAccessRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: ChannelAccessPassDto = client
+        .authed_post_json(
+            &format!("/v1/channels/{}/access/pay", percent_encode(&channel)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
     println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
     Ok(())
 }

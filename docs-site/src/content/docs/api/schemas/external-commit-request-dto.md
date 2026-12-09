@@ -24,6 +24,7 @@ As sent by the client:
 - `new_group_info_b64` (string, required) — Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically in the same CAS transaction so `GroupInfo` never goes stale.
 - `new_group_info_signature_b64` (string, required) — Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` stored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.
 - `new_ratchet_tree_b64` (string or null, optional) — Optional base64-encoded out-of-band RFC 9420 `RatchetTree` for `expected_epoch + 1` (`1..=33_554_432` decoded bytes).
+- `payment_proof` (string or null, optional) — Optional `x402` v2 payment proof for inline `pay_to_join` / `paid_subscription` admission (alternatively pass via `PAYMENT-SIGNATURE` HTTP header or pre-pay via `POST /access/pay`).
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required) — Outer request ML-DSA-87 signature under `bba-mls-external-commit-v2` (binds invite token).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

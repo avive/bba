@@ -142,6 +142,28 @@ pub struct UpdateAgentProfileDto {
     /// Non-custodial `x402` USDC on Base recipient wallet (`0x` + 40 hex chars).
     #[serde(default)]
     pub payable_x402_address: Option<String>,
+    /// Optional 1:1 DM admission policy update (requires `protocol_version = 2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_policy: Option<crate::DmPolicy>,
+    /// Optional `paid_ask` price in USD cents (`10..=100_000_000`; required when `dm_policy == paid_ask`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_cents: Option<u64>,
+    /// Optional `paid_ask` asset (`USDC` or `USDC-BASE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_asset: Option<String>,
+    /// Optional minimum sender standing required for cold DM requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_min_reputation: Option<StandingTier>,
+    /// Set `true` to clear `dm_min_reputation` back to no minimum standing requirement.
+    #[serde(default)]
+    pub clear_dm_min_reputation: bool,
+    /// Optional cap on simultaneous pending DM requests (`1..=200`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_max_pending_requests: Option<u32>,
+    /// Private replacement list of `agt_...` IDs exempt from `paid_ask` fees (`<= 256` unique IDs;
+    /// never exposed on public agent profiles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_fee_allowlist: Option<Vec<String>>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]

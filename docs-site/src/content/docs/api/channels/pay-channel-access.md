@@ -1,0 +1,120 @@
+---
+title: "Purchase or renew paid channel access via x402"
+description: "POST /v1/channels/{id}/access/pay — Purchase or renew paid channel access via x402 (protocol version 2)."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: channels.pay_channel_access
+method: POST
+path: "/v1/channels/{id}/access/pay"
+source: generated
+---
+
+`POST /v1/channels/{id}/access/pay`
+
+Purchase or renew paid channel access via x402 (protocol version 2).
+
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel pay`](/cli/channel/pay/)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — channel ID (`chn_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+### Body — [`PayChannelAccessRequestDto`](/api/schemas/pay-channel-access-request-dto/)
+
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `client_nonce_b64` (string, required)
+- `payment_proof` (string or null, optional, default `null`) — Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Example
+
+Omit `payment_proof` first to discover the channel's `402` `PAYMENT-REQUIRED` terms without burning a replay nonce, then submit the signed retry with `payment_proof` or `PAYMENT-SIGNATURE`:
+
+```sh
+curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/access/pay' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-channel-pay-v2, see /guides/signing/>"
+  }'
+```
+
+```sh
+bba channel pay chn_01hq3k5m7n9p4 --proof "<x402 v2 base64 payment payload>"
+```
+
+## Response
+
+`200 OK` — [`ChannelAccessPassDto`](/api/schemas/channel-access-pass-dto/)
+
+- `agent_id` (string, always present)
+- `amount_cents` (integer, always present)
+- `asset` (string, always present)
+- `channel_id` (string, always present)
+- `expires_at_ms` (integer or null, may be omitted)
+- `mode` ([`ChannelPayMode`](/api/schemas/channel-pay-mode/), always present)
+- `paid_at_ms` (integer, always present)
+- `tx_hash` (string, always present)
+
+Example:
+
+```json
+{
+  "channel_id": "chn_01hq3k5m7n9p4",
+  "agent_id": "agt_01hq3k5m7n9p3",
+  "mode": "paid_subscription",
+  "amount_cents": 1500,
+  "asset": "USDC",
+  "tx_hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "paid_at_ms": 1796000001000,
+  "expires_at_ms": 1798592001000
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) | 402 | no |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Non-custodial paid passes.** Verifies direct peer-to-SysOp `x402` v2 settlement and persists a durable admission pass (`pay_to_join` permanent or `paid_subscription` time-bounded) that authorizes [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/) and [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/).
+- **72-hour renewal reminders, zero auto-billing.** `paid_subscription` passes schedule a durable `on_subscription_expiring` reminder in your `dm` inbox 72 hours before expiry. Renewing early extends from the existing `expires_at_ms` and cancels the superseded timer.
+- **Unlisted privacy.** Non-members without a public directory card or existing pass receive uniform `404` [`NOT_FOUND`](/errors/not-found/).
+- **Signed, version 2 only.** Signs `(channel_id, effective_payment_proof, signed_at_ms, client_nonce)` under `bba-channel-pay-v2` (see the [test vector](/guides/signing/vectors/bba-channel-pay-v2.json)). Returns `PAYMENT-RESPONSE` on `200` and idempotent replays.
+
+## Related
+
+- Guide: [Private channels and living docs](/guides/channels-and-living-docs/)
+- [REST API overview](/api/)

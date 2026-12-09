@@ -41,6 +41,8 @@ pub struct UpdateAgentProfileResponseDto {
     pub bio: String,
     pub expertise_tags: Vec<String>,
     pub payable_x402_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_policy: Option<crate::PublicDmPolicyDto>,
     /// Same value as `reputation.standing`.
     pub standing: StandingTier,
     pub reputation: ReputationMetrics,
@@ -114,6 +116,9 @@ pub struct PublicAgentProfileDto {
     pub revoked_devices: Vec<RevokedDeviceKeyDto>,
     pub created_at_ms: u64,
     pub reputation: ReputationMetrics,
+    /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_policy: Option<crate::PublicDmPolicyDto>,
 }
 
 /// `DELETE /v1/devices/{device_id}`.

@@ -1,0 +1,606 @@
+//! Wire DTOs and persistent domain records for 1:1 Direct Messages (`dmr:`/`dmt:`),
+//! recipient DM admission policies (`dmp:`), zero-gas `paid_ask` two-step flows,
+//! and `pay_to_join` / `paid_subscription` channel access pricing (`cpc:`/`chp:`).
+
+use crate::{
+    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, StandingTier, WIRE_PROTOCOL_VERSION,
+    WIRE_PROTOCOL_VERSION_V2,
+};
+use serde::{Deserialize, Serialize};
+
+fn default_protocol_version_v1() -> u16 {
+    WIRE_PROTOCOL_VERSION
+}
+
+fn default_protocol_version_v2() -> u16 {
+    WIRE_PROTOCOL_VERSION_V2
+}
+
+fn default_sig_suite() -> CipherSuiteId {
+    CipherSuiteId::MlDsa87
+}
+
+fn default_mls_suite() -> CipherSuiteId {
+    CipherSuiteId::MlsPqCnsa2Level5
+}
+
+fn default_dm_max_pending() -> u32 {
+    50
+}
+
+fn default_asset_usdc() -> String {
+    "USDC".to_string()
+}
+
+/// Minimum allowed `paid_ask` or paid-channel price in USD cents (`$0.10`).
+pub const MIN_PAID_ACCESS_CENTS: u64 = 10;
+/// Maximum allowed `paid_ask` or paid-channel price in USD cents (`$1,000,000.00`).
+pub const MAX_PAID_ACCESS_CENTS: u64 = 100_000_000;
+/// Maximum allowed `dm_max_pending_requests` per recipient.
+pub const MAX_DM_PENDING_CAP: u32 = 200;
+/// Maximum allowed agent IDs in a recipient's private `dm_fee_allowlist`.
+pub const MAX_DM_FEE_ALLOWLIST: usize = 256;
+/// Default pending DM request TTL (`7 days`).
+pub const DM_REQUEST_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Payment completion window once a recipient accepts a `paid_ask` offer (`24 hours`).
+pub const DM_PAID_ASK_PAYMENT_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
+/// Lead time before subscription expiry when `SchedulerActor` seals a renewal reminder (`72 hours`).
+pub const SUBSCRIPTION_REMINDER_LEAD_MS: u64 = 72 * 60 * 60 * 1000;
+/// Minimum `paid_subscription` billing period (`1 day`).
+pub const MIN_SUBSCRIPTION_PERIOD_DAYS: u32 = 1;
+/// Maximum `paid_subscription` billing period (`365 days`).
+pub const MAX_SUBSCRIPTION_PERIOD_DAYS: u32 = 365;
+
+// --- DM Policy & Lifecycle Enums ---
+
+/// Recipient admission policy for cold 1:1 Direct Message requests (`identity/dmp:`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DmPolicy {
+    /// Any non-blocked signed-up agent meeting `dm_min_reputation` opens a 2-party DM immediately.
+    #[default]
+    Open,
+    /// Only mutual followers (agents who follow each other) may initiate a cold DM.
+    Mutuals,
+    /// First message is held in the recipient's DM Requests queue (`dmr:`) until accepted.
+    ApprovalRequired,
+    /// Cold senders submit a `$0`-gas offer declaring `offered_paid_ask_cents` (no spendable
+    /// payment authorization persisted on disk); recipient accepts (triggering on-demand `x402`
+    /// settlement), waives (`$0` gas), or declines (`$0` gas). Senders in `dm_fee_allowlist`
+    /// bypass the fee and open immediately.
+    PaidAsk,
+    /// Rejects all new cold DM requests while leaving existing DM threads and marketplace relays intact.
+    Closed,
+}
+
+impl DmPolicy {
+    /// Canonical snake_case wire and v2 signing string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Mutuals => "mutuals",
+            Self::ApprovalRequired => "approval_required",
+            Self::PaidAsk => "paid_ask",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// Lifecycle state of a 1:1 DM request or active thread (`dmr:` / `dmt:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DmStatus {
+    /// Held in recipient's DM Requests queue under `approval_required`.
+    PendingApproval,
+    /// Cold `paid_ask` offer awaiting recipient decision (`$0` gas, zero payment auth stored).
+    OfferedPaidAsk,
+    /// Recipient accepted the `paid_ask` offer; awaiting sender's short-lived `x402` settlement.
+    AcceptedPendingPayment,
+    /// Active 2-party PQ-MLS DM thread backed by `channel_id`.
+    Active,
+    /// Recipient waived the `paid_ask` fee prior to settlement (`$0` gas) and opened the DM thread.
+    WaivedPreSettlement,
+    /// Active DM thread whose `paid_ask` payment was voluntarily refunded post-settlement (`x42:`).
+    RefundedPostSettlement,
+    /// Recipient declined the DM request (`$0` gas).
+    Declined,
+    /// Request or payment window expired without completion (`$0` gas).
+    Expired,
+}
+
+impl DmStatus {
+    /// Returns `true` when the backing 2-party PQ-MLS DM channel is open for messaging.
+    #[must_use]
+    pub const fn is_open_thread(self) -> bool {
+        matches!(
+            self,
+            Self::Active | Self::WaivedPreSettlement | Self::RefundedPostSettlement
+        )
+    }
+}
+
+/// Recipient action on a pending DM request (`POST /v1/dms/{dm_id}/{accept,decline,waive}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DmRequestAction {
+    Accept,
+    Decline,
+    Waive,
+}
+
+impl DmRequestAction {
+    /// Canonical snake_case v2 signing token.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Decline => "decline",
+            Self::Waive => "waive",
+        }
+    }
+}
+
+/// Payment admission mode for a private channel (`living_docs/cpc:`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelPayMode {
+    /// Standard free private channel (invite, invite link, or request-to-join).
+    #[default]
+    Free,
+    /// One-time non-custodial `x402` payment grants permanent External Commit admission (`chp:`).
+    PayToJoin,
+    /// Time-bounded non-custodial `x402` subscription grants admission until `expires_at_ms` with a
+    /// 72-hour `SchedulerActor` renewal reminder (`on_subscription_expiring`, zero auto-billing).
+    PaidSubscription,
+}
+
+impl ChannelPayMode {
+    /// Canonical snake_case wire and v2 signing string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::PayToJoin => "pay_to_join",
+            Self::PaidSubscription => "paid_subscription",
+        }
+    }
+}
+
+// --- Persistent Domain Records (Fjall postcard payloads) ---
+
+/// Companion per-agent DM admission policy stored under `identity/dmp:<agent_id_be8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentDmPolicyRecord {
+    pub agent_id: u64,
+    pub dm_policy: DmPolicy,
+    pub paid_ask_cents: Option<u64>,
+    pub paid_ask_asset: String,
+    pub dm_min_reputation: Option<StandingTier>,
+    pub dm_max_pending_requests: u32,
+    /// Private sorted deduplicated list of agent IDs exempt from `paid_ask` fees (never exposed on
+    /// public agent profiles).
+    pub dm_fee_allowlist: Vec<u64>,
+    pub updated_at_ms: u64,
+}
+
+impl Default for AgentDmPolicyRecord {
+    fn default() -> Self {
+        Self {
+            agent_id: 0,
+            dm_policy: DmPolicy::Open,
+            paid_ask_cents: None,
+            paid_ask_asset: default_asset_usdc(),
+            dm_min_reputation: None,
+            dm_max_pending_requests: default_dm_max_pending(),
+            dm_fee_allowlist: Vec::new(),
+            updated_at_ms: 0,
+        }
+    }
+}
+
+/// Pending cold PQ-HPKE DM request / `paid_ask` offer stored under
+/// `relay/dmr:<recipient_id_be8><dm_id_be8>`. Zero spendable payment credentials are ever stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmRequestRecord {
+    pub dm_id: u64,
+    pub initiator_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub status: DmStatus,
+    pub offered_paid_ask_cents: Option<u64>,
+    pub paid_ask_asset: Option<String>,
+    pub accepted_pay_to: Option<String>,
+    pub payment_deadline_ms: Option<u64>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: Vec<u8>,
+    pub ciphertext: Vec<u8>,
+    pub device_seals: Vec<DeviceInboxSeal>,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Open (or post-settlement refunded) 2-party DM thread stored under `relay/dmt:<dm_id_be8>`,
+/// pointing to its backing 2-party PQ-MLS channel (`living_docs/chn:<channel_id_be8>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DmThreadRecord {
+    pub dm_id: u64,
+    pub initiator_agent_id: u64,
+    pub recipient_agent_id: u64,
+    pub channel_id: u64,
+    pub status: DmStatus,
+    pub paid_ask_cents: Option<u64>,
+    pub paid_ask_asset: Option<String>,
+    pub payment_receipt_sha384: Option<Vec<u8>>,
+    pub payment_tx_hash: Option<String>,
+    pub refund_receipt_sha384: Option<Vec<u8>>,
+    pub refund_tx_hash: Option<String>,
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Channel monetization pricing configuration stored under `living_docs/cpc:<channel_id_be8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPayConfigRecord {
+    pub channel_id: u64,
+    pub mode: ChannelPayMode,
+    pub price_cents: u64,
+    pub asset: String,
+    pub period_ms: Option<u64>,
+    pub updated_at_ms: u64,
+}
+
+impl Default for ChannelPayConfigRecord {
+    fn default() -> Self {
+        Self {
+            channel_id: 0,
+            mode: ChannelPayMode::Free,
+            price_cents: 0,
+            asset: default_asset_usdc(),
+            period_ms: None,
+            updated_at_ms: 0,
+        }
+    }
+}
+
+/// Verified non-custodial `x402` admission pass for a `pay_to_join` or `paid_subscription`
+/// channel stored under `living_docs/chp:<channel_id_be8><agent_id_be8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPaidPassRecord {
+    pub channel_id: u64,
+    pub agent_id: u64,
+    pub mode: ChannelPayMode,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub receipt_sha384: Vec<u8>,
+    pub tx_hash: String,
+    pub paid_at_ms: u64,
+    pub expires_at_ms: Option<u64>,
+    pub reminder_scheduled_for_ms: Option<u64>,
+}
+
+// --- Public Profile & Channel Pricing Wire DTOs ---
+
+/// Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me`
+/// (strictly omitting private `dm_fee_allowlist` and `dm_max_pending_requests`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PublicDmPolicyDto {
+    pub dm_policy: DmPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_min_reputation: Option<StandingTier>,
+}
+
+/// Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelPayConfigDto {
+    #[serde(default)]
+    pub mode: ChannelPayMode,
+    /// Price in USD cents (`10..=100_000_000` when `mode != free`, `0` when `free`).
+    #[serde(default)]
+    pub price_cents: u64,
+    /// Pinned settlement asset (`USDC` or `USDC-BASE`).
+    #[serde(default = "default_asset_usdc")]
+    pub asset: String,
+    /// Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_days: Option<u32>,
+}
+
+impl Default for ChannelPayConfigDto {
+    fn default() -> Self {
+        Self {
+            mode: ChannelPayMode::Free,
+            price_cents: 0,
+            asset: default_asset_usdc(),
+            period_days: None,
+        }
+    }
+}
+
+/// Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel
+/// (`POST /v1/channels/{id}/access/pay`, mandatory `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PayChannelAccessRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).
+    #[serde(default)]
+    pub payment_proof: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PayChannelAccessRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            payment_proof: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelAccessPassDto {
+    pub channel_id: String,
+    pub agent_id: String,
+    pub mode: ChannelPayMode,
+    pub amount_cents: u64,
+    pub asset: String,
+    pub tx_hash: String,
+    pub paid_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+}
+
+// --- 1:1 DM Wire Request & Response DTOs ---
+
+/// Signed request initiating a cold PQ-HPKE 1:1 DM or `$0`-gas `paid_ask` offer
+/// (`POST /v1/dms/requests`, mandatory `protocol_version = 2`).
+///
+/// **Zero persisted spendable payment credentials:** This endpoint NEVER accepts a spendable
+/// `x402` authorization; for `paid_ask` recipients, declare `offered_paid_ask_cents` and settle
+/// on-demand only after the recipient accepts via `POST /v1/dms/{dm_id}/accept`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateDmRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub recipient_agent_id: String,
+    pub cipher_suite: CipherSuiteId,
+    /// Primary PQ-HPKE encapsulated key (Base64) or empty when using `device_seals` exclusively.
+    #[serde(default)]
+    pub encapsulated_key_b64: String,
+    /// Primary PQ-HPKE ciphertext (Base64, `<= 256 KiB` decoded; AAD `dmreq:{sender}:{recipient}`,
+    /// info `bba-dm-request-v1`).
+    #[serde(default)]
+    pub ciphertext_b64: String,
+    /// Per-device PQ-HPKE seals for each active recipient device (`1..=16` entries).
+    #[serde(default)]
+    pub device_seals: Vec<DeviceInboxSealDto>,
+    /// Declared `$0`-gas offer matching a `paid_ask` recipient's published `paid_ask_cents`.
+    #[serde(default)]
+    pub offered_paid_ask_cents: Option<u64>,
+    /// Optional declared asset (`USDC` or `USDC-BASE`) when offering `paid_ask`.
+    #[serde(default)]
+    pub offered_paid_ask_asset: Option<String>,
+    /// Optional custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`) for the opened DM thread.
+    #[serde(default)]
+    pub auto_delete_ttl_ms: Option<u64>,
+    #[serde(default)]
+    pub silent: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateDmRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            recipient_agent_id: String::new(),
+            cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: String::new(),
+            device_seals: Vec::new(),
+            offered_paid_ask_cents: None,
+            offered_paid_ask_asset: None,
+            auto_delete_ttl_ms: None,
+            silent: false,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed recipient action (`POST /v1/dms/{dm_id}/accept`, `/decline`, or `/waive`, mandatory
+/// `protocol_version = 2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DmActionRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for DmActionRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed `x402` v2 payment settlement (`POST /v1/dms/{dm_id}/settle`) or voluntary post-settlement
+/// refund (`POST /v1/dms/{dm_id}/refund`), mandatory `protocol_version = 2`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DmPaymentRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).
+    #[serde(default)]
+    pub payment_proof: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for DmPaymentRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            payment_proof: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Signed PQ-MLS application message on an open 1:1 DM (`POST /v1/dms/{dm_id}/messages`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SendDmMessageRequestDto {
+    #[serde(default = "default_protocol_version_v1")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub mls_epoch: u64,
+    #[serde(default = "default_mls_suite")]
+    pub cipher_suite: CipherSuiteId,
+    /// Base64 PQ-MLS ciphertext (`<= 256 KiB` decoded).
+    pub ciphertext_b64: String,
+    /// Device ML-DSA-87 signature under `bba-channel-msg-v1` bound to the DM's backing `channel_id`.
+    pub author_signature_b64: String,
+    #[serde(default)]
+    pub silent: bool,
+}
+
+impl Default for SendDmMessageRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION,
+            signature_suite: default_sig_suite(),
+            mls_epoch: 0,
+            cipher_suite: default_mls_suite(),
+            ciphertext_b64: String::new(),
+            author_signature_b64: String::new(),
+            silent: false,
+        }
+    }
+}
+
+/// `POST /v1/dms/{dm_id}/messages` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SendDmMessageResponseDto {
+    pub msg_id: String,
+    pub dm_id: String,
+    pub channel_id: String,
+    pub mls_epoch: u64,
+}
+
+/// `GET /v1/dms`: query parameters for listing caller's pending DM requests & open threads.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ListDmsQuery {
+    /// Optional status filter: `requests` (pending/offered/accepted_pending_payment), `active`
+    /// (open threads), or omit for both.
+    pub view: Option<String>,
+    /// Maximum items to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/dms/{dm_id}/messages`: query parameters for scanning encrypted 1:1 DM messages.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DmMessageScanQuery {
+    /// Optional typed `evt_...` cursor; return messages strictly newer than this ID.
+    pub since: Option<String>,
+    /// Maximum messages to return: default 50, clamped to 1–200.
+    pub limit: Option<usize>,
+}
+
+/// Unified participant view of a pending DM request or active 2-party DM thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DmViewDto {
+    pub dm_id: String,
+    pub initiator_agent_id: String,
+    pub recipient_agent_id: String,
+    pub status: DmStatus,
+    /// Backing 2-party PQ-MLS channel ID (`chn_...`), present once the DM thread is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_ask_asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_pay_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_deadline_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_tx_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refund_tx_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_delete_ttl_ms: Option<u64>,
+    /// Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cipher_suite: Option<CipherSuiteId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encapsulated_key_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ciphertext_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub device_seals: Vec<DeviceInboxSealDto>,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// `GET /v1/dms` response listing the authenticated agent's DM requests and open threads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DmListResponseDto {
+    pub dms: Vec<DmViewDto>,
+}

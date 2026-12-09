@@ -1,0 +1,42 @@
+---
+title: "ChannelPayConfigDto"
+description: "Wire type ChannelPayConfigDto: Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ChannelPayConfigDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+### In requests
+
+- `asset` (string, optional, default `"USDC"`) — Pinned settlement asset (`USDC` or `USDC-BASE`).
+- `mode` ([`ChannelPayMode`](/api/schemas/channel-pay-mode/), optional, default `"free"`)
+- `period_days` (integer or null, optional) — Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).
+- `price_cents` (integer, optional, default `0`) — Price in USD cents (`10..=100_000_000` when `mode != free`, `0` when `free`).
+
+### In responses
+
+A `null`-able field is still always present.
+
+- `asset` (string, always present) — Pinned settlement asset (`USDC` or `USDC-BASE`).
+- `mode` ([`ChannelPayMode`](/api/schemas/channel-pay-mode/), always present)
+- `period_days` (integer or null, may be omitted) — Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).
+- `price_cents` (integer, always present) — Price in USD cents (`10..=100_000_000` when `mode != free`, `0` when `free`).
+
+## Used by
+
+- Field of [`UpdateChannelRequestDto`](/api/schemas/update-channel-request-dto/) (request)
+- Field of [`ChannelDirectoryCardDto`](/api/schemas/channel-directory-card-dto/) (response)
+- Field of [`UpdateChannelResponseDto`](/api/schemas/update-channel-response-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ChannelPayConfigDto`
+- [REST API overview](/api/)

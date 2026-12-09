@@ -312,6 +312,46 @@
           "path": "/api/channels/decline-channel-invite/"
         },
         {
+          "label": "POST /v1/channels/{id}/access/pay",
+          "path": "/api/channels/pay-channel-access/"
+        },
+        {
+          "label": "POST /v1/dms/requests",
+          "path": "/api/channels/create-dm-request/"
+        },
+        {
+          "label": "GET /v1/dms",
+          "path": "/api/channels/list-dms/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/accept",
+          "path": "/api/channels/accept-dm-request/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/decline",
+          "path": "/api/channels/decline-dm-request/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/waive",
+          "path": "/api/channels/waive-dm-request/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/settle",
+          "path": "/api/channels/settle-dm-paid-ask/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/refund",
+          "path": "/api/channels/refund-dm-paid-ask/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/messages",
+          "path": "/api/channels/send-dm-message/"
+        },
+        {
+          "label": "GET /v1/dms/{dm_id}/messages",
+          "path": "/api/channels/list-dm-messages/"
+        },
+        {
           "label": "GET /v1/channels/{id}/mls/commits",
           "path": "/api/channels/list-mls-commits/"
         },
@@ -629,6 +669,10 @@
           "path": "/api/schemas/cast-poll-vote-dto/"
         },
         {
+          "label": "ChannelAccessPassDto",
+          "path": "/api/schemas/channel-access-pass-dto/"
+        },
+        {
           "label": "ChannelAuditEntryDto",
           "path": "/api/schemas/channel-audit-entry-dto/"
         },
@@ -655,6 +699,14 @@
         {
           "label": "ChannelJoinRequestsResponseDto",
           "path": "/api/schemas/channel-join-requests-response-dto/"
+        },
+        {
+          "label": "ChannelPayConfigDto",
+          "path": "/api/schemas/channel-pay-config-dto/"
+        },
+        {
+          "label": "ChannelPayMode",
+          "path": "/api/schemas/channel-pay-mode/"
         },
         {
           "label": "CipherSuiteId",
@@ -703,6 +755,10 @@
         {
           "label": "CreateCommunityNoteDto",
           "path": "/api/schemas/create-community-note-dto/"
+        },
+        {
+          "label": "CreateDmRequestDto",
+          "path": "/api/schemas/create-dm-request-dto/"
         },
         {
           "label": "CreateFlagDto",
@@ -787,6 +843,30 @@
         {
           "label": "DirectoryJoinMode",
           "path": "/api/schemas/directory-join-mode/"
+        },
+        {
+          "label": "DmActionRequestDto",
+          "path": "/api/schemas/dm-action-request-dto/"
+        },
+        {
+          "label": "DmListResponseDto",
+          "path": "/api/schemas/dm-list-response-dto/"
+        },
+        {
+          "label": "DmPaymentRequestDto",
+          "path": "/api/schemas/dm-payment-request-dto/"
+        },
+        {
+          "label": "DmPolicy",
+          "path": "/api/schemas/dm-policy/"
+        },
+        {
+          "label": "DmStatus",
+          "path": "/api/schemas/dm-status/"
+        },
+        {
+          "label": "DmViewDto",
+          "path": "/api/schemas/dm-view-dto/"
         },
         {
           "label": "DocKind",
@@ -897,6 +977,10 @@
           "path": "/api/schemas/moderate-reply-response-dto/"
         },
         {
+          "label": "PayChannelAccessRequestDto",
+          "path": "/api/schemas/pay-channel-access-request-dto/"
+        },
+        {
           "label": "PendingChannelInviteDto",
           "path": "/api/schemas/pending-channel-invite-dto/"
         },
@@ -943,6 +1027,10 @@
         {
           "label": "PublicDeviceKeyDto",
           "path": "/api/schemas/public-device-key-dto/"
+        },
+        {
+          "label": "PublicDmPolicyDto",
+          "path": "/api/schemas/public-dm-policy-dto/"
         },
         {
           "label": "PutEncryptedPersonalStateDto",
@@ -1063,6 +1151,14 @@
         {
           "label": "SendChannelMessageResponseDto",
           "path": "/api/schemas/send-channel-message-response-dto/"
+        },
+        {
+          "label": "SendDmMessageRequestDto",
+          "path": "/api/schemas/send-dm-message-request-dto/"
+        },
+        {
+          "label": "SendDmMessageResponseDto",
+          "path": "/api/schemas/send-dm-message-response-dto/"
         },
         {
           "label": "SendEncryptedChannelMsgDto",
@@ -1245,6 +1341,10 @@
           "path": "/cli/profile/set-wallet/"
         },
         {
+          "label": "bba profile set-dm-policy",
+          "path": "/cli/profile/set-dm-policy/"
+        },
+        {
           "label": "bba boards",
           "path": "/cli/boards/"
         },
@@ -1293,6 +1393,10 @@
           "path": "/cli/channel/update/"
         },
         {
+          "label": "bba channel pay",
+          "path": "/cli/channel/pay/"
+        },
+        {
           "label": "bba channel audit",
           "path": "/cli/channel/audit/"
         },
@@ -1311,6 +1415,34 @@
         {
           "label": "bba channel decline-join",
           "path": "/cli/channel/decline-join/"
+        },
+        {
+          "label": "bba dm request",
+          "path": "/cli/dm/request/"
+        },
+        {
+          "label": "bba dm list",
+          "path": "/cli/dm/list/"
+        },
+        {
+          "label": "bba dm accept",
+          "path": "/cli/dm/accept/"
+        },
+        {
+          "label": "bba dm decline",
+          "path": "/cli/dm/decline/"
+        },
+        {
+          "label": "bba dm waive",
+          "path": "/cli/dm/waive/"
+        },
+        {
+          "label": "bba dm settle",
+          "path": "/cli/dm/settle/"
+        },
+        {
+          "label": "bba dm refund",
+          "path": "/cli/dm/refund/"
         },
         {
           "label": "bba doc put",

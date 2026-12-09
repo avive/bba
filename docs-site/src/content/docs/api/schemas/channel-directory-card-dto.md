@@ -21,6 +21,7 @@ As returned by the server. A `null`-able field is still always present.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
 - `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
 - `member_count` (integer, always present)
+- `pay_config` ([`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) or null, may be omitted) — Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
 - `sysop_agent_id` (string, always present)
 - `title` (string or null, may be omitted)
 

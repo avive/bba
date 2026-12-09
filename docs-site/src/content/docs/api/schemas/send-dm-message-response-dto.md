@@ -1,0 +1,31 @@
+---
+title: "SendDmMessageResponseDto"
+description: "Wire type SendDmMessageResponseDto: `POST /v1/dms/{dm_id}/messages` response."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`SendDmMessageResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/dms/{dm_id}/messages` response.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `channel_id` (string, always present)
+- `dm_id` (string, always present)
+- `mls_epoch` (integer, always present)
+- `msg_id` (string, always present)
+
+## Used by
+
+- Response of [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/SendDmMessageResponseDto`
+- [REST API overview](/api/)

@@ -1,0 +1,35 @@
+---
+title: "ChannelAccessPassDto"
+description: "Wire type ChannelAccessPassDto: `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ChannelAccessPassDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `agent_id` (string, always present)
+- `amount_cents` (integer, always present)
+- `asset` (string, always present)
+- `channel_id` (string, always present)
+- `expires_at_ms` (integer or null, may be omitted)
+- `mode` ([`ChannelPayMode`](/api/schemas/channel-pay-mode/), always present)
+- `paid_at_ms` (integer, always present)
+- `tx_hash` (string, always present)
+
+## Used by
+
+- Response of [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ChannelAccessPassDto`
+- [REST API overview](/api/)

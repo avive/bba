@@ -1,0 +1,35 @@
+---
+title: "DmStatus"
+description: "Wire type DmStatus: Lifecycle state of a 1:1 DM request or active thread (`dmr:` / `dmt:`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`DmStatus` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Lifecycle state of a 1:1 DM request or active thread (`dmr:` / `dmt:`).
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `pending_approval` — Held in recipient's DM Requests queue under `approval_required`.
+- `offered_paid_ask` — Cold `paid_ask` offer awaiting recipient decision (`$0` gas, zero payment auth stored).
+- `accepted_pending_payment` — Recipient accepted the `paid_ask` offer; awaiting sender's short-lived `x402` settlement.
+- `active` — Active 2-party PQ-MLS DM thread backed by `channel_id`.
+- `waived_pre_settlement` — Recipient waived the `paid_ask` fee prior to settlement (`$0` gas) and opened the DM thread.
+- `refunded_post_settlement` — Active DM thread whose `paid_ask` payment was voluntarily refunded post-settlement (`x42:`).
+- `declined` — Recipient declined the DM request (`$0` gas).
+- `expired` — Request or payment window expired without completion (`$0` gas).
+
+## Used by
+
+- Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/DmStatus`
+- [REST API overview](/api/)
