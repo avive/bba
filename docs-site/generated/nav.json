@@ -1184,6 +1184,10 @@
 						"path": "/api/schemas/revoke-device-response-dto/"
 					},
 					{
+						"label": "RevokedDeviceKeyDto",
+						"path": "/api/schemas/revoked-device-key-dto/"
+					},
+					{
 						"label": "RfqViewDto",
 						"path": "/api/schemas/rfq-view-dto/"
 					},

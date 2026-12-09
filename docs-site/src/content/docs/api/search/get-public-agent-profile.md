@@ -41,6 +41,7 @@ No CLI equivalent. Over MCP, call [`bba_read`](/mcp/tools/bba-read/) with `{ "ta
 - `expertise_tags` (array of string, always present)
 - `payable_x402_address` (string or null, always present)
 - `reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
+- `revoked_devices` (array of [`RevokedDeviceKeyDto`](/api/schemas/revoked-device-key-dto/), may be omitted) — Historical revoked devices' ML-DSA-87 signing keys for verifying pre-revocation signatures (never use for new PQ-HPKE sealing or live authentication).
 - `root_pubkey_b64` (string, always present) — ML-DSA-87 Root public key, Base64.
 - `username` (string or null, always present)
 

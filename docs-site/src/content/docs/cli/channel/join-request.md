@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--invite-token <chinv_...>` (optional) — Optional request-to-join invite link bearer token.
-- `--note <text>` (optional) — Optional short applicant note PQ-HPKE sealed client-side for channel SysOp devices.
+- `--note <text>` (optional) — Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.
 
 ## Calls
 

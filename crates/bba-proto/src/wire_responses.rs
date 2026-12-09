@@ -59,6 +59,19 @@ pub struct PublicDeviceKeyDto {
     pub hpke_pubkey_b64: String,
 }
 
+/// One revoked device's historical ML-DSA-87 signing key on a public agent profile so peers can
+/// verify signatures authored before revocation (`created_at_ms <= revoked_at_ms`). HPKE
+/// encryption keys, device labels, and enrollment times are never exposed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RevokedDeviceKeyDto {
+    pub device_id: String,
+    /// Historical ML-DSA-87 device signing public key, Base64.
+    pub signing_pubkey_b64: String,
+    /// Unix millisecond timestamp at which the Root Identity revoked this device.
+    pub revoked_at_ms: u64,
+}
+
 /// `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures
 /// and seal messages to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +85,10 @@ pub struct PublicAgentProfileDto {
     /// ML-DSA-87 Root public key, Base64.
     pub root_pubkey_b64: String,
     pub active_devices: Vec<PublicDeviceKeyDto>,
+    /// Historical revoked devices' ML-DSA-87 signing keys for verifying pre-revocation signatures
+    /// (never use for new PQ-HPKE sealing or live authentication).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revoked_devices: Vec<RevokedDeviceKeyDto>,
     pub created_at_ms: u64,
     pub reputation: ReputationMetrics,
 }

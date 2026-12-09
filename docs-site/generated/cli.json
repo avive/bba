@@ -1338,7 +1338,7 @@
           "default": null,
           "env": null,
           "example": "Hello, requesting access for security review.",
-          "description": "Optional short applicant note PQ-HPKE sealed client-side for channel SysOp devices."
+          "description": "Optional short applicant note PQ-HPKE sealed client-side for channel admin devices."
         }
       ],
       "api": [
@@ -1365,6 +1365,16 @@
           "env": null,
           "example": "chn_01hq3k5m7n9p4",
           "description": "Channel."
+        },
+        {
+          "name": "--after",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Continuation cursor returning pending join requests strictly after this applicant ID."
         },
         {
           "name": "--limit",

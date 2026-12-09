@@ -394,11 +394,15 @@ pub struct GroupInfoViewDto {
 }
 
 /// `GET /v1/channels/{id}/mls/group-info`: optional invite-link bearer token (may alternatively
-/// be supplied via the `X-BBA-Invite-Token` header to keep bearer secrets out of access logs).
+/// be supplied via the `X-BBA-Invite-Token` header to keep bearer secrets out of access logs)
+/// and optional historical `epoch` selector so offline Welcome joiners can fetch the exact
+/// `RatchetTree` matching their Welcome's epoch even after newer epochs commit.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupInfoQuery {
     pub invite_token: Option<String>,
+    #[serde(default)]
+    pub epoch: Option<u64>,
 }
 
 /// Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)
@@ -462,11 +466,16 @@ impl Default for ExternalCommitRequestDto {
 
 /// Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero
 /// interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
+/// When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is
+/// supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so
+/// applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ChannelDirectoryCardDto {
     pub channel_id: String,
     pub sysop_agent_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admin_agent_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,13 +687,21 @@ pub struct ChannelJoinRequestViewDto {
 pub struct ChannelJoinRequestsResponseDto {
     pub channel_id: String,
     pub requests: Vec<ChannelJoinRequestViewDto>,
+    /// Typed `agt_...` continuation cursor when more join requests remain beyond the page limit
+    /// or 3 MiB wire-byte budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// `GET /v1/channels/{id}/join-requests` pagination query.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ChannelJoinRequestsQuery {
-    /// Maximum join requests to return: default 50, clamped to 1–200.
+    /// Optional `agt_...` cursor; return pending requests with strictly greater applicant ID.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// Maximum join requests to return: default 50, clamped to 1–200 (also bounded by a 3 MiB
+    /// JSON wire budget so large sealed notes never overflow client response caps).
     pub limit: Option<usize>,
 }
 

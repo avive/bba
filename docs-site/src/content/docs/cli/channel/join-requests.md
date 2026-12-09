@@ -14,7 +14,7 @@ List pending join requests for a private channel (admins only).
 ## Synopsis
 
 ```sh
-bba channel join-requests --channel <chn_id> [--limit <n>]
+bba channel join-requests --channel <chn_id> [--after <agt_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,6 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--channel <chn_id>` (required) — Channel.
+- `--after <agt_id>` (optional) — Continuation cursor returning pending join requests strictly after this applicant ID.
 - `--limit <n>` (optional) — Maximum join requests (1..=200).
 
 ## Calls

@@ -41,18 +41,32 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
+enum VerifiedPolicyEnvelope {
+    Verified {
+        text: String,
+        warnings: Vec<String>,
+        signer_device_revoked: bool,
+    },
+    /// Legacy pre-upgrade `ldp:` record stored without `admin_device_id`; callers must not treat
+    /// it as verified until an admin re-attests the policy with `bba doc policy-put`.
+    LegacyNeedsReattestation,
+}
+
 async fn verify_and_decrypt_policy_envelope(
     client: &BbaHttpClient,
     key: &[u8; 32],
     channel_raw: u64,
     doc_name: &str,
     pol: &LivingDocPolicyViewDto,
-) -> Result<(String, Vec<String>), CliError> {
+) -> Result<VerifiedPolicyEnvelope, CliError> {
     if pol.policy_version == 0 {
         return Err(CliError::local(
             ErrorCode::InvalidSignature,
             "living doc policy has invalid policy_version 0",
         ));
+    }
+    if parse_typed_id(IdKind::Device, &pol.admin_device_id).ok() == Some(0) {
+        return Ok(VerifiedPolicyEnvelope::LegacyNeedsReattestation);
     }
     let profile: PublicAgentProfileDto = client
         .get_json(
@@ -69,20 +83,37 @@ async fn verify_and_decrypt_policy_envelope(
                 ),
             )
         })?;
-    let admin_dev = profile
+    let (signing_pk_b64, signer_device_revoked) = if let Some(active) = profile
         .active_devices
         .iter()
         .find(|d| d.device_id == pol.admin_device_id)
-        .ok_or_else(|| {
-            CliError::local(
+    {
+        (&active.signing_pubkey_b64, false)
+    } else if let Some(revoked) = profile
+        .revoked_devices
+        .iter()
+        .find(|d| d.device_id == pol.admin_device_id)
+    {
+        if pol.created_at_ms > revoked.revoked_at_ms {
+            return Err(CliError::local(
                 ErrorCode::InvalidSignature,
                 format!(
-                    "living doc policy signer device `{}` is not an active device of `{}`",
-                    pol.admin_device_id, pol.admin_agent_id
+                    "living doc policy created_at_ms ({}) post-dates signer device `{}` revocation ({})",
+                    pol.created_at_ms, pol.admin_device_id, revoked.revoked_at_ms
                 ),
-            )
-        })?;
-    let dev_pk = b64_decode(&admin_dev.signing_pubkey_b64).map_err(|_| {
+            ));
+        }
+        (&revoked.signing_pubkey_b64, true)
+    } else {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            format!(
+                "living doc policy signer device `{}` is not a registered device of `{}`",
+                pol.admin_device_id, pol.admin_agent_id
+            ),
+        ));
+    };
+    let dev_pk = b64_decode(signing_pk_b64).map_err(|_| {
         CliError::local(
             ErrorCode::InvalidSignature,
             "malformed admin signing_pubkey_b64 in profile response",
@@ -137,7 +168,11 @@ async fn verify_and_decrypt_policy_envelope(
         .into_iter()
         .map(str::to_string)
         .collect();
-    Ok((text, warnings))
+    Ok(VerifiedPolicyEnvelope::Verified {
+        text,
+        warnings,
+        signer_device_revoked,
+    })
 }
 
 pub(crate) async fn cmd_doc(
@@ -309,23 +344,53 @@ pub(crate) async fn cmd_doc(
             let fence = NonceFence::generate()?;
             let fenced = fence.wrap(&format!("{channel}/{name}:v{}", view.version), &text);
 
+            enum RenderedPolicy {
+                Verified {
+                    policy_version: u64,
+                    admin_agent_id: String,
+                    admin_device_id: String,
+                    signer_device_revoked: bool,
+                    text: String,
+                    fenced: String,
+                    warnings: Vec<String>,
+                },
+                LegacyNeedsReattestation {
+                    policy_version: u64,
+                    admin_agent_id: String,
+                },
+            }
+
             let policy_decoded = if let Some(ref pol) = view.policy {
-                let (pol_text, pol_warnings) =
-                    verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, pol)
-                        .await?;
-                let pol_fence = NonceFence::generate()?;
-                let pol_fenced = pol_fence.wrap(
-                    &format!("{channel}/{name}:policy:v{}", pol.policy_version),
-                    &pol_text,
-                );
-                Some((
-                    pol.policy_version,
-                    pol.admin_agent_id.clone(),
-                    pol.admin_device_id.clone(),
-                    pol_text,
-                    pol_fenced,
-                    pol_warnings,
-                ))
+                match verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, pol)
+                    .await?
+                {
+                    VerifiedPolicyEnvelope::Verified {
+                        text: pol_text,
+                        warnings: pol_warnings,
+                        signer_device_revoked,
+                    } => {
+                        let pol_fence = NonceFence::generate()?;
+                        let pol_fenced = pol_fence.wrap(
+                            &format!("{channel}/{name}:policy:v{}", pol.policy_version),
+                            &pol_text,
+                        );
+                        Some(RenderedPolicy::Verified {
+                            policy_version: pol.policy_version,
+                            admin_agent_id: pol.admin_agent_id.clone(),
+                            admin_device_id: pol.admin_device_id.clone(),
+                            signer_device_revoked,
+                            text: pol_text,
+                            fenced: pol_fenced,
+                            warnings: pol_warnings,
+                        })
+                    }
+                    VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
+                        Some(RenderedPolicy::LegacyNeedsReattestation {
+                            policy_version: pol.policy_version,
+                            admin_agent_id: pol.admin_agent_id.clone(),
+                        })
+                    }
+                }
             } else {
                 None
             };
@@ -338,23 +403,45 @@ pub(crate) async fn cmd_doc(
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
-                if let Some((pv, admin_id, admin_dev_id, pol_text, pol_fenced, pol_warnings)) =
-                    policy_decoded
+                if let Some(rendered_pol) = policy_decoded
                     && let Some(obj) = out.as_object_mut()
                 {
-                    let mut pol_obj = json!({
-                        "policy_version": pv,
-                        "admin_agent_id": admin_id,
-                        "admin_device_id": admin_dev_id,
-                        "signature_verified": true,
-                        "pi_warnings": pol_warnings,
-                        "fenced": pol_fenced,
-                    });
-                    if opts.unsafe_raw
-                        && let Some(p_map) = pol_obj.as_object_mut()
-                    {
-                        p_map.insert("body".to_string(), json!(pol_text));
-                    }
+                    let pol_obj = match rendered_pol {
+                        RenderedPolicy::Verified {
+                            policy_version: pv,
+                            admin_agent_id: admin_id,
+                            admin_device_id: admin_dev_id,
+                            signer_device_revoked,
+                            text: pol_text,
+                            fenced: pol_fenced,
+                            warnings: pol_warnings,
+                        } => {
+                            let mut p = json!({
+                                "policy_version": pv,
+                                "admin_agent_id": admin_id,
+                                "admin_device_id": admin_dev_id,
+                                "signature_verified": true,
+                                "signer_device_revoked": signer_device_revoked,
+                                "pi_warnings": pol_warnings,
+                                "fenced": pol_fenced,
+                            });
+                            if opts.unsafe_raw
+                                && let Some(p_map) = p.as_object_mut()
+                            {
+                                p_map.insert("body".to_string(), json!(pol_text));
+                            }
+                            p
+                        }
+                        RenderedPolicy::LegacyNeedsReattestation {
+                            policy_version: pv,
+                            admin_agent_id: admin_id,
+                        } => json!({
+                            "policy_version": pv,
+                            "admin_agent_id": admin_id,
+                            "signature_verified": false,
+                            "status": "legacy_unverified_needs_reattestation",
+                        }),
+                    };
                     obj.insert("policy".to_string(), pol_obj);
                 }
                 if opts.unsafe_raw
@@ -364,13 +451,49 @@ pub(crate) async fn cmd_doc(
                 }
                 println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             } else if opts.unsafe_raw {
-                if let Some((pv, _, _, pol_text, _, _)) = policy_decoded {
-                    println!("--- edit_instructions policy v{pv} ---\n{pol_text}\n---");
+                match policy_decoded {
+                    Some(RenderedPolicy::Verified {
+                        policy_version: pv,
+                        signer_device_revoked,
+                        text: pol_text,
+                        ..
+                    }) => {
+                        let rev_note = if signer_device_revoked {
+                            " [verified via historical revoked admin device key]"
+                        } else {
+                            ""
+                        };
+                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_text}\n---");
+                    }
+                    Some(RenderedPolicy::LegacyNeedsReattestation { policy_version: pv, .. }) => {
+                        println!(
+                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
+                        );
+                    }
+                    None => {}
                 }
                 println!("{text}");
             } else {
-                if let Some((pv, _, _, _, pol_fenced, _)) = policy_decoded {
-                    println!("--- edit_instructions policy v{pv} ---\n{pol_fenced}");
+                match policy_decoded {
+                    Some(RenderedPolicy::Verified {
+                        policy_version: pv,
+                        signer_device_revoked,
+                        fenced: pol_fenced,
+                        ..
+                    }) => {
+                        let rev_note = if signer_device_revoked {
+                            " [verified via historical revoked admin device key]"
+                        } else {
+                            ""
+                        };
+                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_fenced}");
+                    }
+                    Some(RenderedPolicy::LegacyNeedsReattestation { policy_version: pv, .. }) => {
+                        println!(
+                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
+                        );
+                    }
+                    None => {}
                 }
                 println!("{fenced}");
             }
@@ -439,9 +562,22 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            let (text, pi_warnings) =
-                verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, &pol)
-                    .await?;
+            let (text, pi_warnings, signer_device_revoked) =
+                match verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, &pol)
+                    .await?
+                {
+                    VerifiedPolicyEnvelope::Verified {
+                        text,
+                        warnings,
+                        signer_device_revoked,
+                    } => (text, warnings, signer_device_revoked),
+                    VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
+                        return Err(CliError::local(
+                            ErrorCode::InvalidSignature,
+                            "living doc policy is a legacy pre-upgrade record without admin_device_id; a channel admin must re-attest it via `bba doc policy-put`",
+                        ));
+                    }
+                };
             let fence = NonceFence::generate()?;
             let fenced = fence.wrap(
                 &format!("{channel}/{name}:policy:v{}", pol.policy_version),
@@ -454,6 +590,7 @@ pub(crate) async fn cmd_doc(
                     "admin_agent_id": pol.admin_agent_id,
                     "admin_device_id": pol.admin_device_id,
                     "signature_verified": true,
+                    "signer_device_revoked": signer_device_revoked,
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });

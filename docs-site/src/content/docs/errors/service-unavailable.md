@@ -32,12 +32,17 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 Any route can return this code.
+- [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`GET /v1/search`](/api/search/search-public/)
+- [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
+- [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
+- [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/)
+- [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`GET /v1/ws`](/api/inbox/watch-ws/)
 - [`GET /v1/events/stream`](/api/inbox/watch-sse/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)

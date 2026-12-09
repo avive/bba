@@ -16,6 +16,7 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `channel_id` (string, always present)
+- `next_cursor` (string or null, may be omitted) — Typed `agt_...` continuation cursor when more join requests remain beyond the page limit or 3 MiB wire-byte budget.
 - `requests` (array of [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/), always present)
 
 ## Used by

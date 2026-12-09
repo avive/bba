@@ -1,12 +1,12 @@
 //! TLS-serialized RFC 9420 PQ-MLS Delivery Service wire helpers on [`MlsAgentClient`] for
 //! KeyPackages (single-use & last-resort), staged `Add` + `Welcome` commits (without pre-CAS
-//! merge), out-of-band `RatchetTree` + committer-signed `GroupInfo` export, offline-admin
-//! `ExternalCommit` joins, epoch-authenticated application messages, BBA device-bound credential
-//! verification across every leaf, and server-safe public MLS framing inspection.
+//! merge), out-of-band `RatchetTree` + committer-signed `GroupInfo` export, isolated offline-admin
+//! `ExternalCommit` staging & promotion, epoch-authenticated application messages, and BBA
+//! device-bound credential & ACL transition verification across every leaf.
 
 use crate::{
-    sha384, verify_bound_mls_credential, CryptoError, MlsAgentClient, MlsDeviceBindingCredential,
-    BBA_PQ_MLS_CIPHERSUITE,
+    inspect_ratchet_tree, verify_bound_mls_credential, CryptoError, MlsAgentClient,
+    MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -20,30 +20,16 @@ pub struct ExpectedMlsDeviceIdentity {
     pub device_signing_pubkey: Vec<u8>,
 }
 
-/// Public RFC 9420 `KeyPackage` framing metadata inspected by the Delivery Service without
-/// accessing any private key material.
+/// Expected BBA ACL transition accompanying an MLS commit fetched from
+/// `GET /v1/channels/{id}/mls/commits`, enforced against the staged RFC 9420 commit before
+/// calling `merge_staged_commit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MlsKeyPackageMeta {
-    /// Deterministic SHA-384 reference over the TLS-serialized `KeyPackage` for single-use dedup.
-    pub key_package_ref_sha384: [u8; 48],
-    pub cipher_suite_raw: u16,
-    pub is_last_resort: bool,
-}
-
-/// Public RFC 9420 `GroupInfo` framing metadata inspected by the Delivery Service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MlsGroupInfoMeta {
-    pub group_id: Vec<u8>,
-    pub epoch: u64,
-    pub cipher_suite_raw: u16,
-    pub has_inline_ratchet_tree: bool,
-}
-
-/// Public RFC 9420 External Commit `PublicMessage` framing metadata inspected by the Delivery Service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MlsExternalCommitMeta {
-    pub group_id: Vec<u8>,
-    pub epoch: u64,
+pub struct ExpectedMlsCommitTransition {
+    pub committer_agent_id: u64,
+    pub committer_device_id: u64,
+    pub allowed_add_agents: Vec<u64>,
+    pub allowed_remove_agents: Vec<u64>,
+    pub allowed_remove_device: Option<(u64, u64)>,
 }
 
 /// Staged TLS-serialized wire outputs produced when adding members to a PQ-MLS group BEFORE
@@ -58,6 +44,18 @@ pub struct StagedMlsAddCommit {
     pub ratchet_tree_bytes: Vec<u8>,
 }
 
+/// Isolated RFC 9420 External Commit staged inside an ephemeral `LibcruxMlsProvider` so that
+/// credential-verification errors or server `403`/`409` rejections never pollute
+/// [`MlsAgentClient::provider`]. Call [`MlsAgentClient::promote_staged_external_commit`] ONLY
+/// after the server CAS External Commit succeeds (`200 OK`).
+pub struct StagedExternalCommit {
+    pub commit_bytes: Vec<u8>,
+    pub group_info_bytes: Vec<u8>,
+    pub ratchet_tree_bytes: Vec<u8>,
+    group: MlsGroup,
+    staging_provider: LibcruxMlsProvider,
+}
+
 /// Outputs produced by joining an existing PQ-MLS group via an offline-admin RFC 9420 External
 /// Commit, using out-of-band `RatchetTree` transfer alongside `GroupInfo`.
 pub struct ExternalCommitWire {
@@ -65,102 +63,6 @@ pub struct ExternalCommitWire {
     pub commit_bytes: Vec<u8>,
     pub group_info_bytes: Vec<u8>,
     pub ratchet_tree_bytes: Vec<u8>,
-}
-
-/// Inspect a TLS-serialized RFC 9420 `KeyPackage` (`MlsMessageIn::KeyPackage`), validating its
-/// wire framing, CNSA 2.0 Level-5 ciphersuite, and `LastResort` extension flag.
-pub fn inspect_mls_key_package(raw: &[u8]) -> Result<MlsKeyPackageMeta, CryptoError> {
-    let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
-        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized KeyPackage: {e:?}")))?;
-    let kp_in = match msg_in.extract() {
-        MlsMessageBodyIn::KeyPackage(kp) => kp,
-        other => {
-            return Err(CryptoError::Mls(format!(
-                "expected MLS KeyPackage message, got {other:?}"
-            )));
-        }
-    };
-    let provider =
-        LibcruxMlsProvider::new().map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
-    let kp = kp_in
-        .validate(provider.crypto(), ProtocolVersion::Mls10)
-        .map_err(|e| CryptoError::Mls(format!("invalid KeyPackage signature or format: {e:?}")))?;
-    let suite_raw: u16 = kp.ciphersuite().into();
-    let expected_suite_raw: u16 = BBA_PQ_MLS_CIPHERSUITE.into();
-    if suite_raw != expected_suite_raw {
-        return Err(CryptoError::Mls(format!(
-            "unsupported MLS KeyPackage ciphersuite 0x{suite_raw:04x}"
-        )));
-    }
-    let key_package_ref_sha384 = sha384(raw);
-    Ok(MlsKeyPackageMeta {
-        key_package_ref_sha384,
-        cipher_suite_raw: suite_raw,
-        is_last_resort: kp.last_resort(),
-    })
-}
-
-/// Inspect a TLS-serialized RFC 9420 `GroupInfo` (`MlsMessageIn::GroupInfo`), extracting its
-/// unencrypted `group_id`, `epoch`, `ciphersuite`, and whether an inline ratchet tree is present.
-pub fn inspect_mls_group_info(raw: &[u8]) -> Result<MlsGroupInfoMeta, CryptoError> {
-    let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
-        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized GroupInfo: {e:?}")))?;
-    let vgi = match msg_in.extract() {
-        MlsMessageBodyIn::GroupInfo(gi) => gi,
-        other => {
-            return Err(CryptoError::Mls(format!(
-                "expected MLS GroupInfo message, got {other:?}"
-            )));
-        }
-    };
-    let suite_raw: u16 = vgi.ciphersuite().into();
-    let expected_suite_raw: u16 = BBA_PQ_MLS_CIPHERSUITE.into();
-    if suite_raw != expected_suite_raw {
-        return Err(CryptoError::Mls(format!(
-            "unsupported MLS GroupInfo ciphersuite 0x{suite_raw:04x}"
-        )));
-    }
-    Ok(MlsGroupInfoMeta {
-        group_id: vgi.group_id().as_slice().to_vec(),
-        epoch: vgi.epoch().as_u64(),
-        cipher_suite_raw: suite_raw,
-        has_inline_ratchet_tree: vgi.extensions().ratchet_tree().is_some(),
-    })
-}
-
-/// Inspect a TLS-serialized RFC 9420 External Commit (`MlsMessageIn::PublicMessage` with
-/// `ContentType::Commit` and `Sender::NewMemberCommit`), extracting its `group_id` and `epoch`.
-pub fn inspect_mls_external_commit(raw: &[u8]) -> Result<MlsExternalCommitMeta, CryptoError> {
-    let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
-        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized External Commit: {e:?}")))?;
-    let pub_msg = match msg_in.extract() {
-        MlsMessageBodyIn::PublicMessage(pm) => pm,
-        other => {
-            return Err(CryptoError::Mls(format!(
-                "expected MLS PublicMessage for External Commit, got {other:?}"
-            )));
-        }
-    };
-    if pub_msg.content_type() != ContentType::Commit {
-        return Err(CryptoError::Mls(
-            "External Commit PublicMessage must have content_type Commit".into(),
-        ));
-    }
-    if !matches!(pub_msg.sender(), Sender::NewMemberCommit) {
-        return Err(CryptoError::Mls(
-            "External Commit PublicMessage must have sender NewMemberCommit".into(),
-        ));
-    }
-    Ok(MlsExternalCommitMeta {
-        group_id: pub_msg.group_id().as_slice().to_vec(),
-        epoch: pub_msg.epoch().as_u64(),
-    })
-}
-
-/// Validate a TLS-serialized out-of-band RFC 9420 `RatchetTreeIn`.
-pub fn inspect_ratchet_tree(raw: &[u8]) -> Result<RatchetTreeIn, CryptoError> {
-    RatchetTreeIn::tls_deserialize_exact(raw)
-        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized RatchetTree: {e:?}")))
 }
 
 fn verify_credential_with_resolver<F>(
@@ -208,6 +110,33 @@ impl MlsAgentClient {
     pub fn create_key_package_bytes(&self, last_resort: bool) -> Result<Vec<u8>, CryptoError> {
         let signer = self.sig_keys.signer(self.provider.crypto());
         let mut builder = KeyPackage::builder();
+        if last_resort {
+            builder = builder.mark_as_last_resort();
+        }
+        let bundle = builder
+            .build(
+                BBA_PQ_MLS_CIPHERSUITE,
+                &self.provider,
+                &signer,
+                self.credential_with_key.clone(),
+            )
+            .map_err(|e| CryptoError::Mls(format!("build KeyPackage failed: {e:?}")))?;
+        let msg = MlsMessageOut::from(bundle.key_package().clone());
+        msg.tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize KeyPackage failed: {e:?}")))
+    }
+
+    /// Generate a CNSA 2.0 Level 5 RFC 9420 `KeyPackage` with an explicit `[not_before, not_after]`
+    /// Unix-second lifetime window (useful for bounded validity windows and expiry tests).
+    pub fn create_key_package_with_lifetime_bytes(
+        &self,
+        last_resort: bool,
+        not_before_secs: u64,
+        not_after_secs: u64,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let signer = self.sig_keys.signer(self.provider.crypto());
+        let mut builder = KeyPackage::builder()
+            .key_package_lifetime(Lifetime::init(not_before_secs, not_after_secs));
         if last_resort {
             builder = builder.mark_as_last_resort();
         }
@@ -401,16 +330,19 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("enter group from Welcome failed: {e:?}")))
     }
 
-    /// Join an existing PQ-MLS group via an offline-admin RFC 9420 External Commit using a
-    /// TLS-serialized `GroupInfo` (and optional out-of-band `RatchetTree`) fetched from
-    /// `GET /v1/channels/{id}/mls/group-info`. Verifies EVERY existing member leaf's BBA
-    /// [`MlsDeviceBindingCredential`] via `resolve_device_pk` BEFORE returning the group.
-    pub fn join_by_external_commit_bytes<F>(
+    /// Stage an offline-admin RFC 9420 External Commit inside an isolated ephemeral
+    /// `LibcruxMlsProvider` so that credential-verification failures or server `403`/`409`
+    /// rejections NEVER pollute `self.provider.storage()`. Verifies EVERY existing and joining
+    /// member leaf's BBA [`MlsDeviceBindingCredential`] via `resolve_device_pk` before returning.
+    ///
+    /// Call [`Self::promote_staged_external_commit`] ONLY after the server accepts the External
+    /// Commit (`200 OK`); otherwise simply drop the returned [`StagedExternalCommit`].
+    pub fn stage_external_commit_bytes<F>(
         &self,
         group_info_bytes: &[u8],
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
-    ) -> Result<ExternalCommitWire, CryptoError>
+    ) -> Result<StagedExternalCommit, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
@@ -427,25 +359,36 @@ impl MlsAgentClient {
         let join_cfg = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(false)
             .build();
-        let signer = self.sig_keys.signer(self.provider.crypto());
+        let staging_provider = LibcruxMlsProvider::new()
+            .map_err(|e| CryptoError::Mls(format!("init staging provider failed: {e:?}")))?;
+        let signer = self.sig_keys.signer(staging_provider.crypto());
         let mut ext_builder = MlsGroup::external_commit_builder().with_config(join_cfg);
         if let Some(raw_tree) = ratchet_tree_bytes {
             ext_builder = ext_builder.with_ratchet_tree(inspect_ratchet_tree(raw_tree)?);
         }
         let (group, commit_bundle) = ext_builder
-            .build_group(&self.provider, verifiable_gi, self.credential_with_key.clone())
+            .build_group(
+                &staging_provider,
+                verifiable_gi,
+                self.credential_with_key.clone(),
+            )
             .map_err(|e| {
                 CryptoError::Mls(format!("external_commit_builder build_group failed: {e:?}"))
             })?
-            .load_psks(self.provider.storage())
+            .load_psks(staging_provider.storage())
             .map_err(|e| {
                 CryptoError::Mls(format!("external_commit_builder load_psks failed: {e:?}"))
             })?
             .create_group_info(true)
             .use_ratchet_tree_extension(false)
-            .build(self.provider.rand(), self.provider.crypto(), &signer, |_| true)
+            .build(
+                staging_provider.rand(),
+                staging_provider.crypto(),
+                &signer,
+                |_| true,
+            )
             .map_err(|e| CryptoError::Mls(format!("external_commit_builder build failed: {e:?}")))?
-            .finalize(&self.provider)
+            .finalize(&staging_provider)
             .map_err(|e| {
                 CryptoError::Mls(format!("external_commit_builder finalize failed: {e:?}"))
             })?;
@@ -460,18 +403,275 @@ impl MlsAgentClient {
             .commit()
             .tls_serialize_detached()
             .map_err(|e| CryptoError::Mls(format!("serialize external commit failed: {e:?}")))?;
-        let (new_gi_bytes, new_tree_bytes) = self.export_group_info_and_tree_bytes(&group)?;
-        Ok(ExternalCommitWire {
-            group,
+        let gi = group
+            .export_group_info(staging_provider.crypto(), &signer, false)
+            .map_err(|e| CryptoError::Mls(format!("export GroupInfo failed: {e:?}")))?;
+        let new_gi_bytes = gi
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize GroupInfo failed: {e:?}")))?;
+        let new_tree_bytes = group
+            .export_ratchet_tree()
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize RatchetTree failed: {e:?}")))?;
+        Ok(StagedExternalCommit {
             commit_bytes,
             group_info_bytes: new_gi_bytes,
             ratchet_tree_bytes: new_tree_bytes,
+            group,
+            staging_provider,
+        })
+    }
+
+    /// Promote a previously staged [`StagedExternalCommit`] into `self.provider.storage()` after
+    /// the server CAS External Commit succeeds (`200 OK`), replacing any prior local group state
+    /// for the same `group_id`.
+    pub fn promote_staged_external_commit(
+        &self,
+        staged: StagedExternalCommit,
+    ) -> Result<MlsGroup, CryptoError> {
+        if let Some(mut existing) =
+            MlsGroup::load(self.provider.storage(), staged.group.group_id())
+                .map_err(|e| CryptoError::Mls(format!("load existing group failed: {e:?}")))?
+        {
+            existing
+                .delete(self.provider.storage())
+                .map_err(|e| CryptoError::Mls(format!("delete stale group failed: {e:?}")))?;
+        }
+        let staged_entries: Vec<(Vec<u8>, Vec<u8>)> = {
+            let src = staged
+                .staging_provider
+                .storage()
+                .values
+                .read()
+                .map_err(|_| CryptoError::Mls("staging provider storage poisoned".into()))?;
+            src.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        {
+            let mut dst = self
+                .provider
+                .storage()
+                .values
+                .write()
+                .map_err(|_| CryptoError::Mls("client provider storage poisoned".into()))?;
+            for (k, v) in staged_entries {
+                dst.insert(k, v);
+            }
+        }
+        Ok(staged.group)
+    }
+
+    /// Convenience helper joining an existing PQ-MLS group via an offline-admin RFC 9420 External
+    /// Commit using isolated staging and immediate promotion (for callers that do not need to
+    /// defer promotion across a server CAS round-trip; if credential verification fails,
+    /// `self.provider.storage()` remains untouched). For live DS submissions, prefer
+    /// [`Self::stage_external_commit_bytes`] followed by [`Self::promote_staged_external_commit`]
+    /// only after `200 OK`.
+    pub fn join_by_external_commit_bytes<F>(
+        &self,
+        group_info_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        resolve_device_pk: F,
+    ) -> Result<ExternalCommitWire, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        let staged =
+            self.stage_external_commit_bytes(group_info_bytes, ratchet_tree_bytes, resolve_device_pk)?;
+        let commit_bytes = staged.commit_bytes.clone();
+        let group_info_bytes = staged.group_info_bytes.clone();
+        let ratchet_tree_bytes = staged.ratchet_tree_bytes.clone();
+        let group = self.promote_staged_external_commit(staged)?;
+        Ok(ExternalCommitWire {
+            group,
+            commit_bytes,
+            group_info_bytes,
+            ratchet_tree_bytes,
         })
     }
 
     /// Process and merge a TLS-serialized RFC 9420 commit (regular or External Commit) fetched
-    /// from `GET /v1/channels/{id}/mls/commits`, verifying EVERY added or updated leaf's BBA
-    /// [`MlsDeviceBindingCredential`] via `resolve_device_pk` BEFORE calling `merge_staged_commit`.
+    /// from `GET /v1/channels/{id}/mls/commits`, cryptographically binding EVERY staged proposal
+    /// and committer leaf to BOTH `resolve_device_pk` AND the signed BBA ACL transition
+    /// [`ExpectedMlsCommitTransition`] BEFORE calling `merge_staged_commit`.
+    pub fn merge_verified_commit_bytes<F>(
+        &self,
+        group: &mut MlsGroup,
+        commit_bytes: &[u8],
+        expected: &ExpectedMlsCommitTransition,
+        resolve_device_pk: F,
+    ) -> Result<(), CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
+            .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
+        let proto = msg_in
+            .try_into_protocol_message()
+            .map_err(|e| CryptoError::Mls(format!("commit into protocol message failed: {e:?}")))?;
+        let processed = group
+            .process_message(&self.provider, proto)
+            .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
+        let sender = processed.sender().clone();
+        match processed.into_content() {
+            ProcessedMessageContent::StagedCommitMessage(staged) => {
+                if staged.psk_proposals().next().is_some() || staged.reinit_proposal().is_some() {
+                    return Err(CryptoError::Mls(
+                        "unexpected PSK or ReInit proposal in BBA MLS commit".into(),
+                    ));
+                }
+                match &sender {
+                    Sender::Member(leaf_idx) => {
+                        let sender_leaf = group.public_group().leaf(*leaf_idx).ok_or_else(|| {
+                            CryptoError::Mls("commit sender leaf missing from group".into())
+                        })?;
+                        let committer = verify_member_leaf_with_resolver(
+                            sender_leaf.credential(),
+                            sender_leaf.signature_key().as_slice(),
+                            &resolve_device_pk,
+                        )?;
+                        if committer.agent_id != expected.committer_agent_id
+                            || committer.device_id != expected.committer_device_id
+                        {
+                            return Err(CryptoError::Mls(format!(
+                                "commit sender leaf ({}, {}) does not match signed BBA committer ({}, {})",
+                                committer.agent_id,
+                                committer.device_id,
+                                expected.committer_agent_id,
+                                expected.committer_device_id
+                            )));
+                        }
+                        if let Some(leaf) = staged.update_path_leaf_node() {
+                            let updated = verify_member_leaf_with_resolver(
+                                leaf.credential(),
+                                leaf.signature_key().as_slice(),
+                                &resolve_device_pk,
+                            )?;
+                            if updated.agent_id != expected.committer_agent_id
+                                || updated.device_id != expected.committer_device_id
+                            {
+                                return Err(CryptoError::Mls(
+                                    "commit UpdatePath leaf changed committer BBA device identity"
+                                        .into(),
+                                ));
+                            }
+                        }
+                    }
+                    Sender::NewMemberCommit => {
+                        if staged.add_proposals().next().is_some()
+                            || staged.update_proposals().next().is_some()
+                        {
+                            return Err(CryptoError::Mls(
+                                "External Commit may not contain Add or Update proposals".into(),
+                            ));
+                        }
+                        let join_leaf = staged.update_path_leaf_node().ok_or_else(|| {
+                            CryptoError::Mls("External Commit missing UpdatePath leaf node".into())
+                        })?;
+                        let joiner = verify_member_leaf_with_resolver(
+                            join_leaf.credential(),
+                            join_leaf.signature_key().as_slice(),
+                            &resolve_device_pk,
+                        )?;
+                        if joiner.agent_id != expected.committer_agent_id
+                            || joiner.device_id != expected.committer_device_id
+                        {
+                            return Err(CryptoError::Mls(format!(
+                                "External Commit joining leaf ({}, {}) does not match signed BBA committer ({}, {})",
+                                joiner.agent_id,
+                                joiner.device_id,
+                                expected.committer_agent_id,
+                                expected.committer_device_id
+                            )));
+                        }
+                    }
+                    other => {
+                        return Err(CryptoError::Mls(format!(
+                            "unsupported MLS commit sender {other:?}"
+                        )));
+                    }
+                }
+                for add in staged.add_proposals() {
+                    let leaf = add.add_proposal().key_package().leaf_node();
+                    let added = verify_member_leaf_with_resolver(
+                        leaf.credential(),
+                        leaf.signature_key().as_slice(),
+                        &resolve_device_pk,
+                    )?;
+                    if !expected.allowed_add_agents.contains(&added.agent_id) {
+                        return Err(CryptoError::Mls(format!(
+                            "staged Add leaf agent {} is not authorized by signed BBA add_agent_ids",
+                            added.agent_id
+                        )));
+                    }
+                }
+                for upd in staged.update_proposals() {
+                    let leaf = upd.update_proposal().leaf_node();
+                    let updated = verify_member_leaf_with_resolver(
+                        leaf.credential(),
+                        leaf.signature_key().as_slice(),
+                        &resolve_device_pk,
+                    )?;
+                    if let Sender::Member(prop_sender_idx) = upd.sender() {
+                        let prior_leaf =
+                            group.public_group().leaf(*prop_sender_idx).ok_or_else(|| {
+                                CryptoError::Mls("Update proposal sender leaf missing".into())
+                            })?;
+                        let prior = MlsDeviceBindingCredential::from_bytes(
+                            prior_leaf.credential().serialized_content(),
+                        )?;
+                        if prior.agent_id != updated.agent_id
+                            || prior.device_id != updated.device_id
+                        {
+                            return Err(CryptoError::Mls(
+                                "Update proposal attempted to change BBA device identity".into(),
+                            ));
+                        }
+                    } else {
+                        return Err(CryptoError::Mls(
+                            "Update proposal must come from an existing group member".into(),
+                        ));
+                    }
+                }
+                for rem in staged.remove_proposals() {
+                    let removed_leaf = group
+                        .public_group()
+                        .leaf(rem.remove_proposal().removed())
+                        .ok_or_else(|| {
+                            CryptoError::Mls("Remove proposal targets blank leaf".into())
+                        })?;
+                    let removed = MlsDeviceBindingCredential::from_bytes(
+                        removed_leaf.credential().serialized_content(),
+                    )?;
+                    let allowed_by_agent = expected
+                        .allowed_remove_agents
+                        .contains(&removed.agent_id);
+                    let allowed_by_device = expected.allowed_remove_device
+                        == Some((removed.agent_id, removed.device_id));
+                    let allowed_by_self_resync = matches!(sender, Sender::NewMemberCommit)
+                        && removed.agent_id == expected.committer_agent_id
+                        && removed.device_id == expected.committer_device_id;
+                    if !allowed_by_agent && !allowed_by_device && !allowed_by_self_resync {
+                        return Err(CryptoError::Mls(format!(
+                            "staged Remove leaf ({}, {}) is not authorized by signed BBA ACL transition",
+                            removed.agent_id, removed.device_id
+                        )));
+                    }
+                }
+                group
+                    .merge_staged_commit(&self.provider, *staged)
+                    .map_err(|e| CryptoError::Mls(format!("merge staged commit failed: {e:?}")))
+            }
+            other => Err(CryptoError::Mls(format!(
+                "expected StagedCommitMessage, got {other:?}"
+            ))),
+        }
+    }
+
+    /// Process and merge a TLS-serialized RFC 9420 commit (regular or External Commit),
+    /// verifying EVERY added or updated leaf's BBA [`MlsDeviceBindingCredential`] via
+    /// `resolve_device_pk` BEFORE calling `merge_staged_commit`. When catching up from a BBA
+    /// Delivery Service commit log (`MlsCommitViewDto`), prefer [`Self::merge_verified_commit_bytes`]
+    /// so staged proposals are also bound to the signed BBA ACL transition.
     pub fn merge_commit_bytes<F>(
         &self,
         group: &mut MlsGroup,

@@ -192,8 +192,24 @@ impl BbaHttpClient {
         path_and_query: &str,
         bearer: Option<&str>,
     ) -> Result<T, CliError> {
-        self.request_json::<(), T>(Method::GET, path_and_query, None, bearer)
+        self.request_json_with_headers::<(), T>(Method::GET, path_and_query, None, bearer, &[])
             .await
+    }
+
+    pub async fn get_json_with_headers<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<T, CliError> {
+        self.request_json_with_headers::<(), T>(
+            Method::GET,
+            path_and_query,
+            None,
+            bearer,
+            extra_headers,
+        )
+        .await
     }
 
     pub async fn post_json<B: Serialize, T: DeserializeOwned>(
@@ -399,6 +415,18 @@ impl BbaHttpClient {
         body: Option<&B>,
         bearer: Option<&str>,
     ) -> Result<T, CliError> {
+        self.request_json_with_headers(method, path_and_query, body, bearer, &[])
+            .await
+    }
+
+    async fn request_json_with_headers<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<&B>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<T, CliError> {
         self.validate_transport_policy()?;
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
@@ -416,6 +444,9 @@ impl BbaHttpClient {
         }
         if let Some(tok) = bearer {
             builder = builder.header("authorization", format!("Bearer {tok}"));
+        }
+        for (k, v) in extra_headers {
+            builder = builder.header(*k, *v);
         }
         let req = builder
             .body(Full::new(Bytes::from(payload)))

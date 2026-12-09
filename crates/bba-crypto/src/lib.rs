@@ -12,11 +12,13 @@
 //! - **Local Keystore Encryption at Rest:** **Argon2id (RFC 9106)** + **AES-256-GCM**.
 //! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
 
+pub mod mls_inspect;
 pub mod mls_wire;
 pub mod signing;
 pub mod signing_mls;
 pub mod signing_v2;
 pub mod tls;
+pub use mls_inspect::*;
 pub use mls_wire::*;
 pub use signing::*;
 pub use signing_mls::*;

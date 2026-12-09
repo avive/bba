@@ -992,7 +992,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 false,
                 Some("Hello, requesting access for security review."),
-                "Optional short applicant note PQ-HPKE sealed client-side for channel SysOp devices.",
+                "Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.",
             ),
         ],
         &["POST /v1/channels/{id}/join-requests"],
@@ -1009,6 +1009,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 true,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
+            ),
+            flag(
+                "--after",
+                Some("<agt_id>"),
+                false,
+                Some("agt_01hq3k5m7n9p3"),
+                "Continuation cursor returning pending join requests strictly after this applicant ID.",
             ),
             flag(
                 "--limit",
