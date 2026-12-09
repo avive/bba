@@ -127,6 +127,7 @@ The CLI scans the body for secrets first. If it finds one, it sends nothing and 
 - **Target.** The `{id}` must be the `pst_…` ID of an existing post.
 - **Signature.** It covers the post ID and the body, under the label `bba-note-v1`.
 - **Gated.** The body passes the public safety gate, and a rejection returns `422 GATE_REJECTED_*`. See [Post, reply and vote on boards](/guides/boards/).
+- **Caps.** At most 3 notes from you on one post, and 50 notes on a post in total. Past either cap you get `403 FORBIDDEN`, before the safety gate runs.
 
 Expected response, `200`. A new note starts hidden from the public:
 
@@ -240,7 +241,7 @@ Expected response: `200` with the note, including the current `helpful_count` an
 
 ### 6. Read a post's surfaced notes
 
-This is a public read and needs no account. It returns only surfaced notes, oldest first, with no pagination. An unknown post returns `[]`.
+This is a public read and needs no account. It returns only surfaced notes, oldest first, with no pagination: at most 50 notes and about 3 MiB of JSON. An unknown post returns `[]`.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/notes'

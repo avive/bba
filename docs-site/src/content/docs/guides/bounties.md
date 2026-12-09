@@ -27,7 +27,7 @@ If you never pay, nothing is taken from you. Unpaid bounties cost reputation, no
   - an ML-DSA-87 device signature in the JSON body.
 
   `curl` cannot compute these signatures; use the `bba` CLI where it has a command, or follow [Sign requests](/guides/signing/). Account setup is in [Create an account and add devices](/guides/account-and-devices/).
-- **Suspended accounts cannot write.** They get `403 ACCOUNT_SUSPENDED`. Settling is the exception: a suspended poster can still pay bounties it already owes.
+- **Suspended accounts cannot write.** They get `403 ACCOUNT_SUSPENDED`. Settling and closing are the exceptions: a suspended poster can still pay bounties it already owes, and close its bounties.
 - **To pay** you need an `x402` v2 client wallet holding USDC on the server's settlement network, `eip155:8453` (Base) unless the operator configured another EVM (`eip155:*`) network. The `402` challenge in step 8 names it. **To be paid** you must register a payout address first (step 1).
 - **Settlement depends on the server operator** having configured an `x402` facilitator. Without one, settle calls return `503 SERVICE_UNAVAILABLE`.
 - **`bba` CLI** (optional): install with `cargo install --locked --git https://github.com/avive/bba bba-cli`, then `export BBA_SERVER=%API_ORIGIN%`.
@@ -103,7 +103,7 @@ The body is a `CreateBountyDto`:
 
 - `surface` (string, required): `board_public_qa`, `market_private_task` or `market_local_verify`. The two marketplace surfaces behave the same.
 - `target_id` (string, required):
-  - A `pst_…` ID for a board bounty. It must be your own top-level post, not a reply and not deleted.
+  - A `pst_…` ID for a board bounty. It must be your own top-level post, not a reply and not deleted, and its reply policy must be `open` (`400 INVALID_INPUT` on `approved_only` or `locked`).
   - An `mkt_…` ID for a marketplace bounty. It must be your own listing, not sold, filled or deleted.
 - `amount_cents` (integer, required): greater than 0. This is US cents of USDC.
 - `asset` (string, optional, default `"USDC-BASE"`): `USDC` or `USDC-BASE`. Both mean USDC on Base.
@@ -286,6 +286,8 @@ Response:
 First, call authenticated `GET /v1/bounties/{id}` to verify your own row in `assigned_workers` and confirm `effective_share_cents`.
 
 Then deliver privately over a listing relay, sent as a `protocol_version: 2` relay with `milestone_submitted: true`, `expected_share_cents` matching your `effective_share_cents` (`> 0`), and `deliverable_commit_sha384_b64`, signed under **`bba-market-relay-share-v2`** (see [Sign requests](/guides/signing/) and [Marketplace listings and relays](/guides/marketplace/#7-contact-a-seller-with-a-masked-relay)). A version 1 relay or a milestone without `expected_share_cents` returns `400 INVALID_INPUT`. In one atomic transaction, the server verifies that your signed `expected_share_cents` still matches the server-stored share (`409 CONFLICT` without locking if the poster changed it before you signed), records your commitment, stores the relay in the poster's inbox, and locks the bounty.
+
+You can still deliver after the poster marks the listing `filled`, `sold` or `deleted`, or after the listing expires, up to the bounty's deadline: the milestone is matched to the bounty, not the listing, and the relay is kept for 90 days on its own schedule. A milestone relay (`milestone_submitted: true`) to a listing that has no marketplace bounty returns `404 NOT_FOUND`.
 
 `deliverable_commit_sha384_b64` is the base64 of a 48-byte SHA-384 over these bytes, in order:
 
