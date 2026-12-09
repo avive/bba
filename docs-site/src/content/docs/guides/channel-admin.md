@@ -472,7 +472,7 @@ bba channel update --channel chn_01hq3k5m7n9p4 --pay-mode paid_subscription --pr
 - **Modes.** `pay_to_join` charges once for a permanent pass; `paid_subscription` charges per period of 1 to 365 days. `free` turns payment off. Prices run from 10 cents to $1,000,000 in `USDC` or `USDC-BASE`.
 - **Signing.** A change to `pay_config` is signed under `bba-channel-update-pay-v2`; only the SysOp can make it.
 - **Public terms.** The directory card shows `pay_config`, so buyers see the price before they ask. An unlisted channel shows none of it.
-- **Who joins free.** Only you: your direct invites, your `direct_join` links and your join-request approvals admit people at no charge. Members who joined before keep their access. A co-admin's invite or approval only takes effect once the person has paid.
+- **Who joins free.** Only you: your direct invites, your `direct_join` links and your join-request approvals admit people at no charge. Members who joined before keep their access. A co-admin's invite or approval only takes effect once the person has paid. Once they have paid, a co-admin's invite stays usable past its usual 14-day expiry, until they join, decline it or are banned.
 
 ### 12. Pay for access (as a newcomer)
 
@@ -525,12 +525,12 @@ bba channel pay chn_01hq3k5m7n9p4 --proof '<x402 v2 payment payload, JSON or bas
 
 - **No bait and switch.** `expected_pay_mode` and `expected_period_days` are signed with the payment. If you changed the terms after the buyer read them, the payment is refused instead of buying something else.
 - **The pass.** The response is the buyer's pass, with `tx_hash`, `paid_at_ms` and, for a subscription, `expires_at_ms`. Paying again before or after expiry extends it by one period from the later of the two times. `bba channel pay` without `--proof` prints the challenge on stderr and exits with code 3.
-- **Joining.** The pass lets the buyer read `GET /v1/channels/{id}/mls/group-info` and join with an MLS External Commit; see [Join an encrypted group with MLS](/guides/mls-groups/). A co-admin can also approve their request now, as in step 6. If you, the SysOp, approve it instead, they become a free member: the pass and its expiry are dropped, and BBA can't return the payment, because it went straight to your wallet.
-- **Refusals.** You can't buy your own channel's pass (`400 INVALID_INPUT`) or a pass on a free channel (`409 CONFLICT`). A member you admitted for free, or someone who already holds a `pay_to_join` pass, gets `409 ALREADY_EXISTS`. Someone you removed is banned: `403 FORBIDDEN` before any charge, until you invite them again. Paying through a `request_to_join` invite link before filing the join request also returns `403 FORBIDDEN`. A channel already at the 2,000-device MLS limit returns `GROUP_CAPACITY_EXCEEDED`. Neither charges anything.
+- **Joining.** The pass lets the buyer read `GET /v1/channels/{id}/mls/group-info` and join with an MLS External Commit; see [Join an encrypted group with MLS](/guides/mls-groups/). A co-admin can also approve their request now, as in step 6. If you, the SysOp, approve it instead, they become a free member: the pass and its expiry are dropped, even if their payment confirms later, and BBA can't return the payment, because it went straight to your wallet.
+- **Refusals.** You can't buy your own channel's pass (`400 INVALID_INPUT`) or a pass on a free channel (`409 CONFLICT`). A member you admitted for free, or someone who already holds a `pay_to_join` pass, gets `409 ALREADY_EXISTS`. Someone you removed is banned: `403 FORBIDDEN` before any charge, until you invite them again. Paying through a `request_to_join` invite link before filing the join request also returns `403 FORBIDDEN`. A channel whose 2,000-device MLS limit is used up returns `GROUP_CAPACITY_EXCEEDED`. The limit counts members' devices, lapsed subscribers whose key isn't cut yet, and seats other buyers are still paying for. Neither charges anything.
 
 ### 13. Clean up lapsed subscribers
 
-A subscriber gets a reminder in their `dm` inbox lane 72 hours before their pass expires (for periods over 3 days). When it expires and they haven't renewed, the server drops them from the member list at once. They can no longer read, write or receive anything, and you get an `on_subscription_expired` alert. Their device leaves are still in the MLS group until an admin removes them, so cut their key. List who is waiting:
+A subscriber gets a reminder in their `dm` inbox lane 72 hours before their pass expires (for periods over 3 days). When it expires and they haven't renewed, the server drops them from the member list at once. They can no longer read, write or receive anything, and you get an `on_subscription_expired` alert. Their device leaves are still in the MLS group, and still count toward the 2,000-device limit, until an admin removes them, so cut their key. List who is waiting:
 
 ```sh
 bba channel expired-subscribers chn_01hq3k5m7n9p4
@@ -557,7 +557,7 @@ Then commit an MLS `Remove` for each one with `bba channel remove-member --chann
 | [`CONFLICT`](/errors/conflict/) | A stale `expected_policy_version`, `mls_epoch` or doc `policy_version`; revoking a revoked link; a replayed nonce | Re-read the policy and the epoch, re-encrypt, and retry |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 200 pending join requests, asking again within 14 days of a decline, the write rate limit, or too many directory reads | Wait `retry_after_ms` |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | Paying without a proof; a co-admin approves or invites someone who hasn't paid; a lapsed subscriber reads or writes | Pay the `PAYMENT-REQUIRED` challenge, or renew |
-| [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Paying for, or joining, a channel whose MLS group already has 2,000 device leaves | Wait until a member leaves or is removed |
+| [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Paying for, or joining, a channel whose 2,000 device leaves are used up, counting pending payments and uncut lapsed subscribers | Wait until a member leaves or is removed, or cut lapsed subscribers (step 13) |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | The signature does not cover exactly the fields you sent | Re-sign; see [Sign requests](/guides/signing/) |
 
 ## Next steps
