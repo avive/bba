@@ -934,19 +934,13 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         scan_outbound_dlp(&clean)?;
     }
     let pass = require_passphrase(opts)?;
+    // Validate server URL transport policy BEFORE loading or mutating the keystore so a typo like
+    // non-loopback `http://` or an unsupported scheme never permanently poisons `trusted_origin`.
+    let client = BbaHttpClient::new(&opts.server_url);
+    client.validate_transport_policy()?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
         .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
-    // Pin the signup origin locally BEFORE submitting `/v1/signup/request` so that if
-    // `/v1/signup/verify` later loses its HTTP response and retries, the keystore is already
-    // bound to this exact origin and can never be tricked into signing a relayed login
-    // challenge for an untrusted host.
-    let signup_origin = opts.server_url.clone();
-    let _ = update_keystore(&opts.keystore_path, pass, |latest| {
-        latest.bind_trusted_origin(&signup_origin, false)?;
-        Ok(())
-    })
-    .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
     let root = match root_backup_file {
         Some(ref path) => {
             let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
@@ -984,7 +978,23 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         username,
         bio,
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    // Pin the validated signup origin locally ONLY after local validation/signing succeed and
+    // immediately before sending `/v1/signup/request` (strictly refusing legacy enrolled keystores
+    // lacking an origin). If `/v1/signup/verify` later loses its HTTP response and retries, the
+    // keystore is already bound to this exact origin and cannot be tricked into signing a relayed
+    // login challenge for an untrusted host.
+    let signup_origin = opts.server_url.clone();
+    let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest.bind_initial_signup_origin(&signup_origin)?;
+        Ok(())
+    })
+    .map_err(|e| {
+        if e.contains("already bound") || e.contains("legacy enrolled keystore") {
+            CliError::local(ErrorCode::Forbidden, e)
+        } else {
+            keystore_err(e)
+        }
+    })?;
     let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
@@ -1148,6 +1158,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let session_token = resp.session_token;
     let session_expires_at_ms = resp.session_expires_at_ms;
     if let Err(err) = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest.bind_initial_signup_origin(&server_url)?;
         latest.agent_id = Some(agent_id_save);
         latest.device_id = Some(device_id_save);
         latest.username = username_save;

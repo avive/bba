@@ -390,18 +390,48 @@ impl LocalKeystoreState {
         Ok(target)
     }
 
-    /// Verify that a keystore is either unbound (initial setup) or already bound to
-    /// `server_url`'s normalized origin, refusing silent rebinding during `bba signup` / `bba verify`.
+    /// Return `true` when this keystore already holds any enrolled account, device, or session
+    /// state (i.e., it is NOT a fresh `bba init` keystore awaiting initial signup).
+    pub fn is_enrolled(&self) -> bool {
+        self.agent_id.is_some()
+            || self.device_id.is_some()
+            || self.session_token.is_some()
+            || self.session_expires_at_ms.is_some()
+    }
+
+    /// Verify that a keystore is either a genuinely unenrolled fresh keystore (initial setup) or
+    /// already bound to `server_url`'s normalized origin, refusing silent rebinding AND refusing
+    /// automatic origin binding for legacy already-enrolled keystores that lack an origin.
     pub fn ensure_can_bind_origin(&self, server_url: &str) -> Result<(), String> {
         let target = normalize_server_origin(server_url);
-        if let Some(existing) = self.effective_trusted_origin()
-            && existing != target
-        {
-            return Err(format!(
-                "keystore is already bound to `{existing}`; run `bba trust-origin --server {server_url} --force` before rebinding to `{target}`"
-            ));
+        if let Some(existing) = self.effective_trusted_origin() {
+            if existing != target {
+                return Err(format!(
+                    "keystore is already bound to `{existing}`; run `bba trust-origin --server {server_url} --force` before rebinding to `{target}`"
+                ));
+            }
+            return Ok(());
+        }
+        if self.is_enrolled() {
+            return Err(
+                "legacy enrolled keystore has no bound server origin; run `bba trust-origin --server <url>` to bind it explicitly"
+                    .into(),
+            );
         }
         Ok(())
+    }
+
+    /// Bind `trusted_origin` during initial signup/verification ONLY if the keystore is either
+    /// genuinely unenrolled or already bound to `server_url`'s normalized origin. Unlike
+    /// [`Self::bind_trusted_origin`] (used by explicit `bba trust-origin`), this refuses to auto-bind
+    /// a legacy already-enrolled keystore lacking an origin.
+    pub fn bind_initial_signup_origin(&mut self, server_url: &str) -> Result<String, String> {
+        self.ensure_can_bind_origin(server_url)?;
+        let target = normalize_server_origin(server_url);
+        if self.trusted_origin.is_none() {
+            self.trusted_origin = Some(target.clone());
+        }
+        Ok(target)
     }
 
     /// Persist a freshly minted Bearer session bound strictly to `server_url`'s normalized origin.

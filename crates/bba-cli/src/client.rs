@@ -170,7 +170,7 @@ impl BbaHttpClient {
         }
     }
 
-    fn validate_transport_policy(&self) -> Result<(), CliError> {
+    pub(crate) fn validate_transport_policy(&self) -> Result<(), CliError> {
         let lower = self.base_url.to_ascii_lowercase();
         if lower.starts_with("http://") {
             if !is_loopback_http_url(&self.base_url) {

@@ -875,6 +875,34 @@ impl SlidingWindowBucket {
         now.saturating_duration_since(self.window_start) >= window.saturating_mul(2)
     }
 
+    /// Read-only check returning `Ok(())` if one more slot is available under `limit`, or
+    /// `Err(retry_after_ms)` without mutating the bucket.
+    fn peek(&self, now: Instant, window: Duration, limit: u32) -> Result<(), u64> {
+        let elapsed = now.saturating_duration_since(self.window_start);
+        let double_window = window.saturating_mul(2);
+        if elapsed >= double_window {
+            return Ok(());
+        }
+        let (window_start, prev_count, curr_count) = if elapsed >= window {
+            (
+                self.window_start.checked_add(window).unwrap_or(now),
+                self.curr_count,
+                0,
+            )
+        } else {
+            (self.window_start, self.prev_count, self.curr_count)
+        };
+        let in_win = now.saturating_duration_since(window_start);
+        let window_ms = window.as_millis().max(1);
+        let remaining_ms = window.saturating_sub(in_win).as_millis();
+        let weighted_prev = (u128::from(prev_count) * remaining_ms).div_ceil(window_ms);
+        let effective = weighted_prev.saturating_add(u128::from(curr_count));
+        if effective >= u128::from(limit) {
+            return Err(remaining_ms.max(100) as u64);
+        }
+        Ok(())
+    }
+
     /// Evaluate weighted count `prev_count * (1 - elapsed/window) + curr_count` and consume 1
     /// slot if strictly below `limit`.
     fn check_and_consume(&mut self, now: Instant, window: Duration, limit: u32) -> Result<(), u64> {
@@ -1021,6 +1049,68 @@ impl KeyedRateLimiter {
         }
         self.buckets
             .insert(key.to_string(), SlidingWindowBucket::new(now));
+        Ok(())
+    }
+
+    /// Atomically check BOTH `(key_a, max_a)` and `(key_b, max_b)` before consuming a slot from
+    /// either bucket so rejecting the second limit never half-charges the first bucket.
+    /// Returns `Err((0, retry_ms))` when `key_a` rejects, or `Err((1, retry_ms))` when `key_b`
+    /// rejects (or capacity is saturated for a new key).
+    pub fn check_and_consume_pair(
+        &mut self,
+        key_a: &str,
+        max_a: u32,
+        key_b: &str,
+        max_b: u32,
+    ) -> Result<(), (usize, u64)> {
+        let now = Instant::now();
+        if let Some(entry_a) = self.buckets.get(key_a)
+            && let Err(retry_ms) = entry_a.peek(now, self.window, max_a)
+        {
+            return Err((0, retry_ms));
+        }
+        if let Some(entry_b) = self.buckets.get(key_b)
+            && let Err(retry_ms) = entry_b.peek(now, self.window, max_b)
+        {
+            return Err((1, retry_ms));
+        }
+        let needed_new = usize::from(!self.buckets.contains_key(key_a))
+            + usize::from(key_b != key_a && !self.buckets.contains_key(key_b));
+        if needed_new > 0 && self.buckets.len().saturating_add(needed_new) > self.max_entries {
+            let window = self.window;
+            self.buckets.retain(|_, b| !b.is_expired(now, window));
+            while self.buckets.len().saturating_add(needed_new) > self.max_entries {
+                if self.evict_oldest_when_full {
+                    if let Some(oldest_key) = self
+                        .buckets
+                        .iter()
+                        .min_by_key(|(_, b)| b.last_seen)
+                        .map(|(k, _)| k.clone())
+                    {
+                        self.buckets.remove(&oldest_key);
+                    } else {
+                        break;
+                    }
+                } else {
+                    return Err((1, 1_000));
+                }
+            }
+        }
+        // Both buckets and capacity verified — now consume both atomically.
+        if let Some(entry_a) = self.buckets.get_mut(key_a) {
+            let _ = entry_a.check_and_consume(now, self.window, max_a);
+        } else {
+            self.buckets
+                .insert(key_a.to_string(), SlidingWindowBucket::new(now));
+        }
+        if key_b != key_a {
+            if let Some(entry_b) = self.buckets.get_mut(key_b) {
+                let _ = entry_b.check_and_consume(now, self.window, max_b);
+            } else {
+                self.buckets
+                    .insert(key_b.to_string(), SlidingWindowBucket::new(now));
+            }
+        }
         Ok(())
     }
 }

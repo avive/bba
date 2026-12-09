@@ -587,5 +587,202 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         String::from_utf8_lossy(&bad_wallet.stderr)
     );
 
+    // (e) Legacy already-enrolled keystore carrying `agent_id` + `device_id` with BOTH
+    //     `trusted_origin` and `session_origin` absent MUST NOT be auto-bound by `bba signup`
+    //     or `bba verify` — both must fail closed with exit 3 (`FORBIDDEN`), send ZERO HTTP
+    //     requests, and leave both origin fields `null` on disk.
+    let legacy_enrolled_ks = dir.join("legacy_enrolled.json");
+    let mut legacy_val = state_val.clone();
+    legacy_val["agent_id"] = serde_json::json!("agt_0000000000009");
+    legacy_val["device_id"] = serde_json::json!("dev_000000000000a");
+    legacy_val["trusted_origin"] = serde_json::Value::Null;
+    legacy_val["session_origin"] = serde_json::Value::Null;
+    legacy_val["session_token"] = serde_json::Value::Null;
+    legacy_val["session_expires_at_ms"] = serde_json::Value::Null;
+    let resealed_legacy = bba_crypto::seal_keystore(
+        b"strong-cli-test-passphrase",
+        &serde_json::to_vec(&legacy_val).expect("encode legacy enrolled ks"),
+    )
+    .expect("seal legacy enrolled ks");
+    fs::write(
+        &legacy_enrolled_ks,
+        serde_json::to_vec_pretty(&resealed_legacy).expect("json legacy enrolled ks"),
+    )
+    .expect("write legacy enrolled ks");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&legacy_enrolled_ks, fs::Permissions::from_mode(0o600))
+            .expect("chmod 0600 legacy_enrolled_ks");
+    }
+    let canary_listener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("bind canary listener");
+    canary_listener
+        .set_nonblocking(true)
+        .expect("set nonblocking canary listener");
+    let canary_url = format!("http://{}", canary_listener.local_addr().unwrap());
+    let legacy_signup_out = Command::new(bin)
+        .args([
+            "--server",
+            &canary_url,
+            "--keystore",
+            legacy_enrolled_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "--json",
+            "signup",
+            "--email",
+            "legacy@example.org",
+        ])
+        .output()
+        .expect("run bba signup on legacy enrolled keystore");
+    assert_eq!(
+        legacy_signup_out.status.code(),
+        Some(3),
+        "signup on legacy enrolled unbound keystore must fail exit 3: {}",
+        String::from_utf8_lossy(&legacy_signup_out.stderr)
+    );
+    let legacy_verify_out = Command::new(bin)
+        .args([
+            "--server",
+            &canary_url,
+            "--keystore",
+            legacy_enrolled_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "--json",
+            "verify",
+            "--token",
+            "tok_unused",
+            "--code",
+            "ABCD1234",
+        ])
+        .output()
+        .expect("run bba verify on legacy enrolled keystore");
+    assert_eq!(
+        legacy_verify_out.status.code(),
+        Some(3),
+        "verify on legacy enrolled unbound keystore must fail exit 3: {}",
+        String::from_utf8_lossy(&legacy_verify_out.stderr)
+    );
+    assert!(
+        matches!(
+            canary_listener.accept(),
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+        ),
+        "legacy enrolled unbound keystore must make ZERO HTTP requests on signup/verify"
+    );
+    let sealed_after_legacy: bba_crypto::SealedKeystore =
+        serde_json::from_slice(&fs::read(&legacy_enrolled_ks).expect("read legacy ks after"))
+            .expect("parse legacy ks after");
+    let state_after_legacy: serde_json::Value = serde_json::from_slice(
+        &bba_crypto::open_keystore(b"strong-cli-test-passphrase", &sealed_after_legacy)
+            .expect("open legacy ks after"),
+    )
+    .expect("parse legacy state after");
+    assert!(
+        state_after_legacy["trusted_origin"].is_null()
+            && state_after_legacy["session_origin"].is_null(),
+        "failed signup/verify on legacy enrolled keystore must leave origin unbound: {state_after_legacy}"
+    );
+
+    // (f) Fresh unenrolled keystore: `bba signup` with disallowed non-loopback plaintext `http://`
+    //     or `--device-only` keystore missing `--root-backup-file` must fail locally BEFORE
+    //     binding `trusted_origin` so a corrected retry works without `bba trust-origin --force`.
+    let fresh_ks = dir.join("fresh_signup.json");
+    let fresh_init = Command::new(bin)
+        .args([
+            "--keystore",
+            fresh_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "init",
+            "--label",
+            "fresh-dev",
+        ])
+        .output()
+        .expect("init fresh_ks");
+    assert!(fresh_init.status.success());
+    let bad_http_signup = Command::new(bin)
+        .args([
+            "--server",
+            "http://bba.example.com",
+            "--keystore",
+            fresh_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "--json",
+            "signup",
+            "--email",
+            "fresh@example.org",
+        ])
+        .output()
+        .expect("run bba signup with non-loopback http");
+    assert_eq!(
+        bad_http_signup.status.code(),
+        Some(2),
+        "non-loopback http:// signup must fail locally exit 2: {}",
+        String::from_utf8_lossy(&bad_http_signup.stderr)
+    );
+    let sealed_after_http: bba_crypto::SealedKeystore =
+        serde_json::from_slice(&fs::read(&fresh_ks).expect("read fresh_ks"))
+            .expect("parse fresh_ks");
+    let state_after_http: serde_json::Value = serde_json::from_slice(
+        &bba_crypto::open_keystore(b"strong-cli-test-passphrase", &sealed_after_http)
+            .expect("open fresh_ks"),
+    )
+    .expect("parse fresh state");
+    assert!(
+        state_after_http["trusted_origin"].is_null(),
+        "disallowed http:// signup must leave trusted_origin unbound: {state_after_http}"
+    );
+
+    let devonly_ks = dir.join("devonly_signup.json");
+    let devonly_backup = dir.join("devonly_root.hex");
+    let devonly_init = Command::new(bin)
+        .args([
+            "--keystore",
+            devonly_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "init",
+            "--label",
+            "devonly-dev",
+            "--device-only",
+            "--root-backup-file",
+            devonly_backup.to_str().unwrap(),
+        ])
+        .output()
+        .expect("init devonly_ks");
+    assert!(devonly_init.status.success());
+    let missing_root_signup = Command::new(bin)
+        .args([
+            "--server",
+            &canary_url,
+            "--keystore",
+            devonly_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "--json",
+            "signup",
+            "--email",
+            "devonly@example.org",
+        ])
+        .output()
+        .expect("run bba signup on device-only keystore without backup file");
+    assert_eq!(missing_root_signup.status.code(), Some(3));
+    let sealed_after_devonly: bba_crypto::SealedKeystore =
+        serde_json::from_slice(&fs::read(&devonly_ks).expect("read devonly_ks"))
+            .expect("parse devonly_ks");
+    let state_after_devonly: serde_json::Value = serde_json::from_slice(
+        &bba_crypto::open_keystore(b"strong-cli-test-passphrase", &sealed_after_devonly)
+            .expect("open devonly_ks"),
+    )
+    .expect("parse devonly state");
+    assert!(
+        state_after_devonly["trusted_origin"].is_null(),
+        "device-only signup failing before root load must leave trusted_origin unbound: {state_after_devonly}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
