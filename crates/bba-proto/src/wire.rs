@@ -643,6 +643,15 @@ pub struct PendingChannelInvitesResponseDto {
     pub invites: Vec<PendingChannelInviteDto>,
 }
 
+/// Minimum sender-specified per-message wall-clock TTL (`10 seconds`).
+pub const MIN_MESSAGE_EXPIRES_IN_MS: u64 = 10_000;
+
+/// Maximum `delete_after_read_ms` countdown (`7 days`).
+pub const MAX_DELETE_AFTER_READ_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// Maximum send-time eligible recipient devices supported by `delete_after_read_ms` (`64` bits).
+pub const MAX_DELETE_AFTER_READ_RECIPIENT_DEVICES: usize = 64;
+
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -661,6 +670,40 @@ pub struct SendEncryptedChannelMsgDto {
     /// a `dm` inbox item; empty for ordinary group-chat messages (avoids 2,000-write fan-out).
     #[serde(default)]
     pub notify_agent_ids: Vec<String>,
+    /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).
+    /// Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    /// Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max,
+    /// 1..=64 send-time eligible recipient devices). "Read" means delivered to the device by HTTP,
+    /// WebSocket, or SSE. Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after_read_ms: Option<u64>,
+    /// Client Unix millisecond timestamp (required for `protocol_version = 2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Base64 of 16 random bytes (required for `protocol_version = 2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
+}
+
+impl Default for SendEncryptedChannelMsgDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            mls_epoch: 0,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: String::new(),
+            author_signature_b64: String::new(),
+            silent: false,
+            notify_agent_ids: Vec::new(),
+            expires_in_ms: None,
+            delete_after_read_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+        }
+    }
 }
 
 /// Put a new version of a PQ-E2EE Shared Living Markdown Doc.

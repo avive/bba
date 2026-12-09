@@ -348,9 +348,13 @@ pub struct SendChannelMessageResponseDto {
     pub msg_id: String,
     pub channel_id: String,
     pub mls_epoch: u64,
+    /// Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
 }
 
-/// One item of `GET /v1/channels/{id}/messages`: an opaque PQ-MLS ciphertext and its metadata.
+/// One item of `GET /v1/channels/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque
+/// PQ-MLS ciphertext and its metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EncryptedChannelMessageViewDto {
@@ -360,9 +364,27 @@ pub struct EncryptedChannelMessageViewDto {
     pub silent: bool,
     pub cipher_suite: CipherSuiteId,
     pub ciphertext_b64: String,
-    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`), Base64.
+    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1` or `bba-channel-msg-v2`), Base64.
     pub author_signature_b64: String,
     pub created_at_ms: u64,
+    /// Authoritative effective expiration timestamp in Unix ms (`min(hard_expires_at_ms, read_completed_at_ms + delete_after_read_ms)` when delivery is complete).
+    #[serde(default)]
+    pub expires_at_ms: u64,
+    /// Sender-specified wall-clock TTL in ms when sent under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    /// Sender-specified post-delivery disappearance timer in ms when sent under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after_read_ms: Option<u64>,
+    /// Wire signing protocol version (`1` for `bba-channel-msg-v1`, `2` for `bba-channel-msg-v2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<u16>,
+    /// Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Signed 16-byte client nonce (Base64) when sent under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
 }
 
 /// `PUT /v1/state/{slot}`.

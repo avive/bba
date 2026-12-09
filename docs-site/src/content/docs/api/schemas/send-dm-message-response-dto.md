@@ -17,6 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `channel_id` (string, always present)
 - `dm_id` (string, always present)
+- `expires_at_ms` (integer or null, may be omitted) — Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
 - `mls_epoch` (integer, always present)
 - `msg_id` (string, always present)
 

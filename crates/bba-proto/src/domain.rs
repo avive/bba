@@ -896,6 +896,26 @@ pub struct EncryptedChannelMessage {
     pub envelope: CiphertextEnvelope,
 }
 
+/// Additive companion metadata stored under `relay/cmd:<channel_id><msg_id>` (with the same
+/// `hard_expires_at_ms` TTL envelope as `cmg:`) for `protocol_version = 2` and disappearing
+/// channel and 1:1 DM messages, keeping `EncryptedChannelMessage` V19-compatible and
+/// avoiding any writes on ordinary message fetches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelMessageMetaV2 {
+    pub protocol_version: u16,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    /// Sorted, deduplicated send-time eligible recipient device IDs (`0..=64`; non-empty iff
+    /// `delete_after_read_ms.is_some()`), excluding all devices of the sender.
+    pub eligible_recipient_device_ids: Vec<u64>,
+    /// Exact 64-bit delivery bitmap where bit `i` corresponds to `eligible_recipient_device_ids[i]`.
+    pub read_bitmap: u64,
+    /// Timestamp (Unix ms) of the most recent newly marked eligible recipient delivery (`0` if none).
+    pub last_read_at_ms: u64,
+    pub signed_at_ms: u64,
+    pub client_nonce: [u8; 16],
+}
+
 /// Persisted PQ-MLS epoch commit stored in `relay` under `mls:` for offline member catch-up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredMlsCommit {

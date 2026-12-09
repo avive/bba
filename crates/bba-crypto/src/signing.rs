@@ -383,6 +383,51 @@ pub fn canonical_channel_msg_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/messages`
+/// and `POST /v1/dms/{dm_id}/messages` (label `bba-channel-msg-v2`; mandatory whenever
+/// `expires_in_ms` or `delete_after_read_ms` is present, and accepted on any v2 message).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds channel, epoch, cipher suite, ciphertext, silent, disappearing timers, timestamp, and nonce"
+)]
+#[must_use]
+pub fn canonical_channel_msg_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    mls_epoch: u64,
+    msg_suite: CipherSuiteId,
+    ciphertext: &[u8],
+    silent: bool,
+    expires_in_ms: Option<u64>,
+    delete_after_read_ms: Option<u64>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-msg-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&mls_epoch.to_be_bytes());
+    out.extend_from_slice(&(msg_suite as u16).to_be_bytes());
+    push_lp(&mut out, ciphertext);
+    out.push(u8::from(silent));
+    match expires_in_ms {
+        Some(ms) => {
+            out.push(1);
+            out.extend_from_slice(&ms.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    match delete_after_read_ms {
+        Some(ms) => {
+            out.push(1);
+            out.extend_from_slice(&ms.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "binds channel, doc name, CAS version, policy version, epoch, nonce, and ciphertext"

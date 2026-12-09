@@ -331,6 +331,39 @@ pub struct PublicDmPolicyDto {
     pub dm_min_reputation: Option<StandingTier>,
 }
 
+/// Default notice window (days) when converting a free channel to paid with
+/// `existing_members_policy = require_payment_after_notice`.
+pub const DEFAULT_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 7;
+
+/// Minimum notice window (days) for free-to-paid conversion grace passes.
+pub const MIN_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 1;
+
+/// Maximum notice window (days) for free-to-paid conversion grace passes.
+pub const MAX_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 30;
+
+/// Mandatory SysOp policy for existing non-admin channel members when converting a free channel
+/// to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExistingMembersPolicy {
+    /// Grant every existing non-admin member a permanent comped `PayToJoin` pass.
+    Grandfather,
+    /// Keep existing non-admin members active during a `1..=30` day notice period (default 7d),
+    /// then auto-drop non-payers under the standard paid-expiry lifecycle.
+    RequirePaymentAfterNotice,
+}
+
+impl ExistingMembersPolicy {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Grandfather => "grandfather",
+            Self::RequirePaymentAfterNotice => "require_payment_after_notice",
+        }
+    }
+}
+
 /// Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -346,6 +379,15 @@ pub struct ChannelPayConfigDto {
     /// Subscription period in days (`1..=365`, required for `paid_subscription`, omitted for `free`/`pay_to_join`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub period_days: Option<u32>,
+    /// Required when converting a free channel with existing non-admin members to paid
+    /// (`grandfather` or `require_payment_after_notice`); must be omitted on `paid -> free`,
+    /// unchanged paid mode, or `pay_to_join <-> paid_subscription` switches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_members_policy: Option<ExistingMembersPolicy>,
+    /// Optional notice window in days (`1..=30`, default `7`) when
+    /// `existing_members_policy == require_payment_after_notice`; must be omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_period_days: Option<u32>,
 }
 
 impl Default for ChannelPayConfigDto {
@@ -355,6 +397,8 @@ impl Default for ChannelPayConfigDto {
             price_cents: 0,
             asset: default_asset_usdc(),
             period_days: None,
+            existing_members_policy: None,
+            notice_period_days: None,
         }
     }
 }
@@ -548,10 +592,26 @@ pub struct SendDmMessageRequestDto {
     pub cipher_suite: CipherSuiteId,
     /// Base64 PQ-MLS ciphertext (`<= 256 KiB` decoded).
     pub ciphertext_b64: String,
-    /// Device ML-DSA-87 signature under `bba-channel-msg-v1` bound to the DM's backing `channel_id`.
+    /// Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when
+    /// `protocol_version == 2` / disappearing fields are set) bound to the DM's backing `channel_id`.
     pub author_signature_b64: String,
     #[serde(default)]
     pub silent: bool,
+    /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).
+    /// Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    /// Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max).
+    /// "Read" means delivered by the server to every surviving send-time eligible recipient device.
+    /// Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after_read_ms: Option<u64>,
+    /// Client Unix millisecond timestamp (required for `protocol_version = 2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Base64 of 16 random bytes (required for `protocol_version = 2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
 }
 
 impl Default for SendDmMessageRequestDto {
@@ -564,6 +624,10 @@ impl Default for SendDmMessageRequestDto {
             ciphertext_b64: String::new(),
             author_signature_b64: String::new(),
             silent: false,
+            expires_in_ms: None,
+            delete_after_read_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
         }
     }
 }
@@ -576,6 +640,9 @@ pub struct SendDmMessageResponseDto {
     pub dm_id: String,
     pub channel_id: String,
     pub mls_epoch: u64,
+    /// Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
 }
 
 /// `GET /v1/dms`: query parameters for listing caller's pending DM requests & open threads.

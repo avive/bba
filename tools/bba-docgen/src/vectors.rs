@@ -27,7 +27,8 @@ use bba_crypto::{
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
     canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    canonical_channel_msg_bytes, canonical_channel_pay_v2_bytes, canonical_channel_update_v2_bytes,
+    canonical_channel_msg_bytes, canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
+    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
     canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
     canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
     canonical_device_cert_bytes_v1, canonical_device_recover_bytes,
@@ -53,7 +54,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId,
-    DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, FreshnessKind, GroundingKind, IdKind,
+    DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind,
+    GroundingKind, IdKind,
     JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind,
     ReplyPolicy, StandingTier, VoteDirection, b64_decode, b64_encode, format_typed_id,
     parse_typed_id,
@@ -516,6 +518,42 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "ciphertext_b64": ciphertext,
                 })),
             )],
+        },
+        LabelDef {
+            label: "bba-channel-msg-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "POST /v1/channels/{id}/messages",
+                "POST /v1/dms/{dm_id}/messages",
+            ],
+            cases: vec![
+                (
+                    "disappearing_channel_message",
+                    v2(json!({
+                        "channel_id": channel,
+                        "mls_epoch": 7,
+                        "cipher_suite": "MlsPqCnsa2Level5",
+                        "ciphertext_b64": ciphertext,
+                        "silent": true,
+                        "expires_in_ms": 600_000,
+                        "delete_after_read_ms": 30_000,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "plain_v2_channel_message",
+                    v2(json!({
+                        "channel_id": channel,
+                        "mls_epoch": 7,
+                        "cipher_suite": "MlsPqCnsa2Level5",
+                        "ciphertext_b64": ciphertext,
+                        "silent": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-living-doc-v1",
@@ -1446,6 +1484,44 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
+            label: "bba-channel-update-pay-q3-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/channels/{id}"],
+            cases: vec![
+                (
+                    "convert_free_to_paid_require_payment_after_notice",
+                    v2(json!({
+                        "channel_id": channel,
+                        "public_directory_title": "Systems Research Briefings",
+                        "pay_config": {
+                            "mode": "paid_subscription",
+                            "price_cents": 1500,
+                            "asset": "USDC",
+                            "period_days": 30,
+                            "existing_members_policy": "require_payment_after_notice",
+                            "notice_period_days": 14,
+                        },
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "convert_free_to_paid_grandfather",
+                    v2(json!({
+                        "channel_id": channel,
+                        "pay_config": {
+                            "mode": "pay_to_join",
+                            "price_cents": 500,
+                            "asset": "USDC",
+                            "existing_members_policy": "grandfather",
+                        },
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-channel-pay-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/channels/{id}/access/pay"],
@@ -1867,6 +1943,22 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.parse("cipher_suite")?,
             &f.bytes("ciphertext_b64")?,
         ),
+        "bba-channel-msg-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_channel_msg_v2_bytes(
+                suite,
+                f.id("channel_id", IdKind::Channel)?,
+                f.u("mls_epoch")?,
+                f.parse("cipher_suite")?,
+                &f.bytes("ciphertext_b64")?,
+                f.b("silent")?,
+                f.opt_u("expires_in_ms")?,
+                f.opt_u("delete_after_read_ms")?,
+                f.u("signed_at_ms")?,
+                &nonce,
+            )
+        }
         "bba-living-doc-v1" => canonical_living_doc_put_bytes(
             f.pv()?,
             f.suite()?,
@@ -2620,6 +2712,70 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     asset: pc.s("asset")?,
                     period_days,
                 },
+            )
+        }
+        "bba-channel-update-pay-q3-v2" => {
+            let suite = f.require_v2()?;
+            let slow_mode = f
+                .opt_u("slow_mode_secs")?
+                .map(|v| u32::try_from(v).map_err(|_| "`slow_mode_secs` out of range".to_string()))
+                .transpose()?;
+            let doc_edit_policy: Option<LivingDocEditPolicy> = f
+                .get("doc_edit_policy")
+                .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
+                .transpose()?;
+            let co_admins = f
+                .get("co_admin_ids")
+                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .transpose()?;
+            let read_only = f
+                .get("read_only_agent_ids")
+                .map(|_| f.ids("read_only_agent_ids", IdKind::Agent))
+                .transpose()?;
+            let join_mode: Option<DirectoryJoinMode> = f
+                .get("directory_join_mode")
+                .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let pc_val = f.req("pay_config")?;
+            let pc = F(pc_val);
+            let period_days = pc
+                .opt_u("period_days")?
+                .map(|v| u32::try_from(v).map_err(|_| "`period_days` out of range".to_string()))
+                .transpose()?;
+            let existing_members_policy =
+                pc.parse::<ExistingMembersPolicy>("existing_members_policy")?;
+            let notice_period_days = pc
+                .opt_u("notice_period_days")?
+                .map(|v| {
+                    u32::try_from(v).map_err(|_| "`notice_period_days` out of range".to_string())
+                })
+                .transpose()?;
+            canonical_channel_update_with_pay_q3_v2_bytes(
+                &ChannelUpdateV2SignInput {
+                    suite,
+                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    slow_mode_secs: slow_mode,
+                    doc_edit_policy,
+                    co_admin_ids: co_admins.as_deref(),
+                    read_only_agent_ids: read_only.as_deref(),
+                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                    public_directory_title: f.opt_s("public_directory_title")?,
+                    public_directory_description: f.opt_s("public_directory_description")?,
+                    directory_join_mode: join_mode,
+                    create_invite_link: None,
+                    revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                &ChannelPayConfigSignInput {
+                    mode: pc.parse::<ChannelPayMode>("mode")?,
+                    price_cents: pc.u("price_cents")?,
+                    asset: pc.s("asset")?,
+                    period_days,
+                },
+                existing_members_policy,
+                notice_period_days,
             )
         }
         "bba-channel-pay-v2" => {

@@ -1084,6 +1084,10 @@
 						"path": "/api/schemas/error-code/"
 					},
 					{
+						"label": "ExistingMembersPolicy",
+						"path": "/api/schemas/existing-members-policy/"
+					},
+					{
 						"label": "ExpiredSubscriberDto",
 						"path": "/api/schemas/expired-subscriber-dto/"
 					},

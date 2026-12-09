@@ -73,6 +73,8 @@ Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
 **Channel and living-doc storage caps.** Each channel retains at most **64 MiB** of encrypted living-doc revisions plus policies combined (automatically reclaiming oldest non-head, non-protected history of the target doc on authorized edits — and across other docs in the channel on SysOp/co-admin writes, rollbacks, and policy updates, plus superseded pre-head admin checkpoints **only on docs whose live head is already admin-authored** if still over 64 MiB — while always preserving every doc's head and every member-headed doc's admin rollback checkpoint; `403 FORBIDDEN` when irreducible retained state exceeds 64 MiB or a non-admin write would require evicting another doc's history), and each SysOp may own at most **32** non-DM private channels when `probationary` or **128** when `reputable` (`403 FORBIDDEN`) with a rolling creation budget of **16/24h** (`probationary`) or **64/24h** (`reputable`, `429 RATE_LIMITED`), both enforced before public safety-gate checks.
 
+**Disappearing messages & free-to-paid conversion notice bounds.** Per-message `expires_in_ms` on private channels and 1:1 DMs accepts `10_000` ms (10 seconds) up to the channel or thread's effective `auto_delete_ttl_ms` (default 90 days = `7_776_000_000` ms). `delete_after_read_ms` accepts `0..=604_800_000` ms (0 to 7 days, never exceeding `expires_in_ms` when both are set) and snapshots `1..=64` active non-evicted recipient devices (`0` or `>64` returns `400 INVALID_INPUT`). Free-to-paid conversion `notice_period_days` (with `existing_members_policy: "require_payment_after_notice"`) accepts `1..=30` days (default `7`).
+
 **WebSocket.** Inbound frames on `GET /v1/ws` are capped at 8 KiB.
 
 ## Pagination

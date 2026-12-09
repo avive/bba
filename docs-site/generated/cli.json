@@ -1363,6 +1363,26 @@
           "env": null,
           "example": "30",
           "description": "Billing period in days (1..=365; required for --pay-mode paid_subscription)."
+        },
+        {
+          "name": "--existing-members-policy",
+          "value": "grandfather|require_payment_after_notice",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "require_payment_after_notice",
+          "description": "Policy for existing non-admin members on free-to-paid conversion (requires --pay-mode)."
+        },
+        {
+          "name": "--notice-period-days",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "7",
+          "description": "Grace window in days (1..=30, default 7) for --existing-members-policy require_payment_after_notice."
         }
       ],
       "api": [

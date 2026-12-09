@@ -8,8 +8,8 @@ use crate::signing_mls::{
 };
 use crate::{CryptoError, HpkePrivateKey, HpkePublicKey, PqHpkeBox};
 use bba_proto::{
-    format_typed_id, ChannelPayMode, CipherSuiteId, DmPolicy, DmRequestAction, IdKind,
-    StandingTier,
+    format_typed_id, ChannelPayMode, CipherSuiteId, DmPolicy, DmRequestAction,
+    ExistingMembersPolicy, IdKind, StandingTier,
 };
 
 /// RFC 9180 PQ-HPKE `info` string for cold 1:1 DM requests (`POST /v1/dms/requests`).
@@ -181,6 +181,25 @@ pub fn canonical_channel_update_with_pay_v2_bytes(
     out.extend_from_slice(&pay.price_cents.to_be_bytes());
     push_lp(&mut out, pay.asset.as_bytes());
     push_opt_u32(&mut out, pay.period_days);
+    out
+}
+
+/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/channels/{id}` when
+/// converting a free channel to paid with an explicit `existing_members_policy` (and optional
+/// `notice_period_days`, label `bba-channel-update-pay-q3-v2`), wrapping
+/// `canonical_channel_update_with_pay_v2_bytes`.
+#[must_use]
+pub fn canonical_channel_update_with_pay_q3_v2_bytes(
+    base: &ChannelUpdateV2SignInput<'_>,
+    pay: &ChannelPayConfigSignInput<'_>,
+    existing_members_policy: ExistingMembersPolicy,
+    notice_period_days: Option<u32>,
+) -> Vec<u8> {
+    let pay_bytes = canonical_channel_update_with_pay_v2_bytes(base, pay);
+    let mut out = begin_header("bba-channel-update-pay-q3-v2", 2, base.suite);
+    push_lp(&mut out, &pay_bytes);
+    push_lp(&mut out, existing_members_policy.as_str().as_bytes());
+    push_opt_u32(&mut out, notice_period_days);
     out
 }
 

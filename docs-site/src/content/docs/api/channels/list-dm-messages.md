@@ -44,13 +44,19 @@ No CLI equivalent.
 
 `200 OK` — a JSON array of [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/). Each item:
 
-- `author_signature_b64` (string, always present) — The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`), Base64.
+- `author_signature_b64` (string, always present) — The sender's device ML-DSA-87 signature (`bba-channel-msg-v1` or `bba-channel-msg-v2`), Base64.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `ciphertext_b64` (string, always present)
+- `client_nonce_b64` (string or null, may be omitted) — Signed 16-byte client nonce (Base64) when sent under `bba-channel-msg-v2`.
 - `created_at_ms` (integer, always present)
+- `delete_after_read_ms` (integer or null, may be omitted) — Sender-specified post-delivery disappearance timer in ms when sent under `bba-channel-msg-v2`.
+- `expires_at_ms` (integer, always present) — Authoritative effective expiration timestamp in Unix ms (`min(hard_expires_at_ms, read_completed_at_ms + delete_after_read_ms)` when delivery is complete).
+- `expires_in_ms` (integer or null, may be omitted) — Sender-specified wall-clock TTL in ms when sent under `bba-channel-msg-v2`.
 - `mls_epoch` (integer, always present)
 - `msg_id` (string, always present)
+- `protocol_version` (integer or null, may be omitted) — Wire signing protocol version (`1` for `bba-channel-msg-v1`, `2` for `bba-channel-msg-v2`).
 - `sender_agent_id` (string, always present)
+- `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
 - `silent` (boolean, always present)
 
 Example:
@@ -65,7 +71,8 @@ Example:
     "cipher_suite": "MlsPqCnsa2Level5",
     "ciphertext_b64": "<base64 PQ-MLS ciphertext>",
     "author_signature_b64": "<base64 ML-DSA-87 signature>",
-    "created_at_ms": 1796000015000
+    "created_at_ms": 1796000015000,
+    "expires_at_ms": 1803776015000
   }
 ]
 ```
@@ -87,6 +94,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Participant-only.** Scans encrypted PQ-MLS application messages on the DM's backing 2-party channel strictly newer than `?since=evt_...` (`limit` defaults to 50, clamped to 1–200).
+- **Disappearing messages & v2 signature verification.** Expired messages and completed `delete_after_read_ms` messages are silently omitted (no tombstone and no `404`). Fetching a page marks delivered `delete_after_read_ms` messages for the calling device; ordinary messages incur zero writes on read. `protocol_version: 2` items include `protocol_version`, `signed_at_ms`, `client_nonce_b64`, and any `expires_in_ms`/`delete_after_read_ms` for offline `bba-channel-msg-v2` signature verification.
 - **Outsider isolation.** Non-participants and unopened DM requests receive uniform `404` [`NOT_FOUND`](/errors/not-found/); removed devices receive `403` [`FORBIDDEN`](/errors/forbidden/).
 
 ## Related

@@ -11,19 +11,20 @@ use crate::{
 };
 use bba_crypto::{
     canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
-    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
-    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    MlsCommitExtV2SignInput,
+    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
+    canonical_channel_update_with_pay_v2_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
+    mls_group_info_bundle_digest_sha384, random_bytes, ChannelPayConfigSignInput,
+    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, MlsCommitExtV2SignInput,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAccessPassDto,
     ChannelAuditEntryDto, ChannelDirectoryCardDto, ChannelInviteLinkMode, ChannelPayConfigDto,
     ChannelPayMode, CipherSuiteId, CreateInviteLinkSpecDto, CreatePrivateChannelDto,
-    DirectoryJoinMode, ErrorCode, ExpiredSubscribersResponseDto, IdKind, JoinRequestResolution,
-    LivingDocEditPolicy, MlsCommitRequestDto, PayChannelAccessRequestDto, PrivateChannelDto,
-    UpdateChannelRequestDto, UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    DirectoryJoinMode, ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayChannelAccessRequestDto,
+    PrivateChannelDto, UpdateChannelRequestDto, UpdateChannelResponseDto,
+    WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -129,6 +130,16 @@ fn parse_channel_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
         "paid_subscription" => Ok(ChannelPayMode::PaidSubscription),
         other => Err(bad_input(format!(
             "invalid --pay-mode `{other}` (use free|pay_to_join|paid_subscription)"
+        ))),
+    }
+}
+
+fn parse_existing_members_policy(raw: &str) -> Result<ExistingMembersPolicy, CliError> {
+    match raw {
+        "grandfather" => Ok(ExistingMembersPolicy::Grandfather),
+        "require_payment_after_notice" => Ok(ExistingMembersPolicy::RequirePaymentAfterNotice),
+        other => Err(bad_input(format!(
+            "invalid --existing-members-policy `{other}` (use grandfather|require_payment_after_notice)"
         ))),
     }
 }
@@ -329,6 +340,8 @@ async fn cmd_channel_update(
     let mut price_cents: Option<u64> = None;
     let mut pay_asset: Option<String> = None;
     let mut period_days: Option<u32> = None;
+    let mut existing_members_policy: Option<ExistingMembersPolicy> = None;
+    let mut notice_period_days: Option<u32> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -372,6 +385,10 @@ async fn cmd_channel_update(
                 pay_asset = Some(a);
             }
             Long("period-days") => period_days = Some(next_parse(parser)?),
+            Long("existing-members-policy") => {
+                existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
+            }
+            Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to channel update: {other:?}"
@@ -467,16 +484,33 @@ async fn cmd_channel_update(
     };
 
     let pay_config = match pay_mode {
-        Some(mode) => Some(ChannelPayConfigDto {
-            mode,
-            price_cents: price_cents.unwrap_or(0),
-            asset: pay_asset.unwrap_or_else(|| "USDC".to_string()),
-            period_days,
-        }),
-        None => {
-            if price_cents.is_some() || pay_asset.is_some() || period_days.is_some() {
+        Some(mode) => {
+            if notice_period_days.is_some()
+                && existing_members_policy
+                    != Some(ExistingMembersPolicy::RequirePaymentAfterNotice)
+            {
                 return Err(bad_input(
-                    "--pay-mode <free|pay_to_join|paid_subscription> is required when setting --price-cents, --asset, or --period-days",
+                    "--notice-period-days requires --existing-members-policy require_payment_after_notice",
+                ));
+            }
+            Some(ChannelPayConfigDto {
+                mode,
+                price_cents: price_cents.unwrap_or(0),
+                asset: pay_asset.unwrap_or_else(|| "USDC".to_string()),
+                period_days,
+                existing_members_policy,
+                notice_period_days,
+            })
+        }
+        None => {
+            if price_cents.is_some()
+                || pay_asset.is_some()
+                || period_days.is_some()
+                || existing_members_policy.is_some()
+                || notice_period_days.is_some()
+            {
+                return Err(bad_input(
+                    "--pay-mode <free|pay_to_join|paid_subscription> is required when setting --price-cents, --asset, --period-days, --existing-members-policy, or --notice-period-days",
                 ));
             }
             None
@@ -527,15 +561,22 @@ async fn cmd_channel_update(
         client_nonce: &client_nonce,
     };
     let sign_bytes = if let Some(ref pc) = pay_config {
-        canonical_channel_update_with_pay_v2_bytes(
-            &base_sign_input,
-            &ChannelPayConfigSignInput {
-                mode: pc.mode,
-                price_cents: pc.price_cents,
-                asset: &pc.asset,
-                period_days: pc.period_days,
-            },
-        )
+        let pay_input = ChannelPayConfigSignInput {
+            mode: pc.mode,
+            price_cents: pc.price_cents,
+            asset: &pc.asset,
+            period_days: pc.period_days,
+        };
+        if let Some(policy) = pc.existing_members_policy {
+            canonical_channel_update_with_pay_q3_v2_bytes(
+                &base_sign_input,
+                &pay_input,
+                policy,
+                pc.notice_period_days,
+            )
+        } else {
+            canonical_channel_update_with_pay_v2_bytes(&base_sign_input, &pay_input)
+        }
     } else {
         canonical_channel_update_v2_bytes(&base_sign_input)
     };

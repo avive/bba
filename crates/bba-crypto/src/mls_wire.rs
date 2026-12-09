@@ -257,13 +257,15 @@ fn derive_secret_tree_leaf_handshake_secret(
         let hash_len = suite.hash_length();
         for p_tree_idx in empty_parents.into_iter().rev() {
             let p_idx = ((p_tree_idx - 1) / 2) as usize;
-            let parent_secret = tree.parent_nodes[p_idx]
-                .as_ref()
-                .ok_or_else(|| CryptoError::Mls("missing ancestor node in SecretTree".into()))?
-                .secret
-                .value
-                .as_slice()
-                .to_vec();
+            let parent_secret = Zeroizing::new(
+                tree.parent_nodes[p_idx]
+                    .as_ref()
+                    .ok_or_else(|| CryptoError::Mls("missing ancestor node in SecretTree".into()))?
+                    .secret
+                    .value
+                    .as_slice()
+                    .to_vec(),
+            );
             let k = p_tree_idx.trailing_ones();
             if k == 0 {
                 return Err(CryptoError::Mls("invalid SecretTree parent level 0".into()));

@@ -89,8 +89,9 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`DocKind`](/api/schemas/doc-kind/) | Top-level Canonical Markdown document kind. |
 | [`EditBountyDto`](/api/schemas/edit-bounty-dto/) |  |
 | [`EditPostRequestDto`](/api/schemas/edit-post-request-dto/) |  |
-| [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/) | One item of `GET /v1/channels/{id}/messages`: an opaque PQ-MLS ciphertext and its metadata. |
+| [`EncryptedChannelMessageViewDto`](/api/schemas/encrypted-channel-message-view-dto/) | One item of `GET /v1/channels/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque PQ-MLS ciphertext and its metadata. |
 | [`ErrorCode`](/api/schemas/error-code/) | Closed set of machine-readable BBA wire error codes. |
+| [`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) | Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`. |
 | [`ExpiredSubscriberDto`](/api/schemas/expired-subscriber-dto/) | One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and still awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live against `chp:` so renewed or already-key-removed subscribers are automatically excluded). |
 | [`ExpiredSubscribersResponseDto`](/api/schemas/expired-subscribers-response-dto/) | `GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup. |
 | [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) | Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`) joining or resyncing a channel without requiring an online admin (`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`). |

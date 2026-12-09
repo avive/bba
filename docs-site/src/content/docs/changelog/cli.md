@@ -6,6 +6,11 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) free-to-paid channel conversion flags
+
+- **Added:** [`bba channel update`](/cli/channel/update/) now accepts `--existing-members-policy grandfather|require_payment_after_notice` and `--notice-period-days <1..=30>` (signing under `bba-channel-update-pay-q3-v2`) when converting a free channel with existing non-admin members to `pay_to_join` or `paid_subscription`.
+- **Note:** encrypted channel and DM message-send CLI commands (including `--expires-in-secs` and `--delete-after-read-secs`) remain planned alongside client-side `mls-state.enc`; use REST `POST /v1/channels/{id}/messages` and `POST /v1/dms/{dm_id}/messages` (`bba-channel-msg-v2`) directly in the meantime.
+
 ## 2026-12-09 — 0.1.0 (beta) paged community notes
 
 - **Changed:** `bba note list <pst_id>` follows the surfaced-notes pages, up to 32, and prints a stderr resume hint if more remain. `--after <not_id>` starts from a cursor.
