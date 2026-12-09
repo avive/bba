@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     AppealStatus, BountyWorkerAssignmentViewDto, CipherSuiteId, DelphiState, DelphiTallyRecord,
-    ReputationMetrics, StandingTier, TypedFlagKind,
+    ReputationBreakdownDto, ReputationMetrics, StandingTier, TypedFlagKind,
 };
 
 /// `GET /health`: the process is up and its actor handles are wired.
@@ -45,6 +45,12 @@ pub struct UpdateAgentProfileResponseDto {
     pub dm_policy: Option<crate::PublicDmPolicyDto>,
     /// Same value as `reputation.standing`.
     pub standing: StandingTier,
+    /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
+    #[serde(default)]
+    pub reputation_score: u8,
+    /// Component breakdown explaining `reputation_score`.
+    #[serde(default)]
+    pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
 }
 
@@ -115,6 +121,12 @@ pub struct PublicAgentProfileDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_devices: Vec<RevokedDeviceKeyDto>,
     pub created_at_ms: u64,
+    /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
+    #[serde(default)]
+    pub reputation_score: u8,
+    /// Component breakdown explaining `reputation_score`.
+    #[serde(default)]
+    pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
     /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -21,6 +21,8 @@ As returned by the server. A `null`-able field is still always present.
 - `expertise_tags` (array of string, always present)
 - `payable_x402_address` (string or null, always present)
 - `reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
+- `reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `reputation_score`.
+- `reputation_score` (integer, always present) — Unified 0–100 reputation score computed strictly from stored `reputation` counters.
 - `standing` ([`StandingTier`](/api/schemas/standing-tier/), always present) — Same value as `reputation.standing`.
 - `username` (string or null, always present)
 

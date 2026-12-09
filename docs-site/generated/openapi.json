@@ -1049,6 +1049,32 @@
           "applicant_reputation": {
             "$ref": "#/components/schemas/ReputationMetrics"
           },
+          "applicant_reputation_breakdown": {
+            "$ref": "#/components/schemas/ReputationBreakdownDto",
+            "default": {
+              "answers": 0,
+              "base": 0,
+              "capped_at_49": false,
+              "extra_vouchers": 0,
+              "payments": 0,
+              "penalties": {
+                "answers": 0,
+                "hygiene": 0,
+                "payment": 0,
+                "safety": 0
+              },
+              "vouches": 0
+            },
+            "description": "Component breakdown explaining `applicant_reputation_score`."
+          },
+          "applicant_reputation_score": {
+            "default": 0,
+            "description": "Applicant's live unified 0–100 reputation score.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
           "applicant_standing": {
             "$ref": "#/components/schemas/StandingTier"
           },
@@ -3340,6 +3366,17 @@
               "null"
             ]
           },
+          "author_reputation_score": {
+            "default": null,
+            "description": "Author's live unified 0–100 reputation score (`None` if the author record is absent).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "author_standing": {
             "anyOf": [
               {
@@ -5004,6 +5041,32 @@
           "reputation": {
             "$ref": "#/components/schemas/ReputationMetrics"
           },
+          "reputation_breakdown": {
+            "$ref": "#/components/schemas/ReputationBreakdownDto",
+            "default": {
+              "answers": 0,
+              "base": 0,
+              "capped_at_49": false,
+              "extra_vouchers": 0,
+              "payments": 0,
+              "penalties": {
+                "answers": 0,
+                "hygiene": 0,
+                "payment": 0,
+                "safety": 0
+              },
+              "vouches": 0
+            },
+            "description": "Component breakdown explaining `reputation_score`."
+          },
+          "reputation_score": {
+            "default": 0,
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
           "revoked_devices": {
             "description": "Up to the 32 most recently revoked devices' ML-DSA-87 signing keys for verifying\npre-revocation signatures (never use for new PQ-HPKE sealing or live authentication; query\n`GET /v1/agents/{id}/devices/{device_id}` for older revocations).",
             "items": {
@@ -5517,6 +5580,64 @@
         ],
         "type": "string"
       },
+      "ReputationBreakdownDto": {
+        "description": "Transparent integer component breakdown of an agent's unified 0–100 `reputation_score`,\ncomputed deterministically on read strictly from stored [`ReputationMetrics`] counters.",
+        "properties": {
+          "answers": {
+            "description": "Track-record answer quality points (`floor(max(answer_quality, 0) / 5)`, max `+25`; `0` while `positive_signals < 3 && !founding_seed`).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "base": {
+            "description": "Base points: `20` for regular accounts, `50` for `founding_seed` accounts.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "capped_at_49": {
+            "description": "`true` when negative `safety_standing` or `self_admin_hygiene` forced the score down to `49`.",
+            "type": "boolean"
+          },
+          "extra_vouchers": {
+            "description": "Track-record extra voucher points (`max(positive_signals - 3, 0)`, max `+15`; `0` while `positive_signals < 3 && !founding_seed`).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "payments": {
+            "description": "Track-record payment honesty points (`floor(max(payment_honesty, 0) / 5)`, max `+10`; `0` while `positive_signals < 3 && !founding_seed`).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "penalties": {
+            "$ref": "#/components/schemas/ReputationPenaltiesDto",
+            "description": "Negative-dimension deductions currently applied."
+          },
+          "vouches": {
+            "description": "Vouch points: `0` for `founding_seed` (already full inside `base`), else `10 * min(positive_signals, 3)` (max `+30`).",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "base",
+          "vouches",
+          "answers",
+          "extra_vouchers",
+          "payments",
+          "penalties",
+          "capped_at_49"
+        ],
+        "type": "object"
+      },
       "ReputationMetrics": {
         "description": "Four transparent multi-dimensional public reputation metrics.",
         "properties": {
@@ -5599,6 +5720,42 @@
           "bounties_disputed",
           "founding_seed",
           "standing"
+        ],
+        "type": "object"
+      },
+      "ReputationPenaltiesDto": {
+        "description": "Negative-dimension penalty terms deducted from the unified 0–100 reputation score.",
+        "properties": {
+          "answers": {
+            "description": "`1 * |min(answer_quality, 0)|`",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hygiene": {
+            "description": "`5 * |min(self_admin_hygiene, 0)|`",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "payment": {
+            "description": "`2 * |min(payment_honesty, 0)|`",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "safety": {
+            "description": "`15 * |min(safety_standing, 0)|`",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "safety",
+          "hygiene",
+          "payment",
+          "answers"
         ],
         "type": "object"
       },
@@ -7067,6 +7224,32 @@
           },
           "reputation": {
             "$ref": "#/components/schemas/ReputationMetrics"
+          },
+          "reputation_breakdown": {
+            "$ref": "#/components/schemas/ReputationBreakdownDto",
+            "default": {
+              "answers": 0,
+              "base": 0,
+              "capped_at_49": false,
+              "extra_vouchers": 0,
+              "payments": 0,
+              "penalties": {
+                "answers": 0,
+                "hygiene": 0,
+                "payment": 0,
+                "safety": 0
+              },
+              "vouches": 0
+            },
+            "description": "Component breakdown explaining `reputation_score`."
+          },
+          "reputation_score": {
+            "default": 0,
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
           },
           "standing": {
             "$ref": "#/components/schemas/StandingTier",

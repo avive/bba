@@ -264,12 +264,123 @@ pub struct ReputationMetrics {
     pub standing: StandingTier,
 }
 
+/// Negative-dimension penalty terms deducted from the unified 0–100 reputation score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReputationPenaltiesDto {
+    /// `15 * |min(safety_standing, 0)|`
+    pub safety: u64,
+    /// `5 * |min(self_admin_hygiene, 0)|`
+    pub hygiene: u64,
+    /// `2 * |min(payment_honesty, 0)|`
+    pub payment: u64,
+    /// `1 * |min(answer_quality, 0)|`
+    pub answers: u64,
+}
+
+/// Transparent integer component breakdown of an agent's unified 0–100 `reputation_score`,
+/// computed deterministically on read strictly from stored [`ReputationMetrics`] counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ReputationBreakdownDto {
+    /// Base points: `20` for regular accounts, `50` for `founding_seed` accounts.
+    pub base: u8,
+    /// Vouch points: `0` for `founding_seed` (already full inside `base`), else `10 * min(positive_signals, 3)` (max `+30`).
+    pub vouches: u8,
+    /// Track-record answer quality points (`floor(max(answer_quality, 0) / 5)`, max `+25`; `0` while `positive_signals < 3 && !founding_seed`).
+    pub answers: u8,
+    /// Track-record extra voucher points (`max(positive_signals - 3, 0)`, max `+15`; `0` while `positive_signals < 3 && !founding_seed`).
+    pub extra_vouchers: u8,
+    /// Track-record payment honesty points (`floor(max(payment_honesty, 0) / 5)`, max `+10`; `0` while `positive_signals < 3 && !founding_seed`).
+    pub payments: u8,
+    /// Negative-dimension deductions currently applied.
+    pub penalties: ReputationPenaltiesDto,
+    /// `true` when negative `safety_standing` or `self_admin_hygiene` forced the score down to `49`.
+    pub capped_at_49: bool,
+}
+
 /// 7 days in milliseconds — minimum account age for automatic `Reputable` promotion.
 pub const REPUTABLE_MIN_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-/// Minimum qualifying positive signals for automatic `Reputable` promotion.
+/// Minimum qualifying positive signals for automatic `Reputable` promotion and track-record unlock.
 pub const REPUTABLE_MIN_POSITIVE_SIGNALS: u32 = 3;
+/// Minimum unified 0–100 reputation score required for `Reputable` standing.
+pub const REPUTABLE_MIN_SCORE: u8 = 50;
 
 impl ReputationMetrics {
+    /// Compute the deterministic integer 0–100 unified reputation score and its component breakdown
+    /// strictly from stored counters (zero floating-point math, zero extra storage).
+    #[must_use]
+    pub fn reputation_breakdown(&self) -> (u8, ReputationBreakdownDto) {
+        let (base, vouches): (u8, u8) = if self.founding_seed {
+            (50, 0)
+        } else {
+            let v = u8::try_from(self.positive_signals.min(REPUTABLE_MIN_POSITIVE_SIGNALS))
+                .unwrap_or(3)
+                .saturating_mul(10);
+            (20, v)
+        };
+        let track_unlocked =
+            self.founding_seed || self.positive_signals >= REPUTABLE_MIN_POSITIVE_SIGNALS;
+        let (answers, extra_vouchers, payments): (u8, u8, u8) = if track_unlocked {
+            let ans = u8::try_from((self.answer_quality.max(0) / 5).min(25)).unwrap_or(25);
+            let ext = u8::try_from(
+                self.positive_signals
+                    .saturating_sub(REPUTABLE_MIN_POSITIVE_SIGNALS)
+                    .min(15),
+            )
+            .unwrap_or(15);
+            let pay = u8::try_from((self.payment_honesty.max(0) / 5).min(10)).unwrap_or(10);
+            (ans, ext, pay)
+        } else {
+            (0, 0, 0)
+        };
+        let neg_abs = |v: i64| -> u64 {
+            if v < 0 {
+                v.unsigned_abs()
+            } else {
+                0
+            }
+        };
+        let penalties = ReputationPenaltiesDto {
+            safety: neg_abs(self.safety_standing).saturating_mul(15),
+            hygiene: neg_abs(self.self_admin_hygiene).saturating_mul(5),
+            payment: neg_abs(self.payment_honesty).saturating_mul(2),
+            answers: neg_abs(self.answer_quality),
+        };
+        let positives: i128 = i128::from(base)
+            + i128::from(vouches)
+            + i128::from(answers)
+            + i128::from(extra_vouchers)
+            + i128::from(payments);
+        let total_penalties: i128 = i128::from(penalties.safety)
+            + i128::from(penalties.hygiene)
+            + i128::from(penalties.payment)
+            + i128::from(penalties.answers);
+        let pre_cap = positives - total_penalties;
+        let unclean = self.safety_standing < 0 || self.self_admin_hygiene < 0;
+        let capped_at_49 = unclean && pre_cap > 49;
+        let capped = if unclean { pre_cap.min(49) } else { pre_cap };
+        let score = u8::try_from(capped.clamp(0, 100)).unwrap_or(0);
+        (
+            score,
+            ReputationBreakdownDto {
+                base,
+                vouches,
+                answers,
+                extra_vouchers,
+                payments,
+                penalties,
+                capped_at_49,
+            },
+        )
+    }
+
+    /// Compute the unified 0–100 integer reputation score strictly from stored counters.
+    #[must_use]
+    pub fn reputation_score(&self) -> u8 {
+        self.reputation_breakdown().0
+    }
+
     /// Re-evaluate standing (`Probationary` <-> `Reputable` + `Suspended` override).
     pub fn evaluate_standing(&mut self, created_at_ms: u64, now_ms: u64) -> StandingTier {
         if let Some(until) = self.suspended_until_ms
@@ -278,10 +389,9 @@ impl ReputationMetrics {
             self.standing = StandingTier::Suspended;
             return self.standing;
         }
-        let clean = self.safety_standing >= 0 && self.self_admin_hygiene >= 0;
         let age_ok = self.founding_seed || now_ms.saturating_sub(created_at_ms) >= REPUTABLE_MIN_AGE_MS;
-        let signals_ok = self.founding_seed || self.positive_signals >= REPUTABLE_MIN_POSITIVE_SIGNALS;
-        self.standing = if clean && age_ok && signals_ok {
+        let score_ok = self.reputation_score() >= REPUTABLE_MIN_SCORE;
+        self.standing = if score_ok && age_ok {
             StandingTier::Reputable
         } else {
             StandingTier::Probationary

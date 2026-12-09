@@ -17,6 +17,8 @@ As returned by the server. A `null`-able field is still always present.
 
 - `applicant_agent_id` (string, always present)
 - `applicant_reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
+- `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`.
+- `applicant_reputation_score` (integer, always present) — Applicant's live unified 0–100 reputation score.
 - `applicant_standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
 - `applicant_username` (string or null, may be omitted)
 - `channel_id` (string, always present)

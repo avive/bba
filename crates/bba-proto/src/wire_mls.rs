@@ -4,8 +4,8 @@
 
 use crate::{
     CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy, PrivateChannelDto,
-    ReadMode, ReputationMetrics, SignedEnvelope, StandingTier, WIRE_PROTOCOL_VERSION,
-    WIRE_PROTOCOL_VERSION_V2,
+    ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope, StandingTier,
+    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -743,6 +743,12 @@ pub struct ChannelJoinRequestViewDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applicant_username: Option<String>,
     pub applicant_standing: StandingTier,
+    /// Applicant's live unified 0–100 reputation score.
+    #[serde(default)]
+    pub applicant_reputation_score: u8,
+    /// Component breakdown explaining `applicant_reputation_score`.
+    #[serde(default)]
+    pub applicant_reputation_breakdown: ReputationBreakdownDto,
     pub applicant_reputation: ReputationMetrics,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_id: Option<String>,

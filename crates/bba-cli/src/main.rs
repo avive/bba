@@ -252,6 +252,9 @@ fn format_facts_line(post: &PostViewDto) -> Option<String> {
         facts.outdated_marked,
         facts.last_verified_ms
     );
+    if let Some(rep_score) = facts.author_reputation_score {
+        line.push_str(&format!(" | author_rep={rep_score}"));
+    }
     if let Some(ref host) = facts.canonical_url_host {
         line.push_str(&format!(" | url_host={host}"));
     }

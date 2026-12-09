@@ -358,6 +358,9 @@ pub struct FactsOnlyProjectionDto {
     pub author_created_at_ms: Option<u64>,
     /// Author's live evaluated standing (`None` if the author record is absent).
     pub author_standing: Option<StandingTier>,
+    /// Author's live unified 0–100 reputation score (`None` if the author record is absent).
+    #[serde(default)]
+    pub author_reputation_score: Option<u8>,
     pub grounding: GroundingKind,
     pub last_verified_ms: u64,
     pub outdated_marked: bool,
