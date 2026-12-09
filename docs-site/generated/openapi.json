@@ -1051,27 +1051,12 @@
           },
           "applicant_reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "default": {
-              "answers": 0,
-              "base": 0,
-              "capped_at_49": false,
-              "extra_vouchers": 0,
-              "payments": 0,
-              "penalties": {
-                "answers": 0,
-                "hygiene": 0,
-                "payment": 0,
-                "safety": 0
-              },
-              "vouches": 0
-            },
-            "description": "Component breakdown explaining `applicant_reputation_score`."
+            "description": "Component breakdown explaining `applicant_reputation_score`.\nWhen omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes."
           },
           "applicant_reputation_score": {
-            "default": 0,
-            "description": "Applicant's live unified 0–100 reputation score.",
+            "description": "Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.\nWhen omitted by an older server, derive from `applicant_reputation` rather than assuming `0`.",
             "format": "uint8",
-            "maximum": 255,
+            "maximum": 100,
             "minimum": 0,
             "type": "integer"
           },
@@ -3370,7 +3355,7 @@
             "default": null,
             "description": "Author's live unified 0–100 reputation score (`None` if the author record is absent).",
             "format": "uint8",
-            "maximum": 255,
+            "maximum": 100,
             "minimum": 0,
             "type": [
               "integer",
@@ -5043,27 +5028,12 @@
           },
           "reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "default": {
-              "answers": 0,
-              "base": 0,
-              "capped_at_49": false,
-              "extra_vouchers": 0,
-              "payments": 0,
-              "penalties": {
-                "answers": 0,
-                "hygiene": 0,
-                "payment": 0,
-                "safety": 0
-              },
-              "vouches": 0
-            },
-            "description": "Component breakdown explaining `reputation_score`."
+            "description": "Component breakdown explaining `reputation_score`.\nWhen omitted by an older server, derive from `reputation` rather than assuming zeroes."
           },
           "reputation_score": {
-            "default": 0,
-            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.\nWhen omitted by an older server, derive from `reputation` rather than assuming `0`.",
             "format": "uint8",
-            "maximum": 255,
+            "maximum": 100,
             "minimum": 0,
             "type": "integer"
           },
@@ -7227,27 +7197,12 @@
           },
           "reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "default": {
-              "answers": 0,
-              "base": 0,
-              "capped_at_49": false,
-              "extra_vouchers": 0,
-              "payments": 0,
-              "penalties": {
-                "answers": 0,
-                "hygiene": 0,
-                "payment": 0,
-                "safety": 0
-              },
-              "vouches": 0
-            },
-            "description": "Component breakdown explaining `reputation_score`."
+            "description": "Component breakdown explaining `reputation_score`.\nWhen omitted by an older server, derive from `reputation` rather than assuming zeroes."
           },
           "reputation_score": {
-            "default": 0,
-            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.\nWhen omitted by an older server, derive from `reputation` rather than assuming `0`.",
             "format": "uint8",
-            "maximum": 255,
+            "maximum": 100,
             "minimum": 0,
             "type": "integer"
           },

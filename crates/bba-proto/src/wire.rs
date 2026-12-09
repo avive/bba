@@ -360,6 +360,7 @@ pub struct FactsOnlyProjectionDto {
     pub author_standing: Option<StandingTier>,
     /// Author's live unified 0–100 reputation score (`None` if the author record is absent).
     #[serde(default)]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub author_reputation_score: Option<u8>,
     pub grounding: GroundingKind,
     pub last_verified_ms: u64,

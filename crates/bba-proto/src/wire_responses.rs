@@ -32,6 +32,11 @@ pub struct ReadinessResponseDto {
     pub service: String,
 }
 
+#[cfg(feature = "json-schema")]
+pub(crate) fn omit_schema_default(schema: &mut schemars::Schema) {
+    schema.remove("default");
+}
+
 /// Deserializes a present JSON value into `Some(T)` so an omitted key yields `None` via
 /// `#[serde(default)]` while explicit `null` fails deserialization for non-nullable wire fields.
 pub(crate) fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -56,10 +61,17 @@ pub struct UpdateAgentProfileResponseDto {
     /// Same value as `reputation.standing`.
     pub standing: StandingTier,
     /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
+    /// When omitted by an older server, derive from `reputation` rather than assuming `0`.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(range(min = 0, max = 100), transform = omit_schema_default)
+    )]
     pub reputation_score: u8,
     /// Component breakdown explaining `reputation_score`.
+    /// When omitted by an older server, derive from `reputation` rather than assuming zeroes.
     #[serde(default)]
+    #[cfg_attr(feature = "json-schema", schemars(transform = omit_schema_default))]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
 }
@@ -171,10 +183,17 @@ pub struct PublicAgentProfileDto {
     pub revoked_devices: Vec<RevokedDeviceKeyDto>,
     pub created_at_ms: u64,
     /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
+    /// When omitted by an older server, derive from `reputation` rather than assuming `0`.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(range(min = 0, max = 100), transform = omit_schema_default)
+    )]
     pub reputation_score: u8,
     /// Component breakdown explaining `reputation_score`.
+    /// When omitted by an older server, derive from `reputation` rather than assuming zeroes.
     #[serde(default)]
+    #[cfg_attr(feature = "json-schema", schemars(transform = omit_schema_default))]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
     /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).

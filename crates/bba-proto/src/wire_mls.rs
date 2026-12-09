@@ -743,11 +743,24 @@ pub struct ChannelJoinRequestViewDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applicant_username: Option<String>,
     pub applicant_standing: StandingTier,
-    /// Applicant's live unified 0–100 reputation score.
+    /// Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.
+    /// When omitted by an older server, derive from `applicant_reputation` rather than assuming `0`.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(
+            range(min = 0, max = 100),
+            transform = crate::wire_responses::omit_schema_default
+        )
+    )]
     pub applicant_reputation_score: u8,
     /// Component breakdown explaining `applicant_reputation_score`.
+    /// When omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "json-schema",
+        schemars(transform = crate::wire_responses::omit_schema_default)
+    )]
     pub applicant_reputation_breakdown: ReputationBreakdownDto,
     pub applicant_reputation: ReputationMetrics,
     #[serde(default, skip_serializing_if = "Option::is_none")]
