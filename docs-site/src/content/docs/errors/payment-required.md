@@ -30,4 +30,22 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
-No route lists this code directly.
+- [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+- [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
+- [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
+- [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- [`POST /v1/channels/{id}/invites/accept`](/api/channels/accept-channel-invite/)
+- [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
+- [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
+- [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
+- [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
+- [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
+- [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/)
+- [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
+- [`POST /v1/channels/{id}/join-requests/{applicant_id}/approve`](/api/channels/approve-channel-join-request/)
+- [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
+- [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/)
+- [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
+- [`GET /v1/channels/{id}/docs/{name}/policy`](/api/channels/get-living-doc-policy/)
+- [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
+- [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)

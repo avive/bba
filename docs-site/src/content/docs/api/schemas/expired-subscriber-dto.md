@@ -1,0 +1,31 @@
+---
+title: "ExpiredSubscriberDto"
+description: "Wire type ExpiredSubscriberDto: One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and still awaits a SysOp ML…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ExpiredSubscriberDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and still awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live against `chp:` so renewed or already-key-removed subscribers are automatically excluded).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `active_device_ids` (array of string, always present)
+- `agent_id` (string, always present)
+- `auto_dropped_at_ms` (integer or null, may be omitted)
+- `expires_at_ms` (integer, always present)
+
+## Used by
+
+- Field of [`ExpiredSubscribersResponseDto`](/api/schemas/expired-subscribers-response-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ExpiredSubscriberDto`
+- [REST API overview](/api/)

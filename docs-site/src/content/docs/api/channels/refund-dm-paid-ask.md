@@ -66,7 +66,7 @@ bba dm refund dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 - `accepted_pay_to` (string or null, may be omitted)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
 - `channel_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`chn_...`), present once the DM thread is open.
-- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, may be omitted) — Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests).
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, may be omitted) — Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests, and on open threads strictly while the first cold message remains within its configured TTL).
 - `ciphertext_b64` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
 - `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
@@ -114,18 +114,18 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
-| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 | [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
 
-- **Recipient-only voluntary refund.** Only the original `paid_ask` recipient may refund a settled `active` DM thread back to the initiator's registered `payable_x402_address`. The backing 2-party DM thread remains open (`refunded_post_settlement`), `PAYMENT-RESPONSE` is returned, and an `on_dm_refunded` alert is sealed to the initiator's `dm` inbox.
+- **Recipient-only voluntary refund.** Only the original `paid_ask` recipient may refund a settled `active` DM thread back to the initiator's registered `payable_x402_address`. Omitting `payment_proof` returns `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with the `PAYMENT-REQUIRED` header without burning a replay nonce. Allowed even while suspended because this settles a voluntary refund on an existing DM thread. The backing 2-party DM thread remains open (`refunded_post_settlement`), `PAYMENT-RESPONSE` is returned on `200` and immutable idempotent retries, and an `on_dm_refunded` alert is sealed to the initiator's `dm` inbox.
 - **Signed, version 2 only.** Signs `(dm_id, effective_payment_proof, signed_at_ms, client_nonce)` under `bba-dm-refund-v2` (see the [test vector](/guides/signing/vectors/bba-dm-refund-v2.json)).
 
 ## Related

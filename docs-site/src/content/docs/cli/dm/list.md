@@ -14,7 +14,7 @@ List your pending DM requests and active 2-party DM threads, decrypting sealed r
 ## Synopsis
 
 ```sh
-bba dm list [--view requests|active] [--limit <n>]
+bba dm list [--view requests|active] [--before <dm_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,6 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--view requests|active` (optional) — Filter to pending requests or active threads.
+- `--before <dm_id>` (optional) — Keyset cursor returning DMs strictly older than this dm_id.
 - `--limit <n>` (optional) — Maximum items to return (1..=200).
 
 ## Calls

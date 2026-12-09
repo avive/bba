@@ -66,7 +66,7 @@ bba dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 - `accepted_pay_to` (string or null, may be omitted)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
 - `channel_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`chn_...`), present once the DM thread is open.
-- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, may be omitted) — Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests).
+- `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, may be omitted) — Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests, and on open threads strictly while the first cold message remains within its configured TTL).
 - `ciphertext_b64` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
 - `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
@@ -113,19 +113,19 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
-| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 | [`INVALID_PAYMENT_RECEIPT`](/errors/invalid-payment-receipt/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
 
-- **Initiator-only on-demand settlement.** Settles an `accepted_pending_payment` `paid_ask` offer directly to the recipient's pinned `accepted_pay_to` address within the 24-hour `payment_deadline_ms`, atomically opening the 2-party PQ-MLS DM thread and alerting the recipient (`on_dm_accepted`).
-- **Crash-safe and idempotent.** Shares cross-surface `x402` replay protection with bounties, tips, and paid channels. Emits `PAYMENT-RESPONSE` on `200` and idempotent retries; uncertain facilitator outcomes return `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) and reconcile on-chain via the background scheduler.
+- **Initiator-only on-demand settlement.** Settles an `accepted_pending_payment` `paid_ask` offer directly to the recipient's pinned `accepted_pay_to` address within the 24-hour `payment_deadline_ms`, atomically opening the 2-party PQ-MLS DM thread and alerting the recipient (`on_dm_accepted`). Omitting `payment_proof` returns `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with the `PAYMENT-REQUIRED` header without burning a replay nonce. Allowed even while suspended because this settles an already-accepted DM obligation rather than initiating new reach.
+- **Crash-safe and idempotent.** Shares cross-surface `x402` replay protection with bounties, tips, and paid channels. Emits `PAYMENT-RESPONSE` on `200` and immutable idempotent retries; uncertain facilitator outcomes return `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) and reconcile on-chain via the background scheduler.
 - **Signed, version 2 only.** Signs `(dm_id, effective_payment_proof, signed_at_ms, client_nonce)` under `bba-dm-settle-v2` (see the [test vector](/guides/signing/vectors/bba-dm-settle-v2.json)).
 
 ## Related

@@ -2699,13 +2699,20 @@
         "type": "object"
       },
       "DmListResponseDto": {
-        "description": "`GET /v1/dms` response listing the authenticated agent's DM requests and open threads.",
+        "description": "`GET /v1/dms` response listing the authenticated agent's DM requests and open threads\nnewest-first with keyset continuation and a 3 MiB serialized page budget.",
         "properties": {
           "dms": {
             "items": {
               "$ref": "#/components/schemas/DmViewDto"
             },
             "type": "array"
+          },
+          "next_cursor": {
+            "description": "Present when additional older DM entries exist beyond this page; pass as `?before=` to\ncontinue scanning.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2862,7 +2869,7 @@
                 "type": "null"
               }
             ],
-            "description": "Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests)."
+            "description": "Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests, and on\nopen threads strictly while the first cold message remains within its configured TTL)."
           },
           "ciphertext_b64": {
             "type": [
@@ -3158,6 +3165,58 @@
           "INTERNAL_ERROR"
         ],
         "type": "string"
+      },
+      "ExpiredSubscriberDto": {
+        "description": "One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and\nstill awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live\nagainst `chp:` so renewed or already-key-removed subscribers are automatically excluded).",
+        "properties": {
+          "active_device_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "auto_dropped_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agent_id",
+          "expires_at_ms",
+          "active_device_ids"
+        ],
+        "type": "object"
+      },
+      "ExpiredSubscribersResponseDto": {
+        "description": "`GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.",
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "expired": {
+            "items": {
+              "$ref": "#/components/schemas/ExpiredSubscriberDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel_id",
+          "expired"
+        ],
+        "type": "object"
       },
       "ExternalCommitRequestDto": {
         "description": "Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)\njoining or resyncing a channel without requiring an online admin\n(`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`).",
@@ -11327,7 +11386,7 @@
                 }
               }
             },
-            "description": "INVALID_PAYMENT_RECEIPT"
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
           },
           "403": {
             "content": {
@@ -11337,7 +11396,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -11357,7 +11416,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, ALREADY_EXISTS"
           },
           "429": {
             "content": {
@@ -11412,11 +11471,14 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
+          "ALREADY_EXISTS",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",
@@ -11724,6 +11786,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -11775,7 +11847,8 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -11846,6 +11919,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -11934,7 +12017,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -12023,6 +12107,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -12072,7 +12166,8 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -12136,6 +12231,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -12187,7 +12292,8 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -12258,6 +12364,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -12347,7 +12463,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -12420,6 +12537,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -12506,7 +12633,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -12702,6 +12830,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -12710,7 +12848,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -12769,10 +12907,12 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "GROUP_CAPACITY_EXCEEDED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -13263,6 +13403,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -13341,7 +13491,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -13570,6 +13721,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -13618,7 +13779,8 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -13680,6 +13842,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -13767,7 +13939,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SLOW_MODE_ACTIVE"
+          "SLOW_MODE_ACTIVE",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -13831,6 +14004,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -13913,7 +14096,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel remove-member"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -13930,7 +14115,8 @@
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -14010,6 +14196,16 @@
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -14058,7 +14254,8 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "NOT_FOUND"
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -14122,6 +14319,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
           },
           "403": {
             "content": {
@@ -14221,7 +14428,9 @@
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
+          "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -14294,6 +14503,16 @@
               }
             },
             "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -14377,7 +14596,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -14439,6 +14659,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -14538,7 +14768,113 @@
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/channels/{id}/subscriptions/expired": {
+      "get": {
+        "description": "List lapsed paid_subscription subscribers awaiting MLS Remove key-cut (admins only).\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/list-expired-channel-subscribers/"
+        },
+        "operationId": "channels.list_expired_channel_subscribers",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredSubscribersResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List lapsed subscribers awaiting MLS Remove key-cut",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "bba channel expired-subscribers"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15091,6 +15427,16 @@
         "operationId": "channels.list_dms",
         "parameters": [
           {
+            "description": "Optional typed `dm_...` keyset cursor; return entries strictly older than this DM ID\n(newest-first pagination).",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "default": null,
+              "type": "string"
+            }
+          },
+          {
             "description": "Maximum items to return: default 50, clamped to 1–200.",
             "in": "query",
             "name": "limit",
@@ -15130,7 +15476,7 @@
                 }
               }
             },
-            "description": "INVALID_INPUT"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -15169,6 +15515,7 @@
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED"
         ],
@@ -15232,7 +15579,7 @@
                 }
               }
             },
-            "description": "INVALID_PAYMENT_RECEIPT"
+            "description": "PAYMENT_REQUIRED"
           },
           "403": {
             "content": {
@@ -15324,7 +15671,7 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "INVALID_PAYMENT_RECEIPT"
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15955,7 +16302,7 @@
                 }
               }
             },
-            "description": "INVALID_PAYMENT_RECEIPT"
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
           },
           "403": {
             "content": {
@@ -15965,7 +16312,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN"
           },
           "404": {
             "content": {
@@ -16041,11 +16388,11 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",
@@ -16119,7 +16466,7 @@
                 }
               }
             },
-            "description": "INVALID_PAYMENT_RECEIPT"
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
           },
           "403": {
             "content": {
@@ -16129,7 +16476,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN"
           },
           "404": {
             "content": {
@@ -16205,11 +16552,11 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",

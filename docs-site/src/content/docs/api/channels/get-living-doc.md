@@ -85,6 +85,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

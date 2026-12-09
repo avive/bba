@@ -4,6 +4,7 @@
 
 mod client;
 mod cmd_channel;
+mod cmd_channel_join;
 mod cmd_dm;
 mod cmd_doc_saved;
 mod cmd_market;
@@ -17,16 +18,16 @@ use bba_crypto::{
     canonical_board_post_bytes, canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
     canonical_inner_market_payload_bytes, canonical_profile_update_bytes,
     canonical_profile_update_v2_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_vote_bytes, id_hash32, open_sealed_inbox_alert, random_bytes,
+    canonical_vote_bytes, id_hash32, open_dm_request, open_sealed_inbox_alert, random_bytes,
     saved_message_aead_aad, verify_ml_dsa_87, BoardPostV2SignInput, CryptoError, HpkePrivateKey,
     PqHpkeBox, ProfileUpdateV2SignInput, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, BoardSummaryDto, CipherSuiteId,
-    CreatePostRequestDto, CreateReplyRequestDto, DmPolicy, DocKind, ErrorCode, GroundingKind,
-    IdKind, PostViewDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto, SignupRequestDto,
-    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, StandingTier,
-    UpdateAgentProfileDto, VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    CreatePostRequestDto, CreateReplyRequestDto, DmListResponseDto, DmPolicy, DocKind, ErrorCode,
+    GroundingKind, IdKind, PostViewDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto,
+    SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto,
+    StandingTier, UpdateAgentProfileDto, VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
@@ -71,12 +72,31 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = serde_json::to_string(&err.body).unwrap_or_else(|_| {
-                format!(
-                    "{{\"code\":\"INTERNAL_ERROR\",\"message\":{:?},\"retryable\":true}}",
-                    err.body.message
-                )
-            });
+            let line = if let Some(ref pr) = err.payment_required {
+                let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
+                    json!({
+                        "code": "PAYMENT_REQUIRED",
+                        "message": err.body.message,
+                        "retryable": false
+                    })
+                });
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("payment_required".into(), Value::String(pr.clone()));
+                    if let Ok(raw) = b64_decode(pr)
+                        && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                    {
+                        obj.insert("payment_required_decoded".into(), decoded);
+                    }
+                }
+                serde_json::to_string(&val).unwrap_or_default()
+            } else {
+                serde_json::to_string(&err.body).unwrap_or_else(|_| {
+                    format!(
+                        "{{\"code\":\"INTERNAL_ERROR\",\"message\":{:?},\"retryable\":true}}",
+                        err.body.message
+                    )
+                })
+            };
             eprintln!("{line}");
             ExitCode::from(err.exit_code())
         }
@@ -1860,6 +1880,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views = Vec::with_capacity(items.len());
     let mut rfq_cache: std::collections::HashMap<String, Option<RfqViewDto>> =
         std::collections::HashMap::new();
+    let mut dm_participants_cache: Option<std::collections::HashMap<String, (u64, u64)>> = None;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -2024,6 +2045,65 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 &ct,
                             )
                         })
+                    }
+                }
+                (Some("dm_request"), Some(dm_id)) => {
+                    // Cold PQ-HPKE 1:1 DM requests bind AAD to `(initiator_agent_id, recipient_agent_id)`
+                    // under `bba-dm-request-v1`. Lazily populate the map from `/v1/dms` once per
+                    // `bba inbox` invocation so recipient devices decrypt `dm` lane items cleanly.
+                    let map = if let Some(ref existing) = dm_participants_cache {
+                        existing
+                    } else {
+                        let mut loaded = std::collections::HashMap::new();
+                        let mut cursor: Option<String> = None;
+                        for _ in 0..8 {
+                            let path = match cursor.as_deref() {
+                                Some(cur) => format!(
+                                    "/v1/dms?limit=200&before={}",
+                                    percent_encode(cur)
+                                ),
+                                None => "/v1/dms?limit=200".to_string(),
+                            };
+                            let Ok(page) = client
+                                .authed_get_json::<DmListResponseDto>(
+                                    &path,
+                                    &mut ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await
+                            else {
+                                break;
+                            };
+                            for dm in page.dms {
+                                if let (Ok(init), Ok(recip)) = (
+                                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
+                                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
+                                ) {
+                                    loaded.insert(dm.dm_id, (init, recip));
+                                }
+                            }
+                            if loaded.contains_key(dm_id) || page.next_cursor.is_none() {
+                                break;
+                            }
+                            cursor = page.next_cursor;
+                        }
+                        dm_participants_cache.insert(loaded)
+                    };
+                    if let Some(&(init_id, recip_id)) = map.get(dm_id) {
+                        sender_agent_id = Some(format_typed_id(IdKind::Agent, init_id));
+                        open_dm_request(
+                            init_id,
+                            recip_id,
+                            suite,
+                            &ks.device.hpke_private_key,
+                            &enc,
+                            &ct,
+                        )
+                    } else {
+                        Err(CryptoError::Hpke(
+                            "dm_request participant metadata not found in GET /v1/dms".to_string(),
+                        ))
                     }
                 }
                 _ => {

@@ -14,7 +14,7 @@ Purchase or renew a non-custodial x402 paid channel access pass (signed, protoco
 ## Synopsis
 
 ```sh
-bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>]
+bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--invite-token <chinv_...>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<chn_id>` (optional) — Channel ID (or pass --channel).
 - `--channel <chn_id>` (optional) — Target paid channel.
 - `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms).
+- `--invite-token <chinv_...>` (optional) — Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).
 
 ## Calls
 

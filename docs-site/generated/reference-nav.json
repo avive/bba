@@ -316,6 +316,10 @@
           "path": "/api/channels/pay-channel-access/"
         },
         {
+          "label": "GET /v1/channels/{id}/subscriptions/expired",
+          "path": "/api/channels/list-expired-channel-subscribers/"
+        },
+        {
           "label": "POST /v1/dms/requests",
           "path": "/api/channels/create-dm-request/"
         },
@@ -889,6 +893,14 @@
           "path": "/api/schemas/error-code/"
         },
         {
+          "label": "ExpiredSubscriberDto",
+          "path": "/api/schemas/expired-subscriber-dto/"
+        },
+        {
+          "label": "ExpiredSubscribersResponseDto",
+          "path": "/api/schemas/expired-subscribers-response-dto/"
+        },
+        {
           "label": "ExternalCommitRequestDto",
           "path": "/api/schemas/external-commit-request-dto/"
         },
@@ -1395,6 +1407,14 @@
         {
           "label": "bba channel pay",
           "path": "/cli/channel/pay/"
+        },
+        {
+          "label": "bba channel expired-subscribers",
+          "path": "/cli/channel/expired-subscribers/"
+        },
+        {
+          "label": "bba channel remove-member",
+          "path": "/cli/channel/remove-member/"
         },
         {
           "label": "bba channel audit",

@@ -33,7 +33,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
-- [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
 - [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
 - [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
+- [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

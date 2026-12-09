@@ -1406,10 +1406,149 @@
           "env": null,
           "example": "proof",
           "description": "x402 v2 payment proof (omit to discover 402 payment terms)."
+        },
+        {
+          "name": "--invite-token",
+          "value": "<chinv_...>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
+          "description": "Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token)."
         }
       ],
       "api": [
         "POST /v1/channels/{id}/access/pay"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "expired-subscribers"
+      ],
+      "summary": "List lapsed paid_subscription subscribers awaiting an MLS Remove key-cut commit (admins only).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Target paid_subscription channel."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/subscriptions/expired"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "remove-member"
+      ],
+      "summary": "Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--agent",
+          "value": "<agt_id>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Member agent ID to remove (repeatable)."
+        },
+        {
+          "name": "--expected-epoch",
+          "value": "<n>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "4",
+          "description": "Expected current MLS epoch for optimistic CAS."
+        },
+        {
+          "name": "--commit-file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "remove.commit.bin",
+          "description": "Path to raw MLS Remove commit ciphertext bytes (mutually exclusive with --commit-b64)."
+        },
+        {
+          "name": "--commit-b64",
+          "value": "<base64>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "AQIDBA==",
+          "description": "Base64-encoded MLS Remove commit ciphertext bytes (mutually exclusive with --commit-file)."
+        },
+        {
+          "name": "--group-info-file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "next.group_info.bin",
+          "description": "Optional next-epoch RFC 9420 GroupInfo bytes (signed automatically under bba-mls-group-info-v2)."
+        },
+        {
+          "name": "--ratchet-tree-file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "next.ratchet_tree.bin",
+          "description": "Optional out-of-band next-epoch RatchetTree bytes paired with --group-info-file."
+        },
+        {
+          "name": "--new-active-device-leaves",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "2",
+          "description": "Optional active leaf count after removal (derived from GroupInfo tree when supplied)."
+        }
+      ],
+      "api": [
+        "POST /v1/channels/{id}/mls/commit"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -1731,6 +1870,16 @@
           "env": null,
           "example": "requests",
           "description": "Filter to pending requests or active threads."
+        },
+        {
+          "name": "--before",
+          "value": "<dm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Keyset cursor returning DMs strictly older than this dm_id."
         },
         {
           "name": "--limit",

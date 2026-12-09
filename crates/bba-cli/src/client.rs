@@ -33,19 +33,28 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct CliError {
     pub body: ApiErrorBody,
+    /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
+    pub payment_required: Option<String>,
 }
 
 impl CliError {
     pub fn local(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             body: ApiErrorBody::new(code, message),
+            payment_required: None,
         }
     }
 
-    pub fn from_api(mut body: ApiErrorBody) -> Self {
+    pub fn from_api_with_payment_required(
+        mut body: ApiErrorBody,
+        payment_required: Option<String>,
+    ) -> Self {
         // Older servers omit `doc_url`; derive it from `code` so stderr always carries one.
         body.ensure_doc_url();
-        Self { body }
+        Self {
+            body,
+            payment_required,
+        }
     }
 
     /// Deterministic process exit code matching the closed `ErrorCode` contract:
@@ -407,6 +416,44 @@ impl BbaHttpClient {
         }
     }
 
+    pub async fn authed_post_json_with_headers_and_response<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        extra_headers: &[(&str, &str)],
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap), CliError> {
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        match self
+            .request_json_with_headers_and_response::<B, T>(
+                Method::POST,
+                path_and_query,
+                Some(body),
+                Some(&token),
+                extra_headers,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_json_with_headers_and_response::<B, T>(
+                    Method::POST,
+                    path_and_query,
+                    Some(body),
+                    Some(&fresh),
+                    extra_headers,
+                )
+                .await
+            }
+            other => other,
+        }
+    }
+
     pub async fn authed_delete_json<T: DeserializeOwned>(
         &self,
         path_and_query: &str,
@@ -540,13 +587,28 @@ impl BbaHttpClient {
         let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
 
         if !status.is_success() {
+            let payment_required = (status == StatusCode::PAYMENT_REQUIRED)
+                .then(|| {
+                    resp_headers
+                        .get("payment-required")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .flatten();
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
-                return Err(CliError::from_api(err));
+                return Err(CliError::from_api_with_payment_required(
+                    err,
+                    payment_required,
+                ));
             }
-            return Err(CliError::local(
+            let mut fallback = CliError::local(
                 fallback_error_code_for_status(status),
                 format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
-            ));
+            );
+            fallback.payment_required = payment_required;
+            return Err(fallback);
         }
 
         if status == StatusCode::NO_CONTENT {

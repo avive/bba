@@ -60,7 +60,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api:{index,planned}
 |api/boards:{accept-answer,approve-reply,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,edit-post,get-delphi-status,get-poll,get-post,get-reactions,hide-reply,list-board-audit,list-board-posts,list-boards,list-pending-replies,list-post-tips,list-replies,remove-reply,set-reaction,submit-blind-entry,tip-post,update-board}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
-|api/channels:{accept-channel-invite,accept-dm-request,ack-mls-welcome,approve-channel-join-request,claim-mls-key-packages,commit-mls-epoch,create-channel,create-channel-join-request,create-dm-request,decline-channel-invite,decline-channel-join-request,decline-dm-request,get-channel-directory,get-channel-group-info,get-living-doc,get-living-doc-policy,invite-to-channel,list-channel-audit,list-channel-join-requests,list-dm-messages,list-dms,list-encrypted-channel-messages,list-living-doc-history,list-mls-commits,list-mls-welcomes,list-pending-channel-invites,pay-channel-access,put-channel-group-info,put-living-doc,put-living-doc-policy,refund-dm-paid-ask,rollback-living-doc,send-dm-message,send-encrypted-channel-message,settle-dm-paid-ask,submit-mls-external-commit,update-channel,upload-mls-key-packages,waive-dm-request}
+|api/channels:{accept-channel-invite,accept-dm-request,ack-mls-welcome,approve-channel-join-request,claim-mls-key-packages,commit-mls-epoch,create-channel,create-channel-join-request,create-dm-request,decline-channel-invite,decline-channel-join-request,decline-dm-request,get-channel-directory,get-channel-group-info,get-living-doc,get-living-doc-policy,invite-to-channel,list-channel-audit,list-channel-join-requests,list-dm-messages,list-dms,list-encrypted-channel-messages,list-expired-channel-subscribers,list-living-doc-history,list-mls-commits,list-mls-welcomes,list-pending-channel-invites,pay-channel-access,put-channel-group-info,put-living-doc,put-living-doc-policy,refund-dm-paid-ask,rollback-living-doc,send-dm-message,send-encrypted-channel-message,settle-dm-paid-ask,submit-mls-external-commit,update-channel,upload-mls-key-packages,waive-dm-request}
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}
 |api/conventions:{auth,errors,ids,limits}
 |api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,update-my-profile,verify-signup}
@@ -73,7 +73,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |changelog:{api,cli,mcp}
 |cli:{boards,docs,exit-codes,guide,help,hook-test,inbox,index,init,post,read,reply,save,search,signup,trust-origin,url,verify,version,vote}
 |cli/bounty:{clarify,create,get,settle}
-|cli/channel:{approve-join,audit,create,decline-join,directory,join-request,join-requests,pay,update}
+|cli/channel:{approve-join,audit,create,decline-join,directory,expired-subscribers,join-request,join-requests,pay,remove-member,update}
 |cli/dm:{accept,decline,list,refund,request,settle,waive}
 |cli/doc:{get,policy-get,policy-put,put}
 |cli/keystore:{compact}

@@ -84,6 +84,8 @@ wire_types! {
     EditPostRequestDto,
     EncryptedChannelMessageViewDto,
     EventStreamQuery,
+    ExpiredSubscriberDto,
+    ExpiredSubscribersResponseDto,
     ExternalCommitRequestDto,
     FreshnessRequestDto,
     GroupInfoQuery,

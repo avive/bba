@@ -225,6 +225,7 @@ async fn cmd_dm_request(
 
 async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut view: Option<String> = None;
+    let mut before: Option<String> = None;
     let mut limit: Option<usize> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -240,6 +241,12 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }
                 view = Some(v);
             }
+            Long("before") => {
+                let raw = next_str(parser)?;
+                parse_typed_id(IdKind::Dm, &raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                before = Some(raw);
+            }
             Long("limit") => limit = Some(next_parse(parser)?),
             other => {
                 return Err(bad_input(format!(
@@ -252,25 +259,45 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let self_device_id = ks.device_id.clone().unwrap_or_default();
-    let mut path = "/v1/dms".to_string();
-    let mut sep = '?';
-    if let Some(v) = view {
-        path.push(sep);
-        path.push_str(&format!("view={v}"));
-        sep = '&';
-    }
-    if let Some(l) = limit {
-        path.push(sep);
-        path.push_str(&format!("limit={l}"));
-    }
+    let target_limit = limit.unwrap_or(50).clamp(1, 200);
+    const MAX_DM_FOLLOW_PAGES: usize = 8;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let resp: DmListResponseDto = client
-        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-        .await?;
+    let mut all_dms: Vec<DmViewDto> = Vec::new();
+    let mut cur_before = before;
+    let mut final_next_cursor: Option<String> = None;
+    for _ in 0..MAX_DM_FOLLOW_PAGES {
+        let remaining = target_limit.saturating_sub(all_dms.len());
+        if remaining == 0 {
+            break;
+        }
+        let mut path = format!("/v1/dms?limit={remaining}");
+        if let Some(ref v) = view {
+            path.push_str(&format!("&view={v}"));
+        }
+        if let Some(ref cur) = cur_before {
+            path.push_str(&format!("&before={}", percent_encode(cur)));
+        }
+        let resp: DmListResponseDto = client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        let page_empty = resp.dms.is_empty();
+        all_dms.extend(resp.dms);
+        final_next_cursor = resp.next_cursor;
+        if page_empty || all_dms.len() >= target_limit {
+            break;
+        }
+        let Some(ref nc) = final_next_cursor else {
+            break;
+        };
+        if cur_before.as_deref() == Some(nc.as_str()) {
+            break;
+        }
+        cur_before = Some(nc.clone());
+    }
 
-    let mut out_items: Vec<Value> = Vec::with_capacity(resp.dms.len());
-    for dm in resp.dms {
+    let mut out_items: Vec<Value> = Vec::with_capacity(all_dms.len());
+    for dm in all_dms {
         let mut val = serde_json::to_value(&dm).unwrap_or_else(|_| json!({}));
         let init_raw = parse_typed_id(IdKind::Agent, &dm.initiator_agent_id).ok();
         let recip_raw = parse_typed_id(IdKind::Agent, &dm.recipient_agent_id).ok();
@@ -304,13 +331,15 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     &ek,
                     &ct,
                 )
-                && let Ok(text) = String::from_utf8(plain)
+                && let Ok(raw_text) = String::from_utf8(plain)
             {
-                let patterns = scan_local_prompt_injection(&text);
+                let clean = sanitize_pure_text(&raw_text)
+                    .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into());
+                let patterns = scan_local_prompt_injection(&clean);
                 let display = if opts.unsafe_raw {
-                    text
+                    clean
                 } else {
-                    frame_untrusted_field(&format!("{}:request", dm.dm_id), &text)?
+                    frame_untrusted_field(&format!("{}:request", dm.dm_id), &clean)?
                 };
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("decrypted_body".to_string(), Value::String(display));
@@ -324,10 +353,13 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         out_items.push(val);
     }
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({ "dms": out_items })).unwrap_or_default()
-    );
+    let mut root = json!({ "dms": out_items });
+    if let Some(nc) = final_next_cursor
+        && let Some(obj) = root.as_object_mut()
+    {
+        obj.insert("next_cursor".to_string(), Value::String(nc));
+    }
+    println!("{}", serde_json::to_string_pretty(&root).unwrap_or_default());
     Ok(())
 }
 
@@ -458,9 +490,31 @@ async fn cmd_dm_payment(
     };
     let client = BbaHttpClient::new(&opts.server_url);
     let path = format!("/v1/dms/{}/{label}", percent_encode(&dm_id_str));
-    let resp: DmViewDto = client
-        .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
+    let (resp, resp_headers): (DmViewDto, _) = client
+        .authed_post_json_with_headers_and_response(
+            &path,
+            &req,
+            &[],
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+    if let Some(pr) = resp_headers
+        .get("payment-response")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("payment_response".into(), Value::String(pr.to_string()));
+        if let Ok(raw) = b64_decode(pr)
+            && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+        {
+            obj.insert("payment_response_decoded".into(), decoded);
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }

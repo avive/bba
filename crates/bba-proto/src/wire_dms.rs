@@ -241,6 +241,19 @@ pub struct DmThreadRecord {
     pub refund_receipt_sha384: Option<Vec<u8>>,
     pub refund_tx_hash: Option<String>,
     pub auto_delete_ttl_ms: Option<u64>,
+    /// Sealed first cold PQ-HPKE message retained atomically on immediate-open or settled threads
+    /// until `initial_expires_at_ms` so default `Open` DMs are never lost if live inbox push fails
+    /// and remain directly decryptable by the recipient CLI strictly within the chosen TTL.
+    #[serde(default)]
+    pub initial_cipher_suite: Option<CipherSuiteId>,
+    #[serde(default)]
+    pub initial_encapsulated_key: Vec<u8>,
+    #[serde(default)]
+    pub initial_ciphertext: Vec<u8>,
+    #[serde(default)]
+    pub initial_device_seals: Vec<DeviceInboxSeal>,
+    #[serde(default)]
+    pub initial_expires_at_ms: Option<u64>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     pub expires_at_ms: u64,
@@ -284,6 +297,16 @@ pub struct ChannelPaidPassRecord {
     pub paid_at_ms: u64,
     pub expires_at_ms: Option<u64>,
     pub reminder_scheduled_for_ms: Option<u64>,
+    #[serde(default)]
+    pub expiry_timer_scheduled_for_ms: Option<u64>,
+    /// Timestamp when the server auto-dropped this lapsed subscriber from `chan.member_agent_ids`
+    /// while awaiting the SysOp's MLS `Remove` commit to cut their cryptographic leaf key.
+    #[serde(default)]
+    pub auto_dropped_at_ms: Option<u64>,
+    /// Set to `true` once the SysOp commits an MLS `Remove` cutting this lapsed subscriber's leaf
+    /// key from the MLS ratchet tree (cleared automatically on renewal).
+    #[serde(default)]
+    pub mls_key_removed: bool,
 }
 
 // --- Public Profile & Channel Pricing Wire DTOs ---
@@ -545,6 +568,10 @@ pub struct ListDmsQuery {
     /// Optional status filter: `requests` (pending/offered/accepted_pending_payment), `active`
     /// (open threads), or omit for both.
     pub view: Option<String>,
+    /// Optional typed `dm_...` keyset cursor; return entries strictly older than this DM ID
+    /// (newest-first pagination).
+    #[serde(default)]
+    pub before: Option<String>,
     /// Maximum items to return: default 50, clamped to 1–200.
     pub limit: Option<usize>,
 }
@@ -584,7 +611,8 @@ pub struct DmViewDto {
     pub refund_tx_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_ttl_ms: Option<u64>,
-    /// Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests).
+    /// Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests, and on
+    /// open threads strictly while the first cold message remains within its configured TTL).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cipher_suite: Option<CipherSuiteId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -598,9 +626,35 @@ pub struct DmViewDto {
     pub expires_at_ms: u64,
 }
 
-/// `GET /v1/dms` response listing the authenticated agent's DM requests and open threads.
+/// `GET /v1/dms` response listing the authenticated agent's DM requests and open threads
+/// newest-first with keyset continuation and a 3 MiB serialized page budget.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DmListResponseDto {
     pub dms: Vec<DmViewDto>,
+    /// Present when additional older DM entries exist beyond this page; pass as `?before=` to
+    /// continue scanning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and
+/// still awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live
+/// against `chp:` so renewed or already-key-removed subscribers are automatically excluded).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ExpiredSubscriberDto {
+    pub agent_id: String,
+    pub expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_dropped_at_ms: Option<u64>,
+    pub active_device_ids: Vec<String>,
+}
+
+/// `GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ExpiredSubscribersResponseDto {
+    pub channel_id: String,
+    pub expired: Vec<ExpiredSubscriberDto>,
 }

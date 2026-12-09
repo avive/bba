@@ -1,0 +1,451 @@
+//! Channel join-request queue CLI handlers (`bba channel join-request|join-requests|approve-join|decline-join`),
+//! enforcing PQ-HPKE multi-device admin sealing on join notes and `NonceFence` + prompt-injection scanning on review.
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::keystore::load_keystore;
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
+    channel_join_note_aead_aad, random_bytes, HpkePrivateKey, HpkePublicKey, PqHpkeBox,
+    SavedDeviceSealSignItem, CHANNEL_JOIN_NOTE_HPKE_INFO,
+};
+use bba_proto::{
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelDirectoryCardDto,
+    ChannelJoinRequestsResponseDto, CipherSuiteId, CreateChannelJoinRequestDto, DeviceInboxSealDto,
+    ErrorCode, IdKind, JoinRequestResolution, PublicAgentProfileDto, ResolveChannelJoinRequestDto,
+    ResolveChannelJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
+use lexopt::prelude::*;
+use serde_json::{json, Value};
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+pub(crate) async fn cmd_channel_join_request(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    let mut invite_token: Option<String> = None;
+    let mut note: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel = Some(next_str(parser)?),
+            Long("invite-token") => invite_token = Some(next_str(parser)?),
+            Long("note") => note = Some(next_str(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel join-request: {other:?}"
+                )));
+            }
+        }
+    }
+    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
+    let clean_note = match note {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    type SealedNoteItem = (u64, String, CipherSuiteId, Vec<u8>, Vec<u8>);
+    let mut sealed_items: Vec<SealedNoteItem> = Vec::new();
+    if let Some(ref plain_note) = clean_note {
+        let mut extra_headers: Vec<(&str, &str)> = Vec::new();
+        if let Some(ref tok) = invite_token {
+            extra_headers.push(("x-bba-invite-token", tok.as_str()));
+        }
+        let dir: ChannelDirectoryCardDto = client
+            .get_json_with_headers(
+                &format!(
+                    "/v1/channels/{}/directory?mode=facts_only",
+                    percent_encode(&channel)
+                ),
+                None,
+                &extra_headers,
+            )
+            .await
+            .map_err(|mut e| {
+                e.body.message = format!(
+                    "cannot encrypt --note without channel directory admin lookup (`{channel}`): {}",
+                    e.body.message
+                );
+                e
+            })?;
+        // Seal to SysOp first, then co-admins (up to 16 device seals, bounded by the 64 KiB
+        // aggregate server limit) so any channel admin can review the encrypted join note.
+        let mut admin_ids: Vec<String> = Vec::new();
+        if dir.admin_agent_ids.is_empty() {
+            admin_ids.push(dir.sysop_agent_id.clone());
+        } else {
+            for id in &dir.admin_agent_ids {
+                if !admin_ids.contains(id) {
+                    admin_ids.push(id.clone());
+                }
+            }
+            if !admin_ids.contains(&dir.sysop_agent_id) {
+                admin_ids.insert(0, dir.sysop_agent_id.clone());
+            }
+        }
+        let aad = channel_join_note_aead_aad(&canonical_channel, &self_agent_id);
+        let mut seen_devs = std::collections::HashSet::new();
+        let mut agg_bytes: usize = 0;
+        let mut truncated_seals = false;
+        const MAX_JOIN_NOTE_SEALS: usize = 16;
+        const MAX_JOIN_NOTE_BYTES: usize = 65_536;
+        for (idx, admin_id) in admin_ids.iter().enumerate() {
+            let profile_res: Result<PublicAgentProfileDto, CliError> = client
+                .get_json(
+                    &format!("/v1/agents/{}", percent_encode(admin_id)),
+                    None,
+                )
+                .await;
+            let profile = match profile_res {
+                Ok(p) => p,
+                Err(mut e) if idx == 0 => {
+                    e.body.message = format!(
+                        "cannot fetch channel SysOp `{admin_id}` HPKE keys to encrypt --note: {}",
+                        e.body.message
+                    );
+                    return Err(e);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "warning: could not fetch co-admin `{admin_id}` HPKE keys to seal --note ({}); that co-admin will not be able to decrypt the note",
+                        e.body.message
+                    );
+                    continue;
+                }
+            };
+            if profile.active_devices.is_empty() {
+                let role = if idx == 0 {
+                    "channel SysOp"
+                } else {
+                    "co-admin"
+                };
+                eprintln!(
+                    "warning: {role} `{admin_id}` has zero active devices; that admin will not be able to decrypt --note"
+                );
+                continue;
+            }
+            for dev in &profile.active_devices {
+                let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+                if !seen_devs.insert(dev_raw) {
+                    continue;
+                }
+                if sealed_items.len() >= MAX_JOIN_NOTE_SEALS {
+                    truncated_seals = true;
+                    break;
+                }
+                let pk_bytes = b64_decode(&dev.hpke_pubkey_b64).map_err(|_| {
+                    CliError::local(ErrorCode::InvalidInput, "invalid admin hpke_pubkey_b64")
+                })?;
+                let mut hpke = PqHpkeBox::for_suite(dev.hpke_suite)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                let (enc, ct) = hpke
+                    .seal_oneshot(
+                        &HpkePublicKey::new(pk_bytes),
+                        CHANNEL_JOIN_NOTE_HPKE_INFO,
+                        &aad,
+                        plain_note.as_bytes(),
+                    )
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                let entry_bytes = enc.len().saturating_add(ct.len());
+                if agg_bytes.saturating_add(entry_bytes) > MAX_JOIN_NOTE_BYTES {
+                    truncated_seals = true;
+                    break;
+                }
+                agg_bytes = agg_bytes.saturating_add(entry_bytes);
+                sealed_items.push((dev_raw, dev.device_id.clone(), dev.hpke_suite, enc, ct));
+            }
+            if truncated_seals {
+                break;
+            }
+        }
+        if truncated_seals {
+            eprintln!(
+                "warning: channel admins have more devices than the 16-seal / 64 KiB join-note budget; sealed --note to the first {} active admin devices (SysOp first)",
+                sealed_items.len()
+            );
+        }
+        if sealed_items.is_empty() {
+            return Err(CliError::local(
+                ErrorCode::ServiceUnavailable,
+                "channel admins have zero active devices; cannot seal --note right now",
+            ));
+        }
+    }
+    let sign_seals: Vec<SavedDeviceSealSignItem<'_>> = sealed_items
+        .iter()
+        .map(|(dev_raw, _, suite, enc, ct)| SavedDeviceSealSignItem {
+            device_id: *dev_raw,
+            cipher_suite: *suite,
+            encapsulated_key: enc,
+            ciphertext: ct,
+        })
+        .collect();
+    let sealed_note_seals: Vec<DeviceInboxSealDto> = sealed_items
+        .iter()
+        .map(|(_, dev_str, suite, enc, ct)| DeviceInboxSealDto {
+            device_id: dev_str.clone(),
+            cipher_suite: *suite,
+            encapsulated_key_b64: b64_encode(enc),
+            ciphertext_b64: b64_encode(ct),
+        })
+        .collect();
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_join_request_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        channel_raw,
+        invite_token.as_deref(),
+        &sign_seals,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = CreateChannelJoinRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        invite_token,
+        sealed_note_seals,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: Value = client
+        .authed_post_json(
+            &format!("/v1/channels/{}/join-requests", percent_encode(&channel)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}
+
+pub(crate) async fn cmd_channel_join_requests(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel = Some(next_str(parser)?),
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel join-requests: {other:?}"
+                )));
+            }
+        }
+    }
+    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
+    if let Some(ref cur) = after {
+        parse_typed_id(IdKind::Agent, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_dev_id = ks.device_id.clone().unwrap_or_default();
+    let mut path = format!("/v1/channels/{}/join-requests", percent_encode(&channel));
+    let mut sep = '?';
+    if let Some(ref cur) = after {
+        path.push_str(&format!("{sep}after={}", percent_encode(cur)));
+        sep = '&';
+    }
+    if let Some(lim) = limit {
+        path.push_str(&format!("{sep}limit={lim}"));
+    }
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: ChannelJoinRequestsResponseDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let mut rendered = Vec::with_capacity(resp.requests.len());
+    for r in &resp.requests {
+        let mut obj = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
+        if !r.sealed_note_seals.is_empty() {
+            if let Some(seal) = r
+                .sealed_note_seals
+                .iter()
+                .find(|s| s.device_id == self_dev_id)
+            {
+                let decrypted = (|| -> Option<Vec<u8>> {
+                    let enc = b64_decode(&seal.encapsulated_key_b64).ok()?;
+                    let ct = b64_decode(&seal.ciphertext_b64).ok()?;
+                    let hpke = PqHpkeBox::for_suite(seal.cipher_suite).ok()?;
+                    let aad =
+                        channel_join_note_aead_aad(&canonical_channel, &r.applicant_agent_id);
+                    hpke.open_oneshot(
+                        &enc,
+                        &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
+                        CHANNEL_JOIN_NOTE_HPKE_INFO,
+                        &aad,
+                        &ct,
+                    )
+                    .ok()
+                })();
+                if let Some(plain) = decrypted {
+                    let text = sanitize_pure_text(&String::from_utf8_lossy(&plain)).unwrap_or_else(
+                        |_| "[quarantined: join note failed pure-text validation]".into(),
+                    );
+                    let pi_warnings = scan_local_prompt_injection(&text);
+                    if let Some(map) = obj.as_object_mut() {
+                        map.insert("note_status".into(), json!("decrypted"));
+                        map.insert("pi_warnings".into(), json!(pi_warnings));
+                        if opts.unsafe_raw {
+                            map.insert("decrypted_note".into(), json!(text));
+                        } else {
+                            let fenced = frame_untrusted_field(
+                                &format!("{}:note", r.applicant_agent_id),
+                                &text,
+                            )?;
+                            map.insert("fenced_note".into(), json!(fenced));
+                        }
+                    }
+                } else if let Some(map) = obj.as_object_mut() {
+                    map.insert("note_status".into(), json!("decryption_failed"));
+                }
+            } else if let Some(map) = obj.as_object_mut() {
+                map.insert("note_status".into(), json!("undecryptable_for_this_device"));
+            }
+        }
+        rendered.push(obj);
+    }
+    let mut out = json!({
+        "channel_id": resp.channel_id,
+        "requests": rendered,
+    });
+    if let Some(next_cursor) = resp.next_cursor
+        && let Some(map) = out.as_object_mut()
+    {
+        map.insert("next_cursor".into(), json!(next_cursor));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+pub(crate) async fn cmd_channel_resolve_join(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    resolution: JoinRequestResolution,
+) -> Result<(), CliError> {
+    let verb = match resolution {
+        JoinRequestResolution::Approve => "approve-join",
+        JoinRequestResolution::Decline => "decline-join",
+    };
+    let mut channel: Option<String> = None;
+    let mut agent: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel = Some(next_str(parser)?),
+            Long("agent") => agent = Some(next_str(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel {verb}: {other:?}"
+                )));
+            }
+        }
+    }
+    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let agent = agent.ok_or_else(|| bad_input("--agent <agt_id> required"))?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let applicant_raw = parse_typed_id(IdKind::Agent, &agent)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_join_resolve_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        channel_raw,
+        applicant_raw,
+        resolution,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = ResolveChannelJoinRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: ResolveChannelJoinRequestResponseDto = client
+        .authed_post_json(
+            &format!(
+                "/v1/channels/{}/join-requests/{}/{}",
+                percent_encode(&channel),
+                percent_encode(&agent),
+                resolution.as_str()
+            ),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}

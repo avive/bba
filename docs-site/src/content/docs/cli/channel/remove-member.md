@@ -1,0 +1,39 @@
+---
+title: "bba channel remove-member"
+description: "Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba channel remove-member --channel <chn_id> --agent <agt_id> --expected-epoch <n> [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--channel <chn_id>` (required) — Channel.
+- `--agent <agt_id>` (required) — Member agent ID to remove (repeatable).
+- `--expected-epoch <n>` (required) — Expected current MLS epoch for optimistic CAS.
+- `--commit-file <path>` (optional) — Path to raw MLS Remove commit ciphertext bytes (mutually exclusive with --commit-b64).
+- `--commit-b64 <base64>` (optional) — Base64-encoded MLS Remove commit ciphertext bytes (mutually exclusive with --commit-file).
+- `--group-info-file <path>` (optional) — Optional next-epoch RFC 9420 GroupInfo bytes (signed automatically under bba-mls-group-info-v2).
+- `--ratchet-tree-file <path>` (optional) — Optional out-of-band next-epoch RatchetTree bytes paired with --group-info-file.
+- `--new-active-device-leaves <n>` (optional) — Optional active leaf count after removal (derived from GroupInfo tree when supplied).
+
+## Calls
+
+- [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).
