@@ -17,7 +17,7 @@ use bba_crypto::{
     verify_mls_tree_leaves_credentials, ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity,
     MlsAgentClient, RootIdentity,
 };
-use openmls::prelude::tls_codec::{Deserialize as _, Size as _};
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::RatchetTreeIn;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1496,17 +1496,76 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         push_varvec(&mut encrypted_welcome_bomb, &egs_bytes);
         push_varvec(&mut encrypted_welcome_bomb, &encrypted_gi);
 
+        // (i1) Oversized `Welcome.encrypted_group_info` (> 64 KiB) is rejected pre-decryption!
         let inner_err = erin
             .2
             .join_from_welcome_bytes(&encrypted_welcome_bomb, None, |a, d| {
                 registry.get(&(a, d)).cloned()
             })
             .err()
-            .expect("encrypted Welcome carrying blank-node GroupInfo bomb must fail")
+            .expect("encrypted Welcome carrying oversized GroupInfo bomb must fail")
             .to_string();
         assert!(
-            inner_err.contains("maximum node slot cap"),
-            "encrypted Welcome inner GroupInfo blank-node bomb must abort pre-StagedWelcome, got: {inner_err}"
+            inner_err.contains("encrypted_group_info exceeds maximum size"),
+            "oversized Welcome encrypted_group_info must abort pre-decryption, got: {inner_err}"
+        );
+
+        // (i2) Even a small (< 64 KiB) legitimate OpenMLS Welcome carrying an inline `ratchet_tree`
+        //      extension MUST be rejected via OpenMLS `ProcessedWelcome::unverified_group_info`
+        //      before `into_staged_welcome` builds `TreeSync`!
+        let inline_prov = openmls_libcrux_crypto::Provider::new().unwrap();
+        let inline_root = RootIdentity::generate().unwrap();
+        let inline_sig = openmls_basic_credential::SignatureKeyPair::new(
+            bba_crypto::BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
+        )
+        .unwrap();
+        inline_sig.store(inline_prov.storage()).unwrap();
+        let inline_cred = bba_crypto::build_bound_mls_credential(
+            77_101,
+            77_102,
+            &inline_root,
+            inline_sig.public(),
+        )
+        .unwrap();
+        let inline_cwk = openmls::prelude::CredentialWithKey {
+            credential: inline_cred.into(),
+            signature_key: inline_sig.public().into(),
+        };
+        let mut inline_group = openmls::prelude::MlsGroup::new(
+            &inline_prov,
+            &inline_sig,
+            &openmls::prelude::MlsGroupCreateConfig::builder()
+                .ciphersuite(bba_crypto::BBA_PQ_MLS_CIPHERSUITE)
+                .use_ratchet_tree_extension(true)
+                .build(),
+            inline_cwk,
+        )
+        .unwrap();
+        let small_kp = erin.2.create_key_package_bytes(false).unwrap();
+        let small_kp_in = match MlsMessageIn::tls_deserialize_exact(&small_kp)
+            .unwrap()
+            .extract()
+        {
+            MlsMessageBodyIn::KeyPackage(kp) => kp
+                .validate(inline_prov.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+                .unwrap(),
+            other => panic!("expected KP, got {other:?}"),
+        };
+        let (_c, inline_welcome, _gi) = inline_group
+            .add_members(&inline_prov, &inline_sig, &[small_kp_in])
+            .unwrap();
+        let inline_welcome_bytes = inline_welcome.tls_serialize_detached().unwrap();
+        let inline_tree_err = erin
+            .2
+            .join_from_welcome_bytes(&inline_welcome_bytes, None, |a, d| {
+                registry.get(&(a, d)).cloned()
+            })
+            .err()
+            .expect("Welcome carrying inline ratchet_tree extension must be rejected")
+            .to_string();
+        assert!(
+            inline_tree_err.contains("must not carry an inline ratchet_tree extension"),
+            "ProcessedWelcome must refuse inline ratchet_tree extension pre-TreeSync, got: {inline_tree_err}"
         );
     }
 
@@ -1632,25 +1691,60 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .contains("Basic (0x0001) required")
     );
 
-    // (k) Recipient `PrivateMessage` visible `content_type` pre-check AND decrypted
-    //     `PrivateMessage(Commit)` structural bounds BEFORE OpenMLS `process_message`:
-    //     k1. Real `PrivateMessage(Commit)` stuffed into `decrypt_application_bytes` must fail
-    //         immediately on `content_type mismatch: expected 1, got 3`.
-    //     k2. Real `PrivateMessage(Application)` stuffed into `merge_commit_bytes` must fail
-    //         immediately on `content_type mismatch: expected 3, got 1`.
-    //     k3. Real AEAD-encrypted `PrivateMessage(Commit)` carrying malicious inner Commit bodies
-    //         (4,097 proposals, smuggled `0x0002` `ratchet_tree` inside `GroupContextExtensions`,
-    //         and X.509 `0x0002` `UpdatePath` LeafNode) MUST be decrypted read-only and rejected
-    //         by our zero-alloc structural bounds validator BEFORE OpenMLS deserializes `CommitIn`,
-    //         leaving recipient's group intact and able to merge a legitimate commit afterwards!
-    {
-        use openmls::prelude::tls_codec::{SecretVLBytes, Serialize as _};
-        use openmls::prelude::*;
-        use openmls_basic_credential::SignatureKeyPair;
-        use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
-        use openmls_traits::storage::{StorageProvider as _, CURRENT_VERSION as MLS_VER};
+    // j5. `external_senders` (`0x0005`) extension rejected pre-OpenMLS everywhere (GroupInfo,
+    //     GroupContext, LeafNode, and GroupContextExtensions proposals)!
+    let mut ext_sender_payload = Vec::new();
+    ext_sender_payload.extend_from_slice(&0x0005u16.to_be_bytes());
+    ext_sender_payload.push(4);
+    ext_sender_payload.extend_from_slice(&[0, 0, 1, 0]);
+    let mut gi_ext_sender = Vec::new();
+    gi_ext_sender.extend_from_slice(&0x0001u16.to_be_bytes());
+    gi_ext_sender.extend_from_slice(&0x0004u16.to_be_bytes());
+    gi_ext_sender.extend_from_slice(&0x0001u16.to_be_bytes());
+    gi_ext_sender.extend_from_slice(&0x0907u16.to_be_bytes());
+    gi_ext_sender.extend_from_slice(&[1, b'g']);
+    gi_ext_sender.extend_from_slice(&1u64.to_be_bytes());
+    gi_ext_sender.push(0); // tree_hash
+    gi_ext_sender.push(0); // confirmed_transcript_hash
+    gi_ext_sender.push(ext_sender_payload.len() as u8); // GroupContext.extensions
+    gi_ext_sender.extend_from_slice(&ext_sender_payload);
+    gi_ext_sender.push(0); // GroupInfo.extensions
+    gi_ext_sender.push(0); // confirmation_tag
+    gi_ext_sender.extend_from_slice(&0u32.to_be_bytes()); // signer
+    gi_ext_sender.push(0); // sig
+    assert!(
+        bba_crypto::inspect_mls_group_info(&gi_ext_sender)
+            .unwrap_err()
+            .to_string()
+            .contains("external_senders extension (0x0005)")
+    );
+    let mut leaf_with_ext_sender = Vec::new();
+    leaf_with_ext_sender.push(0); // encryption_key<V>
+    leaf_with_ext_sender.push(0); // signature_key<V>
+    leaf_with_ext_sender.extend_from_slice(&0x0001u16.to_be_bytes()); // Basic
+    leaf_with_ext_sender.push(0); // cred body<V>
+    leaf_with_ext_sender.extend_from_slice(&[0, 0, 0, 0, 0]); // Capabilities
+    leaf_with_ext_sender.push(2); // LeafNodeSource::update
+    leaf_with_ext_sender.push(ext_sender_payload.len() as u8); // LeafNode.extensions
+    leaf_with_ext_sender.extend_from_slice(&ext_sender_payload);
+    leaf_with_ext_sender.push(0); // signature<V>
+    let commit_leaf_ext_sender = build_commit_with_path(&leaf_with_ext_sender, &[]);
+    assert!(
+        bba_crypto::inspect_mls_commit_message(&commit_leaf_ext_sender)
+            .unwrap_err()
+            .to_string()
+            .contains("external_senders extension (0x0005)")
+    );
 
-        // k1 + k2 on live `erin_group_e10`
+    // (k) Recipient `PrivateMessage` visible outer-envelope pre-checks (`content_type`,
+    //     `group_id`, `epoch`, and byte cap) BEFORE OpenMLS `process_message`:
+    //     k1. Real `PrivateMessage(Application)` stuffed into `merge_commit_bytes` fails on
+    //         `content_type mismatch: expected 3, got 1`.
+    //     k2. Real `PrivateMessage(Commit)` stuffed into `decrypt_application_bytes` fails on
+    //         `content_type mismatch: expected 1, got 3`.
+    //     k3. Wrong `group_id`, wrong `epoch`, and > 2 MiB PrivateMessage envelopes fail cleanly
+    //         before OpenMLS deserialization without mutating group state.
+    {
         let app_into_commit_err = erin
             .2
             .merge_commit_bytes(&mut erin_group_e10, &e10_msg, resolve3)
@@ -1670,342 +1764,46 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             "Commit PrivateMessage must fail visible content_type pre-check on decrypt_application_bytes: {commit_into_app_err}"
         );
 
-        // k3: Malicious peer (`evil_prov`) creates a real CNSA 2.0 group, adds `erin.2` via real
-        //     Welcome, then encrypts malicious `PrivateMessageContent(Commit)` payloads using
-        //     the group's actual `SenderDataSecret` and leaf-0 `handshake` ratchet secret!
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TSecret {
-            value: SecretVLBytes,
-        }
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TSenderDataSecret {
-            secret: TSecret,
-        }
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TNode {
-            secret: TSecret,
-        }
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TTree {
-            leaf_nodes: Vec<Option<TNode>>,
-            parent_nodes: Vec<Option<TNode>>,
-            size: u32,
-        }
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TMsgSecrets {
-            sender_data_secret: TSenderDataSecret,
-            secret_tree: TTree,
-        }
-        #[derive(serde::Serialize, serde::Deserialize)]
-        struct TStore {
-            message_secrets: TMsgSecrets,
-        }
-        impl openmls_traits::storage::Entity<MLS_VER> for TStore {}
-        impl openmls_traits::storage::traits::MessageSecrets<MLS_VER> for TStore {}
-
-        fn push_vl(out: &mut Vec<u8>, data: &[u8]) {
-            let l = data.len();
-            if l < 64 {
-                out.push(l as u8);
-            } else if l < 16_384 {
-                out.extend_from_slice(&((l as u16) | 0x4000).to_be_bytes());
-            } else {
-                out.extend_from_slice(&(u32::try_from(l).unwrap() | 0x8000_0000).to_be_bytes());
-            }
-            out.extend_from_slice(data);
-        }
-        fn kdf_expand_label(
-            crypto: &impl openmls_traits::crypto::OpenMlsCrypto,
-            suite: Ciphersuite,
-            secret: &[u8],
-            label: &str,
-            ctx: &[u8],
-            len: usize,
-        ) -> Vec<u8> {
-            let full = format!("MLS 1.0 {label}");
-            let mut info = Vec::new();
-            info.extend_from_slice(&(len as u16).to_be_bytes());
-            push_vl(&mut info, full.as_bytes());
-            push_vl(&mut info, ctx);
-            crypto
-                .hkdf_expand(suite.hash_algorithm(), secret, &info, len)
-                .unwrap()
-                .as_slice()
-                .to_vec()
-        }
-
-        let evil_prov = LibcruxMlsProvider::new().unwrap();
-        let evil_root = RootIdentity::generate().unwrap();
-        let evil_agent = 77_001u64;
-        let evil_dev = 77_002u64;
-        let evil_sig =
-            SignatureKeyPair::new(bba_crypto::BBA_PQ_MLS_CIPHERSUITE.signature_algorithm())
-                .unwrap();
-        evil_sig.store(evil_prov.storage()).unwrap();
-        let evil_cred = bba_crypto::build_bound_mls_credential(
-            evil_agent,
-            evil_dev,
-            &evil_root,
-            evil_sig.public(),
-        )
-        .unwrap();
-        let evil_cwk = CredentialWithKey {
-            credential: evil_cred.into(),
-            signature_key: evil_sig.public().into(),
+        let build_priv_header = |gid: &[u8], epoch: u64, content_type: u8| -> Vec<u8> {
+            let mut w = Vec::new();
+            w.extend_from_slice(&0x0001u16.to_be_bytes());
+            w.extend_from_slice(&0x0002u16.to_be_bytes());
+            w.push(gid.len() as u8);
+            w.extend_from_slice(gid);
+            w.extend_from_slice(&epoch.to_be_bytes());
+            w.push(content_type);
+            w.push(0); // aad
+            w.push(0); // enc_sd
+            w.push(0); // ct
+            w
         };
-        let mut evil_group = MlsGroup::new(
-            &evil_prov,
-            &evil_sig,
-            &MlsGroupCreateConfig::builder()
-                .ciphersuite(bba_crypto::BBA_PQ_MLS_CIPHERSUITE)
-                .use_ratchet_tree_extension(true)
-                .build(),
-            evil_cwk,
-        )
-        .unwrap();
-        let victim_kp = erin.2.create_key_package_bytes(false).unwrap();
-        let victim_kp_in = match MlsMessageIn::tls_deserialize_exact(&victim_kp)
-            .unwrap()
-            .extract()
-        {
-            MlsMessageBodyIn::KeyPackage(kp) => kp
-                .validate(evil_prov.crypto(), ProtocolVersion::Mls10)
-                .unwrap(),
-            other => panic!("expected KP, got {other:?}"),
-        };
-        let (_add_commit, add_welcome, _gi) = evil_group
-            .add_members(&evil_prov, &evil_sig, &[victim_kp_in])
-            .unwrap();
-        evil_group.merge_pending_commit(&evil_prov).unwrap();
-        let welcome_bytes = add_welcome.tls_serialize_detached().unwrap();
-        let resolve_evil = |a: u64, d: u64| -> Option<Vec<u8>> {
-            if a == evil_agent && d == evil_dev {
-                Some(evil_root.public_key_bytes().to_vec())
-            } else {
-                resolve3(a, d)
-            }
-        };
-        let mut victim_group = erin
-            .2
-            .join_from_welcome_bytes(&welcome_bytes, None, resolve_evil)
-            .unwrap()
-            .into_group()
-            .unwrap();
-        assert_eq!(victim_group.epoch().as_u64(), 1);
-
-        // Extract evil leaf 0's real epoch-1 handshake ratchet secret & sender_data_secret
-        let stored: TStore = evil_prov
-            .storage()
-            .message_secrets::<GroupId, TStore>(evil_group.group_id())
-            .unwrap()
-            .unwrap();
-        let suite = evil_group.ciphersuite();
-        let crypto = evil_prov.crypto();
-        let root_sec = stored.message_secrets.secret_tree.parent_nodes[0]
-            .as_ref()
-            .unwrap()
-            .secret
-            .value
-            .as_slice();
-        let leaf0_sec =
-            kdf_expand_label(crypto, suite, root_sec, "tree", b"left", suite.hash_length());
-        let hs0_sec = kdf_expand_label(
-            crypto,
-            suite,
-            &leaf0_sec,
-            "handshake",
-            b"",
-            suite.hash_length(),
-        );
-        let msg_key = kdf_expand_label(
-            crypto,
-            suite,
-            &hs0_sec,
-            "key",
-            &0u32.to_be_bytes(),
-            suite.aead_key_length(),
-        );
-        let msg_nonce_base = kdf_expand_label(
-            crypto,
-            suite,
-            &hs0_sec,
-            "nonce",
-            &0u32.to_be_bytes(),
-            suite.aead_nonce_length(),
-        );
-        let sd_sec = stored
-            .message_secrets
-            .sender_data_secret
-            .secret
-            .value
-            .as_slice();
-        let gid = evil_group.group_id().as_slice();
-        let ep = evil_group.epoch().as_u64();
-
-        let seal_private_commit = |commit_content_plain: &[u8]| -> Vec<u8> {
-            let reuse_guard = [0x11u8, 0x22, 0x33, 0x44];
-            let mut nonce = msg_nonce_base.clone();
-            for i in 0..4 {
-                nonce[i] ^= reuse_guard[i];
-            }
-            let mut content_aad = Vec::new();
-            push_vl(&mut content_aad, gid);
-            content_aad.extend_from_slice(&ep.to_be_bytes());
-            content_aad.push(3); // ContentType::Commit
-            push_vl(&mut content_aad, &[]); // authenticated_data
-            let ct = crypto
-                .aead_encrypt(
-                    suite.aead_algorithm(),
-                    &msg_key,
-                    commit_content_plain,
-                    &nonce,
-                    &content_aad,
-                )
-                .unwrap();
-            let sample = &ct[..ct.len().min(suite.hash_length())];
-            let sd_key = kdf_expand_label(
-                crypto,
-                suite,
-                sd_sec,
-                "key",
-                sample,
-                suite.aead_key_length(),
-            );
-            let sd_nonce = kdf_expand_label(
-                crypto,
-                suite,
-                sd_sec,
-                "nonce",
-                sample,
-                suite.aead_nonce_length(),
-            );
-            let mut sd_aad = Vec::new();
-            push_vl(&mut sd_aad, gid);
-            sd_aad.extend_from_slice(&ep.to_be_bytes());
-            sd_aad.push(3);
-            let mut sd_plain = Vec::with_capacity(12);
-            sd_plain.extend_from_slice(&0u32.to_be_bytes()); // leaf_index = 0
-            sd_plain.extend_from_slice(&0u32.to_be_bytes()); // generation = 0
-            sd_plain.extend_from_slice(&reuse_guard);
-            let enc_sd = crypto
-                .aead_encrypt(
-                    suite.aead_algorithm(),
-                    &sd_key,
-                    &sd_plain,
-                    &sd_nonce,
-                    &sd_aad,
-                )
-                .unwrap();
-            let mut wire = Vec::new();
-            wire.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
-            wire.extend_from_slice(&0x0002u16.to_be_bytes()); // PrivateMessage
-            push_vl(&mut wire, gid);
-            wire.extend_from_slice(&ep.to_be_bytes());
-            wire.push(3); // ContentType::Commit
-            push_vl(&mut wire, &[]); // authenticated_data
-            push_vl(&mut wire, &enc_sd);
-            push_vl(&mut wire, &ct);
-            wire
-        };
-
-        // Bomb 1: 4,097 ProposalRefs inside encrypted PrivateMessage(Commit)
-        let mut p_body = Vec::new();
-        push_vl(&mut p_body, &props_4097);
-        p_body.push(0); // UpdatePath = None
-        p_body.push(0); // signature<V>
-        p_body.push(0); // confirmation_tag<V>
-        let priv_prop_bomb = seal_private_commit(&p_body);
-        let e_prop = erin
-            .2
-            .merge_commit_bytes(&mut victim_group, &priv_prop_bomb, resolve_evil)
-            .unwrap_err()
-            .to_string();
+        let wrong_gid = build_priv_header(b"other-group", erin_group_e10.epoch().as_u64(), 3);
         assert!(
-            e_prop.contains("proposals vector exceeds maximum count"),
-            "encrypted PrivateMessage(Commit) >4096 proposals must fail pre-OpenMLS: {e_prop}"
+            erin.2
+                .merge_commit_bytes(&mut erin_group_e10, &wrong_gid, resolve3)
+                .unwrap_err()
+                .to_string()
+                .contains("group_id does not match")
         );
-        let verified_tx = ExpectedMlsCommitTransition {
-            committer_agent_id: evil_agent,
-            committer_device_id: evil_dev,
-            allowed_add_agents: Vec::new(),
-            allowed_remove_agents: Vec::new(),
-            allowed_remove_device: None,
-        };
-        let e_prop_v = erin
-            .2
-            .merge_verified_commit_bytes(
-                &mut victim_group,
-                &priv_prop_bomb,
-                &verified_tx,
-                resolve_evil,
-            )
-            .unwrap_err()
-            .to_string();
+        let wrong_ep = build_priv_header(
+            erin_group_e10.group_id().as_slice(),
+            erin_group_e10.epoch().as_u64() + 9,
+            3,
+        );
         assert!(
-            e_prop_v.contains("proposals vector exceeds maximum count"),
-            "merge_verified_commit_bytes must also enforce decrypted PrivateMessage(Commit) bounds: {e_prop_v}"
+            erin.2
+                .merge_commit_bytes(&mut erin_group_e10, &wrong_ep, resolve3)
+                .unwrap_err()
+                .to_string()
+                .contains("does not match group epoch")
         );
-
-        // Bomb 2: GroupContextExtensions smuggling 0x0002 ratchet_tree inside PrivateMessage(Commit)
-        let mut gce_prop = Vec::new();
-        gce_prop.push(1); // ProposalOrRef::Proposal
-        gce_prop.extend_from_slice(&7u16.to_be_bytes()); // GroupContextExtensions
-        let mut gce_exts = Vec::new();
-        gce_exts.extend_from_slice(&0x0002u16.to_be_bytes()); // forbidden ratchet_tree ext
-        push_vl(&mut gce_exts, &[0u8; 64]);
-        push_vl(&mut gce_prop, &gce_exts);
-        let mut gce_body = Vec::new();
-        push_vl(&mut gce_body, &gce_prop);
-        gce_body.push(0); // UpdatePath = None
-        gce_body.push(0); // sig
-        gce_body.push(0); // conf_tag
-        let priv_gce_bomb = seal_private_commit(&gce_body);
-        let e_gce = erin
-            .2
-            .merge_commit_bytes(&mut victim_group, &priv_gce_bomb, resolve_evil)
-            .unwrap_err()
-            .to_string();
+        let oversized = vec![0u8; 2 * 1024 * 1024 + 1];
         assert!(
-            e_gce.contains("unexpected MLS ratchet_tree extension (0x0002)"),
-            "encrypted PrivateMessage(Commit) smuggled 0x0002 must fail pre-OpenMLS: {e_gce}"
+            erin.2
+                .merge_commit_bytes(&mut erin_group_e10, &oversized, resolve3)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds maximum size")
         );
-
-        // Bomb 3: X.509 (0x0002) credential in UpdatePath LeafNode inside PrivateMessage(Commit)
-        let mut x509_body = Vec::new();
-        x509_body.push(0); // empty proposals<V>
-        x509_body.push(1); // Some(UpdatePath)
-        x509_body.extend_from_slice(&minimal_leaf(0x0002));
-        x509_body.push(0); // empty nodes<V>
-        x509_body.push(0); // sig
-        x509_body.push(0); // conf_tag
-        let priv_x509_bomb = seal_private_commit(&x509_body);
-        let e_x509 = erin
-            .2
-            .merge_commit_bytes(&mut victim_group, &priv_x509_bomb, resolve_evil)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            e_x509.contains("Basic (0x0001) required"),
-            "encrypted PrivateMessage(Commit) X.509 credential must fail pre-OpenMLS: {e_x509}"
-        );
-
-        // Confirm victim's group was NOT mutated or corrupted by the rejected bombs: a legitimate
-        // self-update PrivateMessage(Commit) from `evil_group` still merges cleanly into epoch 2!
-        assert_eq!(victim_group.epoch().as_u64(), 1);
-        let (legit_commit, _w, _gi) = evil_group
-            .self_update(&evil_prov, &evil_sig, LeafNodeParameters::default())
-            .unwrap()
-            .into_contents();
-        evil_group.merge_pending_commit(&evil_prov).unwrap();
-        let legit_bytes = legit_commit.tls_serialize_detached().unwrap();
-        erin.2
-            .merge_verified_commit_bytes(
-                &mut victim_group,
-                &legit_bytes,
-                &verified_tx,
-                resolve_evil,
-            )
-            .expect("legitimate PrivateMessage(Commit) must still merge cleanly after rejected bombs");
-        assert_eq!(victim_group.epoch().as_u64(), 2);
     }
 }

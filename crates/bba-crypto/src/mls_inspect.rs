@@ -31,6 +31,12 @@ pub const MAX_MLS_COMMIT_PROPOSALS: usize = 4_096;
 /// (tree height for `<= 8,191` nodes is `<= 12`).
 pub const MAX_MLS_UPDATE_PATH_NODES: usize = 16;
 
+/// Hard upper bound on `Welcome.encrypted_group_info` bytes. Because BBA Delivery Service groups
+/// always set `use_ratchet_tree_extension(false)` and ship ratchet trees out-of-band, a legitimate
+/// CNSA 2.0 Level-5 `GroupInfo` is ~6.5 KiB regardless of group size; capping at 64 KiB bounds
+/// any embedded payload before decryption without touching MLS key schedule logic.
+pub const MAX_WELCOME_ENCRYPTED_GROUP_INFO_BYTES: usize = 64 * 1024;
+
 /// Zero-allocation cursor for pre-OpenMLS RFC 9420 TLS wire validation.
 struct WireCursor<'a> {
     rest: &'a [u8],
@@ -142,6 +148,13 @@ fn validate_extensions_wire(
                 ));
             }
             let _ = validate_ratchet_tree_wire_bounds(ext_data)?;
+        } else if ext_type == 0x0005 {
+            // Reject `external_senders` (0x0005) everywhere pre-OpenMLS: BBA never uses
+            // external senders, and OpenMLS eagerly parses its inner `Vec<ExternalSender>`
+            // even in invalid positions like `LeafNode`, creating ~14-28x heap amplification.
+            return Err(CryptoError::Mls(
+                "unsupported MLS external_senders extension (0x0005)".into(),
+            ));
         }
     }
     Ok(())
@@ -408,6 +421,11 @@ pub fn validate_welcome_wire_bounds<'a>(raw: &'a [u8]) -> Result<ParsedWelcomeWi
             "MLS Welcome contains empty encrypted_group_info".into(),
         ));
     }
+    if encrypted_group_info.len() > MAX_WELCOME_ENCRYPTED_GROUP_INFO_BYTES {
+        return Err(CryptoError::Mls(format!(
+            "MLS Welcome encrypted_group_info exceeds maximum size ({MAX_WELCOME_ENCRYPTED_GROUP_INFO_BYTES} bytes)"
+        )));
+    }
     if !cur.is_empty() {
         return Err(CryptoError::Mls(
             "trailing bytes after TLS-serialized Welcome message".into(),
@@ -418,34 +436,6 @@ pub fn validate_welcome_wire_bounds<'a>(raw: &'a [u8]) -> Result<ParsedWelcomeWi
         secrets,
         encrypted_group_info,
     })
-}
-
-/// Extract `joiner_secret` from decrypted RFC 9420 `GroupSecrets` plaintext, rejecting any
-/// non-empty `psks<V>` vector (unsupported in BBA groups) and trailing bytes.
-pub(crate) fn extract_welcome_joiner_secret(raw: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let mut cur = WireCursor::new(raw);
-    let joiner_secret = cur.read_vec()?.to_vec();
-    match cur.read_u8()? {
-        0 => {}
-        1 => cur.skip_vec()?, // PathSecret
-        other => {
-            return Err(CryptoError::Mls(format!(
-                "invalid MLS GroupSecrets optional<PathSecret> discriminant {other}"
-            )));
-        }
-    }
-    let psks = cur.read_vec()?;
-    if !psks.is_empty() {
-        return Err(CryptoError::Mls(
-            "unexpected PreSharedKeyID entries in BBA Welcome GroupSecrets".into(),
-        ));
-    }
-    if !cur.is_empty() {
-        return Err(CryptoError::Mls(
-            "trailing bytes after decrypted MLS GroupSecrets".into(),
-        ));
-    }
-    Ok(joiner_secret)
 }
 
 /// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(KeyPackage)`
@@ -474,14 +464,10 @@ pub(crate) fn validate_key_package_wire_bounds(raw: &[u8]) -> Result<(), CryptoE
     Ok(())
 }
 
-/// Zero-copy parsed fields of an RFC 9420 §6.3 `PrivateMessage` wire envelope.
+/// Zero-copy parsed visible header fields of an RFC 9420 §6.3 `PrivateMessage` wire envelope.
 pub(crate) struct ParsedPrivateMessageRef<'a> {
     pub(crate) group_id: &'a [u8],
     pub(crate) epoch: u64,
-    pub(crate) content_type: u8,
-    pub(crate) authenticated_data: &'a [u8],
-    pub(crate) encrypted_sender_data: &'a [u8],
-    pub(crate) ciphertext: &'a [u8],
 }
 
 /// Zero-allocation RFC 9420 §6.3 `PrivateMessage` wire envelope parser validating exact wire
@@ -512,22 +498,15 @@ pub(crate) fn validate_private_message_envelope(
             "MLS PrivateMessage content_type mismatch: expected {expected_content_type}, got {content_type}"
         )));
     }
-    let authenticated_data = cur.read_vec()?;
-    let encrypted_sender_data = cur.read_vec()?;
-    let ciphertext = cur.read_vec()?;
+    cur.skip_vec()?; // authenticated_data
+    cur.skip_vec()?; // encrypted_sender_data
+    cur.skip_vec()?; // ciphertext
     if !cur.is_empty() {
         return Err(CryptoError::Mls(
             "trailing bytes after TLS-serialized PrivateMessage".into(),
         ));
     }
-    Ok(ParsedPrivateMessageRef {
-        group_id,
-        epoch,
-        content_type,
-        authenticated_data,
-        encrypted_sender_data,
-        ciphertext,
-    })
+    Ok(ParsedPrivateMessageRef { group_id, epoch })
 }
 
 /// Zero-allocation structural validator over an RFC 9420 §12.4 `Commit` body (`proposals<V>` +
@@ -638,24 +617,6 @@ fn validate_commit_body_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError
                 "invalid MLS Commit optional<UpdatePath> discriminant {other}"
             )));
         }
-    }
-    Ok(())
-}
-
-/// Zero-allocation structural bounds validator over decrypted RFC 9420 §6.3.1
-/// `PrivateMessageContent` bytes for `ContentType::Commit`:
-/// `Commit || FramedContentAuthData(signature<V>, confirmation_tag<V>) || zero_padding`.
-pub(crate) fn validate_private_commit_content_wire_bounds(raw: &[u8]) -> Result<(), CryptoError> {
-    let mut cur = WireCursor::new(raw);
-    validate_commit_body_wire(&mut cur)?;
-    // FramedContentAuthData: signature<V> + confirmation_tag<V> (required for Commit)
-    cur.skip_vec()?;
-    cur.skip_vec()?;
-    // RFC 9420 §6.3.1: trailing padding in PrivateMessageContent MUST be strictly all-zero bytes.
-    if cur.rest.iter().any(|&b| b != 0) {
-        return Err(CryptoError::Mls(
-            "non-zero trailing padding after decrypted PrivateMessage Commit".into(),
-        ));
     }
     Ok(())
 }
