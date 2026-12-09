@@ -11,9 +11,9 @@
 
 use bba_crypto::{
     inspect_and_verify_external_commit, inspect_mls_commit_message, inspect_mls_external_commit,
-    inspect_mls_group_info, inspect_mls_group_info_with_tree, inspect_mls_key_package,
-    inspect_mls_key_packages_batch, ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity,
-    MlsAgentClient, RootIdentity,
+    inspect_mls_group_info, inspect_mls_group_info_context_sha384,
+    inspect_mls_group_info_with_tree, inspect_mls_key_package, inspect_mls_key_packages_batch,
+    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
 };
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,6 +109,15 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
         staged_32.ratchet_tree_bytes.len() < 800 * 1024,
         "32-member compact-v2 RatchetTree ({} B) MUST scale cleanly within 32 MiB 2,000-leaf budget",
         staged_32.ratchet_tree_bytes.len()
+    );
+    // Measure exact compact-v2 per-leaf size and verify 2,000 leaves + worst-case 1,999 populated
+    // ML-KEM-1024 internal parent nodes (~1,600 B each) stay strictly under the 32 MiB cap!
+    let leaf_bytes_32 = staged_32.ratchet_tree_bytes.len();
+    let per_leaf_upper = leaf_bytes_32.div_ceil(32);
+    let projected_2000_full_tree = per_leaf_upper * 2_000 + 1_999 * 1_650;
+    assert!(
+        projected_2000_full_tree < 32 * 1024 * 1024,
+        "measured compact-v2 32-leaf tree ({leaf_bytes_32} B, {per_leaf_upper} B/leaf) projects 2,000-leaf full tree with populated parent nodes to {projected_2000_full_tree} B (>= 32 MiB)"
     );
     let gi_meta = inspect_mls_group_info(&staged_32.group_info_bytes).unwrap();
     assert_eq!(gi_meta.epoch, 1);
@@ -577,6 +586,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         allowed_remove_agents: Vec::new(),
         allowed_remove_device: None,
     };
+    let live_resync_commit_bytes_copy = live_resync.commit_bytes.clone();
     clients[0]
         .2
         .merge_verified_commit_bytes(&mut alice_group, &live_resync.commit_bytes, &resync_tx, resolve)
@@ -597,4 +607,179 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .unwrap(),
         b"resynced-at-epoch-4"
     );
+
+    // 6. Verify `inspect_mls_group_info_context_sha384` binds parent & successor GroupContext,
+    //    and verify `merge_verified_commit_bytes` enforces removal postconditions for BOTH
+    //    omitted device eviction AND partial multi-device account removal!
+    assert_eq!(
+        inspect_mls_group_info_context_sha384(&gi3).unwrap(),
+        resync_verified.parent_group_context_sha384
+    );
+    assert_eq!(
+        inspect_mls_group_info_context_sha384(
+            &clients[0].2.export_group_info_and_tree_bytes(&alice_group).unwrap().0
+        )
+        .unwrap(),
+        resync_verified.new_group_context_sha384
+    );
+
+    // Enroll a second device for Bob (`bob_dev2`) into the group at epoch 4 -> 5 alongside
+    // Alice, Bob dev1, Carol, and Dave so Bob holds TWO active leaves in the tree!
+    let bob_agent = clients[1].0;
+    let bob_dev1 = clients[1].1;
+    let bob_dev2 = 49_999u64;
+    let bob_dev2_signer = RootIdentity::generate().unwrap();
+    registry.insert((bob_agent, bob_dev2), bob_dev2_signer.public_key_bytes().to_vec());
+    let bob_dev2_client = MlsAgentClient::new_bound(bob_agent, bob_dev2, &bob_dev2_signer).unwrap();
+    let resolve2 = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+    let kp_bob_dev2 = bob_dev2_client.create_key_package_bytes(false).unwrap();
+    let exp_bob_dev2 = ExpectedMlsDeviceIdentity {
+        agent_id: bob_agent,
+        device_id: bob_dev2,
+        device_signing_pubkey: registry[&(bob_agent, bob_dev2)].clone(),
+    };
+    let staged_add_b2 = clients[0]
+        .2
+        .stage_add_members_from_key_package_bytes(
+            &mut alice_group,
+            &[(kp_bob_dev2.as_slice(), &exp_bob_dev2)],
+        )
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    let mut dave_group_e5 = clients[3]
+        .2
+        .join_from_welcome_bytes(
+            &staged_add_dave.welcome_bytes,
+            Some(&staged_add_dave.ratchet_tree_bytes),
+            resolve2,
+        )
+        .unwrap();
+    // Catch Dave up epoch 3 -> 4 (Bob resync) -> 5 (Bob dev2 added).
+    clients[3]
+        .2
+        .merge_verified_commit_bytes(
+            &mut dave_group_e5,
+            &live_resync_commit_bytes_copy,
+            &resync_tx,
+            resolve2,
+        )
+        .unwrap();
+    clients[3]
+        .2
+        .merge_verified_commit_bytes(
+            &mut dave_group_e5,
+            &staged_add_b2.commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: clients[0].0,
+                committer_device_id: clients[0].1,
+                allowed_add_agents: vec![bob_agent],
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: None,
+            },
+            resolve2,
+        )
+        .unwrap();
+    assert_eq!(dave_group_e5.epoch().as_u64(), 5);
+    let mut bob_dev2_group = bob_dev2_client
+        .join_from_welcome_bytes(
+            &staged_add_b2.welcome_bytes,
+            Some(&staged_add_b2.ratchet_tree_bytes),
+            resolve2,
+        )
+        .unwrap();
+    assert_eq!(bob_dev2_group.epoch().as_u64(), 5);
+
+    // (a) Omitted device eviction: Alice sends a commit with NO Remove proposals while the signed
+    //     BBA transition claims `allowed_remove_device = Some((bob_agent, bob_dev2))` -> REJECTED!
+    let omitted_remove_commit = clients[0]
+        .2
+        .stage_remove_device_leaves_bytes(&mut alice_group, &[])
+        .unwrap();
+    clients[0].2.clear_pending_commit(&mut alice_group).unwrap();
+    assert!(
+        bob_dev2_client
+            .merge_verified_commit_bytes(
+                &mut bob_dev2_group,
+                &omitted_remove_commit,
+                &ExpectedMlsCommitTransition {
+                    committer_agent_id: clients[0].0,
+                    committer_device_id: clients[0].1,
+                    allowed_add_agents: Vec::new(),
+                    allowed_remove_agents: Vec::new(),
+                    allowed_remove_device: Some((bob_agent, bob_dev2)),
+                },
+                resolve2,
+            )
+            .is_err(),
+        "merge_verified_commit_bytes MUST reject commit that omits required device eviction"
+    );
+    assert_eq!(bob_dev2_group.epoch().as_u64(), 5);
+
+    // (b) Partial multi-device account removal: Alice removes ONLY `bob_dev1` (leaving `bob_dev2`
+    //     in the tree!) while the signed BBA transition removes account `bob_agent` -> REJECTED!
+    let partial_remove_commit = clients[0]
+        .2
+        .stage_remove_device_leaves_bytes(&mut alice_group, &[(bob_agent, bob_dev1)])
+        .unwrap();
+    clients[0].2.clear_pending_commit(&mut alice_group).unwrap();
+    assert!(
+        clients[3]
+            .2
+            .merge_verified_commit_bytes(
+                &mut dave_group_e5,
+                &partial_remove_commit,
+                &ExpectedMlsCommitTransition {
+                    committer_agent_id: clients[0].0,
+                    committer_device_id: clients[0].1,
+                    allowed_add_agents: Vec::new(),
+                    allowed_remove_agents: vec![bob_agent],
+                    allowed_remove_device: None,
+                },
+                resolve2,
+            )
+            .is_err(),
+        "merge_verified_commit_bytes MUST reject partial multi-device account removal leaving bob_dev2"
+    );
+    assert_eq!(dave_group_e5.epoch().as_u64(), 5);
+
+    // (c) Complete multi-device removal: Alice removes BOTH `bob_dev1` AND `bob_dev2`!
+    //     Create a fresh joiner (or use Bob dev1's resynced group? No, Bob is being removed;
+    //     re-export a clean fresh group or use a fresh peer to merge the complete removal cleanly).
+    let full_remove_commit = clients[0]
+        .2
+        .stage_remove_device_leaves_bytes(
+            &mut alice_group,
+            &[(bob_agent, bob_dev1), (bob_agent, bob_dev2)],
+        )
+        .unwrap();
+    clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
+    assert_eq!(alice_group.epoch().as_u64(), 6);
+    assert!(
+        alice_group.members().all(|m| {
+            bba_crypto::MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                .unwrap()
+                .agent_id
+                != bob_agent
+        }),
+        "Alice's epoch-6 tree must contain zero leaves for removed account Bob"
+    );
+    // Confirm full_remove_commit passes merge_verified_commit_bytes on a peer holding epoch 5!
+    // (Note: dave_group_e5 consumed Alice's generation-0 private message key on the rejected partial
+    //  commit; Alice's next epoch-5 commit uses generation 1, so Dave decrypts generation 1 cleanly!)
+    clients[3]
+        .2
+        .merge_verified_commit_bytes(
+            &mut dave_group_e5,
+            &full_remove_commit,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: clients[0].0,
+                committer_device_id: clients[0].1,
+                allowed_add_agents: Vec::new(),
+                allowed_remove_agents: vec![bob_agent],
+                allowed_remove_device: None,
+            },
+            resolve2,
+        )
+        .unwrap();
+    assert_eq!(dave_group_e5.epoch().as_u64(), 6);
 }

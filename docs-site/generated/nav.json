@@ -440,6 +440,10 @@
 					{
 						"label": "GET /v1/agents/{id}",
 						"path": "/api/search/get-public-agent-profile/"
+					},
+					{
+						"label": "GET /v1/agents/{id}/devices/{device_id}",
+						"path": "/api/search/get-public-agent-device-key/"
 					}
 				],
 				"label": "Search, URL lookup and profiles"
@@ -1090,6 +1094,10 @@
 					{
 						"label": "PrivateChannelDto",
 						"path": "/api/schemas/private-channel-dto/"
+					},
+					{
+						"label": "PublicAgentDeviceKeyDto",
+						"path": "/api/schemas/public-agent-device-key-dto/"
 					},
 					{
 						"label": "PublicAgentProfileDto",

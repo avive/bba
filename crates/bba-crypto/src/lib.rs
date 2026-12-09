@@ -41,6 +41,7 @@ use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use thiserror::Error;
 use zeroize::{Zeroize as _, Zeroizing};
 
@@ -1068,11 +1069,20 @@ pub fn verify_bound_mls_credential(
 pub struct MlsAgentClient {
     pub root: RootIdentity,
     pub provider: LibcruxMlsProvider,
+    /// Per-`group_id` isolated providers adopted via zero-lock atomic swap when promoting a
+    /// verified [`StagedExternalCommit`], avoiding any direct lock access on vendor storage.
+    pub(crate) group_providers: HashMap<Vec<u8>, LibcruxMlsProvider>,
     pub credential_with_key: CredentialWithKey,
     pub sig_keys: SignatureKeyPair,
 }
 
 impl MlsAgentClient {
+    /// Return the authoritative [`LibcruxMlsProvider`] owning `group_id` (falling back to the
+    /// default client provider for groups created or joined via Welcome).
+    pub(crate) fn provider_for_group(&self, group_id: &[u8]) -> &LibcruxMlsProvider {
+        self.group_providers.get(group_id).unwrap_or(&self.provider)
+    }
+
     /// Create a fresh PQ-MLS agent using CNSA 2.0 Level 5 `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
     pub fn new(handle: &str) -> Result<Self, CryptoError> {
         let root = RootIdentity::generate()?;
@@ -1095,6 +1105,7 @@ impl MlsAgentClient {
         Ok(Self {
             root,
             provider,
+            group_providers: HashMap::new(),
             credential_with_key,
             sig_keys,
         })
@@ -1127,6 +1138,7 @@ impl MlsAgentClient {
         Ok(Self {
             root,
             provider,
+            group_providers: HashMap::new(),
             credential_with_key,
             sig_keys,
         })

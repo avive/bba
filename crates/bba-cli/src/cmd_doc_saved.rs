@@ -17,9 +17,9 @@ use bba_crypto::{
 };
 use bba_proto::{
     b64_decode, b64_encode, parse_typed_id, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
-    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentProfileDto, PutLivingDocPolicyRequestDto,
-    PutLivingDocRequestDto, SaveInboxMessageRequestDto, SavedInboxMessageResponseDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto, PublicAgentProfileDto,
+    PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SaveInboxMessageRequestDto,
+    SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
@@ -88,7 +88,7 @@ async fn verify_and_decrypt_policy_envelope(
         .iter()
         .find(|d| d.device_id == pol.admin_device_id)
     {
-        (&active.signing_pubkey_b64, false)
+        (active.signing_pubkey_b64.clone(), false)
     } else if let Some(revoked) = profile
         .revoked_devices
         .iter()
@@ -103,17 +103,44 @@ async fn verify_and_decrypt_policy_envelope(
                 ),
             ));
         }
-        (&revoked.signing_pubkey_b64, true)
+        (revoked.signing_pubkey_b64.clone(), true)
     } else {
-        return Err(CliError::local(
-            ErrorCode::InvalidSignature,
-            format!(
-                "living doc policy signer device `{}` is not a registered device of `{}`",
-                pol.admin_device_id, pol.admin_agent_id
-            ),
-        ));
+        // Fallback to single-device key lookup for agents with >32 historical revocations.
+        let dev_lookup: PublicAgentDeviceKeyDto = client
+            .get_json(
+                &format!(
+                    "/v1/agents/{}/devices/{}",
+                    percent_encode(&pol.admin_agent_id),
+                    percent_encode(&pol.admin_device_id)
+                ),
+                None,
+            )
+            .await
+            .map_err(|_| {
+                CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "living doc policy signer device `{}` is not a registered device of `{}`",
+                        pol.admin_device_id, pol.admin_agent_id
+                    ),
+                )
+            })?;
+        if let Some(revoked_at_ms) = dev_lookup.revoked_at_ms {
+            if pol.created_at_ms > revoked_at_ms {
+                return Err(CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "living doc policy created_at_ms ({}) post-dates signer device `{}` revocation ({})",
+                        pol.created_at_ms, pol.admin_device_id, revoked_at_ms
+                    ),
+                ));
+            }
+            (dev_lookup.signing_pubkey_b64, true)
+        } else {
+            (dev_lookup.signing_pubkey_b64, false)
+        }
     };
-    let dev_pk = b64_decode(signing_pk_b64).map_err(|_| {
+    let dev_pk = b64_decode(&signing_pk_b64).map_err(|_| {
         CliError::local(
             ErrorCode::InvalidSignature,
             "malformed admin signing_pubkey_b64 in profile response",
@@ -416,10 +443,16 @@ pub(crate) async fn cmd_doc(
                             fenced: pol_fenced,
                             warnings: pol_warnings,
                         } => {
+                            let status = if signer_device_revoked {
+                                "verified_revoked_signer"
+                            } else {
+                                "verified"
+                            };
                             let mut p = json!({
                                 "policy_version": pv,
                                 "admin_agent_id": admin_id,
                                 "admin_device_id": admin_dev_id,
+                                "status": status,
                                 "signature_verified": true,
                                 "signer_device_revoked": signer_device_revoked,
                                 "pi_warnings": pol_warnings,
@@ -584,11 +617,17 @@ pub(crate) async fn cmd_doc(
                 &text,
             );
             if opts.json_output {
+                let status = if signer_device_revoked {
+                    "verified_revoked_signer"
+                } else {
+                    "verified"
+                };
                 let mut out = json!({
                     "policy_version": pol.policy_version,
                     "mls_epoch": pol.mls_epoch,
                     "admin_agent_id": pol.admin_agent_id,
                     "admin_device_id": pol.admin_device_id,
+                    "status": status,
                     "signature_verified": true,
                     "signer_device_revoked": signer_device_revoked,
                     "pi_warnings": pi_warnings,

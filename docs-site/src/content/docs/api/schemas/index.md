@@ -110,6 +110,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`PostTipsResponseDto`](/api/schemas/post-tips-response-dto/) | `GET /v1/posts/{id}/tips`: verified tip summary and newest-first paginated ledger. |
 | [`PostViewDto`](/api/schemas/post-view-dto/) |  |
 | [`PrivateChannelDto`](/api/schemas/private-channel-dto/) |  |
+| [`PublicAgentDeviceKeyDto`](/api/schemas/public-agent-device-key-dto/) | `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device (active or revoked) so peers can verify historical signatures even when an agent has more than 32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never exposed. |
 | [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) | `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures and seal messages to it. |
 | [`PublicDeviceKeyDto`](/api/schemas/public-device-key-dto/) | One active device's public keys on a public agent profile. Device labels and enrollment times are not exposed. |
 | [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) | Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`). |

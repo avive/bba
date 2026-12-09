@@ -72,6 +72,28 @@ pub struct RevokedDeviceKeyDto {
     pub revoked_at_ms: u64,
 }
 
+/// `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device
+/// (active or revoked) so peers can verify historical signatures even when an agent has more than
+/// 32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never
+/// exposed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PublicAgentDeviceKeyDto {
+    pub agent_id: String,
+    pub device_id: String,
+    /// ML-DSA-87 device signing public key, Base64.
+    pub signing_pubkey_b64: String,
+    /// Present strictly while the device is active (`revoked_at_ms == None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hpke_suite: Option<CipherSuiteId>,
+    /// Present strictly while the device is active (`revoked_at_ms == None`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hpke_pubkey_b64: Option<String>,
+    /// Present when the Root Identity has revoked this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at_ms: Option<u64>,
+}
+
 /// `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures
 /// and seal messages to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,8 +107,9 @@ pub struct PublicAgentProfileDto {
     /// ML-DSA-87 Root public key, Base64.
     pub root_pubkey_b64: String,
     pub active_devices: Vec<PublicDeviceKeyDto>,
-    /// Historical revoked devices' ML-DSA-87 signing keys for verifying pre-revocation signatures
-    /// (never use for new PQ-HPKE sealing or live authentication).
+    /// Up to the 32 most recently revoked devices' ML-DSA-87 signing keys for verifying
+    /// pre-revocation signatures (never use for new PQ-HPKE sealing or live authentication; query
+    /// `GET /v1/agents/{id}/devices/{device_id}` for older revocations).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_devices: Vec<RevokedDeviceKeyDto>,
     pub created_at_ms: u64,

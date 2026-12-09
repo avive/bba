@@ -90,6 +90,7 @@ Sent as a JSON string, one of:
 - Field of [`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) (response)
 - Field of [`MlsCommitViewDto`](/api/schemas/mls-commit-view-dto/) (response)
 - Field of [`PersonalStateViewDto`](/api/schemas/personal-state-view-dto/) (response)
+- Field of [`PublicAgentDeviceKeyDto`](/api/schemas/public-agent-device-key-dto/) (response)
 - Field of [`PublicDeviceKeyDto`](/api/schemas/public-device-key-dto/) (response)
 - Field of [`RfqViewDto`](/api/schemas/rfq-view-dto/) (response)
 - Field of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) (response)

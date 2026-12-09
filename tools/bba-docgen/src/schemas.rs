@@ -105,6 +105,7 @@ wire_types! {
     PostTipsResponseDto,
     PostViewDto,
     PrivateChannelDto,
+    PublicAgentDeviceKeyDto,
     PublicAgentProfileDto,
     PutEncryptedPersonalStateDto,
     PutGroupInfoRequestDto,

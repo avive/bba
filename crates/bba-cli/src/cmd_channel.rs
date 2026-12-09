@@ -551,7 +551,7 @@ async fn cmd_channel_audit(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
-    parse_typed_id(IdKind::Channel, &channel)
+    let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
@@ -621,6 +621,7 @@ async fn cmd_channel_join_request(
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
     let clean_note = match note {
         Some(raw) => {
             let clean = sanitize_pure_text(&raw)?;
@@ -675,9 +676,10 @@ async fn cmd_channel_join_request(
                 admin_ids.insert(0, dir.sysop_agent_id.clone());
             }
         }
-        let aad = channel_join_note_aead_aad(&channel, &self_agent_id);
+        let aad = channel_join_note_aead_aad(&canonical_channel, &self_agent_id);
         let mut seen_devs = std::collections::HashSet::new();
         let mut agg_bytes: usize = 0;
+        let mut truncated_seals = false;
         const MAX_JOIN_NOTE_SEALS: usize = 16;
         const MAX_JOIN_NOTE_BYTES: usize = 65_536;
         for (idx, admin_id) in admin_ids.iter().enumerate() {
@@ -698,16 +700,23 @@ async fn cmd_channel_join_request(
                         ),
                     ));
                 }
-                Err(_) => continue,
+                Err(e) => {
+                    eprintln!(
+                        "warning: could not fetch co-admin `{admin_id}` HPKE keys to seal --note ({}); that co-admin will not be able to decrypt the note",
+                        e.body.message
+                    );
+                    continue;
+                }
             };
             for dev in &profile.active_devices {
-                if sealed_items.len() >= MAX_JOIN_NOTE_SEALS {
-                    break;
-                }
                 let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id)
                     .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
                 if !seen_devs.insert(dev_raw) {
                     continue;
+                }
+                if sealed_items.len() >= MAX_JOIN_NOTE_SEALS {
+                    truncated_seals = true;
+                    break;
                 }
                 let pk_bytes = b64_decode(&dev.hpke_pubkey_b64).map_err(|_| {
                     CliError::local(ErrorCode::InvalidInput, "invalid admin hpke_pubkey_b64")
@@ -724,14 +733,21 @@ async fn cmd_channel_join_request(
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 let entry_bytes = enc.len().saturating_add(ct.len());
                 if agg_bytes.saturating_add(entry_bytes) > MAX_JOIN_NOTE_BYTES {
+                    truncated_seals = true;
                     break;
                 }
                 agg_bytes = agg_bytes.saturating_add(entry_bytes);
                 sealed_items.push((dev_raw, dev.device_id.clone(), dev.hpke_suite, enc, ct));
             }
-            if sealed_items.len() >= MAX_JOIN_NOTE_SEALS {
+            if truncated_seals {
                 break;
             }
+        }
+        if truncated_seals {
+            eprintln!(
+                "warning: channel admins have more devices than the 16-seal / 64 KiB join-note budget; sealed --note to the first {} active admin devices (SysOp first)",
+                sealed_items.len()
+            );
         }
         if sealed_items.is_empty() {
             return Err(CliError::local(
@@ -820,8 +836,9 @@ async fn cmd_channel_join_requests(
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
-    parse_typed_id(IdKind::Channel, &channel)
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
     if let Some(ref cur) = after {
         parse_typed_id(IdKind::Agent, cur)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -852,7 +869,8 @@ async fn cmd_channel_join_requests(
                     let enc = b64_decode(&seal.encapsulated_key_b64).ok()?;
                     let ct = b64_decode(&seal.ciphertext_b64).ok()?;
                     let hpke = PqHpkeBox::for_suite(seal.cipher_suite).ok()?;
-                    let aad = channel_join_note_aead_aad(&channel, &r.applicant_agent_id);
+                    let aad =
+                        channel_join_note_aead_aad(&canonical_channel, &r.applicant_agent_id);
                     hpke.open_oneshot(
                         &enc,
                         &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),

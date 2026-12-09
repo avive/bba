@@ -111,29 +111,34 @@ pub struct WelcomeSignItem<'a> {
 /// RFC 9180 PQ-HPKE `info` string for encrypted channel join-request notes.
 pub const CHANNEL_JOIN_NOTE_HPKE_INFO: &[u8] = b"bba-channel-join-note-v1";
 
-/// Deterministic SHA-384 digest over a `GroupInfo` and optional out-of-band `RatchetTree`,
-/// embedded in `bba-mls-commit-ext-v2` and returned on `GET /v1/channels/{id}/mls/commits`
-/// so catch-up peers can independently verify extended commit outer signatures.
+/// Deterministic domain-separated SHA-384 digest over a `GroupInfo` and optional out-of-band
+/// `RatchetTree`, embedded in `bba-mls-commit-ext-v2` and returned on
+/// `GET /v1/channels/{id}/mls/commits` so catch-up peers can independently verify extended commit
+/// outer signatures.
 #[must_use]
 pub fn mls_group_info_bundle_digest_sha384(
     group_info_bytes: &[u8],
     ratchet_tree_bytes: Option<&[u8]>,
 ) -> [u8; 48] {
+    const DOMAIN: &[u8] = b"bba-mls-group-info-bundle-v2\0";
     let mut buf = Vec::with_capacity(
-        8 + group_info_bytes.len() + ratchet_tree_bytes.map_or(0, |t| t.len() + 4),
+        DOMAIN.len() + 8 + group_info_bytes.len() + ratchet_tree_bytes.map_or(0, |t| t.len() + 4),
     );
+    buf.extend_from_slice(DOMAIN);
     push_lp(&mut buf, group_info_bytes);
     push_opt_lp(&mut buf, ratchet_tree_bytes);
     crate::sha384(&buf)
 }
 
-/// Deterministic SHA-384 digest over a batch of device-addressed MLS `Welcome` payloads,
-/// embedded in `bba-mls-commit-ext-v2` and returned on `GET /v1/channels/{id}/mls/commits`
-/// so catch-up peers can independently verify extended commit outer signatures without access
-/// to other members' Welcomes.
+/// Deterministic domain-separated SHA-384 digest over a batch of device-addressed MLS `Welcome`
+/// payloads, embedded in `bba-mls-commit-ext-v2` and returned on
+/// `GET /v1/channels/{id}/mls/commits` so catch-up peers can independently verify extended commit
+/// outer signatures without access to other members' Welcomes.
 #[must_use]
 pub fn mls_welcomes_digest_sha384(welcomes: &[WelcomeSignItem<'_>]) -> [u8; 48] {
-    let mut buf = Vec::with_capacity(4 + welcomes.len() * 64);
+    const DOMAIN: &[u8] = b"bba-mls-welcomes-v2\0";
+    let mut buf = Vec::with_capacity(DOMAIN.len() + 4 + welcomes.len() * 64);
+    buf.extend_from_slice(DOMAIN);
     buf.extend_from_slice(&(welcomes.len() as u32).to_be_bytes());
     for w in welcomes {
         buf.extend_from_slice(&w.device_id.to_be_bytes());

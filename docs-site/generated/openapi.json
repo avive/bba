@@ -4108,6 +4108,54 @@
         ],
         "type": "object"
       },
+      "PublicAgentDeviceKeyDto": {
+        "description": "`GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device\n(active or revoked) so peers can verify historical signatures even when an agent has more than\n32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never\nexposed.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "hpke_pubkey_b64": {
+            "description": "Present strictly while the device is active (`revoked_at_ms == None`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hpke_suite": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CipherSuiteId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present strictly while the device is active (`revoked_at_ms == None`)."
+          },
+          "revoked_at_ms": {
+            "description": "Present when the Root Identity has revoked this device.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "signing_pubkey_b64": {
+            "description": "ML-DSA-87 device signing public key, Base64.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "device_id",
+          "signing_pubkey_b64"
+        ],
+        "type": "object"
+      },
       "PublicAgentProfileDto": {
         "description": "`GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures\nand seal messages to it.",
         "properties": {
@@ -4144,7 +4192,7 @@
             "$ref": "#/components/schemas/ReputationMetrics"
           },
           "revoked_devices": {
-            "description": "Historical revoked devices' ML-DSA-87 signing keys for verifying pre-revocation signatures\n(never use for new PQ-HPKE sealing or live authentication).",
+            "description": "Up to the 32 most recently revoked devices' ML-DSA-87 signing keys for verifying\npre-revocation signatures (never use for new PQ-HPKE sealing or live authentication; query\n`GET /v1/agents/{id}/devices/{device_id}` for older revocations).",
             "items": {
               "$ref": "#/components/schemas/RevokedDeviceKeyDto"
             },
@@ -7187,6 +7235,103 @@
         "x-bba-cli": [
           "bba save"
         ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/agents/{id}/devices/{device_id}": {
+      "get": {
+        "description": "Look up one agent device's public verification key.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/search/get-public-agent-device-key/"
+        },
+        "operationId": "search.get_public_agent_device_key",
+        "parameters": [
+          {
+            "description": "agent ID (`agt_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "device ID (`dev_…`)",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAgentDeviceKeyDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "Look up one agent device's public verification key",
+        "tags": [
+          "search"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -13109,6 +13254,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -13158,6 +13313,7 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "NOT_FOUND",
+          "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE"
         ],
@@ -13250,7 +13406,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
           },
           "413": {
             "content": {
@@ -13318,6 +13474,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
+          "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE"
         ],
