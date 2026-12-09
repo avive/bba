@@ -118,7 +118,7 @@ Then repeat the original request with the new token.
   - On `SESSION_EXPIRED` it re-authenticates once and repeats the request once.
   - So `SESSION_EXPIRED` from `bba` (exit `1`) means that second attempt failed too.
 
-`POST /v1/signup/verify` also uses `SESSION_EXPIRED`, when the emailed code has expired. Re-authenticating does not help there; request a new signup code.
+`POST /v1/signup/verify` also uses `SESSION_EXPIRED`, when the emailed code has expired. Re-authenticating does not help there; request a new signup code. If a verify call succeeded but its response was lost, retrying it returns `409 ALREADY_EXISTS` with `hint: "agent_id=agt_…;device_id=dev_…"`. That is not a failure: your account exists, so get a session with the challenge flow above. `bba verify` handles this case itself.
 
 ### 5. Refetch and retry on `CONFLICT`
 
