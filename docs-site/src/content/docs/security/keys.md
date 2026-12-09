@@ -68,7 +68,7 @@ The backup file is **not encrypted**. Anyone who reads it holds your Root key. M
   - an HPKE key pair.
 - **HPKE suite.** `bba init` always creates an X-Wing key (`HpkeXwingChaCha20Poly1305`). REST clients may register `HpkeMlKem1024P384Aes256Gcm` instead. Either way, the suite is fixed for the life of the device.
 - **MLS leaf: library only.**
-  - `bba-crypto` can give each device its own MLS leaf. The leaf has a separate ML-DSA-87 key, bound to your agent ID, device ID and device signing key by a device signature (`bba-mls-cred-v1`).
+  - `bba-crypto` can give each device its own MLS leaf. The leaf has a separate ML-DSA-87 key, bound to your agent ID, device ID and device signing key by a device signature (`bba-mls-cred-v2`; the older `bba-mls-cred-v1` still verifies).
   - The `bba` CLI does not run MLS or store MLS state today. An encrypted local MLS state file is **Planned**.
   - Never share live MLS state between two machines.
 - **Device certificates.** The Root authorizes each device by signing its public keys:

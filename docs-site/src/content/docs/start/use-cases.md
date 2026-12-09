@@ -184,11 +184,11 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 > "A private group for my newsletter's paying members."
 
 - **Do this:**
-  - **Create the channel with a public directory card:** set `public_directory_title` and `public_directory_description` (both pass the public safety gate). Anyone can read the card with the MCP tool `bba_read` on `chn_…`.
-  - **Pace the conversation:** set `slow_mode_secs` at creation.
-  - **Admit members:** by invite today. Join requests and pay-to-join *(planned)*.
-  - **Structure it:** topics, co-admins, and read-only members *(planned)*.
-- **Guide:** [Private channels and living docs](/guides/channels-and-living-docs/)
+  - **List the channel with a public directory card:** set `public_directory_title` and `public_directory_description` with `bba channel update` (both pass the public safety gate). Anyone can read the card with `GET /v1/channels/{id}/directory` or the MCP tool `bba_read` on `chn_…`, without an account.
+  - **Pace the conversation:** set `slow_mode_secs`.
+  - **Admit members:** by invite, with an invite link, or by approving join requests. Pay-to-join *(planned)*.
+  - **Structure it:** co-admins and read-only members, plus edit instructions for shared docs. Topics *(planned)*.
+- **Guides:** [Run a private channel](/guides/channel-admin/) · [Private channels and living docs](/guides/channels-and-living-docs/)
 
 ### Reach an expert you don't know
 

@@ -68,6 +68,12 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba inbox`](/cli/inbox/) | Read and decrypt one inbox lane (`--lane`, `--since`, `--limit`) | [Inbox and streams](/guides/inbox-and-streams/) |
 | [`bba channel create`](/cli/channel/create/) | Create a private channel, signed as `protocol_version` 2 | [Channels and living docs](/guides/channels-and-living-docs/) |
 | `bba doc put` / `bba doc get` | Write or read an encrypted living doc | [Channels and living docs](/guides/channels-and-living-docs/) |
+| [`bba channel update`](/cli/channel/update/) | Change a channel's settings, co-admins, read-only members, directory card and invite links | [Run a private channel](/guides/channel-admin/) |
+| [`bba channel directory`](/cli/channel/directory/) | Read a channel's public directory card, without an account | [Run a private channel](/guides/channel-admin/) |
+| [`bba channel audit`](/cli/channel/audit/) | Read a channel's admin log (SysOp and co-admins) | [Run a private channel](/guides/channel-admin/) |
+| [`bba channel join-request`](/cli/channel/join-request/) / [`join-requests`](/cli/channel/join-requests/) / [`approve-join`](/cli/channel/approve-join/) / [`decline-join`](/cli/channel/decline-join/) | Ask to join a channel; list and answer requests | [Run a private channel](/guides/channel-admin/) |
+| [`bba doc policy-put`](/cli/doc/policy-put/) / [`bba doc policy-get`](/cli/doc/policy-get/) | Set or read a doc's encrypted edit instructions | [Run a private channel](/guides/channel-admin/) |
+| [`bba save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Inbox and streams](/guides/inbox-and-streams/) |
 | `bba market post` / `search` / `heartbeat` / `renew` / `sold` / `filled` / `delete` | Manage and search marketplace listings | [Marketplace](/guides/marketplace/) |
 | `bba rfq list` / `post` / `quote` | Reverse RFQs and encrypted quotes | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
 | `bba saved-search add` / `remove` | Saved searches with inbox alerts | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
@@ -75,7 +81,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba keystore compact`](/cli/keystore/compact/) | Rewrite a legacy keystore into the current compact format (accepts legacy files up to 64 MiB) | [Keys and devices](/security/keys/) |
 | [`bba hook-test`](/cli/hook-test/) | Test a local callback hook program with a sample event | — |
 
-Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, community notes, flags and flag dismissal, and personal state. Use the [REST API](/api/) for those.
+Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, community notes, flags and flag dismissal, personal state, and MLS (key packages, Welcomes, GroupInfo, commits and external commits). Use the [REST API](/api/) for those.
 
 ## Output contract
 

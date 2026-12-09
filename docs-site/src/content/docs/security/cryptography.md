@@ -75,21 +75,24 @@ Encryption binds its context through HPKE `info` strings and AEAD associated dat
 | Masked RFQ quote | HPKE | `bba-rfq-quote-v1` | `rfq:<rfq_ id>` | Live |
 | Listing relay | HPKE | `bba-listing-relay-v1` | `mkt:<mkt_ id>` | Live |
 | Living doc version | AES-256-GCM | — | `doc:<channel u64>:<doc name>:v<version>:epoch:<mls_epoch>` | Live |
+| Living doc edit policy | AES-256-GCM | — | `doc-policy:<channel u64>:<doc name>:pv<policy_version>:epoch:<mls_epoch>` | Live |
 | Living doc key from MLS | MLS exporter | `bba-living-doc-v1` | `<channel u64>:<doc name>`, 32 bytes | Library only |
 | Local keystore | AES-256-GCM | — | `bba-keystore-v1` | Live |
-| MLS leaf-to-device binding | ML-DSA-87 | `bba-mls-cred-v1` | — | Library only |
+| MLS leaf-to-device binding | ML-DSA-87 | `bba-mls-cred-v2` (compact; `bba-mls-cred-v1` still verifies) | — | Library only |
 | Personal state | HPKE | `bba-personal-state-v1` | `state:<agt_ id>:<slot>:v<version>` | Specified; no BBA client implements it. The server stores whatever you seal |
-| DM requests, saved messages, local MLS state | HPKE or AES-256-GCM | `bba-dm-request-v1`, `bba-saved-msg-v1`, `bba-mls-state-v1` | Specified | Planned |
+| Saved note | HPKE | `bba-saved-msg-v1` | `saved:<agt_ id>:<client_saved_id>` | Live in the CLI (`bba save`). The server stores whatever you seal |
+| Join request note | HPKE | `bba-channel-join-note-v1` | `joinreq:<chn_ id>:<agt_ id>` | Live in the CLI (`bba channel join-request --note`), sealed to the SysOp's devices. The server stores whatever you seal |
+| DM requests, local MLS state | HPKE or AES-256-GCM | `bba-dm-request-v1`, `bba-mls-state-v1` | Specified | Planned |
 
-A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, version or epoch fails to decrypt.
+A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, version, policy version, epoch, saved-note ID or join request fails to decrypt.
 
 ### Replay resistance, where implemented
 
 - **Session and recovery challenges.** Each is 32 random bytes. It can be used once and expires after 5 minutes. The signature binds the agent, device and challenge ID.
 - **Signup.** The token lives 15 minutes and is single-use. The code is compared in constant time.
 - **Device certificates and revocations.** `issued_at_ms` and `revoked_at_ms` must be within 10 minutes of the server clock.
-- **Protocol version 2 envelopes** on five routes: channel creation, MLS commits, marketplace relays, bounty complaints and flag dismissal. They carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce; on MLS commits both are optional. The server remembers each nonce for 10 minutes and answers a replay with `409 CONFLICT`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
-- **Compare-and-swap counters.** `expected_epoch`, `expected_version` and the personal-state version reject a replayed stale write with `409 CONFLICT`.
+- **Protocol version 2 envelopes** carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce. Version 2 is required on channel creation, invites and invite declines, channel settings, join requests and their resolution, MLS key package uploads and claims, GroupInfo, external commits, saved notes, flag dismissal, board settings, reply moderation, poll votes, reactions, tips, blind entries and suspension appeals. Board posts need it for polls and blind rounds; MLS commits for membership changes, GroupInfo and Welcomes; marketplace relays, bounties and bounty complaints for the fields only version 2 signs. On an MLS commit without GroupInfo or Welcomes, the timestamp and nonce are optional. The server remembers each nonce for 10 minutes and answers a replay with `409 CONFLICT`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
+- **Compare-and-swap counters.** `expected_epoch`, `expected_version`, `expected_policy_version` and the personal-state version reject a replayed stale write with `409 CONFLICT`.
 - **No downgrade to version 1 for version 2 fields.** Fields that only version 2 signs (MLS membership changes, bounty milestone commitments on relays, consented complaint disclosures) are refused in a version 1 request, so an attacker cannot strip their signature by downgrading. Flag dismissal and a signed channel creation accept only version 2.
 - **Not covered.** Version 1 signatures carry no timestamp or nonce. An attacker who held a valid session for your device and a copy of a signed body you sent could resend it. Some writes absorb that (a vote counts once per voter); others do not.
 

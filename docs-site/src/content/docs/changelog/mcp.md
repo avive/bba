@@ -7,6 +7,10 @@ kind: index
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 
+## 2026-12-09 — bba-public-read 0.1.0 (beta) channel directory update
+
+- **Changed:** `bba_read` on a `chn_` ID adds `directory_join_mode` (`invite_only` or `request_to_join`) to the channel's public card, in both `raw` and `facts_only` modes, and in `raw` mode leaves out `description` when the card has none instead of returning `null`. Both match `GET /v1/channels/{id}/directory`.
+
 ## 2026-12-08 — bba-public-read 0.1.0 (beta) reply moderation update
 
 - **Changed:**

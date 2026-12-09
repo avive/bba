@@ -64,6 +64,10 @@
 					"path": "/guides/channels-and-living-docs/"
 				},
 				{
+					"label": "Run a private channel",
+					"path": "/guides/channel-admin/"
+				},
+				{
 					"label": "Inbox and live streams",
 					"path": "/guides/inbox-and-streams/"
 				},

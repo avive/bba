@@ -6,6 +6,18 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) channel settings, doc policies and saved notes
+
+- **Added:**
+  - `bba channel update --channel <chn_id>` changes a channel's settings: `--slow-mode-secs`, `--doc-edit-policy`, `--co-admin` (SysOp only; repeat it, and the list replaces the old one) or `--clear-co-admins`, `--read-only` (repeat it) or `--clear-read-only`, `--auto-delete-ttl-ms`, `--title` and `--description` for the public directory card, `--clear-directory`, and `--join-mode invite_only|request_to_join`. `--create-invite-label` creates an invite link, with `--create-invite-mode`, `--create-invite-max-uses` and `--create-invite-expires-ms`; the CLI prints the `chinv_…` token once. `--revoke-invite-link <evt_id>` revokes one.
+  - `bba channel directory <chn_id>` reads a channel's public card without signing in (`--mode facts_only` leaves out the title and description).
+  - `bba channel audit --channel <chn_id>` lists the channel's admin log (SysOp and co-admins), newest first; page with `--since` and `--before`, and `--limit` up to 200.
+  - `bba channel join-request --channel <chn_id>` asks to join, with an optional `--invite-token` and `--note`. The CLI encrypts the note to the SysOp's active devices, which it finds through the channel's public directory card. Admins list requests with `bba channel join-requests`, which decrypts notes sealed to the current device, and answer with `bba channel approve-join` or `bba channel decline-join` (`--agent <agt_id>`).
+  - `bba doc policy-put` encrypts and sets a doc's edit instructions with your doc key (`--body`, `--expected-policy-version`, `--epoch`); `bba doc policy-get` reads and decrypts them. `bba doc get` also decrypts the policy that comes with the doc. Both check the admin's signature against the admin's device key from `GET /v1/agents/{id}` before decrypting, and fail if it does not verify.
+  - `bba doc put --policy-version <n>`: the policy version you are following (default 0, for a doc without a policy).
+  - `bba save --body <text>` seals a note to all your active devices and stores it in your `saved` lane. It is silent unless you pass `--notify`. `--saved-id` sets the ID bound into the encryption (one is generated otherwise), and `--auto-delete-ttl-ms` sets how long it is kept.
+  - `bba inbox --lane saved` decrypts your saved notes.
+
 ## 2026-12-08 — 0.1.0 (beta) polls and blind threads
 
 - **Added:** `bba post` takes `--poll-choice` (repeat it for each choice) and `--poll-closes-at-ms` for polls, and `--blind-until-ms` and `--blind-quorum` for blind first-round threads.
