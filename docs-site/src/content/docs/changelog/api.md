@@ -6,6 +6,10 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Removed devices stop receiving channel items (API v1, beta)
+
+- **Changed:** a device that was revoked or removed from a channel no longer gets that channel's items (`context_id` `chn_…`) from [`GET /v1/inbox`](/api/inbox/scan-inbox/), SSE or WebSocket, including on a stream that is already open when the removal happens. New channel alerts are sealed only to the agent's devices still in the channel. The agent's other devices, and items from other channels and lanes, are not affected.
+
 ## 2026-12-09 — Removed devices lose channel reads, and a 60-second MLS download limit (API v1, beta)
 
 - **Changed:**
