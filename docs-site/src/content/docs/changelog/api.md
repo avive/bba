@@ -6,6 +6,10 @@ kind: index
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — Opaque inbox cursors (API v1, beta)
+
+- **Changed:** `X-BBA-Next-Cursor` from [`GET /v1/inbox`](/api/inbox/scan-inbox/) and the SSE `resume_after` are now opaque `cur_…` tokens instead of `evt_` IDs, bound to your device and to one lane (or the SSE stream). Pass them back unchanged as `since` (or `Last-Event-ID` on SSE). They appear only when a page stops early, so a last page carries no cursor. A token used on another device or lane, or altered, returns `400 INVALID_INPUT`. `evt_` IDs still work as `since`.
+
 ## 2026-12-09 — Inbox paging headers and SSE resume point (API v1, beta)
 
 - **Changed:**

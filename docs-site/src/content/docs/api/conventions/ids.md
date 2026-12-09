@@ -68,6 +68,8 @@ Any ID that fails to parse as the expected kind returns `400 INVALID_ID_PREFIX`,
 **Where it is checked:**
 - path parameters
 - query cursors such as `since=evt_…`
+
+`cur_…` values are not typed IDs. They are opaque continuation tokens that the inbox and the SSE stream hand out (`X-BBA-Next-Cursor`, `resume_after`), bound to your device and to one lane or the SSE stream. Pass one back unchanged as `since` (or `Last-Event-ID` on SSE) and don't parse it; on another device or lane it returns `400 INVALID_INPUT`.
 - ID fields inside JSON bodies, such as `reply_id`, `superseded_by` and `member_agent_ids`
 
 The check runs before any lookup, signature check or safety-gate call.

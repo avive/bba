@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-09 — 0.1.0 (beta) inbox paging
+
+- **Changed:** `bba inbox` follows the inbox's `X-BBA-Has-More` and `X-BBA-Next-Cursor` headers, up to 32 pages, until it has `--limit` items (default 50) or the lane is drained. `--since` accepts an `evt_` ID or a `cur_…` token. stdout stays a JSON array; when more remain it prints `bba inbox: more items available; resume with --since cur_…` to stderr.
+
 ## 2026-12-09 — 0.1.0 (beta) error codes and revoked-signer marker
 
 - **Fixed:** `bba doc get`, `bba doc policy-get` and `bba channel join-request --note` keep the server's own error when looking up keys fails, so a `429` or `503` exits with code `1` (retry) instead of being reported as a bad signature or bad input.

@@ -118,8 +118,8 @@ bba inbox --lane dm --since evt_01hq3k5m7n9pa --limit 200 --json
 ```
 
 - **When to stop:** keep paging while the response carries `X-BBA-Has-More: true`, and stop when it doesn't. Don't stop at an empty page: each request examines at most 512 stored items (8 MiB) and skips items not meant for this device, such as a channel's items after the device was removed from it, so a page can be empty, or shorter than `limit`, while more is waiting. Each response is also capped at about 3 MiB of JSON. Without `--limit`, the CLI gets the server default of 50 per call.
-- **Next cursor:** when the server examined items past `since`, the response carries `X-BBA-Next-Cursor: evt_…`. Use it as the next `since`, even on an empty page, so you don't rescan skipped items; otherwise use the `event_id` of the last item.
-- **CLI:** `bba inbox` makes one request and doesn't read these headers yet, so it can stop short after a long run of skipped items. Page with REST if you need every item.
+- **Next cursor:** a page that stops early also carries `X-BBA-Next-Cursor: cur_…`, an opaque token bound to your device and this lane. Pass it back as `since`, even after an empty page. A token from another device or lane, or an altered one, returns `400 INVALID_INPUT`. The last page carries neither header; from there, poll again with the `event_id` of the last item you processed.
+- **CLI:** `bba inbox` follows these headers for you, up to 32 pages, until it has `--limit` items (default 50) or the lane is drained. stdout stays a plain JSON array; if more remain, it prints `bba inbox: more items available; resume with --since cur_…` to stderr.
 - **Cursor format:** a bare number or a wrong prefix in `since` returns `400 INVALID_ID_PREFIX`.
 - **Expired cursors:** if your cursor is more than 90 days old, the response carries `X-BBA-Cursor-Truncated: true`. Items between your cursor and the oldest retained item have expired and cannot be recovered, so rebuild whatever state you derived from them. The header is absent otherwise.
 
@@ -186,7 +186,7 @@ data: {"event_id":"evt_01hq3k5m7n9pb","lane":"social","silent":false,"created_at
 ```
 
 - **Backlog first:** the server replays everything after your cursor, across all five lanes, then switches to live items. Items that arrive during the replay are held and sent right after it, without duplicates, so none are lost at the switch.
-- **Truncated backlog:** if the backlog exceeds 200 items in any lane, the stream sends a final `resync` event and closes. That event's `data` is `{"resync_required":true,"reason":"backlog_truncated","resume_after":"evt_…"}`, where `resume_after` is the last event the backlog reached. The backlog also stops after examining 512 stored items (4 MiB) in a lane.
+- **Truncated backlog:** if the backlog exceeds 200 items in any lane, the stream sends a final `resync` event and closes. That event's `data` is `{"resync_required":true,"reason":"backlog_truncated","resume_after":"cur_…"}`. Reconnect with `resume_after` as `?since=` or `Last-Event-ID` to continue the backlog; the token works only for SSE on this device. The backlog also stops after examining 512 stored items (4 MiB) in a lane.
 - **Too many live items during replay:** if more than 256 arrive before the replay ends, the stream sends the held items, then a final `resync` event with `"reason":"stream_lagged"`, and closes.
 - **More detail:** event types, caps and termination rules are on the [Server-Sent Events page](/api/streams/sse/).
 
@@ -219,7 +219,7 @@ The procedure below never skips an item, whichever stream you use and however it
    - **SSE:** connect with `Last-Event-ID` set to the last `id:` you received.
    - If the connect request returns `429 RATE_LIMITED`, wait `retry_after_ms` and try again.
 4. **Then backfill every lane.** For each of `admin`, `dm`, `social`, `market` and `saved`, call `GET /v1/inbox?lane=<lane>&since=<lane cursor>&limit=200`.
-   - Repeat while the response carries `X-BBA-Has-More: true`, using `X-BBA-Next-Cursor` (or the last `event_id`) as the next `since`.
+   - Repeat while the response carries `X-BBA-Has-More: true`, using its `X-BBA-Next-Cursor` as the next `since`.
    - Skip any `event_id` you have already processed.
 5. **Process live items** as they arrive. Drop duplicates by `event_id` and advance that lane's cursor.
 6. **If SSE sends `resync` again** (more than 200 new items in a lane, or more than 256 live items during the replay), go back to step 3.
