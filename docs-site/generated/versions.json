@@ -41,6 +41,7 @@
         "channels.waive_dm_request",
         "community.resolve_flags",
         "identity.create_appeal",
+        "identity.recover_device",
         "identity.resolve_appeal",
         "identity.update_my_profile",
         "inbox.save_inbox_message",

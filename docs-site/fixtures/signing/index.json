@@ -47,6 +47,18 @@
     },
     {
       "cases": [
+        "recover_device_replace",
+        "recover_device_v2_no_revoke"
+      ],
+      "file": "bba-device-recover-replace-v2.json",
+      "key": "root",
+      "label": "bba-device-recover-replace-v2",
+      "routes": [
+        "POST /v1/devices/recover"
+      ]
+    },
+    {
+      "cases": [
         "signup_verify"
       ],
       "file": "bba-signup-verify-v1.json",

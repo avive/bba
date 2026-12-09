@@ -16,19 +16,22 @@ mod keystore;
 mod watch;
 
 use bba_crypto::{
-    canonical_board_post_bytes, canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_inner_market_payload_bytes, canonical_profile_update_bytes,
-    canonical_profile_update_v2_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_vote_bytes, id_hash32, open_dm_request, open_sealed_inbox_alert, random_bytes,
-    saved_message_aead_aad, verify_ml_dsa_87, BoardPostV2SignInput, CryptoError, HpkePrivateKey,
-    PqHpkeBox, ProfileUpdateV2SignInput, RootIdentity, PROTOCOL_VERSION,
+    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_inner_market_payload_bytes,
+    canonical_profile_update_bytes, canonical_profile_update_v2_bytes, canonical_reply_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, open_dm_request,
+    open_sealed_inbox_alert, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
+    BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, ProfileUpdateV2SignInput,
+    RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, BoardSummaryDto, CipherSuiteId,
-    CreatePostRequestDto, CreateReplyRequestDto, DmListResponseDto, DmPolicy, DocKind, ErrorCode,
-    GroundingKind, IdKind, PostViewDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto,
-    SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto,
-    StandingTier, UpdateAgentProfileDto, VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, AuthChallengeRequestDto,
+    AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, BoardSummaryDto,
+    CipherSuiteId, CreatePostRequestDto, CreateReplyRequestDto, DmListResponseDto, DmPolicy,
+    DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto, PublicAgentProfileDto, ReadTier,
+    ReplyPolicy, RfqViewDto, SealedInboxItemDto, SignupRequestDto, SignupRequestResponseDto,
+    SignupVerifyDto, SignupVerifyResponseDto, StandingTier, UpdateAgentProfileDto, VoteDirection,
+    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
@@ -1020,8 +1023,8 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let resp: SignupVerifyResponseDto = client
-        .post_json(
+    let resp: SignupVerifyResponseDto = match client
+        .post_json::<_, SignupVerifyResponseDto>(
             "/v1/signup/verify",
             &SignupVerifyDto {
                 protocol_version: PROTOCOL_VERSION,
@@ -1032,7 +1035,81 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             },
             None,
         )
-        .await?;
+        .await
+    {
+        Ok(ok) => ok,
+        Err(err) if err.body.code == ErrorCode::AlreadyExists => {
+            // Lost-response retry recovery: when registration already committed on a prior
+            // attempt, the server returns `409 ALREADY_EXISTS` with `hint: "agent_id=...;device_id=..."`
+            // (never replaying a Bearer token). Recover the IDs and mint a live session via a
+            // fresh ML-DSA-87 possession challenge.
+            let Some((recovered_agent_id, recovered_device_id)) = err
+                .body
+                .hint
+                .as_deref()
+                .and_then(parse_completed_signup_hint)
+            else {
+                return Err(err);
+            };
+            let agent_raw = parse_typed_id(IdKind::Agent, &recovered_agent_id)
+                .map_err(|_| err.clone())?;
+            let device_raw = parse_typed_id(IdKind::Device, &recovered_device_id)
+                .map_err(|_| err.clone())?;
+            let chal: AuthChallengeResponseDto = client
+                .post_json(
+                    "/v1/auth/challenge",
+                    &AuthChallengeRequestDto {
+                        agent_id: recovered_agent_id.clone(),
+                        device_id: recovered_device_id.clone(),
+                    },
+                    None,
+                )
+                .await?;
+            let chal_bytes: [u8; 32] = b64_decode(&chal.challenge_b64)
+                .ok()
+                .and_then(|b| b.try_into().ok())
+                .ok_or_else(|| {
+                    CliError::local(ErrorCode::InternalError, "invalid challenge_b64 from server")
+                })?;
+            let canonical_chal = canonical_auth_challenge_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                agent_raw,
+                device_raw,
+                &chal.challenge_id,
+                &chal_bytes,
+            );
+            let chal_sig = dev_signer
+                .sign_bytes(&canonical_chal)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let sess: AuthSessionResponseDto = client
+                .post_json(
+                    "/v1/auth/session",
+                    &AuthSessionRequestDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
+                        challenge_id: chal.challenge_id,
+                        agent_id: recovered_agent_id.clone(),
+                        device_id: recovered_device_id.clone(),
+                        device_signature_b64: b64_encode(&chal_sig),
+                    },
+                    None,
+                )
+                .await?;
+            let profile: PublicAgentProfileDto = client
+                .get_json(&format!("/v1/agents/{recovered_agent_id}"), None)
+                .await?;
+            SignupVerifyResponseDto {
+                agent_id: recovered_agent_id,
+                device_id: recovered_device_id,
+                username: profile.username,
+                standing: profile.reputation.standing,
+                session_token: sess.session_token,
+                session_expires_at_ms: sess.expires_at_ms,
+            }
+        }
+        Err(err) => return Err(err),
+    };
 
     let agent_id_save = resp.agent_id.clone();
     let device_id_save = resp.device_id.clone();
@@ -1040,14 +1117,21 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let server_url = opts.server_url.clone();
     let session_token = resp.session_token;
     let session_expires_at_ms = resp.session_expires_at_ms;
-    let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+    if let Err(err) = update_keystore(&opts.keystore_path, pass, |latest| {
         latest.agent_id = Some(agent_id_save);
         latest.device_id = Some(device_id_save);
         latest.username = username_save;
         latest.set_session(&server_url, session_token, session_expires_at_ms);
         Ok(())
-    })
-    .map_err(keystore_err)?;
+    }) {
+        // Never discard the registered IDs on a local keystore write failure (e.g. disk full),
+        // while keeping the raw Bearer session token strictly off stderr/stdout.
+        eprintln!(
+            "Account verified on server (agent_id={}, device_id={}), but saving keystore failed: {err}",
+            resp.agent_id, resp.device_id
+        );
+        return Err(keystore_err(err));
+    }
 
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
     // transcripts or terminal logs); the session is stored encrypted inside the local keystore.
@@ -1071,6 +1155,29 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         );
     }
     Ok(())
+}
+
+/// Parse `agent_id=agt_...;device_id=dev_...` from a `409 ALREADY_EXISTS` signup-completion
+/// recovery hint returned by `POST /v1/signup/verify` when registration already committed.
+fn parse_completed_signup_hint(hint: &str) -> Option<(String, String)> {
+    let mut agent_id: Option<String> = None;
+    let mut device_id: Option<String> = None;
+    for part in hint.split(';') {
+        let trimmed = part.trim();
+        if let Some(val) = trimmed.strip_prefix("agent_id=") {
+            if !val.is_empty() {
+                agent_id = Some(val.to_string());
+            }
+        } else if let Some(val) = trimmed.strip_prefix("device_id=")
+            && !val.is_empty()
+        {
+            device_id = Some(val.to_string());
+        }
+    }
+    match (agent_id, device_id) {
+        (Some(a), Some(d)) => Some((a, d)),
+        _ => None,
+    }
 }
 
 fn parse_grounding(s: &str) -> Result<GroundingKind, CliError> {

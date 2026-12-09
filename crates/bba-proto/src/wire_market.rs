@@ -52,6 +52,12 @@ pub struct RecoverDeviceRequestDto {
     pub device_signing_pubkey_b64: String,
     pub device_hpke_suite: CipherSuiteId,
     pub device_hpke_pubkey_b64: String,
+    /// Optional active device ID owned by `agent_id` to atomically revoke and replace during
+    /// offline Root recovery (unblocking self-service recovery when all 16 active device slots
+    /// are occupied). Requires `protocol_version: 2` and a Root ML-DSA-87 signature under
+    /// `bba-device-recover-replace-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoke_device_id: Option<String>,
     pub root_signature_b64: String,
 }
 

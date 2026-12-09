@@ -111,6 +111,46 @@ pub fn canonical_device_recover_bytes(
     out
 }
 
+/// Canonical bytes signed by Root Identity (`protocol_version = 2`) to enroll a replacement
+/// device using an offline Root seed backup while optionally atomically revoking and replacing
+/// a designated active device (`revoke_device_id`) when all 16 active device slots are occupied.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every recovery challenge, replacement device key, and optional revoked device field"
+)]
+pub fn canonical_device_recover_replace_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    challenge_id: &str,
+    challenge_bytes: &[u8; 32],
+    label: &str,
+    device_signing_pubkey: &[u8],
+    device_hpke_suite: CipherSuiteId,
+    device_hpke_pubkey: &[u8],
+    revoke_device_id: Option<u64>,
+) -> Vec<u8> {
+    let mut out = begin_header(
+        "bba-device-recover-replace-v2",
+        bba_proto::WIRE_PROTOCOL_VERSION_V2,
+        suite,
+    );
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    push_lp(&mut out, challenge_id.as_bytes());
+    out.extend_from_slice(challenge_bytes);
+    push_lp(&mut out, label.as_bytes());
+    push_lp(&mut out, device_signing_pubkey);
+    out.extend_from_slice(&(device_hpke_suite as u16).to_be_bytes());
+    push_lp(&mut out, device_hpke_pubkey);
+    match revoke_device_id {
+        Some(dev_id) => {
+            out.push(1);
+            out.extend_from_slice(&dev_id.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    out
+}
+
 /// Canonical bytes signed by **Root Identity** to revoke a device (`DELETE /v1/devices/{dev_id}`).
 pub fn canonical_device_revoke_bytes(
     protocol_version: u16,

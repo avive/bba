@@ -91,9 +91,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - its live WebSocket and SSE streams close;
   - new inbox items are no longer sealed to it;
   - its signing key can never be enrolled again, by [`POST /v1/devices`](/api/identity/authorize-additional-device/) or by recovery.
-- **Idempotent.** Revoking an already-revoked device returns the same `200` response and keeps the original revocation time. It still needs a valid signature and a fresh `revoked_at_ms`.
-- **Who can call it.** A `suspended` agent can still revoke devices. Each request counts against the per-agent write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
-- **Lost every device?** You cannot get a session to call this route. Enroll a replacement with [`POST /v1/devices/recover`](/api/identity/recover-device/) first, then revoke the lost devices with the new session.
+- **Idempotent.** Revoking an already-revoked device returns the same `200` response, keeps the original revocation time, and re-asserts live WebSocket/SSE stream severance before durability sync. It still needs a valid Root signature and a fresh `revoked_at_ms`.
+- **Who can call it and rate limits.** A `suspended` agent can still revoke devices. The Root signature is verified **before** charging a dedicated per-agent revocation budget (`30/min`), completely isolated from the shared per-agent standing write budget (pre-verification attempts are bounded per calling device at `60/min`). A compromised device saturating normal write limits or sending invalid Root signatures can never block an honest device from revoking it.
+- **Lost every device?** You cannot get a session to call this route. Enroll a replacement with [`POST /v1/devices/recover`](/api/identity/recover-device/) first (or use `protocol_version: 2` with `revoke_device_id` to replace an active device atomically when all 16 slots are full), then revoke any remaining lost devices with the new session.
 
 ## Related
 

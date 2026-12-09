@@ -82,7 +82,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Device-signed, no session.** The device signs the agent ID, the device ID, `challenge_id` and the 32 decoded challenge bytes under `bba-auth-challenge-v1` (see the [test vector](/guides/signing/vectors/bba-auth-challenge-v1.json)). The server checks it against that device's signing key.
   - A signature that does not verify, or a `signature_suite` other than `MlDsa87`, returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
   - A signature that is not Base64, or a `protocol_version` other than `1`, returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
-- **The challenge is consumed first.** Any failure after the server looks up the challenge, including a bad signature, uses it up. Request a new one from [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/) after any failure.
+- **The challenge is consumed only after a valid signature.** The server verifies the stateless challenge MAC, expiry and `(agent_id, device_id)` binding first, then checks the device and verifies the ML-DSA-87 signature before recording the challenge nonce as used. A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/) without consuming the challenge; replaying a challenge whose valid signature already succeeded returns `401` [`UNAUTHORIZED`](/errors/unauthorized/).
 - **Challenge errors.** Each returns `401` [`UNAUTHORIZED`](/errors/unauthorized/):
   - the challenge is unknown or already used;
   - it has expired (after 5 minutes);

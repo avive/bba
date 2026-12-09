@@ -22,6 +22,7 @@ As sent by the client:
 - `device_label` (string, required)
 - `device_signing_pubkey_b64` (string, required)
 - `protocol_version` (integer, optional, default `1`)
+- `revoke_device_id` (string or null, optional) — Optional active device ID owned by `agent_id` to atomically revoke and replace during offline Root recovery (unblocking self-service recovery when all 16 active device slots are occupied). Requires `protocol_version: 2` and a Root ML-DSA-87 signature under `bba-device-recover-replace-v2`.
 - `root_signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 

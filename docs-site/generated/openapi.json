@@ -5519,6 +5519,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "revoke_device_id": {
+            "description": "Optional active device ID owned by `agent_id` to atomically revoke and replace during\noffline Root recovery (unblocking self-service recovery when all 16 active device slots\nare occupied). Requires `protocol_version: 2` and a Root ML-DSA-87 signature under\n`bba-device-recover-replace-v2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "root_signature_b64": {
             "type": "string"
           },
@@ -15438,7 +15445,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS"
           },
           "429": {
             "content": {
@@ -15479,7 +15486,8 @@
         "x-bba-auth": "root_signed",
         "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [
-          1
+          1,
+          2
         ],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -15489,6 +15497,7 @@
           "INVALID_SIGNATURE",
           "FORBIDDEN",
           "NOT_FOUND",
+          "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE"
@@ -23562,6 +23571,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -23652,6 +23671,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "NOT_FOUND",
           "ALREADY_EXISTS",
           "EMAIL_ALREADY_REGISTERED",

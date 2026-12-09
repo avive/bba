@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-08 and earlier are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-09 — Atomic device recovery replacement, stateless challenges, signup completion recovery, and Root rate-limit isolation (API v1, beta)
+
+- **Added:** optional `revoke_device_id` on [`POST /v1/devices/recover`](/api/identity/recover-device/) with `protocol_version: 2` signed under **`bba-device-recover-replace-v2`**. Atomically revokes the designated active device (purging its KeyPackages and closing its live streams), enrolls the replacement device, and mints its initial 24-hour Bearer session so offline recovery always succeeds even when all 16 active device slots are occupied.
+- **Changed:**
+  - [`POST /v1/signup/verify`](/api/identity/verify-signup/) now commits the agent, Device #1, initial 24-hour session, and a 24-hour completion receipt atomically. Retrying after a dropped response with the same `signup_token`, matching `verification_code`, and valid Device #1 signature returns `409 ALREADY_EXISTS` with `hint: "agent_id=agt_...;device_id=dev_..."` (never replaying a Bearer token) so callers and `bba verify` can recover IDs and mint a fresh session.
+  - [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/) and [`POST /v1/devices/recover/challenge`](/api/identity/issue-recovery-challenge/) now issue stateless HMAC-SHA-384 challenges with no shared global cap and zero per-challenge server RAM; challenges are marked used strictly after valid ML-DSA-87 signature verification (bad signatures no longer consume honest challenges).
+  - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/) and [`POST /v1/devices`](/api/identity/authorize-additional-device/) now verify the Root ML-DSA-87 signature before charging their dedicated per-agent buckets (`30/min` revocations, `8/24h` enrollments) and no longer share the per-agent standing write budget, so a compromised device cannot lock out Root-signed revocation or enrollment.
+- **Fixed:** [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/) (including idempotent retries) and atomic `revoke_device_id` on [`POST /v1/devices/recover`](/api/identity/recover-device/) now sever live WebSocket/SSE streams before awaiting group durability sync.
+
 ## 2026-12-09 — Retire legacy `bba-mls-commit-v2` signing label (API v1, beta)
 
 - **Removed:** signing a version 2 commit on [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/), or `commit_signature_b64` on [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/), under `bba-mls-commit-v2`. Version 2 commits must now include `signed_at_ms` and 16-byte `client_nonce_b64` (`400 INVALID_INPUT` if omitted) and sign under `bba-mls-commit-ext-v2` (or `bba-mls-commit-expiry-cleanup-v2` when `remove_if_expired_only` is `true`); legacy `bba-mls-commit-v2` signatures now fail with `401 INVALID_SIGNATURE`.

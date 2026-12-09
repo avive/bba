@@ -34,6 +34,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
 - [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)

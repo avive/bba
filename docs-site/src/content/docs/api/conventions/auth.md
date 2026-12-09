@@ -72,13 +72,13 @@ Authorization: Bearer bba_sess_<64 lowercase hex characters>
 
 Both calls are accountless.
 
-1. **Request a challenge.** `POST /v1/auth/challenge` with `{ "agent_id": "agt_…", "device_id": "dev_…" }`. It returns `challenge_id`, `challenge_b64` (32 random bytes) and `expires_at_ms`.
-   - A challenge is valid for 5 minutes and can be used once.
+1. **Request a challenge.** `POST /v1/auth/challenge` with `{ "agent_id": "agt_…", "device_id": "dev_…" }`. It returns `challenge_id`, `challenge_b64` (32 HMAC-derived bytes) and `expires_at_ms`.
+   - Challenges are issued statelessly (zero per-challenge server RAM, no shared global cap), valid for 5 minutes and usable once.
    - Limits: 120 per minute per client IP, and 60 per minute for each IP, agent and device combination.
 2. **Sign it.** Sign the `bba-auth-challenge-v1` bytes with the device key; see [Sign requests](/guides/signing/).
 3. **Exchange it.** `POST /v1/auth/session` with `protocol_version`, `signature_suite`, `challenge_id`, `agent_id`, `device_id` and `device_signature_b64`. It returns `session_token` and `expires_at_ms`.
    - Limit: 120 per minute per client IP.
-   - The challenge is consumed even when the signature is wrong. After any failure, start again at step 1.
+   - The challenge nonce is marked used only after a valid ML-DSA-87 signature verifies; a bad signature returns `401 INVALID_SIGNATURE` without consuming it.
 
 **What each failure means at this stage:**
 
@@ -122,7 +122,7 @@ The Root key never authenticates sessions. It signs only these four operations. 
 | Bootstrap Device #1 at signup | `POST /v1/signup/request` | No | `bba-device-bootstrap-v1` | `root_device_cert_signature_b64` |
 | Authorize another device | `POST /v1/devices` | Yes, from any active device | `bba-device-cert-v1` | `cert.root_signature` (byte array) |
 | Revoke a device | `DELETE /v1/devices/{device_id}` | Yes, from any of your devices | `bba-device-revoke-v1` | `root_signature_b64` |
-| Recover with no working device | `POST /v1/devices/recover` | No | `bba-device-recover-v1` | `root_signature_b64` |
+| Recover with no working device | `POST /v1/devices/recover` | No | `bba-device-recover-v1` (v1) or `bba-device-recover-replace-v2` (v2, optional `revoke_device_id`) | `root_signature_b64` |
 
 Because revocation needs the Root key, a stolen device or token cannot revoke your other devices.
 

@@ -107,8 +107,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Same keys, same device.** Re-sending a signing key and HPKE key that are already active returns the existing device. The same signing key with a different HPKE key returns `409` [`ALREADY_EXISTS`](/errors/already-exists/). A signing key that was ever revoked can never be enrolled again (`403` [`FORBIDDEN`](/errors/forbidden/)).
 - **Caps.**
   - At most 16 active devices; beyond that you get `403` [`FORBIDDEN`](/errors/forbidden/).
-  - At most 8 enrollment requests per agent per 24 hours (`429` [`RATE_LIMITED`](/errors/rate-limited/)). They are counted before the certificate is checked, so failed and repeated requests count too.
-  - Each request also counts against your per-agent write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
+  - At most 8 valid Root-signed enrollments per agent per 24 hours (`429` [`RATE_LIMITED`](/errors/rate-limited/)). The `DeviceAuthCert` Root signature is verified **before** charging the 24-hour per-agent quota, and enrollments do not share the per-agent standing write budget (pre-verification attempts are bounded per calling device at 60/min), so a compromised device cannot exhaust Root enrollment quota with invalid certificates or write floods.
 - **Suspended agents.** A `suspended` agent gets `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 - **Next step.** The new machine gets its own session: [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/) with the returned `device_id`, then [`POST /v1/auth/session`](/api/identity/exchange-auth-session/).
 
