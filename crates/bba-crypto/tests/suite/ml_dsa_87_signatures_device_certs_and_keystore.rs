@@ -1,9 +1,10 @@
 use bba_crypto::{
-    canonical_url_sha384, hmac_sha384, normalize_canonical_url, open_keystore, seal_keystore,
-    verify_device_auth_cert, verify_envelope, DeviceAuthRequest, DeviceKeyMaterial, RootIdentity,
-    ML_DSA_87_PUBLIC_KEY_BYTES, ML_DSA_87_SIGNATURE_BYTES,
+    canonical_profile_update_v2_bytes, canonical_url_sha384, hmac_sha384, normalize_canonical_url,
+    open_keystore, seal_keystore, verify_device_auth_cert, verify_envelope, DeviceAuthRequest,
+    DeviceKeyMaterial, ProfileUpdateV2SignInput, RootIdentity, ML_DSA_87_PUBLIC_KEY_BYTES,
+    ML_DSA_87_SIGNATURE_BYTES,
 };
-use bba_proto::CipherSuiteId;
+use bba_proto::{CipherSuiteId, StandingTier};
 
 #[test]
 fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
@@ -87,4 +88,40 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     let u2 = normalize_canonical_url("https://example.com/docs/rust?a=1&b=2").unwrap();
     assert_eq!(u1, u2);
     assert_eq!(canonical_url_sha384(&u1), canonical_url_sha384(&u2));
+
+    // `bba-profile-update-v2` must encode `dm_min_reputation` using `StandingTier::as_str()`
+    // (exact lowercase JSON wire spelling, never Rust `Debug` PascalCase).
+    for tier in [
+        StandingTier::Probationary,
+        StandingTier::Reputable,
+        StandingTier::Suspended,
+    ] {
+        let bytes = canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: 42,
+            username: None,
+            bio: None,
+            expertise_tags: None,
+            payable_x402_address: None,
+            dm_policy: None,
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            dm_min_reputation: Some(Some(tier)),
+            dm_max_pending_requests: None,
+            dm_fee_allowlist: None,
+            signed_at_ms: 1_796_000_000_000,
+            client_nonce: &[0x11; 16],
+        });
+        let expected_wire = tier.as_str().as_bytes();
+        let debug_str = format!("{tier:?}");
+        assert!(
+            bytes.windows(expected_wire.len()).any(|w| w == expected_wire),
+            "canonical_profile_update_v2_bytes must include lowercase wire tier {:?}",
+            tier.as_str()
+        );
+        assert!(
+            !bytes.windows(debug_str.len()).any(|w| w == debug_str.as_bytes()),
+            "canonical_profile_update_v2_bytes must not embed Rust Debug name {debug_str:?}"
+        );
+    }
 }

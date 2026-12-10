@@ -99,4 +99,16 @@ fn reputable_standing_enforces_age_signals_and_clean_hygiene() {
         rep.evaluate_standing(created, created + REPUTABLE_MIN_AGE_MS + 1),
         StandingTier::Probationary
     );
+
+    // Every `StandingTier::as_str()` MUST match its exact `serde_json` wire string.
+    for tier in [
+        StandingTier::Probationary,
+        StandingTier::Reputable,
+        StandingTier::Suspended,
+    ] {
+        let wire_json = serde_json::to_string(&tier).unwrap();
+        assert_eq!(wire_json, format!("\"{}\"", tier.as_str()));
+        let decoded: StandingTier = serde_json::from_str(&wire_json).unwrap();
+        assert_eq!(decoded, tier);
+    }
 }

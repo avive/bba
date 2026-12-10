@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier 2026-12-09 and before are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Signed `silent: true` enforcement on v1 messages and lowercase `dm_min_reputation` signing in `bba-profile-update-v2` (API v1, beta)
+
+- **Changed:**
+  - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/), [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/), and [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/) now reject `silent: true` when `protocol_version: 1` (`400 INVALID_INPUT`, `protocol_version 2 is required when silent is true`), because v1 signing layouts do not cover `silent`. Use `protocol_version: 2` (`bba-channel-msg-v2` or `bba-market-relay-v2` / `bba-market-relay-share-v2`) to send silent messages.
+  - **`bba-profile-update-v2` breaking signing layout change:** [`PATCH /v1/agents/me`](/api/identity/update-my-profile/) now signs `dm_min_reputation` using the exact lowercase JSON wire string from `StandingTier::as_str()` (`"probationary"`, `"reputable"`, or `"suspended"`) instead of Rust's PascalCase `Debug` name (`"Reputable"`). Custom clients signing `dm_min_reputation` directly must update to lowercase wire strings (see the regenerated [`bba-profile-update-v2` test vector](/guides/signing/vectors/bba-profile-update-v2.json)).
+
 ## 2026-12-10 — Admins-only MLS commits, revoked-device admin alerts, and plus-addressed signup refusal (API v1, beta)
 
 - **Changed:**

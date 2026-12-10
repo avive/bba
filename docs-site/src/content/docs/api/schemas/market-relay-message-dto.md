@@ -26,7 +26,7 @@ As sent by the client:
 - `protocol_version` (integer, optional, default `1`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
-- `silent` (boolean, optional, default `false`)
+- `silent` (boolean, optional, default `false`) — When `true`, marks the seller's `market` inbox item silent so `bba watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-market-relay-v2` or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).
 
 ## Used by
 

@@ -4031,6 +4031,7 @@
           },
           "silent": {
             "default": false,
+            "description": "When `true`, marks the seller's `market` inbox item silent so `bba watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2` or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           }
         },
@@ -6475,7 +6476,7 @@
         "description": "Signed PQ-MLS application message on an open 1:1 DM (`POST /v1/dms/{dm_id}/messages`).",
         "properties": {
           "author_signature_b64": {
-            "description": "Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when\n`protocol_version == 2` / disappearing fields are set) bound to the DM's backing `channel_id`.",
+            "description": "Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when\n`protocol_version == 2`, `silent == true`, or disappearing fields are set) bound to the DM's\nbacking `channel_id`.",
             "type": "string"
           },
           "cipher_suite": {
@@ -6538,6 +6539,7 @@
           },
           "silent": {
             "default": false,
+            "description": "When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           }
         },
@@ -6655,6 +6657,7 @@
           },
           "silent": {
             "default": false,
+            "description": "When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           }
         },

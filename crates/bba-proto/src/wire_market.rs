@@ -167,6 +167,9 @@ pub struct MarketRelayMessageDto {
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
+    /// When `true`, marks the seller's `market` inbox item silent so `bba watch` suppresses
+    /// wakeups. Setting `silent: true` requires `protocol_version = 2` signed under
+    /// `bba-market-relay-v2` or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).
     #[serde(default)]
     pub silent: bool,
     /// When set to `true` by a non-author worker on a Marketplace private task or

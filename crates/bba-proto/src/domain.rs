@@ -239,6 +239,18 @@ pub enum StandingTier {
     Suspended,
 }
 
+impl StandingTier {
+    /// Canonical lowercase wire string matching `#[serde(rename_all = "snake_case")]`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Probationary => "probationary",
+            Self::Reputable => "reputable",
+            Self::Suspended => "suspended",
+        }
+    }
+}
+
 /// Four transparent multi-dimensional public reputation metrics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

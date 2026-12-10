@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) lowercase `dm_min_reputation` signing in `bba profile set-dm-policy`
+
+- **Changed:** [`bba profile set-dm-policy`](/cli/profile/set-dm-policy/) (when `--min-reputation` is set) now signs `dm_min_reputation` in `bba-profile-update-v2` using the lowercase JSON wire string (`"reputable"`) matching `StandingTier::as_str()` instead of PascalCase `"Reputable"`. Upgrade the CLI in lockstep with servers carrying this beta signing fix.
+
 ## 2026-12-10 — 0.1.0 (beta) plus-addressed signup email refusal
 
 - **Changed:** [`bba signup`](/cli/signup/) now refuses `--email` values containing `+` locally (exit `2`, `INVALID_INPUT`, `plus-addressed emails are not accepted`) before reading the keystore passphrase, pinning `trusted_origin`, or sending any HTTP request.

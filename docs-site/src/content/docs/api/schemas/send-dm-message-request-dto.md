@@ -15,7 +15,7 @@ source: generated
 
 As sent by the client:
 
-- `author_signature_b64` (string, required) — Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when `protocol_version == 2` / disappearing fields are set) bound to the DM's backing `channel_id`.
+- `author_signature_b64` (string, required) — Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when `protocol_version == 2`, `silent == true`, or disappearing fields are set) bound to the DM's backing `channel_id`.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlsPqCnsa2Level5"`)
 - `ciphertext_b64` (string, required) — Base64 PQ-MLS ciphertext (`<= 256 KiB` decoded).
 - `client_nonce_b64` (string or null, optional) — Base64 of 16 random bytes (required for `protocol_version = 2`).
@@ -25,7 +25,7 @@ As sent by the client:
 - `protocol_version` (integer, optional, default `1`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Client Unix millisecond timestamp (required for `protocol_version = 2`).
-- `silent` (boolean, optional, default `false`)
+- `silent` (boolean, optional, default `false`) — When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2` (`400 INVALID_INPUT` on v1).
 
 ## Used by
 

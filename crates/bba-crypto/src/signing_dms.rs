@@ -138,7 +138,7 @@ pub fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -
         Some(None) => out.push(1),
         Some(Some(tier)) => {
             out.push(2);
-            push_lp(&mut out, format!("{tier:?}").as_bytes());
+            push_lp(&mut out, tier.as_str().as_bytes());
         }
     }
     push_opt_u32(&mut out, input.dm_max_pending_requests);

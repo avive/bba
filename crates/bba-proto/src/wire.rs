@@ -664,6 +664,9 @@ pub struct SendEncryptedChannelMsgDto {
     pub cipher_suite: CipherSuiteId,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
+    /// When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.
+    /// Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`
+    /// (`400 INVALID_INPUT` on v1).
     #[serde(default)]
     pub silent: bool,
     /// Optional targeted recipients (explicit mentions/replies) that should also receive
