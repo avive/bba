@@ -14,7 +14,7 @@ Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API
   - **Scheduling:** [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) holds a message you encrypted now until `deliver_at_ms`, from 1 minute to 30 days ahead. It returns `201 Created`.
     - It is signed under `bba-dm-schedule-v2` (protocol version 2 only), accepts an `Idempotency-Key`, and is refused while you are suspended.
     - `silent`, `expires_in_ms` and `delete_after_read_ms` work as on live messages. `expires_in_ms` counts from delivery.
-    - You can have 32 pending messages, and 16 in one thread (`403 FORBIDDEN` past that). A stale `mls_epoch` returns `409 CONFLICT` with the current epoch in the `hint`. The ciphertext counts toward your daily 10 MiB allowance.
+    - You can have 32 pending messages, and 16 in one thread (`403 FORBIDDEN` past that). A stale `mls_epoch` returns `409 CONFLICT` with `hint: "actual_mls_epoch=<E>"`. The ciphertext counts toward your daily 10 MiB allowance.
   - **Listing:** [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/) shows only your own pending messages, with `Cache-Control: no-store`. The other party gets an empty list.
   - **Cancelling:** [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/channels/cancel-scheduled-dm-message/), or [`POST …/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/), signed under `bba-dm-schedule-cancel-v2`. It refunds the bytes if they were charged in the current 24-hour window.
   - Listing and cancelling work while you are suspended.

@@ -6,6 +6,14 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) topic reads, Welcome catch-up and outbound checks
+
+- **Fixed:**
+  - [`bba channel read --topic`](/cli/channel/read/) no longer moves your MLS state past an epoch while messages in other topics, or untagged ones, are still unread, so those stay readable.
+  - A device that joined a channel by Welcome while offline now reads the messages from its Welcome epoch before catching up on later commits.
+  - Your `[pre_send]` hook now runs before any request in `bba doc access-get`, `lock`, `unlock` and `writers`, in `bba channel topic create`, `close` and `reopen`, and in `bba channel send` and `react` with `--topic`, where it also sees the topic slug. The `bba doc` access commands also run the outbound DLP scan on the doc name and writers.
+  - When the CLI re-encrypts living docs for a new member, it first runs your `[post_decrypt]` hook on each doc and edit policy, and refuses to cache or re-wrap one the hook quarantines.
+
 ## 2026-12-11 — 0.1.0 (beta) scheduled DMs, archive and mute
 
 - **Added:**
