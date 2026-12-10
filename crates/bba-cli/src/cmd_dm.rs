@@ -14,9 +14,9 @@ use bba_crypto::{
     DmRequestV2SignInput, SavedDeviceSealSignItem,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, CipherSuiteId, CreateDmRequestDto, DeviceInboxSealDto,
-    DmActionRequestDto, DmListResponseDto, DmPaymentRequestDto, DmRequestAction, DmViewDto,
-    ErrorCode, IdKind, PublicAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
+    CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto, DmListResponseDto,
+    DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -116,10 +116,15 @@ async fn cmd_dm_request(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let recip_profile: PublicAgentProfileDto = client
-        .get_json(&format!("/v1/agents/{}", percent_encode(&to)), None)
+    let recip_keys: AgentDeviceKeysDto = client
+        .authed_get_json(
+            &format!("/v1/agents/{}/keys", percent_encode(&to)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await?;
-    if recip_profile.active_devices.is_empty() {
+    if recip_keys.active_devices.is_empty() {
         return Err(CliError::local(
             ErrorCode::Conflict,
             "recipient has no active PQ-HPKE devices to seal DM request",
@@ -134,8 +139,8 @@ async fn cmd_dm_request(
         ct: Vec<u8>,
     }
     let mut sealed_raw: Vec<SealedDeviceItem> =
-        Vec::with_capacity(recip_profile.active_devices.len());
-    for dev in &recip_profile.active_devices {
+        Vec::with_capacity(recip_keys.active_devices.len());
+    for dev in &recip_keys.active_devices {
         let dev_id = parse_typed_id(IdKind::Device, &dev.device_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let pk_bytes = b64_decode(&dev.hpke_pubkey_b64)

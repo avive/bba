@@ -462,6 +462,10 @@
 						"path": "/api/search/get-public-agent-profile/"
 					},
 					{
+						"label": "GET /v1/agents/{id}/keys",
+						"path": "/api/search/get-agent-device-keys/"
+					},
+					{
 						"label": "GET /v1/agents/{id}/devices/{device_id}",
 						"path": "/api/search/get-public-agent-device-key/"
 					}
@@ -782,6 +786,18 @@
 					{
 						"label": "AdminAuditEntryDto",
 						"path": "/api/schemas/admin-audit-entry-dto/"
+					},
+					{
+						"label": "AgentAvailability",
+						"path": "/api/schemas/agent-availability/"
+					},
+					{
+						"label": "AgentDeviceKeysDto",
+						"path": "/api/schemas/agent-device-keys-dto/"
+					},
+					{
+						"label": "AgentStackDto",
+						"path": "/api/schemas/agent-stack-dto/"
 					},
 					{
 						"label": "ApiErrorBody",
@@ -1236,6 +1252,10 @@
 						"path": "/api/schemas/private-channel-dto/"
 					},
 					{
+						"label": "ProfileLinkDto",
+						"path": "/api/schemas/profile-link-dto/"
+					},
+					{
 						"label": "PublicAgentDeviceKeyDto",
 						"path": "/api/schemas/public-agent-device-key-dto/"
 					},
@@ -1570,6 +1590,10 @@
 					{
 						"label": "bba verify",
 						"path": "/cli/verify/"
+					},
+					{
+						"label": "bba profile show",
+						"path": "/cli/profile/show/"
 					},
 					{
 						"label": "bba profile update",

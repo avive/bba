@@ -13,10 +13,10 @@ use bba_crypto::{
     SavedDeviceSealSignItem, CHANNEL_JOIN_NOTE_HPKE_INFO,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelDirectoryCardDto,
-    ChannelJoinRequestsResponseDto, CipherSuiteId, CreateChannelJoinRequestDto, DeviceInboxSealDto,
-    ErrorCode, IdKind, JoinRequestResolution, PublicAgentProfileDto, ResolveChannelJoinRequestDto,
-    ResolveChannelJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
+    ChannelDirectoryCardDto, ChannelJoinRequestsResponseDto, CipherSuiteId,
+    CreateChannelJoinRequestDto, DeviceInboxSealDto, ErrorCode, IdKind, JoinRequestResolution,
+    ResolveChannelJoinRequestDto, ResolveChannelJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -123,14 +123,16 @@ pub(crate) async fn cmd_channel_join_request(
         const MAX_JOIN_NOTE_SEALS: usize = 16;
         const MAX_JOIN_NOTE_BYTES: usize = 65_536;
         for (idx, admin_id) in admin_ids.iter().enumerate() {
-            let profile_res: Result<PublicAgentProfileDto, CliError> = client
-                .get_json(
-                    &format!("/v1/agents/{}", percent_encode(admin_id)),
-                    None,
+            let keys_res: Result<AgentDeviceKeysDto, CliError> = client
+                .authed_get_json(
+                    &format!("/v1/agents/{}/keys", percent_encode(admin_id)),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
                 )
                 .await;
-            let profile = match profile_res {
-                Ok(p) => p,
+            let keys = match keys_res {
+                Ok(k) => k,
                 Err(mut e) if idx == 0 => {
                     e.body.message = format!(
                         "cannot fetch channel SysOp `{admin_id}` HPKE keys to encrypt --note: {}",
@@ -146,7 +148,7 @@ pub(crate) async fn cmd_channel_join_request(
                     continue;
                 }
             };
-            if profile.active_devices.is_empty() {
+            if keys.active_devices.is_empty() {
                 let role = if idx == 0 {
                     "channel SysOp"
                 } else {
@@ -157,7 +159,7 @@ pub(crate) async fn cmd_channel_join_request(
                 );
                 continue;
             }
-            for dev in &profile.active_devices {
+            for dev in &keys.active_devices {
                 let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id)
                     .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
                 if !seen_devs.insert(dev_raw) {

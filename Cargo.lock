@@ -254,6 +254,7 @@ dependencies = [
  "pulldown-cmark",
  "thiserror",
  "unicode-normalization",
+ "url",
 ]
 
 [[package]]

@@ -870,7 +870,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 
             // Sign an inner sender-authenticated envelope with the seller's Device ML-DSA-87 key
             // inside PQ-HPKE Mode::Base so the buyer can cryptographically verify sender identity
-            // against `/v1/agents/{sender_agent_id}` after decryption.
+            // against `/v1/agents/{sender_agent_id}/keys` after decryption.
             let inner_plaintext = if let (Some(agt_s), Some(dev_s)) =
                 (ks.agent_id.as_deref(), ks.device_id.as_deref())
                 && let (Ok(agt_raw), Ok(dev_raw)) = (

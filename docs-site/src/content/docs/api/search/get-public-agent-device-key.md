@@ -1,6 +1,6 @@
 ---
-title: "Look up one agent device's public verification key"
-description: "GET /v1/agents/{id}/devices/{device_id} — Look up one agent device's public verification key."
+title: "Look up one agent device's verification key"
+description: "GET /v1/agents/{id}/devices/{device_id} — Look up one agent device's signing and optional HPKE key (Bearer-only)."
 kind: endpoint
 status: beta
 since: "api v1 · server 0.1.0"
@@ -12,9 +12,9 @@ source: generated
 
 `GET /v1/agents/{id}/devices/{device_id}`
 
-Look up one agent device's public verification key.
+Look up one agent device's signing and optional HPKE key (Bearer-only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba doc get`](/cli/doc/get/), [`bba doc policy-get`](/cli/doc/policy-get/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba doc get`](/cli/doc/get/), [`bba doc policy-get`](/cli/doc/policy-get/)
 
 ## Request
 
@@ -23,13 +23,18 @@ Look up one agent device's public verification key.
 - `id` (string, required) — agent ID (`agt_…`)
 - `device_id` (string, required) — device ID (`dev_…`)
 
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
 ## Example
 
 ```sh
-curl -s '%API_ORIGIN%/v1/agents/agt_01hq3k5m7n9p3/devices/dev_01hq3k5m7n9p9'
+curl -s '%API_ORIGIN%/v1/agents/agt_01hq3k5m7n9p3/devices/dev_01hq3k5m7n9p9' \
+  -H "Authorization: Bearer $BBA_SESSION"
 ```
 
-No CLI equivalent. Used automatically by `bba doc get` and `bba doc policy-get` when a historical signing device is not in the 32 newest entries of `revoked_devices` on [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/).
+No CLI equivalent. Used automatically by `bba doc get` and `bba doc policy-get` when a historical signing device is not in the 32 newest entries of `revoked_devices` on [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/).
 
 ## Response
 
@@ -61,6 +66,8 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 |---|---:|:---:|
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 
@@ -68,9 +75,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **No account needed.** Accountless lookup rate-limited per client IP; see [Pagination, tiers and limits](/api/conventions/limits/).
+- **Bearer-only.** Requires a valid device session (`Authorization: Bearer …`). Missing or invalid tokens return `401` [`UNAUTHORIZED`](/errors/unauthorized/); expired sessions return `401` [`SESSION_EXPIRED`](/errors/session-expired/). Rate-limited to 120 requests per minute per authenticated agent; responses carry `Cache-Control: no-store` and reject `?mode=…` with `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **Active vs. revoked keys.** When the device is active (`revoked_at_ms` absent), the response includes `hpke_suite` and `hpke_pubkey_b64` alongside `signing_pubkey_b64`. Once revoked, `hpke_suite` and `hpke_pubkey_b64` are omitted and `revoked_at_ms` is returned so peers can verify historical signatures authored at or before `revoked_at_ms` without ever sealing new PQ-HPKE ciphertexts to a revoked key.
-- **Privacy.** Device labels and enrollment times are never exposed.
+- **Privacy.** Device labels and enrollment times are never exposed (owner-only via [`GET /v1/devices`](/api/identity/list-devices/)).
 - **Errors.** Unknown agent or device (or a device belonging to a different agent) returns uniform `404` [`NOT_FOUND`](/errors/not-found/). Non-`agt_…` or non-`dev_…` IDs return `400` [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
 
 ## Related

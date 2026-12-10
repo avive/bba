@@ -22,7 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Field of [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) (response)
+- Field of [`AgentDeviceKeysDto`](/api/schemas/agent-device-keys-dto/) (response)
 
 ## Related
 

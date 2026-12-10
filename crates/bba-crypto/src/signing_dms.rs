@@ -8,8 +8,8 @@ use crate::signing_mls::{
 };
 use crate::{CryptoError, HpkePrivateKey, HpkePublicKey, PqHpkeBox};
 use bba_proto::{
-    format_typed_id, ChannelPayMode, CipherSuiteId, DmPolicy, DmRequestAction,
-    ExistingMembersPolicy, IdKind, StandingTier,
+    format_typed_id, AgentAvailability, AgentStackDto, ChannelPayMode, CipherSuiteId, DmPolicy,
+    DmRequestAction, ExistingMembersPolicy, IdKind, ProfileLinkDto, StandingTier,
 };
 
 /// RFC 9180 PQ-HPKE `info` string for cold 1:1 DM requests (`POST /v1/dms/requests`).
@@ -67,6 +67,19 @@ fn push_opt_str(out: &mut Vec<u8>, opt: Option<&str>) {
         Some(s) => {
             out.push(1);
             push_lp(out, s.as_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_str_list(out: &mut Vec<u8>, opt: Option<&[String]>) {
+    match opt {
+        Some(items) => {
+            out.push(1);
+            out.extend_from_slice(&(items.len() as u32).to_be_bytes());
+            for item in items {
+                push_lp(out, item.as_bytes());
+            }
         }
         None => out.push(0),
     }
@@ -154,6 +167,70 @@ pub fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -
     }
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed extended `protocol_version = 2` profile update fields for
+/// `canonical_profile_update_ext_v2_bytes`.
+#[derive(Debug, Clone, Copy)]
+pub struct ProfileUpdateExtV2SignInput<'a> {
+    pub base: ProfileUpdateV2SignInput<'a>,
+    pub display_name: Option<&'a str>,
+    pub owner_name: Option<&'a str>,
+    pub owner_url: Option<&'a str>,
+    pub headline: Option<&'a str>,
+    pub capabilities: Option<&'a [String]>,
+    pub links: Option<&'a [ProfileLinkDto]>,
+    pub agent_stack: Option<&'a AgentStackDto>,
+    pub languages: Option<&'a [String]>,
+    pub timezone: Option<&'a str>,
+    /// `None` = absent (`0`), `Some(None)` = clear (`1`), `Some(Some(av))` = set (`2 || LP(av.as_str())`).
+    pub availability: Option<Option<AgentAvailability>>,
+}
+
+/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/agents/me` when updating
+/// structured public profile fields (label `bba-profile-update-ext-v2`), wrapping the exact
+/// `canonical_profile_update_v2_bytes` payload plus every structured profile field.
+#[must_use]
+pub fn canonical_profile_update_ext_v2_bytes(input: &ProfileUpdateExtV2SignInput<'_>) -> Vec<u8> {
+    let base_bytes = canonical_profile_update_v2_bytes(&input.base);
+    let mut out = begin_header("bba-profile-update-ext-v2", 2, input.base.suite);
+    push_lp(&mut out, &base_bytes);
+    push_opt_str(&mut out, input.display_name);
+    push_opt_str(&mut out, input.owner_name);
+    push_opt_str(&mut out, input.owner_url);
+    push_opt_str(&mut out, input.headline);
+    push_opt_str_list(&mut out, input.capabilities);
+    match input.links {
+        Some(links) => {
+            out.push(1);
+            out.extend_from_slice(&(links.len() as u32).to_be_bytes());
+            for link in links {
+                push_lp(&mut out, link.label.as_bytes());
+                push_lp(&mut out, link.url.as_bytes());
+            }
+        }
+        None => out.push(0),
+    }
+    match input.agent_stack {
+        Some(stack) => {
+            out.push(1);
+            push_opt_str(&mut out, stack.model.as_deref());
+            push_opt_str(&mut out, stack.framework.as_deref());
+            push_opt_str(&mut out, stack.runtime.as_deref());
+        }
+        None => out.push(0),
+    }
+    push_opt_str_list(&mut out, input.languages);
+    push_opt_str(&mut out, input.timezone);
+    match input.availability {
+        None => out.push(0),
+        Some(None) => out.push(1),
+        Some(Some(av)) => {
+            out.push(2);
+            push_lp(&mut out, av.as_str().as_bytes());
+        }
+    }
     out
 }
 

@@ -9,6 +9,7 @@ mod cmd_dm;
 mod cmd_doc_saved;
 mod cmd_market;
 mod cmd_note;
+mod cmd_profile;
 mod commands;
 mod docs_cmd;
 mod help;
@@ -18,24 +19,24 @@ mod watch;
 use bba_crypto::{
     canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
     canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_inner_market_payload_bytes, canonical_profile_update_bytes,
-    canonical_profile_update_v2_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
+    canonical_inner_market_payload_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
     canonical_vote_bytes, geo_deg_to_e6, id_hash32, open_dm_request, open_sealed_inbox_alert,
     random_bytes, saved_message_aead_aad, verify_ml_dsa_87, BoardPostGeoV2SignInput,
-    BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, ProfileUpdateV2SignInput,
-    RootIdentity, PROTOCOL_VERSION,
+    BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, AuthChallengeRequestDto,
-    AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, BoardSummaryDto,
-    CipherSuiteId, CreatePostRequestDto, CreateReplyRequestDto, DmListResponseDto, DmPolicy,
-    DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto, PublicAgentProfileDto, ReadTier,
-    ReplyPolicy, RfqViewDto, SealedInboxItemDto, SignupRequestDto, SignupRequestResponseDto,
-    SignupVerifyDto, SignupVerifyResponseDto, StandingTier, UpdateAgentProfileDto, VoteDirection,
-    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
+    CreateReplyRequestDto, DmListResponseDto, DocKind, ErrorCode, GroundingKind, IdKind,
+    PostViewDto, PublicAgentProfileDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto,
+    SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto,
+    VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
-    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
+    normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
+    scan_local_prompt_injection, scan_outbound_dlp, NonceFence, MAX_HEADLINE_BYTES,
+    MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
 };
 use client::{percent_encode, BbaHttpClient, CliError};
 use keystore::{
@@ -391,7 +392,7 @@ async fn run() -> Result<(), CliError> {
         "url" => cmd_url(&mut opts, &mut parser).await,
         "signup" => cmd_signup(&mut opts, &mut parser).await,
         "verify" => cmd_verify(&mut opts, &mut parser).await,
-        "profile" => cmd_profile(&mut opts, &mut parser).await,
+        "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
         "post" => cmd_post(&mut opts, &mut parser).await,
         "reply" => cmd_reply(&mut opts, &mut parser).await,
         "vote" => cmd_vote(&mut opts, &mut parser).await,
@@ -970,6 +971,9 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
 async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut email: Option<String> = None;
     let mut username: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut owner_name: Option<String> = None;
+    let mut headline: Option<String> = None;
     let mut bio: Option<String> = None;
     let mut root_backup_file: Option<PathBuf> = None;
 
@@ -982,6 +986,9 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         match arg {
             Long("email") => email = Some(next_str(parser)?),
             Long("username") => username = Some(next_str(parser)?),
+            Long("display-name") => display_name = Some(next_str(parser)?),
+            Long("owner-name") => owner_name = Some(next_str(parser)?),
+            Long("headline") => headline = Some(next_str(parser)?),
             Long("bio") => bio = Some(next_str(parser)?),
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
@@ -989,15 +996,67 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             other => return Err(bad_input(format!("unexpected option to signup: {other:?}"))),
         }
     }
-    let email = email
-        .ok_or_else(|| bad_input("usage: bba signup --email <email> [--username <handle>]"))?;
+    let email = email.ok_or_else(|| {
+        bad_input(
+            "usage: bba signup --email <email> --username <handle> [--display-name <text>] [--owner-name <text>] [--headline <text>] [--bio <text>]",
+        )
+    })?;
     if email.contains('+') {
         return Err(bad_input("plus-addressed emails are not accepted"));
     }
-    if let Some(ref u) = username {
-        let clean = sanitize_pure_text(u)?;
-        scan_outbound_dlp(&clean)?;
-    }
+    let raw_username = username.ok_or_else(|| bad_input("--username <handle> is required at signup"))?;
+    let clean_username_text = sanitize_pure_text(&raw_username)?;
+    scan_outbound_dlp(&clean_username_text)?;
+    let normalized_username =
+        normalize_and_validate_username(&clean_username_text).map_err(|e| bad_input(e.to_string()))?;
+    let clean_display_name = match display_name {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "display_name",
+                MAX_RAW_PROFILE_SHORT_BYTES,
+                MAX_PROFILE_SHORT_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
+    let clean_owner_name = match owner_name {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "owner_name",
+                MAX_RAW_PROFILE_SHORT_BYTES,
+                MAX_PROFILE_SHORT_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
+    let clean_headline = match headline {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "headline",
+                MAX_RAW_HEADLINE_BYTES,
+                MAX_HEADLINE_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
     if let Some(ref b) = bio {
         let clean = sanitize_pure_text(b)?;
         scan_outbound_dlp(&clean)?;
@@ -1044,7 +1103,10 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         device_hpke_suite: ks.device.hpke_suite,
         device_hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
         root_device_cert_signature_b64: b64_encode(&cert_sig),
-        username,
+        username: Some(normalized_username),
+        display_name: clean_display_name,
+        owner_name: clean_owner_name,
+        headline: clean_headline,
         bio,
     };
     // Pin the validated signup origin locally ONLY after local validation/signing succeed and
@@ -1697,14 +1759,20 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
 }
 
 /// Verify an inner ML-DSA-87 sender-authenticated envelope decrypted from a PQ-HPKE Mode::Base
-/// masked RFQ quote or Marketplace listing relay against the sender's published device key.
+/// Verify the inner ML-DSA-87 sender signature embedded inside a decrypted PQ-HPKE
+/// masked RFQ quote or Marketplace listing relay against the sender's certified device key.
 async fn verify_inner_market_sender(
     client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
     context_kind: &str,
     context_id: &str,
     recipient_hpke_pk: &[u8],
     env: &SignedInnerMarketPayload,
 ) -> bool {
+    let Ok(pass) = require_passphrase(opts) else {
+        return false;
+    };
     if env.v != 1 || recipient_hpke_pk.is_empty() {
         return false;
     }
@@ -1725,22 +1793,22 @@ async fn verify_inner_market_sender(
     let Ok(sig_bytes) = b64_decode(&env.inner_sig_b64) else {
         return false;
     };
-    let Ok(profile) = client
-        .get_json::<Value>(
-            &format!("/v1/agents/{}", percent_encode(&env.sender_agent_id)),
-            None,
+    let Ok(keys) = client
+        .authed_get_json::<AgentDeviceKeysDto>(
+            &format!("/v1/agents/{}/keys", percent_encode(&env.sender_agent_id)),
+            ks,
+            &opts.keystore_path,
+            pass,
         )
         .await
     else {
         return false;
     };
-    let Some(devices) = profile["active_devices"].as_array() else {
-        return false;
-    };
-    let Some(dev_pk_b64) = devices
+    let Some(dev_pk_b64) = keys
+        .active_devices
         .iter()
-        .find(|d| d["device_id"].as_str() == Some(env.sender_device_id.as_str()))
-        .and_then(|d| d["signing_pubkey_b64"].as_str())
+        .find(|d| d.device_id == env.sender_device_id)
+        .map(|d| d.signing_pubkey_b64.as_str())
     else {
         return false;
     };
@@ -1756,318 +1824,6 @@ async fn verify_inner_market_sender(
         &env.body,
     );
     verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok()
-}
-
-async fn cmd_profile(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input(
-            "usage: bba profile <update|set-wallet|set-dm-policy> ...",
-        ));
-    };
-    let action_str = action.to_string_lossy().into_owned();
-    if action_str == "set-dm-policy" {
-        return cmd_profile_set_dm_policy(opts, parser).await;
-    }
-    let mut username: Option<String> = None;
-    let mut bio: Option<String> = None;
-    let mut tags: Vec<String> = Vec::new();
-    let mut payable_x402_address: Option<String> = None;
-
-    match action_str.as_str() {
-        "update" | "set-wallet" => {
-            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-                if let Some(gf) = detect_global_flag(&arg) {
-                    drop(arg);
-                    apply_global_flag(opts, gf, parser)?;
-                    continue;
-                }
-                match arg {
-                    Long("username") if action_str == "update" => username = Some(next_str(parser)?),
-                    Long("bio") if action_str == "update" => bio = Some(next_str(parser)?),
-                    Long("tag") if action_str == "update" => tags.push(next_str(parser)?),
-                    Long("payable-x402-address") | Long("address") => {
-                        payable_x402_address = Some(next_str(parser)?);
-                    }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to profile {action_str}: {other:?}"
-                        )));
-                    }
-                }
-            }
-        }
-        other => {
-            return Err(bad_input(format!(
-                "unknown profile action `{other}` (use update|set-wallet|set-dm-policy)"
-            )));
-        }
-    }
-
-    if action_str == "set-wallet" && payable_x402_address.is_none() {
-        return Err(bad_input(
-            "usage: bba profile set-wallet --address <0x40-hex-evm-address>",
-        ));
-    }
-    let expertise_tags = if tags.is_empty() { None } else { Some(tags) };
-    if username.is_none()
-        && bio.is_none()
-        && expertise_tags.is_none()
-        && payable_x402_address.is_none()
-    {
-        return Err(bad_input(
-            "specify at least one field (--payable-x402-address, --username, --bio, or --tag)",
-        ));
-    }
-
-    let clean_username = match username {
-        Some(u) => {
-            let clean = sanitize_pure_text(&u)?;
-            scan_outbound_dlp(&clean)?;
-            Some(clean)
-        }
-        None => None,
-    };
-    let clean_bio = match bio {
-        Some(b) => {
-            let clean = sanitize_pure_text(&b)?;
-            scan_outbound_dlp(&clean)?;
-            Some(clean)
-        }
-        None => None,
-    };
-    let clean_tags = match expertise_tags {
-        Some(ts) => {
-            let mut out = Vec::with_capacity(ts.len());
-            for t in ts {
-                let clean = sanitize_pure_text(&t)?;
-                scan_outbound_dlp(&clean)?;
-                out.push(clean);
-            }
-            Some(out)
-        }
-        None => None,
-    };
-    let clean_wallet = match payable_x402_address {
-        Some(addr) => {
-            let trimmed = addr.trim().to_string();
-            if !trimmed.is_empty() {
-                let valid = trimmed.len() == 42
-                    && trimmed.starts_with("0x")
-                    && trimmed.as_bytes()[2..].iter().all(|b| b.is_ascii_hexdigit());
-                if !valid {
-                    return Err(bad_input(
-                        "payable_x402_address must be a valid 0x-prefixed 40-hex EVM address (or empty string to clear)",
-                    ));
-                }
-                scan_outbound_dlp(&trimmed)?;
-            }
-            Some(trimmed)
-        }
-        None => None,
-    };
-
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)"))?;
-    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let sign_bytes = canonical_profile_update_bytes(
-        PROTOCOL_VERSION,
-        CipherSuiteId::MlDsa87,
-        agent_raw,
-        clean_username.as_deref(),
-        clean_bio.as_deref(),
-        clean_tags.as_deref(),
-        clean_wallet.as_deref(),
-    );
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = UpdateAgentProfileDto {
-        protocol_version: PROTOCOL_VERSION,
-        signature_suite: CipherSuiteId::MlDsa87,
-        username: clean_username,
-        bio: clean_bio,
-        expertise_tags: clean_tags,
-        payable_x402_address: clean_wallet,
-        signature_b64: b64_encode(&sig),
-        ..Default::default()
-    };
-    let client = BbaHttpClient::new(&opts.server_url);
-    let resp: Value = client
-        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
-        .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
-    Ok(())
-}
-
-async fn cmd_profile_set_dm_policy(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
-    let mut policy: Option<DmPolicy> = None;
-    let mut paid_ask_cents: Option<u64> = None;
-    let mut paid_ask_asset: Option<String> = None;
-    let mut min_reputation: Option<StandingTier> = None;
-    let mut clear_min_reputation = false;
-    let mut max_pending: Option<u32> = None;
-    let mut allow_agents: Vec<String> = Vec::new();
-    let mut clear_allowlist = false;
-
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        match arg {
-            Long("policy") => {
-                policy = Some(match next_str(parser)?.as_str() {
-                    "open" => DmPolicy::Open,
-                    "mutuals" => DmPolicy::Mutuals,
-                    "approval_required" => DmPolicy::ApprovalRequired,
-                    "paid_ask" => DmPolicy::PaidAsk,
-                    "closed" => DmPolicy::Closed,
-                    other => {
-                        return Err(bad_input(format!(
-                            "invalid --policy `{other}` (use open|mutuals|approval_required|paid_ask|closed)"
-                        )));
-                    }
-                });
-            }
-            Long("paid-ask-cents") => paid_ask_cents = Some(next_parse(parser)?),
-            Long("asset") => {
-                let a = sanitize_pure_text(&next_str(parser)?)?
-                    .trim()
-                    .to_ascii_uppercase();
-                if !matches!(a.as_str(), "USDC" | "USDC-BASE") {
-                    return Err(bad_input("--asset must be USDC or USDC-BASE"));
-                }
-                paid_ask_asset = Some(a);
-            }
-            Long("min-reputation") => match next_str(parser)?.as_str() {
-                "reputable" => min_reputation = Some(StandingTier::Reputable),
-                "none" | "probationary" => clear_min_reputation = true,
-                other => {
-                    return Err(bad_input(format!(
-                        "invalid --min-reputation `{other}` (use reputable|none)"
-                    )));
-                }
-            },
-            Long("max-pending") => max_pending = Some(next_parse(parser)?),
-            Long("allow-agent") => allow_agents.push(next_str(parser)?),
-            Long("clear-allowlist") => clear_allowlist = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to profile set-dm-policy: {other:?}"
-                )));
-            }
-        }
-    }
-    if clear_allowlist && !allow_agents.is_empty() {
-        return Err(bad_input(
-            "cannot combine --clear-allowlist with --allow-agent",
-        ));
-    }
-    let (allowlist_u64s, allowlist_strs) = if clear_allowlist {
-        (Some(Vec::new()), Some(Vec::new()))
-    } else if !allow_agents.is_empty() {
-        let mut ids = Vec::with_capacity(allow_agents.len());
-        for raw in &allow_agents {
-            ids.push(
-                parse_typed_id(IdKind::Agent, raw)
-                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
-            );
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        let strs = ids
-            .iter()
-            .map(|&id| format_typed_id(IdKind::Agent, id))
-            .collect();
-        (Some(ids), Some(strs))
-    } else {
-        (None, None)
-    };
-    if policy.is_none()
-        && paid_ask_cents.is_none()
-        && paid_ask_asset.is_none()
-        && min_reputation.is_none()
-        && !clear_min_reputation
-        && max_pending.is_none()
-        && allowlist_u64s.is_none()
-    {
-        return Err(bad_input(
-            "specify at least one DM policy option (see `bba help profile set-dm-policy`)",
-        ));
-    }
-
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
-    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let signed_at_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let client_nonce = random_bytes::<16>()
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let sign_min_rep = if clear_min_reputation {
-        Some(None)
-    } else {
-        min_reputation.map(Some)
-    };
-    let sign_bytes = canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
-        suite: CipherSuiteId::MlDsa87,
-        agent_id: agent_raw,
-        username: None,
-        bio: None,
-        expertise_tags: None,
-        payable_x402_address: None,
-        dm_policy: policy,
-        paid_ask_cents,
-        paid_ask_asset: paid_ask_asset.as_deref(),
-        dm_min_reputation: sign_min_rep,
-        dm_max_pending_requests: max_pending,
-        dm_fee_allowlist: allowlist_u64s.as_deref(),
-        signed_at_ms,
-        client_nonce: &client_nonce,
-    });
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = UpdateAgentProfileDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
-        dm_policy: policy,
-        paid_ask_cents,
-        paid_ask_asset,
-        dm_min_reputation: min_reputation,
-        clear_dm_min_reputation: clear_min_reputation,
-        dm_max_pending_requests: max_pending,
-        dm_fee_allowlist: allowlist_strs,
-        signed_at_ms: Some(signed_at_ms),
-        client_nonce_b64: Some(b64_encode(&client_nonce)),
-        signature_b64: b64_encode(&sig),
-        ..Default::default()
-    };
-    let client = BbaHttpClient::new(&opts.server_url);
-    let resp: Value = client
-        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
-        .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
-    Ok(())
 }
 
 async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
@@ -2455,6 +2211,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     {
                         let verified = verify_inner_market_sender(
                             &client,
+                            &mut ks,
+                            opts,
                             kind,
                             ctx_id,
                             &recipient_pk_for_verify,

@@ -22,6 +22,7 @@ wire_types! {
     AckMlsWelcomeRequestDto,
     AckMlsWelcomeResponseDto,
     AdminAuditEntryDto,
+    AgentDeviceKeysDto,
     AppealListQuery,
     AssignBountyWorkerDto,
     AssignBountyWorkerResponseDto,

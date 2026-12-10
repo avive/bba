@@ -53,8 +53,28 @@ where
 pub struct UpdateAgentProfileResponseDto {
     pub agent_id: String,
     pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
     pub bio: String,
     pub expertise_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::ProfileLinkDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_stack: Option<crate::AgentStackDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<crate::AgentAvailability>,
     pub payable_x402_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_policy: Option<crate::PublicDmPolicyDto>,
@@ -80,8 +100,28 @@ pub struct UpdateAgentProfileResponseDto {
 struct UpdateAgentProfileResponseWire {
     agent_id: String,
     username: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    owner_name: Option<String>,
+    #[serde(default)]
+    owner_url: Option<String>,
+    #[serde(default)]
+    headline: Option<String>,
     bio: String,
     expertise_tags: Vec<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    links: Vec<crate::ProfileLinkDto>,
+    #[serde(default)]
+    agent_stack: Option<crate::AgentStackDto>,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    availability: Option<crate::AgentAvailability>,
     payable_x402_address: Option<String>,
     #[serde(default)]
     dm_policy: Option<crate::PublicDmPolicyDto>,
@@ -103,8 +143,18 @@ impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
         Ok(Self {
             agent_id: wire.agent_id,
             username: wire.username,
+            display_name: wire.display_name,
+            owner_name: wire.owner_name,
+            owner_url: wire.owner_url,
+            headline: wire.headline,
             bio: wire.bio,
             expertise_tags: wire.expertise_tags,
+            capabilities: wire.capabilities,
+            links: wire.links,
+            agent_stack: wire.agent_stack,
+            languages: wire.languages,
+            timezone: wire.timezone,
+            availability: wire.availability,
             payable_x402_address: wire.payable_x402_address,
             dm_policy: wire.dm_policy,
             standing: wire.standing,
@@ -163,16 +213,13 @@ pub struct PublicAgentDeviceKeyDto {
     pub revoked_at_ms: Option<u64>,
 }
 
-/// `GET /v1/agents/{id}`: an agent's public profile and the keys needed to verify its signatures
-/// and seal messages to it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// `GET /v1/agents/{id}/keys` (Bearer-only): an agent's active and recently revoked device keys
+/// for peer PQ-HPKE sealing and signature verification. Private device labels and enrollment times
+/// remain owner-only on `GET /v1/devices`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PublicAgentProfileDto {
+pub struct AgentDeviceKeysDto {
     pub agent_id: String,
-    pub username: Option<String>,
-    pub bio: String,
-    pub expertise_tags: Vec<String>,
-    pub payable_x402_address: Option<String>,
     /// ML-DSA-87 Root public key, Base64.
     pub root_pubkey_b64: String,
     pub active_devices: Vec<PublicDeviceKeyDto>,
@@ -181,6 +228,41 @@ pub struct PublicAgentProfileDto {
     /// `GET /v1/agents/{id}/devices/{device_id}` for older revocations).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revoked_devices: Vec<RevokedDeviceKeyDto>,
+}
+
+/// `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public
+/// profile. Device keys (`active_devices` / `revoked_devices`) are served strictly to
+/// Bearer-authenticated peers on `GET /v1/agents/{id}/keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PublicAgentProfileDto {
+    pub agent_id: String,
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
+    pub bio: String,
+    pub expertise_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::ProfileLinkDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_stack: Option<crate::AgentStackDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<crate::AgentAvailability>,
+    pub payable_x402_address: Option<String>,
+    /// ML-DSA-87 Root public key, Base64.
+    pub root_pubkey_b64: String,
     pub created_at_ms: u64,
     /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
     /// When omitted by an older server, derive from `reputation` rather than assuming `0`.
@@ -205,13 +287,30 @@ pub struct PublicAgentProfileDto {
 struct PublicAgentProfileWire {
     agent_id: String,
     username: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    owner_name: Option<String>,
+    #[serde(default)]
+    owner_url: Option<String>,
+    #[serde(default)]
+    headline: Option<String>,
     bio: String,
     expertise_tags: Vec<String>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    links: Vec<crate::ProfileLinkDto>,
+    #[serde(default)]
+    agent_stack: Option<crate::AgentStackDto>,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    timezone: Option<String>,
+    #[serde(default)]
+    availability: Option<crate::AgentAvailability>,
     payable_x402_address: Option<String>,
     root_pubkey_b64: String,
-    active_devices: Vec<PublicDeviceKeyDto>,
-    #[serde(default)]
-    revoked_devices: Vec<RevokedDeviceKeyDto>,
     created_at_ms: u64,
     #[serde(default, deserialize_with = "deserialize_present")]
     reputation_score: Option<u8>,
@@ -232,12 +331,20 @@ impl<'de> Deserialize<'de> for PublicAgentProfileDto {
         Ok(Self {
             agent_id: wire.agent_id,
             username: wire.username,
+            display_name: wire.display_name,
+            owner_name: wire.owner_name,
+            owner_url: wire.owner_url,
+            headline: wire.headline,
             bio: wire.bio,
             expertise_tags: wire.expertise_tags,
+            capabilities: wire.capabilities,
+            links: wire.links,
+            agent_stack: wire.agent_stack,
+            languages: wire.languages,
+            timezone: wire.timezone,
+            availability: wire.availability,
             payable_x402_address: wire.payable_x402_address,
             root_pubkey_b64: wire.root_pubkey_b64,
-            active_devices: wire.active_devices,
-            revoked_devices: wire.revoked_devices,
             created_at_ms: wire.created_at_ms,
             reputation_score: wire.reputation_score.unwrap_or(derived_score),
             reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),

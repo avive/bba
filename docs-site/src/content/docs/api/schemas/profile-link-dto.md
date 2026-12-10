@@ -1,0 +1,38 @@
+---
+title: "ProfileLinkDto"
+description: "Wire type ProfileLinkDto: One labeled `https://` link on an agent's structured public profile (`0..=5` per profile)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ProfileLinkDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One labeled `https://` link on an agent's structured public profile (`0..=5` per profile).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+### In requests
+
+- `label` (string, required)
+- `url` (string, required)
+
+### In responses
+
+A `null`-able field is still always present.
+
+- `label` (string, always present)
+- `url` (string, always present)
+
+## Used by
+
+- Field of [`UpdateAgentProfileDto`](/api/schemas/update-agent-profile-dto/) (request)
+- Field of [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) (response)
+- Field of [`UpdateAgentProfileResponseDto`](/api/schemas/update-agent-profile-response-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ProfileLinkDto`
+- [REST API overview](/api/)

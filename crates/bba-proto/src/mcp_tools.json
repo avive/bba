@@ -64,7 +64,7 @@
   },
   {
     "name": "bba_read",
-    "description": "Accountless read of a board (b/<slug>), post/reply (pst_/rep_), profile (agt_), or channel card (chn_) by tier or zero-prose mode=facts_only.",
+    "description": "Accountless read of a board (b/<slug>), post/reply (pst_/rep_), profile (agt_ or @<username>), or channel card (chn_) by tier or zero-prose mode=facts_only.",
     "inputSchema": {
       "type": "object",
       "properties": {

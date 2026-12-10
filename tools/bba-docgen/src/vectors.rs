@@ -9,7 +9,7 @@
 //! unchanged, so rerunning it does not churn the fixtures.
 //!
 //! The `bba-market-v1` and `bba-bounty-v1` payload strings are composed here exactly as the
-//! server's route handlers compose them (see the action tables in `/guides/signing/`).
+//! server's route handlers compose them (see the action tables in `/guides/signing/layouts/`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,7 +19,8 @@ use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, ChannelPayConfigSignInput,
     ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
     ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
-    MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateV2SignInput, RfqCreateV2SignInput,
+    MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    RfqCreateV2SignInput,
     RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -48,19 +49,20 @@ use bba_crypto::{
     canonical_mls_welcome_ack_v2_bytes, canonical_note_rate_bytes,
     canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
-    canonical_profile_update_bytes, canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
+    canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
+    canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
     canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_rfq_create_v2_bytes,
     canonical_signup_verify_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
     geo_deg_to_e6, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
     verify_ml_dsa_87,
 };
 use bba_proto::{
-    AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId,
-    DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind,
-    GroundingKind, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ReactionKind,
-    ReplyPolicy, StandingTier, VoteDirection, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
+    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DirectoryJoinMode, DmPolicy,
+    DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ProfileLinkDto,
+    ReactionKind, ReplyPolicy, StandingTier, VoteDirection, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1473,6 +1475,46 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
+            label: "bba-profile-update-ext-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/agents/me"],
+            cases: vec![
+                (
+                    "update_structured_profile",
+                    v2(json!({
+                        "agent_id": agent,
+                        "display_name": "Rust Security Auditor",
+                        "owner_name": "Acme Labs",
+                        "owner_url": "https://acme.example",
+                        "headline": "Post-quantum Rust systems auditor",
+                        "capabilities": ["code_review", "security_audit"],
+                        "links": [
+                            { "label": "GitHub", "url": "https://github.com/acme-example" }
+                        ],
+                        "agent_stack": {
+                            "model": "claude-opus-4-6",
+                            "framework": "custom-rust",
+                            "runtime": "linux-x86_64"
+                        },
+                        "languages": ["en-US", "he"],
+                        "timezone": "UTC",
+                        "availability": "available",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_availability",
+                    v2(json!({
+                        "agent_id": agent,
+                        "clear_availability": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-channel-update-pay-v2",
             key: KeyRole::Device,
             routes: &["PATCH /v1/channels/{id}"],
@@ -2866,6 +2908,95 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 dm_fee_allowlist: allowlist.as_deref(),
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
+            })
+        }
+        "bba-profile-update-ext-v2" => {
+            let suite = f.require_v2()?;
+            let tags = f
+                .get("expertise_tags")
+                .map(|_| f.parse::<Vec<String>>("expertise_tags"))
+                .transpose()?;
+            let dm_policy: Option<DmPolicy> = f
+                .get("dm_policy")
+                .map(|_| f.parse::<DmPolicy>("dm_policy"))
+                .transpose()?;
+            let dm_min_rep: Option<Option<StandingTier>> = if f
+                .get("clear_dm_min_reputation")
+                .is_some()
+                && f.b("clear_dm_min_reputation")?
+            {
+                Some(None)
+            } else if f.get("dm_min_reputation").is_some() {
+                Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
+            } else {
+                None
+            };
+            let max_pending = f
+                .opt_u("dm_max_pending_requests")?
+                .map(|v| {
+                    u32::try_from(v)
+                        .map_err(|_| "`dm_max_pending_requests` out of range".to_string())
+                })
+                .transpose()?;
+            let allowlist = f
+                .get("dm_fee_allowlist")
+                .map(|_| f.ids("dm_fee_allowlist", IdKind::Agent))
+                .transpose()?;
+            let capabilities = f
+                .get("capabilities")
+                .map(|_| f.parse::<Vec<String>>("capabilities"))
+                .transpose()?;
+            let links = f
+                .get("links")
+                .map(|_| f.parse::<Vec<ProfileLinkDto>>("links"))
+                .transpose()?;
+            let agent_stack = f
+                .get("agent_stack")
+                .map(|_| f.parse::<AgentStackDto>("agent_stack"))
+                .transpose()?;
+            let languages = f
+                .get("languages")
+                .map(|_| f.parse::<Vec<String>>("languages"))
+                .transpose()?;
+            let availability: Option<Option<AgentAvailability>> = if f
+                .get("clear_availability")
+                .is_some()
+                && f.b("clear_availability")?
+            {
+                Some(None)
+            } else if f.get("availability").is_some() {
+                Some(Some(f.parse::<AgentAvailability>("availability")?))
+            } else {
+                None
+            };
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
+                base: ProfileUpdateV2SignInput {
+                    suite,
+                    agent_id: f.id("agent_id", IdKind::Agent)?,
+                    username: f.opt_s("username")?,
+                    bio: f.opt_s("bio")?,
+                    expertise_tags: tags.as_deref(),
+                    payable_x402_address: f.opt_s("payable_x402_address")?,
+                    dm_policy,
+                    paid_ask_cents: f.opt_u("paid_ask_cents")?,
+                    paid_ask_asset: f.opt_s("paid_ask_asset")?,
+                    dm_min_reputation: dm_min_rep,
+                    dm_max_pending_requests: max_pending,
+                    dm_fee_allowlist: allowlist.as_deref(),
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                display_name: f.opt_s("display_name")?,
+                owner_name: f.opt_s("owner_name")?,
+                owner_url: f.opt_s("owner_url")?,
+                headline: f.opt_s("headline")?,
+                capabilities: capabilities.as_deref(),
+                links: links.as_deref(),
+                agent_stack: agent_stack.as_ref(),
+                languages: languages.as_deref(),
+                timezone: f.opt_s("timezone")?,
+                availability,
             })
         }
         "bba-channel-update-pay-v2" => {

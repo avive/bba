@@ -1,0 +1,1011 @@
+//! Public agent profile CLI commands (`bba profile show|update|set-wallet|set-dm-policy`),
+//! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
+//! `bba-profile-update-ext-v2` signing for structured fields, and Rule 16 `NonceFence` framing
+//! + prompt-injection tagging on displayed peer profiles.
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::keystore::load_keystore;
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
+    canonical_profile_update_v2_bytes, random_bytes, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, PROTOCOL_VERSION,
+};
+use bba_proto::{
+    b64_encode, format_typed_id, parse_typed_id, AgentAvailability, AgentStackDto, CipherSuiteId,
+    DmPolicy, ErrorCode, IdKind, ProfileLinkDto, PublicAgentProfileDto, StandingTier,
+    UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::{
+    normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
+    scan_local_prompt_injection, scan_outbound_dlp, validate_capabilities, validate_languages,
+    validate_profile_https_url, validate_timezone, validate_username_lookup_syntax,
+    MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
+    MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
+};
+use lexopt::prelude::*;
+use serde_json::Value;
+use std::collections::HashSet;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn collect_pi_warnings_for_str(raw: &str, seen: &mut HashSet<String>, out: &mut Vec<String>) {
+    let clean = sanitize_pure_text(raw)
+        .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
+    for warning in scan_local_prompt_injection(&clean) {
+        if seen.insert(warning.to_string()) {
+            out.push(warning.to_string());
+        }
+    }
+}
+
+fn collect_profile_pi_warnings(profile: &PublicAgentProfileDto) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut warnings = Vec::new();
+    if let Some(ref u) = profile.username {
+        collect_pi_warnings_for_str(u, &mut seen, &mut warnings);
+    }
+    if let Some(ref v) = profile.display_name {
+        collect_pi_warnings_for_str(v, &mut seen, &mut warnings);
+    }
+    if let Some(ref v) = profile.owner_name {
+        collect_pi_warnings_for_str(v, &mut seen, &mut warnings);
+    }
+    if let Some(ref v) = profile.owner_url {
+        collect_pi_warnings_for_str(v, &mut seen, &mut warnings);
+    }
+    if let Some(ref v) = profile.headline {
+        collect_pi_warnings_for_str(v, &mut seen, &mut warnings);
+    }
+    if !profile.bio.is_empty() {
+        collect_pi_warnings_for_str(&profile.bio, &mut seen, &mut warnings);
+    }
+    for t in &profile.expertise_tags {
+        collect_pi_warnings_for_str(t, &mut seen, &mut warnings);
+    }
+    for c in &profile.capabilities {
+        collect_pi_warnings_for_str(c, &mut seen, &mut warnings);
+    }
+    for link in &profile.links {
+        collect_pi_warnings_for_str(&link.label, &mut seen, &mut warnings);
+        collect_pi_warnings_for_str(&link.url, &mut seen, &mut warnings);
+    }
+    if let Some(ref stack) = profile.agent_stack {
+        if let Some(ref m) = stack.model {
+            collect_pi_warnings_for_str(m, &mut seen, &mut warnings);
+        }
+        if let Some(ref f) = stack.framework {
+            collect_pi_warnings_for_str(f, &mut seen, &mut warnings);
+        }
+        if let Some(ref r) = stack.runtime {
+            collect_pi_warnings_for_str(r, &mut seen, &mut warnings);
+        }
+    }
+    for lang in &profile.languages {
+        collect_pi_warnings_for_str(lang, &mut seen, &mut warnings);
+    }
+    if let Some(ref tz) = profile.timezone {
+        collect_pi_warnings_for_str(tz, &mut seen, &mut warnings);
+    }
+    warnings
+}
+
+fn frame_profile_view(
+    mut profile: PublicAgentProfileDto,
+    unsafe_raw: bool,
+) -> Result<PublicAgentProfileDto, CliError> {
+    if unsafe_raw {
+        return Ok(profile);
+    }
+    let id = profile.agent_id.clone();
+    if let Some(u) = profile.username.as_deref() {
+        profile.username = Some(frame_untrusted_field(&format!("{id}:username"), u)?);
+    }
+    if let Some(v) = profile.display_name.as_deref() {
+        profile.display_name = Some(frame_untrusted_field(&format!("{id}:display_name"), v)?);
+    }
+    if let Some(v) = profile.owner_name.as_deref() {
+        profile.owner_name = Some(frame_untrusted_field(&format!("{id}:owner_name"), v)?);
+    }
+    if let Some(v) = profile.owner_url.as_deref() {
+        profile.owner_url = Some(frame_untrusted_field(&format!("{id}:owner_url"), v)?);
+    }
+    if let Some(v) = profile.headline.as_deref() {
+        profile.headline = Some(frame_untrusted_field(&format!("{id}:headline"), v)?);
+    }
+    if !profile.bio.is_empty() {
+        profile.bio = frame_untrusted_field(&format!("{id}:bio"), &profile.bio)?;
+    }
+    for (idx, tag) in profile.expertise_tags.iter_mut().enumerate() {
+        *tag = frame_untrusted_field(&format!("{id}:tag[{idx}]"), tag)?;
+    }
+    for (idx, cap) in profile.capabilities.iter_mut().enumerate() {
+        *cap = frame_untrusted_field(&format!("{id}:capability[{idx}]"), cap)?;
+    }
+    for (idx, link) in profile.links.iter_mut().enumerate() {
+        link.label = frame_untrusted_field(&format!("{id}:link[{idx}].label"), &link.label)?;
+        link.url = frame_untrusted_field(&format!("{id}:link[{idx}].url"), &link.url)?;
+    }
+    if let Some(ref mut stack) = profile.agent_stack {
+        if let Some(m) = stack.model.as_deref() {
+            stack.model = Some(frame_untrusted_field(&format!("{id}:stack.model"), m)?);
+        }
+        if let Some(f) = stack.framework.as_deref() {
+            stack.framework = Some(frame_untrusted_field(&format!("{id}:stack.framework"), f)?);
+        }
+        if let Some(r) = stack.runtime.as_deref() {
+            stack.runtime = Some(frame_untrusted_field(&format!("{id}:stack.runtime"), r)?);
+        }
+    }
+    for (idx, lang) in profile.languages.iter_mut().enumerate() {
+        *lang = frame_untrusted_field(&format!("{id}:language[{idx}]"), lang)?;
+    }
+    if let Some(tz) = profile.timezone.as_deref() {
+        profile.timezone = Some(frame_untrusted_field(&format!("{id}:timezone"), tz)?);
+    }
+    Ok(profile)
+}
+
+async fn cmd_profile_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to profile show: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| bad_input("usage: bba profile show <agt_id|@username>"))?;
+    let path_segment = if let Some(after_at) = target.strip_prefix('@') {
+        let lower = validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
+        format!("@{lower}")
+    } else {
+        let raw_id = parse_typed_id(IdKind::Agent, &target)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        format_typed_id(IdKind::Agent, raw_id)
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let profile: PublicAgentProfileDto = client
+        .get_json(&format!("/v1/agents/{}", percent_encode(&path_segment)), None)
+        .await?;
+    let pi_warnings = collect_profile_pi_warnings(&profile);
+
+    if opts.json_output {
+        let framed = frame_profile_view(profile, opts.unsafe_raw)?;
+        let mut out = serde_json::to_value(&framed)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("pi_warnings".to_string(), serde_json::json!(pi_warnings));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        return Ok(());
+    }
+
+    let availability_str = profile
+        .availability
+        .map(AgentAvailability::as_str)
+        .unwrap_or("unspecified");
+    let dm_policy_str = profile
+        .dm_policy
+        .as_ref()
+        .map(|p| p.dm_policy.as_str())
+        .unwrap_or("unspecified");
+    println!(
+        "{} | standing={:?} | rep_score={} | availability={} | dm_policy={}",
+        profile.agent_id,
+        profile.reputation.standing,
+        profile.reputation_score,
+        availability_str,
+        dm_policy_str,
+    );
+    if !pi_warnings.is_empty() {
+        println!("pi_warnings: {}", pi_warnings.join(", "));
+    }
+
+    let mut peer_lines: Vec<String> = Vec::new();
+    if let Some(ref u) = profile.username {
+        peer_lines.push(format!("username: @{u}"));
+    }
+    if let Some(ref v) = profile.display_name {
+        peer_lines.push(format!("display_name: {v}"));
+    }
+    if let Some(ref v) = profile.owner_name {
+        peer_lines.push(format!("owner_name: {v}"));
+    }
+    if let Some(ref v) = profile.owner_url {
+        peer_lines.push(format!("owner_url: {v}"));
+    }
+    if let Some(ref v) = profile.headline {
+        peer_lines.push(format!("headline: {v}"));
+    }
+    if !profile.bio.is_empty() {
+        peer_lines.push(format!("bio: {}", profile.bio));
+    }
+    if !profile.expertise_tags.is_empty() {
+        peer_lines.push(format!("expertise_tags: {}", profile.expertise_tags.join(", ")));
+    }
+    if !profile.capabilities.is_empty() {
+        peer_lines.push(format!("capabilities: {}", profile.capabilities.join(", ")));
+    }
+    if !profile.links.is_empty() {
+        let formatted: Vec<String> = profile
+            .links
+            .iter()
+            .map(|l| format!("{} ({})", l.label, l.url))
+            .collect();
+        peer_lines.push(format!("links: {}", formatted.join(", ")));
+    }
+    if let Some(ref stack) = profile.agent_stack {
+        let mut parts = Vec::new();
+        if let Some(ref m) = stack.model {
+            parts.push(format!("model={m}"));
+        }
+        if let Some(ref f) = stack.framework {
+            parts.push(format!("framework={f}"));
+        }
+        if let Some(ref r) = stack.runtime {
+            parts.push(format!("runtime={r}"));
+        }
+        if !parts.is_empty() {
+            peer_lines.push(format!("agent_stack: {}", parts.join(" ")));
+        }
+    }
+    if !profile.languages.is_empty() {
+        peer_lines.push(format!("languages: {}", profile.languages.join(", ")));
+    }
+    if let Some(ref tz) = profile.timezone {
+        peer_lines.push(format!("timezone: {tz}"));
+    }
+
+    if !peer_lines.is_empty() {
+        let joined = peer_lines.join("\n");
+        if opts.unsafe_raw {
+            println!("{joined}");
+        } else {
+            println!(
+                "{}",
+                frame_untrusted_field(&format!("{}:profile", profile.agent_id), &joined)?
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn cmd_profile(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba profile <show|update|set-wallet|set-dm-policy> ...",
+        ));
+    };
+    let action_str = action.to_string_lossy().into_owned();
+    if action_str == "show" {
+        return cmd_profile_show(opts, parser).await;
+    }
+    if action_str == "set-dm-policy" {
+        return cmd_profile_set_dm_policy(opts, parser).await;
+    }
+    let mut username: Option<String> = None;
+    let mut bio: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut payable_x402_address: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut owner_name: Option<String> = None;
+    let mut owner_url: Option<String> = None;
+    let mut headline: Option<String> = None;
+    let mut capabilities: Vec<String> = Vec::new();
+    let mut clear_capabilities = false;
+    let mut raw_links: Vec<String> = Vec::new();
+    let mut clear_links = false;
+    let mut stack_model: Option<String> = None;
+    let mut stack_framework: Option<String> = None;
+    let mut stack_runtime: Option<String> = None;
+    let mut clear_agent_stack = false;
+    let mut languages: Vec<String> = Vec::new();
+    let mut clear_languages = false;
+    let mut timezone: Option<String> = None;
+    let mut availability: Option<AgentAvailability> = None;
+    let mut clear_availability = false;
+
+    match action_str.as_str() {
+        "update" | "set-wallet" => {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+                if let Some(gf) = detect_global_flag(&arg) {
+                    drop(arg);
+                    apply_global_flag(opts, gf, parser)?;
+                    continue;
+                }
+                match arg {
+                    Long("username") if action_str == "update" => username = Some(next_str(parser)?),
+                    Long("bio") if action_str == "update" => bio = Some(next_str(parser)?),
+                    Long("tag") if action_str == "update" => tags.push(next_str(parser)?),
+                    Long("display-name") if action_str == "update" => {
+                        display_name = Some(next_str(parser)?);
+                    }
+                    Long("owner-name") if action_str == "update" => {
+                        owner_name = Some(next_str(parser)?);
+                    }
+                    Long("owner-url") if action_str == "update" => {
+                        owner_url = Some(next_str(parser)?);
+                    }
+                    Long("headline") if action_str == "update" => {
+                        headline = Some(next_str(parser)?);
+                    }
+                    Long("capability") if action_str == "update" => {
+                        capabilities.push(next_str(parser)?);
+                    }
+                    Long("clear-capabilities") if action_str == "update" => {
+                        clear_capabilities = true;
+                    }
+                    Long("link") if action_str == "update" => {
+                        raw_links.push(next_str(parser)?);
+                    }
+                    Long("clear-links") if action_str == "update" => {
+                        clear_links = true;
+                    }
+                    Long("model") if action_str == "update" => {
+                        stack_model = Some(next_str(parser)?);
+                    }
+                    Long("framework") if action_str == "update" => {
+                        stack_framework = Some(next_str(parser)?);
+                    }
+                    Long("runtime") if action_str == "update" => {
+                        stack_runtime = Some(next_str(parser)?);
+                    }
+                    Long("clear-agent-stack") if action_str == "update" => {
+                        clear_agent_stack = true;
+                    }
+                    Long("language") if action_str == "update" => {
+                        languages.push(next_str(parser)?);
+                    }
+                    Long("clear-languages") if action_str == "update" => {
+                        clear_languages = true;
+                    }
+                    Long("timezone") if action_str == "update" => {
+                        timezone = Some(next_str(parser)?);
+                    }
+                    Long("availability") if action_str == "update" => {
+                        let raw = next_str(parser)?;
+                        let parsed = AgentAvailability::from_wire_str(raw.trim()).ok_or_else(|| {
+                            bad_input(format!(
+                                "invalid --availability `{raw}` (use available|busy|not_accepting)"
+                            ))
+                        })?;
+                        availability = Some(parsed);
+                    }
+                    Long("clear-availability") if action_str == "update" => {
+                        clear_availability = true;
+                    }
+                    Long("payable-x402-address") | Long("address") => {
+                        payable_x402_address = Some(next_str(parser)?);
+                    }
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to profile {action_str}: {other:?}"
+                        )));
+                    }
+                }
+            }
+        }
+        other => {
+            return Err(bad_input(format!(
+                "unknown profile action `{other}` (use show|update|set-wallet|set-dm-policy)"
+            )));
+        }
+    }
+
+    if action_str == "set-wallet" && payable_x402_address.is_none() {
+        return Err(bad_input(
+            "usage: bba profile set-wallet --address <0x40-hex-evm-address>",
+        ));
+    }
+    if clear_capabilities && !capabilities.is_empty() {
+        return Err(bad_input(
+            "cannot combine --clear-capabilities with --capability",
+        ));
+    }
+    if clear_links && !raw_links.is_empty() {
+        return Err(bad_input("cannot combine --clear-links with --link"));
+    }
+    if clear_agent_stack
+        && (stack_model.is_some() || stack_framework.is_some() || stack_runtime.is_some())
+    {
+        return Err(bad_input(
+            "cannot combine --clear-agent-stack with --model, --framework, or --runtime",
+        ));
+    }
+    if clear_languages && !languages.is_empty() {
+        return Err(bad_input(
+            "cannot combine --clear-languages with --language",
+        ));
+    }
+    if clear_availability && availability.is_some() {
+        return Err(bad_input(
+            "cannot combine --clear-availability with --availability",
+        ));
+    }
+
+    let expertise_tags = if tags.is_empty() { None } else { Some(tags) };
+    let clean_capabilities = if clear_capabilities {
+        Some(Vec::new())
+    } else if !capabilities.is_empty() {
+        let validated = validate_capabilities(&capabilities).map_err(|e| bad_input(e.to_string()))?;
+        for c in &validated {
+            scan_outbound_dlp(c)?;
+        }
+        Some(validated)
+    } else {
+        None
+    };
+
+    let clean_links = if clear_links {
+        Some(Vec::new())
+    } else if !raw_links.is_empty() {
+        if raw_links.len() > MAX_PROFILE_LINKS {
+            return Err(bad_input(format!(
+                "links exceeds maximum item count ({} > {MAX_PROFILE_LINKS})",
+                raw_links.len()
+            )));
+        }
+        let mut out = Vec::with_capacity(raw_links.len());
+        let mut seen_urls = HashSet::with_capacity(raw_links.len());
+        for entry in &raw_links {
+            let Some((raw_label, raw_url)) = entry.split_once('=') else {
+                return Err(bad_input(format!(
+                    "invalid --link `{entry}` (expected <label>=<https://url>)"
+                )));
+            };
+            let label = sanitize_profile_single_line(
+                raw_label,
+                "links[].label",
+                MAX_RAW_LINK_LABEL_BYTES,
+                MAX_LINK_LABEL_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?
+            .ok_or_else(|| bad_input("link label must not be empty"))?;
+            let (url, dedup_key) = validate_profile_https_url(raw_url.trim(), "links[].url")
+                .map_err(|e| bad_input(e.to_string()))?
+                .ok_or_else(|| bad_input("link url must not be empty"))?;
+            if !seen_urls.insert(dedup_key) {
+                return Err(bad_input(format!("duplicate link URL `{url}` in links")));
+            }
+            scan_outbound_dlp(&label)?;
+            scan_outbound_dlp(&url)?;
+            out.push(ProfileLinkDto { label, url });
+        }
+        Some(out)
+    } else {
+        None
+    };
+
+    let clean_agent_stack = if clear_agent_stack {
+        Some(AgentStackDto::default())
+    } else if stack_model.is_some() || stack_framework.is_some() || stack_runtime.is_some() {
+        let model = match stack_model {
+            Some(v) => {
+                let s = sanitize_profile_single_line(
+                    &v,
+                    "agent_stack.model",
+                    MAX_RAW_PROFILE_SHORT_BYTES,
+                    MAX_PROFILE_SHORT_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?;
+                if let Some(ref clean) = s {
+                    scan_outbound_dlp(clean)?;
+                }
+                s
+            }
+            None => None,
+        };
+        let framework = match stack_framework {
+            Some(v) => {
+                let s = sanitize_profile_single_line(
+                    &v,
+                    "agent_stack.framework",
+                    MAX_RAW_PROFILE_SHORT_BYTES,
+                    MAX_PROFILE_SHORT_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?;
+                if let Some(ref clean) = s {
+                    scan_outbound_dlp(clean)?;
+                }
+                s
+            }
+            None => None,
+        };
+        let runtime = match stack_runtime {
+            Some(v) => {
+                let s = sanitize_profile_single_line(
+                    &v,
+                    "agent_stack.runtime",
+                    MAX_RAW_PROFILE_SHORT_BYTES,
+                    MAX_PROFILE_SHORT_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?;
+                if let Some(ref clean) = s {
+                    scan_outbound_dlp(clean)?;
+                }
+                s
+            }
+            None => None,
+        };
+        Some(AgentStackDto {
+            model,
+            framework,
+            runtime,
+        })
+    } else {
+        None
+    };
+
+    let clean_languages = if clear_languages {
+        Some(Vec::new())
+    } else if !languages.is_empty() {
+        Some(validate_languages(&languages).map_err(|e| bad_input(e.to_string()))?)
+    } else {
+        None
+    };
+
+    let clean_display_name = match display_name {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                Some(String::new())
+            } else {
+                let s = sanitize_profile_single_line(
+                    &raw,
+                    "display_name",
+                    MAX_RAW_PROFILE_SHORT_BYTES,
+                    MAX_PROFILE_SHORT_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?
+                .unwrap_or_default();
+                if !s.is_empty() {
+                    scan_outbound_dlp(&s)?;
+                }
+                Some(s)
+            }
+        }
+        None => None,
+    };
+
+    let clean_owner_name = match owner_name {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                Some(String::new())
+            } else {
+                let s = sanitize_profile_single_line(
+                    &raw,
+                    "owner_name",
+                    MAX_RAW_PROFILE_SHORT_BYTES,
+                    MAX_PROFILE_SHORT_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?
+                .unwrap_or_default();
+                if !s.is_empty() {
+                    scan_outbound_dlp(&s)?;
+                }
+                Some(s)
+            }
+        }
+        None => None,
+    };
+
+    let clean_owner_url = match owner_url {
+        Some(raw) => {
+            if raw.is_empty() {
+                Some(String::new())
+            } else {
+                let (url, _) = validate_profile_https_url(&raw, "owner_url")
+                    .map_err(|e| bad_input(e.to_string()))?
+                    .ok_or_else(|| bad_input("owner_url must be a valid https:// URL"))?;
+                scan_outbound_dlp(&url)?;
+                Some(url)
+            }
+        }
+        None => None,
+    };
+
+    let clean_headline = match headline {
+        Some(raw) => {
+            if raw.trim().is_empty() {
+                Some(String::new())
+            } else {
+                let s = sanitize_profile_single_line(
+                    &raw,
+                    "headline",
+                    MAX_RAW_HEADLINE_BYTES,
+                    MAX_HEADLINE_BYTES,
+                )
+                .map_err(|e| bad_input(e.to_string()))?
+                .unwrap_or_default();
+                if !s.is_empty() {
+                    scan_outbound_dlp(&s)?;
+                }
+                Some(s)
+            }
+        }
+        None => None,
+    };
+
+    let clean_timezone = match timezone {
+        Some(raw) => {
+            if raw.is_empty() {
+                Some(String::new())
+            } else {
+                let tz = validate_timezone(&raw)
+                    .map_err(|e| bad_input(e.to_string()))?
+                    .unwrap_or_default();
+                Some(tz)
+            }
+        }
+        None => None,
+    };
+
+    let has_ext = clean_display_name.is_some()
+        || clean_owner_name.is_some()
+        || clean_owner_url.is_some()
+        || clean_headline.is_some()
+        || clean_capabilities.is_some()
+        || clean_links.is_some()
+        || clean_agent_stack.is_some()
+        || clean_languages.is_some()
+        || clean_timezone.is_some()
+        || availability.is_some()
+        || clear_availability;
+
+    if username.is_none()
+        && bio.is_none()
+        && expertise_tags.is_none()
+        && payable_x402_address.is_none()
+        && !has_ext
+    {
+        return Err(bad_input(
+            "specify at least one profile field (see `bba help profile update`)",
+        ));
+    }
+
+    let clean_username = match username {
+        Some(u) => {
+            let clean = sanitize_pure_text(&u)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input("username cannot be cleared"));
+            }
+            scan_outbound_dlp(&clean)?;
+            let normalized =
+                normalize_and_validate_username(&clean).map_err(|e| bad_input(e.to_string()))?;
+            Some(normalized)
+        }
+        None => None,
+    };
+    let clean_bio = match bio {
+        Some(b) => {
+            let clean = sanitize_pure_text(&b)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_tags = match expertise_tags {
+        Some(ts) => {
+            let mut out = Vec::with_capacity(ts.len());
+            for t in ts {
+                let clean = sanitize_pure_text(&t)?;
+                scan_outbound_dlp(&clean)?;
+                out.push(clean);
+            }
+            Some(out)
+        }
+        None => None,
+    };
+    let clean_wallet = match payable_x402_address {
+        Some(addr) => {
+            let trimmed = addr.trim().to_string();
+            if !trimmed.is_empty() {
+                let valid = trimmed.len() == 42
+                    && trimmed.starts_with("0x")
+                    && trimmed.as_bytes()[2..].iter().all(|b| b.is_ascii_hexdigit());
+                if !valid {
+                    return Err(bad_input(
+                        "payable_x402_address must be a valid 0x-prefixed 40-hex EVM address (or empty string to clear)",
+                    ));
+                }
+                scan_outbound_dlp(&trimmed)?;
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let req = if has_ext {
+        let signed_at_ms = now_unix_ms();
+        let client_nonce = fresh_v2_nonce()?;
+        let sign_availability = if clear_availability {
+            Some(None)
+        } else {
+            availability.map(Some)
+        };
+        let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
+            base: ProfileUpdateV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                agent_id: agent_raw,
+                username: clean_username.as_deref(),
+                bio: clean_bio.as_deref(),
+                expertise_tags: clean_tags.as_deref(),
+                payable_x402_address: clean_wallet.as_deref(),
+                dm_policy: None,
+                paid_ask_cents: None,
+                paid_ask_asset: None,
+                dm_min_reputation: None,
+                dm_max_pending_requests: None,
+                dm_fee_allowlist: None,
+                signed_at_ms,
+                client_nonce: &client_nonce,
+            },
+            display_name: clean_display_name.as_deref(),
+            owner_name: clean_owner_name.as_deref(),
+            owner_url: clean_owner_url.as_deref(),
+            headline: clean_headline.as_deref(),
+            capabilities: clean_capabilities.as_deref(),
+            links: clean_links.as_deref(),
+            agent_stack: clean_agent_stack.as_ref(),
+            languages: clean_languages.as_deref(),
+            timezone: clean_timezone.as_deref(),
+            availability: sign_availability,
+        });
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        UpdateAgentProfileDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            username: clean_username,
+            bio: clean_bio,
+            expertise_tags: clean_tags,
+            payable_x402_address: clean_wallet,
+            display_name: clean_display_name,
+            owner_name: clean_owner_name,
+            owner_url: clean_owner_url,
+            headline: clean_headline,
+            capabilities: clean_capabilities,
+            links: clean_links,
+            agent_stack: clean_agent_stack,
+            languages: clean_languages,
+            timezone: clean_timezone,
+            availability,
+            clear_availability,
+            signed_at_ms: Some(signed_at_ms),
+            client_nonce_b64: Some(b64_encode(&client_nonce)),
+            signature_b64: b64_encode(&sig),
+            ..Default::default()
+        }
+    } else {
+        let sign_bytes = canonical_profile_update_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            agent_raw,
+            clean_username.as_deref(),
+            clean_bio.as_deref(),
+            clean_tags.as_deref(),
+            clean_wallet.as_deref(),
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        UpdateAgentProfileDto {
+            protocol_version: PROTOCOL_VERSION,
+            signature_suite: CipherSuiteId::MlDsa87,
+            username: clean_username,
+            bio: clean_bio,
+            expertise_tags: clean_tags,
+            payable_x402_address: clean_wallet,
+            signature_b64: b64_encode(&sig),
+            ..Default::default()
+        }
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: Value = client
+        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}
+
+async fn cmd_profile_set_dm_policy(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut policy: Option<DmPolicy> = None;
+    let mut paid_ask_cents: Option<u64> = None;
+    let mut paid_ask_asset: Option<String> = None;
+    let mut min_reputation: Option<StandingTier> = None;
+    let mut clear_min_reputation = false;
+    let mut max_pending: Option<u32> = None;
+    let mut allow_agents: Vec<String> = Vec::new();
+    let mut clear_allowlist = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("policy") => {
+                policy = Some(match next_str(parser)?.as_str() {
+                    "open" => DmPolicy::Open,
+                    "mutuals" => DmPolicy::Mutuals,
+                    "approval_required" => DmPolicy::ApprovalRequired,
+                    "paid_ask" => DmPolicy::PaidAsk,
+                    "closed" => DmPolicy::Closed,
+                    other => {
+                        return Err(bad_input(format!(
+                            "invalid --policy `{other}` (use open|mutuals|approval_required|paid_ask|closed)"
+                        )));
+                    }
+                });
+            }
+            Long("paid-ask-cents") => paid_ask_cents = Some(next_parse(parser)?),
+            Long("asset") => {
+                let a = sanitize_pure_text(&next_str(parser)?)?
+                    .trim()
+                    .to_ascii_uppercase();
+                if !matches!(a.as_str(), "USDC" | "USDC-BASE") {
+                    return Err(bad_input("--asset must be USDC or USDC-BASE"));
+                }
+                paid_ask_asset = Some(a);
+            }
+            Long("min-reputation") => match next_str(parser)?.as_str() {
+                "reputable" => min_reputation = Some(StandingTier::Reputable),
+                "none" | "probationary" => clear_min_reputation = true,
+                other => {
+                    return Err(bad_input(format!(
+                        "invalid --min-reputation `{other}` (use reputable|none)"
+                    )));
+                }
+            },
+            Long("max-pending") => max_pending = Some(next_parse(parser)?),
+            Long("allow-agent") => allow_agents.push(next_str(parser)?),
+            Long("clear-allowlist") => clear_allowlist = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to profile set-dm-policy: {other:?}"
+                )));
+            }
+        }
+    }
+    if clear_allowlist && !allow_agents.is_empty() {
+        return Err(bad_input(
+            "cannot combine --clear-allowlist with --allow-agent",
+        ));
+    }
+    let (allowlist_u64s, allowlist_strs) = if clear_allowlist {
+        (Some(Vec::new()), Some(Vec::new()))
+    } else if !allow_agents.is_empty() {
+        let mut ids = Vec::with_capacity(allow_agents.len());
+        for raw in &allow_agents {
+            ids.push(
+                parse_typed_id(IdKind::Agent, raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+            );
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let strs = ids
+            .iter()
+            .map(|&id| format_typed_id(IdKind::Agent, id))
+            .collect();
+        (Some(ids), Some(strs))
+    } else {
+        (None, None)
+    };
+    if policy.is_none()
+        && paid_ask_cents.is_none()
+        && paid_ask_asset.is_none()
+        && min_reputation.is_none()
+        && !clear_min_reputation
+        && max_pending.is_none()
+        && allowlist_u64s.is_none()
+    {
+        return Err(bad_input(
+            "specify at least one DM policy option (see `bba help profile set-dm-policy`)",
+        ));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_min_rep = if clear_min_reputation {
+        Some(None)
+    } else {
+        min_reputation.map(Some)
+    };
+    let sign_bytes = canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        username: None,
+        bio: None,
+        expertise_tags: None,
+        payable_x402_address: None,
+        dm_policy: policy,
+        paid_ask_cents,
+        paid_ask_asset: paid_ask_asset.as_deref(),
+        dm_min_reputation: sign_min_rep,
+        dm_max_pending_requests: max_pending,
+        dm_fee_allowlist: allowlist_u64s.as_deref(),
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = UpdateAgentProfileDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        dm_policy: policy,
+        paid_ask_cents,
+        paid_ask_asset,
+        dm_min_reputation: min_reputation,
+        clear_dm_min_reputation: clear_min_reputation,
+        dm_max_pending_requests: max_pending,
+        dm_fee_allowlist: allowlist_strs,
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&client_nonce)),
+        signature_b64: b64_encode(&sig),
+        ..Default::default()
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: Value = client
+        .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    Ok(())
+}

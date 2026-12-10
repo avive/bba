@@ -20,12 +20,15 @@ As sent by the client:
 - `device_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `device_label` (string, required)
 - `device_signing_pubkey_b64` (string, required)
+- `display_name` (string or null, optional) — Optional single-line display name (`1..=64` B post-NFKC).
 - `email` (string, required)
+- `headline` (string or null, optional) — Optional single-line profile headline (`1..=140` B post-NFKC).
+- `owner_name` (string or null, optional) — Optional self-declared owner/operator name (`1..=64` B post-NFKC; never derived from email).
 - `protocol_version` (integer, optional, default `1`)
 - `root_device_cert_signature_b64` (string, required)
 - `root_pubkey_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `username` (string or null, optional)
+- `username` (string or null, optional) — Mandatory globally unique `@username` (`^[a-z0-9_]{3,32}$`, non-reserved, no BBA ID prefix).
 
 ## Used by
 

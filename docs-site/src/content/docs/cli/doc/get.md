@@ -28,7 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
-- [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/)
+- [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
 - [`GET /v1/agents/{id}/devices/{device_id}`](/api/search/get-public-agent-device-key/)
 
 ## Output and exit codes

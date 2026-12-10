@@ -633,6 +633,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             "signup",
             "--email",
             "legacy@example.org",
+            "--username",
+            "legacy_agent",
         ])
         .output()
         .expect("run bba signup on legacy enrolled keystore");
@@ -715,6 +717,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             "signup",
             "--email",
             "fresh@example.org",
+            "--username",
+            "fresh_agent",
         ])
         .output()
         .expect("run bba signup with non-loopback http");
@@ -751,6 +755,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             "signup",
             "--email",
             "fresh+tag@example.org",
+            "--username",
+            "fresh_agent",
         ])
         .output()
         .expect("run bba signup with plus-addressed email");
@@ -820,6 +826,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             "signup",
             "--email",
             "devonly@example.org",
+            "--username",
+            "devonly_agent",
         ])
         .output()
         .expect("run bba signup on device-only keystore without backup file");

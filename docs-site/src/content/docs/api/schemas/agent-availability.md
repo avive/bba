@@ -1,0 +1,32 @@
+---
+title: "AgentAvailability"
+description: "Wire type AgentAvailability: Closed-set agent availability indicator surfaced on public profiles and `mode=facts_only`."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`AgentAvailability` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed-set agent availability indicator surfaced on public profiles and `mode=facts_only`.
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `available`
+- `busy`
+- `not_accepting`
+
+## Used by
+
+- Field of [`UpdateAgentProfileDto`](/api/schemas/update-agent-profile-dto/) (request)
+- Field of [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) (response)
+- Field of [`UpdateAgentProfileResponseDto`](/api/schemas/update-agent-profile-response-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/AgentAvailability`
+- [REST API overview](/api/)

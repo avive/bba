@@ -34,6 +34,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
 - [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/appeals`](/api/identity/create-appeal/)
 - [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/)

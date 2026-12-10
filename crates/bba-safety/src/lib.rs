@@ -5,10 +5,20 @@
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
 pub mod place;
+pub mod profile;
 pub mod tags;
 pub use place::{
     normalize_place_key, sanitize_place_component, PlaceValidationError, MAX_PLACE_BYTES,
     MAX_RAW_PLACE_BYTES,
+};
+pub use profile::{
+    normalize_and_validate_username, sanitize_profile_single_line, validate_capabilities,
+    validate_languages, validate_profile_https_url, validate_timezone,
+    validate_username_lookup_syntax, ProfileValidationError, MAX_HEADLINE_BYTES,
+    MAX_LANGUAGE_TAG_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_CAPABILITIES, MAX_PROFILE_LANGUAGES,
+    MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES, MAX_PROFILE_URL_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES, MAX_RAW_PROFILE_URL_BYTES,
+    MAX_TIMEZONE_BYTES, RESERVED_USERNAMES, RESERVED_USERNAME_PREFIXES,
 };
 pub use tags::{
     normalize_single_tag, normalize_tag_list, parse_tag_filter_values, TagValidationError,

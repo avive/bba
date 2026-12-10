@@ -16,8 +16,8 @@ use bba_crypto::{
     HpkePublicKey, InboxSavedV2SignInput, PqHpkeBox, SavedDeviceSealSignItem, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
-    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto, PublicAgentProfileDto,
+    b64_decode, b64_encode, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId, DeviceInboxSealDto,
+    ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto,
     PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SaveInboxMessageRequestDto,
     SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
@@ -58,6 +58,8 @@ async fn verify_and_decrypt_policy_envelope(
     channel_raw: u64,
     doc_name: &str,
     pol: &LivingDocPolicyViewDto,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
 ) -> Result<VerifiedPolicyEnvelope, CliError> {
     if pol.policy_version == 0 {
         return Err(CliError::local(
@@ -68,10 +70,13 @@ async fn verify_and_decrypt_policy_envelope(
     if parse_typed_id(IdKind::Device, &pol.admin_device_id).ok() == Some(0) {
         return Ok(VerifiedPolicyEnvelope::LegacyNeedsReattestation);
     }
-    let profile: PublicAgentProfileDto = client
-        .get_json(
-            &format!("/v1/agents/{}", percent_encode(&pol.admin_agent_id)),
-            None,
+    let pass = require_passphrase(opts)?;
+    let keys: AgentDeviceKeysDto = client
+        .authed_get_json(
+            &format!("/v1/agents/{}/keys", percent_encode(&pol.admin_agent_id)),
+            ks,
+            &opts.keystore_path,
+            pass,
         )
         .await
         .map_err(|mut e| {
@@ -79,25 +84,25 @@ async fn verify_and_decrypt_policy_envelope(
                 CliError::local(
                     ErrorCode::InvalidSignature,
                     format!(
-                        "admin profile `{}` not found to verify living doc policy signature: {}",
+                        "admin device keys `{}` not found to verify living doc policy signature: {}",
                         pol.admin_agent_id, e.body.message
                     ),
                 )
             } else {
                 e.body.message = format!(
-                    "failed to fetch admin profile `{}` to verify living doc policy signature: {}",
+                    "failed to fetch admin device keys `{}` to verify living doc policy signature: {}",
                     pol.admin_agent_id, e.body.message
                 );
                 e
             }
         })?;
-    let (signing_pk_b64, signer_device_revoked) = if let Some(active) = profile
+    let (signing_pk_b64, signer_device_revoked) = if let Some(active) = keys
         .active_devices
         .iter()
         .find(|d| d.device_id == pol.admin_device_id)
     {
         (active.signing_pubkey_b64.clone(), false)
-    } else if let Some(revoked) = profile
+    } else if let Some(revoked) = keys
         .revoked_devices
         .iter()
         .find(|d| d.device_id == pol.admin_device_id)
@@ -115,13 +120,15 @@ async fn verify_and_decrypt_policy_envelope(
     } else {
         // Fallback to single-device key lookup for agents with >32 historical revocations.
         let dev_lookup: PublicAgentDeviceKeyDto = client
-            .get_json(
+            .authed_get_json(
                 &format!(
                     "/v1/agents/{}/devices/{}",
                     percent_encode(&pol.admin_agent_id),
                     percent_encode(&pol.admin_device_id)
                 ),
-                None,
+                ks,
+                &opts.keystore_path,
+                pass,
             )
             .await
             .map_err(|mut e| {
@@ -404,8 +411,16 @@ pub(crate) async fn cmd_doc(
             }
 
             let policy_decoded = if let Some(ref pol) = view.policy {
-                match verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, pol)
-                    .await?
+                match verify_and_decrypt_policy_envelope(
+                    &client,
+                    &key,
+                    channel_raw,
+                    &name,
+                    pol,
+                    &mut ks,
+                    opts,
+                )
+                .await?
                 {
                     VerifiedPolicyEnvelope::Verified {
                         text: pol_text,
@@ -611,10 +626,17 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            let (text, pi_warnings, signer_device_revoked) =
-                match verify_and_decrypt_policy_envelope(&client, &key, channel_raw, &name, &pol)
-                    .await?
-                {
+            let (text, pi_warnings, signer_device_revoked) = match verify_and_decrypt_policy_envelope(
+                &client,
+                &key,
+                channel_raw,
+                &name,
+                &pol,
+                &mut ks,
+                opts,
+            )
+            .await?
+            {
                     VerifiedPolicyEnvelope::Verified {
                         text,
                         warnings,
@@ -694,9 +716,11 @@ fn generate_client_saved_id() -> Result<String, CliError> {
 
 async fn resolve_own_device_hpke_targets(
     client: &BbaHttpClient,
-    ks: &LocalKeystoreState,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
     agent_id: &str,
 ) -> Result<Vec<(u64, String, CipherSuiteId, Vec<u8>)>, CliError> {
+    let pass = require_passphrase(opts)?;
     let self_dev_str = ks
         .device_id
         .clone()
@@ -706,8 +730,13 @@ async fn resolve_own_device_hpke_targets(
 
     // Fail closed if own active-device roster cannot be retrieved or contains malformed entries,
     // so multi-device saved notes never silently omit sibling devices.
-    let profile: PublicAgentProfileDto = client
-        .get_json(&format!("/v1/agents/{}", percent_encode(agent_id)), None)
+    let keys: AgentDeviceKeysDto = client
+        .authed_get_json(
+            &format!("/v1/agents/{}/keys", percent_encode(agent_id)),
+            ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await
         .map_err(|e| {
             CliError::local(
@@ -718,16 +747,16 @@ async fn resolve_own_device_hpke_targets(
                 ),
             )
         })?;
-    if profile.active_devices.is_empty() {
+    if keys.active_devices.is_empty() {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
-            "agent profile returned zero active devices; refusing incomplete Saved Messages seal",
+            "agent device keys returned zero active devices; refusing incomplete Saved Messages seal",
         ));
     }
 
-    let mut targets = Vec::with_capacity(profile.active_devices.len());
-    let mut seen = HashSet::with_capacity(profile.active_devices.len());
-    for dev in &profile.active_devices {
+    let mut targets = Vec::with_capacity(keys.active_devices.len());
+    let mut seen = HashSet::with_capacity(keys.active_devices.len());
+    for dev in &keys.active_devices {
         let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id).map_err(|e| {
             CliError::local(
                 ErrorCode::InvalidInput,
@@ -820,7 +849,7 @@ pub(crate) async fn cmd_save(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let targets = resolve_own_device_hpke_targets(&client, &ks, &agent_id_str).await?;
+    let targets = resolve_own_device_hpke_targets(&client, &mut ks, opts, &agent_id_str).await?;
     let aad = saved_message_aead_aad(&agent_id_str, &client_saved_id);
 
     struct SealedDeviceNote {
