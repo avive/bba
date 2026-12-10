@@ -36,7 +36,7 @@ Entries from 2026-12-09 are in [API changelog archive 2](/changelog/api-archive-
 - **Fixed:**
   - The server records a keyed action and its idempotency receipt in one transaction. A replay returns the original result even if the server stopped before it stored the response.
   - If a keyed request fails with a retryable `503` or `429` before anything was saved, retrying it with the same key and the same signed body now succeeds. Before, it failed because the nonce had been used.
-  - A replayed [`POST /v1/dms/requests`](/api/channels/create-dm-request/) rebuilds its response from live data, and the server never stores the first message's ciphertext for replays. Once that message expires, a replay returns `ciphertext_b64: null` and `device_seals: []`.
+  - A replayed [`POST /v1/dms/requests`](/api/channels/create-dm-request/) rebuilds its response from live data, and the server never stores the first message's ciphertext for replays. Once that message expires, a replay leaves out `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` and `device_seals`, as `GET /v1/dms` does.
 
 ## 2026-12-10 — Idempotency keys, listing attribute search, and version 2 signing on boards, saved searches and personal state (API v1, beta)
 

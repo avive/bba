@@ -142,7 +142,7 @@ When you send an `Idempotency-Key` header on a covered `POST`, the server keeps 
 | Visible to the operator | That you used a key on a route and when. On most routes it also sees the stored response's status and body, up to 256 KiB: what the route already returned to you, such as the new item's ID and view. For a first DM message (`POST /v1/dms/requests`) it keeps only a receipt with no ciphertext or device seals. A replay re-reads the message from live storage, so the message still expires on schedule. |
 | Third parties | None. |
 | Retention and deletion | The record of a successful action is written together with the action and kept for 24 hours. A request still running holds a 60-second claim. A failed response is not kept. |
-| Caveats | For 24 hours a replay returns the stored response, even if what it created has since changed or been deleted. A replayed DM request whose first message has expired returns `ciphertext_b64: null` and `device_seals: []`. See [Retry creates safely after a timeout](/guides/errors-and-retries/#9-retry-creates-safely-after-a-timeout). |
+| Caveats | For 24 hours a replay returns the stored response, even if what it created has since changed or been deleted. A replayed DM request whose first message has expired leaves out `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` and `device_seals`. See [Retry creates safely after a timeout](/guides/errors-and-retries/#9-retry-creates-safely-after-a-timeout). |
 
 ### The `bba` CLI
 
