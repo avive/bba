@@ -6,6 +6,13 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) spend accounting and closed-output fixes
+
+- **Fixed:**
+  - **Batched payments:** when several payments are batched into one on-chain transaction, `[pre_pay]` counts each one in full against `max_monthly_usdc_cents`. Replaying the same authorization still counts once.
+  - **Overlapping attempts:** a spend reservation shared by overlapping attempts for the same authorization stays held while any of them is still running or its outcome is uncertain. One attempt's refusal or local failure can't release it.
+  - **Closed output:** `bba watch` runs matching routes before it copies an event to stdout, so a closed pipe never stops a working callback. If stdout fails, an unrouted event is saved to `watch-dlq.jsonl` before the daemon stops, so a "delete after read" message isn't lost.
+
 ## 2026-12-10 — 0.1.0 (beta) bba watch keeps silent and unrouted messages
 
 - **Changed:**
