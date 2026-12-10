@@ -296,8 +296,7 @@ pub(crate) async fn cmd_channel_join(
     let adopted = session
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&channel_id))
         .await?;
-    let (group, joined_via) = if adopted > 0 || session.channel_group_ids.contains_key(&channel_id)
-    {
+    let (group, joined_via) = if adopted > 0 {
         let _ = session
             .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, None)
             .await?;
@@ -305,6 +304,35 @@ pub(crate) async fn cmd_channel_join(
             .load_channel_group(&channel_id)?
             .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
         (g, "welcome")
+    } else if session.channel_group_ids.contains_key(&channel_id) {
+        match session
+            .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, None)
+            .await
+        {
+            Ok(_) => {
+                let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
+                    CliError::local(ErrorCode::InternalError, "missing joined group")
+                })?;
+                (g, "welcome")
+            }
+            Err(err) if err.body.code == ErrorCode::NotFound => {
+                // Local `mls-state.enc` holds a stale pre-removal group for a channel we are no
+                // longer a member of; rejoin cleanly at the latest epoch via External Commit.
+                let g = session
+                    .join_via_external_commit(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &channel_id,
+                        invite_token.as_deref(),
+                        pay_opts.as_ref(),
+                    )
+                    .await?;
+                (g, "external_commit")
+            }
+            Err(err) => return Err(err),
+        }
     } else {
         let g = session
             .join_via_external_commit(

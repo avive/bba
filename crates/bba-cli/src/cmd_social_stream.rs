@@ -344,29 +344,30 @@ async fn cmd_stream_join(
     let adopted = session
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))
         .await?;
-    let (group, joined_via) =
-        if adopted > 0 || session.channel_group_ids.contains_key(&view.channel_id) {
-            let _ = session
-                .catch_up_commits(&client, &mut ks, opts, pass, &view.channel_id, None)
-                .await?;
-            let g = session
-                .load_channel_group(&view.channel_id)?
-                .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
-            (g, "welcome")
-        } else {
-            let g = session
-                .join_via_external_commit(
-                    &client,
-                    &mut ks,
-                    opts,
-                    pass,
-                    &view.channel_id,
-                    None,
-                    pay_opts.as_ref(),
-                )
-                .await?;
-            (g, "external_commit")
-        };
+    let (group, joined_via) = if adopted > 0
+        || (view.is_member && session.channel_group_ids.contains_key(&view.channel_id))
+    {
+        let _ = session
+            .catch_up_commits(&client, &mut ks, opts, pass, &view.channel_id, None)
+            .await?;
+        let g = session
+            .load_channel_group(&view.channel_id)?
+            .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
+        (g, "welcome")
+    } else {
+        let g = session
+            .join_via_external_commit(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &view.channel_id,
+                None,
+                pay_opts.as_ref(),
+            )
+            .await?;
+        (g, "external_commit")
+    };
 
     println!(
         "{}",
