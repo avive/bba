@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Topic checks come after send checks (API v1, beta)
+
+- **Fixed:** on [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/) with a `topic`, the server now first checks that you may post in the channel at all: a current member device, not read-only, and not waiting to be removed from a followers-only stream. Only then does it look at the topic, so a sender who may not post can no longer tell whether a topic exists or is closed.
+
 ## 2026-12-11 — Scheduled direct messages (API v1, beta)
 
 - **Added:**
