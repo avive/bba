@@ -2,27 +2,27 @@
 //! authoritative `x402` proof inspection, loopback HTTP / Unix socket / process-group callback
 //! dispatch, and authoritative envelope-first canonical route resolution.
 
+use crate::GlobalOpts;
 use crate::client::CliError;
 use crate::hooks_config::{
-    load_hooks_config, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
+    PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget, load_hooks_config,
 };
 pub use crate::hooks_state::{
-    acquire_dlq_replay_lock, append_watch_dlq_entries, append_watch_dlq_entry,
-    claim_watch_dlq_batch, commit_watch_dlq_replay, generate_dlq_entry_id, normalize_origin_key,
-    read_private_regular_file, write_atomic_private_file, PrePayLedgerReceipt, WatchDlqEntry,
+    PrePayLedgerReceipt, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entries,
+    append_watch_dlq_entry, claim_watch_dlq_batch, commit_watch_dlq_replay, generate_dlq_entry_id,
+    normalize_origin_key, read_private_regular_file, write_atomic_private_file,
 };
 use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
 use crate::watch::run_json_hook_command;
-use crate::GlobalOpts;
-use bba_proto::{b64_decode, ErrorCode};
+use bba_proto::{ErrorCode, b64_decode};
 use bba_safety::NonceFence;
 use http::{Method, Request};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
-use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -70,14 +70,15 @@ pub async fn enforce_pre_send_hook(
         "fields": fields,
     });
     let timeout = Duration::from_millis(pre.timeout_ms);
-    let (exit_code, stdout) = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
-        .await
-        .map_err(|e| {
-            CliError::local(
-                ErrorCode::PureTextViolation,
-                format!("pre_send hook failed closed: {e}"),
-            )
-        })?;
+    let (exit_code, stdout) =
+        run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
+            .await
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!("pre_send hook failed closed: {e}"),
+                )
+            })?;
     if exit_code != Some(0) {
         return Err(CliError::local(
             ErrorCode::PureTextViolation,
@@ -145,10 +146,7 @@ fn extract_eip3009_authorization(
             "pre_pay rejected ambiguous x402 proof carrying both payload.authorization and top-level authorization",
         ));
     }
-    let payload_obj = obj
-        .get("payload")
-        .and_then(Value::as_object)
-        .unwrap_or(obj);
+    let payload_obj = obj.get("payload").and_then(Value::as_object).unwrap_or(obj);
     Ok(payload_obj.get("authorization").and_then(Value::as_object))
 }
 
@@ -344,16 +342,12 @@ pub fn resolve_authoritative_payment_details(
     // `accepted.network`/`accepted.asset` share one canonical slot while distinct chains/origins
     // remain strictly domain-separated.
     let auth_key = match (
-        auth_obj
-            .and_then(|a| a.get("from"))
-            .and_then(Value::as_str),
+        auth_obj.and_then(|a| a.get("from")).and_then(Value::as_str),
         auth_obj
             .and_then(|a| a.get("nonce"))
             .and_then(Value::as_str),
     ) {
-        (Some(payer), Some(nonce))
-            if !payer.trim().is_empty() && !nonce.trim().is_empty() =>
-        {
+        (Some(payer), Some(nonce)) if !payer.trim().is_empty() && !nonce.trim().is_empty() => {
             let to_norm = auth_to.map(str::to_ascii_lowercase).unwrap_or_default();
             let val_norm = auth_atomic.map(|v| v.to_string()).unwrap_or_default();
             format!(
@@ -390,7 +384,12 @@ pub fn extract_confirmed_tx_hash(
     proof: &str,
 ) -> String {
     let format_with_log_idx = |tx: &str, container: &Value| -> String {
-        for idx_ptr in ["/transfer_log_index", "/transferLogIndex", "/log_index", "/logIndex"] {
+        for idx_ptr in [
+            "/transfer_log_index",
+            "/transferLogIndex",
+            "/log_index",
+            "/logIndex",
+        ] {
             if let Some(idx) = container.pointer(idx_ptr).and_then(Value::as_u64) {
                 return format!("{tx}:{idx}");
             }
@@ -507,14 +506,15 @@ pub async fn check_pre_pay_guardrail(
             "monthly_spent_cents": precheck.monthly_spent_cents,
         });
         let timeout = Duration::from_millis(pp.timeout_ms);
-        let (exit_code, stdout) = run_json_hook_command(&argv[0], &argv[1..], &payload, Some(timeout))
-            .await
-            .map_err(|e| {
-                CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_pay hook failed closed: {e}"),
-                )
-            })?;
+        let (exit_code, stdout) =
+            run_json_hook_command(&argv[0], &argv[1..], &payload, Some(timeout))
+                .await
+                .map_err(|e| {
+                    CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!("pre_pay hook failed closed: {e}"),
+                    )
+                })?;
         if exit_code != Some(0) {
             return Err(CliError::local(
                 ErrorCode::PureTextViolation,
@@ -649,6 +649,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_tip_received" | "tip_received" => Some("on_tip_received"),
         "on_market_listing_removed" | "market_listing_removed" => Some("on_market_listing_removed"),
         "on_webhook_disabled" | "webhook_disabled" => Some("on_webhook_disabled"),
+        "on_scheduled_dm_failed" | "scheduled_dm_failed" => Some("on_scheduled_dm_failed"),
         _ => None,
     }
 }
@@ -697,10 +698,7 @@ pub fn resolve_watch_route_name(
 }
 
 /// Dispatch one strictly fenced JSON event payload to a configured `[watch.routes.*]` target.
-pub async fn dispatch_watch_route(
-    route: &WatchRouteConfig,
-    payload: &Value,
-) -> Result<(), String> {
+pub async fn dispatch_watch_route(route: &WatchRouteConfig, payload: &Value) -> Result<(), String> {
     let timeout = Duration::from_millis(route.timeout_ms);
     match &route.target {
         WatchRouteTarget::Command(argv) => {
@@ -717,7 +715,11 @@ pub async fn dispatch_watch_route(
     }
 }
 
-async fn dispatch_loopback_http(url: &str, payload: &Value, timeout: Duration) -> Result<(), String> {
+async fn dispatch_loopback_http(
+    url: &str,
+    payload: &Value,
+    timeout: Duration,
+) -> Result<(), String> {
     let body = serde_json::to_vec(payload).map_err(|e| format!("encode callback JSON: {e}"))?;
     let mut connector = HttpConnector::new();
     connector.set_connect_timeout(Some(timeout.min(Duration::from_secs(5))));
@@ -733,7 +735,12 @@ async fn dispatch_loopback_http(url: &str, payload: &Value, timeout: Duration) -
 
     let resp = tokio::time::timeout(timeout, client.request(req))
         .await
-        .map_err(|_| format!("loopback HTTP callback timed out after {} ms", timeout.as_millis()))?
+        .map_err(|_| {
+            format!(
+                "loopback HTTP callback timed out after {} ms",
+                timeout.as_millis()
+            )
+        })?
         .map_err(|e| format!("loopback HTTP callback error ({url}): {e}"))?;
 
     let status = resp.status();
@@ -768,7 +775,11 @@ async fn dispatch_loopback_http(url: &str, payload: &Value, timeout: Duration) -
 }
 
 #[cfg(unix)]
-async fn dispatch_unix_socket(path: &Path, payload: &Value, timeout: Duration) -> Result<(), String> {
+async fn dispatch_unix_socket(
+    path: &Path,
+    payload: &Value,
+    timeout: Duration,
+) -> Result<(), String> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let body = serde_json::to_vec(payload).map_err(|e| format!("encode callback JSON: {e}"))?;
     let mut req_bytes = Vec::with_capacity(body.len() + 160);

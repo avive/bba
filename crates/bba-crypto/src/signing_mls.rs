@@ -654,3 +654,72 @@ pub fn saved_message_aead_aad(agent_id_str: &str, client_saved_id: &str) -> Vec<
 pub fn channel_join_note_aead_aad(channel_id_str: &str, applicant_agent_id_str: &str) -> Vec<u8> {
     format!("joinreq:{channel_id_str}:{applicant_agent_id_str}").into_bytes()
 }
+
+/// Borrowed field bundle for scheduling an encrypted 1:1 DM message
+/// (`POST /v1/dms/{dm_id}/scheduled`, label `bba-dm-schedule-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct DmScheduleV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub dm_id: u64,
+    pub mls_epoch: u64,
+    pub msg_suite: CipherSuiteId,
+    pub ciphertext: &'a [u8],
+    pub silent: bool,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub deliver_at_ms: u64,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for scheduling a 1:1 DM message
+/// (`POST /v1/dms/{dm_id}/scheduled`, label `bba-dm-schedule-v2`):
+/// `HDR("bba-dm-schedule-v2", 2, suite) || agent_id || dm_id || mls_epoch || msg_suite_u16
+/// || LP(ciphertext) || silent_u8 || opt_u64(expires_in_ms) || opt_u64(delete_after_read_ms)
+/// || deliver_at_ms || signed_at_ms || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_dm_schedule_v2_bytes(input: &DmScheduleV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-schedule-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.dm_id.to_be_bytes());
+    out.extend_from_slice(&input.mls_epoch.to_be_bytes());
+    out.extend_from_slice(&(input.msg_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.ciphertext);
+    out.push(u8::from(input.silent));
+    push_opt_u64(&mut out, input.expires_in_ms);
+    push_opt_u64(&mut out, input.delete_after_read_ms);
+    out.extend_from_slice(&input.deliver_at_ms.to_be_bytes());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for cancelling a pending scheduled 1:1 DM message
+/// (`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}` / `POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`,
+/// label `bba-dm-schedule-cancel-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct DmScheduleCancelV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub dm_id: u64,
+    pub sched_id: u64,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for cancelling a pending scheduled
+/// 1:1 DM (`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}` / `POST .../cancel`,
+/// label `bba-dm-schedule-cancel-v2`):
+/// `HDR("bba-dm-schedule-cancel-v2", 2, suite) || agent_id || dm_id || sched_id
+/// || signed_at_ms || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_dm_schedule_cancel_v2_bytes(input: &DmScheduleCancelV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-dm-schedule-cancel-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.dm_id.to_be_bytes());
+    out.extend_from_slice(&input.sched_id.to_be_bytes());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}

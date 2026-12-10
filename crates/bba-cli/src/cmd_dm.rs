@@ -43,7 +43,7 @@ pub(crate) async fn cmd_dm(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba dm <request|list|accept|decline|waive|settle|refund|send|read|react> ...",
+            "usage: bba dm <request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -57,8 +57,17 @@ pub(crate) async fn cmd_dm(
         "send" => cmd_dm_send(opts, parser).await,
         "read" => cmd_dm_read(opts, parser).await,
         "react" => cmd_dm_react(opts, parser).await,
+        "archive" => crate::cmd_dm_prefs_and_schedule::cmd_dm_archive(opts, parser).await,
+        "unarchive" => crate::cmd_dm_prefs_and_schedule::cmd_dm_unarchive(opts, parser).await,
+        "mute" => crate::cmd_dm_prefs_and_schedule::cmd_dm_mute(opts, parser).await,
+        "unmute" => crate::cmd_dm_prefs_and_schedule::cmd_dm_unmute(opts, parser).await,
+        "schedule" => crate::cmd_dm_prefs_and_schedule::cmd_dm_schedule(opts, parser).await,
+        "scheduled" => crate::cmd_dm_prefs_and_schedule::cmd_dm_scheduled(opts, parser).await,
+        "cancel-scheduled" => {
+            crate::cmd_dm_prefs_and_schedule::cmd_dm_cancel_scheduled(opts, parser).await
+        }
         other => Err(bad_input(format!(
-            "unknown dm action `{other}` (use request|list|accept|decline|waive|settle|refund|send|read|react)"
+            "unknown dm action `{other}` (use request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled)"
         ))),
     }
 }
@@ -249,6 +258,9 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let mut view: Option<String> = None;
     let mut before: Option<String> = None;
     let mut limit: Option<usize> = None;
+    let mut only_archived = false;
+    let mut show_all = false;
+    let mut no_filter = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -270,12 +282,18 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 before = Some(raw);
             }
             Long("limit") => limit = Some(next_parse(parser)?),
+            Long("archived") => only_archived = true,
+            Long("all") => show_all = true,
+            Long("no-filter") => no_filter = true,
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to dm list: {other:?}"
                 )));
             }
         }
+    }
+    if only_archived && show_all {
+        return Err(bad_input("--archived and --all are mutually exclusive"));
     }
 
     let pass = require_passphrase(opts)?;
@@ -285,7 +303,16 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     const MAX_DM_FOLLOW_PAGES: usize = 8;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let mut all_dms: Vec<DmViewDto> = Vec::new();
+    let mutes_state = if no_filter && !only_archived {
+        bba_proto::PersonalMutesStateV1::default()
+    } else {
+        crate::inbox_filter::fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass)
+            .await?
+            .0
+    };
+    let now_ms = now_unix_ms();
+
+    let mut all_dms: Vec<(DmViewDto, bool, bool)> = Vec::new();
     let mut cur_before = before;
     let mut final_next_cursor: Option<String> = None;
     for _ in 0..MAX_DM_FOLLOW_PAGES {
@@ -304,7 +331,25 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
             .await?;
         let page_empty = resp.dms.is_empty();
-        all_dms.extend(resp.dms);
+        for dm in resp.dms {
+            let is_archived = mutes_state.archived_dms.get(&dm.dm_id).is_some_and(|e| {
+                !(e.unarchive_on_new_message && dm.updated_at_ms > e.archived_at_ms)
+            });
+            let is_muted = mutes_state
+                .muted_dms
+                .get(&dm.dm_id)
+                .is_some_and(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+            let keep = if show_all {
+                true
+            } else if only_archived {
+                is_archived
+            } else {
+                !is_archived
+            };
+            if keep {
+                all_dms.push((dm, is_archived, is_muted));
+            }
+        }
         final_next_cursor = resp.next_cursor;
         if page_empty || all_dms.len() >= target_limit {
             break;
@@ -319,8 +364,18 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
 
     let mut out_items: Vec<Value> = Vec::with_capacity(all_dms.len());
-    for dm in all_dms {
+    for (dm, is_archived, is_muted) in all_dms {
         let mut val = serde_json::to_value(&dm).unwrap_or_else(|_| json!({}));
+        if (is_archived || is_muted)
+            && let Some(obj) = val.as_object_mut()
+        {
+            if is_archived {
+                obj.insert("archived".to_string(), Value::Bool(true));
+            }
+            if is_muted {
+                obj.insert("muted".to_string(), Value::Bool(true));
+            }
+        }
         let init_raw = parse_typed_id(IdKind::Agent, &dm.initiator_agent_id).ok();
         let recip_raw = parse_typed_id(IdKind::Agent, &dm.recipient_agent_id).ok();
         if let (Some(init_id), Some(recip_id)) = (init_raw, recip_raw) {
@@ -630,7 +685,7 @@ async fn cmd_dm_payment(
 
 /// Resolve an active 1:1 DM's backing `chn_...` channel ID and counterparty `agt_...` ID via
 /// `GET /v1/dms?view=active`.
-async fn resolve_active_dm_target(
+pub(crate) async fn resolve_active_dm_target(
     opts: &GlobalOpts,
     dm_id: &str,
 ) -> Result<MlsChatTarget, CliError> {

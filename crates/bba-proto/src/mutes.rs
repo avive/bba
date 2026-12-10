@@ -7,6 +7,11 @@
 
 use crate::id::{IdKind, parse_typed_id};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+fn default_true() -> bool {
+    true
+}
 
 /// Exact schema marker for v1 encrypted client-side mutes and Quality Filter state.
 pub const PERSONAL_MUTES_SCHEMA_V1: &str = "bba.mutes.v1";
@@ -19,6 +24,10 @@ pub const MAX_MUTED_KEYWORDS: usize = 250;
 
 /// Maximum muted `#tag` entries stored in `PersonalMutesStateV1`.
 pub const MAX_MUTED_TAGS: usize = 250;
+
+/// Maximum archived or discreetly muted 1:1 DM thread entries stored in `PersonalMutesStateV1`
+/// (each map independently capped at `1_000` canonical `dm_...` IDs).
+pub const MAX_DM_PREFS: usize = 1_000;
 
 /// Maximum raw UTF-8 byte length for a muted keyword/phrase before NFKC sanitization.
 pub const MAX_MUTED_KEYWORD_RAW_BYTES: usize = 512;
@@ -137,6 +146,29 @@ pub struct MutedTagEntry {
     pub expires_at_ms: Option<u64>,
 }
 
+/// Client-side archive preference for one 1:1 DM thread (`dm_...`), stored strictly encrypted in
+/// `living_docs/pst:<agent_id>:mutes` with zero server visibility and zero counterparty notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DmArchiveEntry {
+    pub archived_at_ms: u64,
+    #[serde(default = "default_true")]
+    pub unarchive_on_new_message: bool,
+}
+
+/// Client-side discreet mute preference for one 1:1 DM thread (`dm_...`), stored strictly
+/// encrypted in `living_docs/pst:<agent_id>:mutes` with zero server visibility and zero
+/// counterparty notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DmMuteEntry {
+    pub muted_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
 /// Complete client-side personal mutes & Quality Filter state serialized inside
 /// `PUT/GET /v1/state/mutes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +184,10 @@ pub struct PersonalMutesStateV1 {
     pub muted_keywords: Vec<MutedKeywordEntry>,
     #[serde(default)]
     pub muted_tags: Vec<MutedTagEntry>,
+    #[serde(default)]
+    pub archived_dms: BTreeMap<String, DmArchiveEntry>,
+    #[serde(default)]
+    pub muted_dms: BTreeMap<String, DmMuteEntry>,
 }
 
 impl Default for PersonalMutesStateV1 {
@@ -162,6 +198,8 @@ impl Default for PersonalMutesStateV1 {
             muted_accounts: Vec::new(),
             muted_keywords: Vec::new(),
             muted_tags: Vec::new(),
+            archived_dms: BTreeMap::new(),
+            muted_dms: BTreeMap::new(),
         }
     }
 }
@@ -215,6 +253,25 @@ impl PersonalMutesStateV1 {
                 "muted_tags exceeds maximum of {MAX_MUTED_TAGS} entries"
             )));
         }
+        if self.archived_dms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "archived_dms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        if self.muted_dms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_dms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        for dm_id in self.archived_dms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid archived_dms dm_id: {e}"))
+            })?;
+        }
+        for dm_id in self.muted_dms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id)
+                .map_err(|e| MutesStateError::Invalid(format!("invalid muted_dms dm_id: {e}")))?;
+        }
         for entry in &self.muted_accounts {
             parse_typed_id(IdKind::Agent, &entry.agent_id).map_err(|e| {
                 MutesStateError::Invalid(format!("invalid muted_accounts agent_id: {e}"))
@@ -256,6 +313,8 @@ impl PersonalMutesStateV1 {
             .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
         self.muted_tags
             .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        self.muted_dms
+            .retain(|_, e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
     }
 
     /// Return a cloned copy with all expired entries (`expires_at_ms <= now_ms`) removed.

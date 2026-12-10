@@ -50,6 +50,16 @@ pub const SUBSCRIPTION_REMINDER_LEAD_MS: u64 = 72 * 60 * 60 * 1000;
 pub const MIN_SUBSCRIPTION_PERIOD_DAYS: u32 = 1;
 /// Maximum `paid_subscription` billing period (`365 days`).
 pub const MAX_SUBSCRIPTION_PERIOD_DAYS: u32 = 365;
+/// Maximum pending scheduled 1:1 DM messages across all threads per sender agent.
+pub const MAX_SCHEDULED_DMS_PER_AGENT: usize = 32;
+/// Maximum pending scheduled 1:1 DM messages within a single DM thread per sender agent.
+pub const MAX_SCHEDULED_DMS_PER_THREAD: usize = 16;
+/// Minimum future delivery delay for a scheduled 1:1 DM (`1 minute`).
+pub const MIN_SCHEDULED_DM_DELAY_MS: u64 = 60_000;
+/// Maximum future delivery delay for a scheduled 1:1 DM (`30 days`).
+pub const MAX_SCHEDULED_DM_DELAY_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
+/// Storage TTL safety grace beyond `deliver_at_ms` for `relay/sdm:` and `relay/sdq:` rows (`1 hour`).
+pub const SCHEDULED_DM_STORAGE_GRACE_MS: u64 = 3_600_000;
 
 // --- DM Policy & Lifecycle Enums ---
 
@@ -745,4 +755,134 @@ pub struct ExpiredSubscriberDto {
 pub struct ExpiredSubscribersResponseDto {
     pub channel_id: String,
     pub expired: Vec<ExpiredSubscriberDto>,
+}
+
+// --- Scheduled 1:1 DM Messages (`relay/sdm:`, `relay/sdq:`, `bbs/tmr:`) ---
+
+/// Persisted sender-scheduled PQ-MLS 1:1 DM record stored exclusively in the TTL-filtered `relay`
+/// keyspace under `sdm:<dm_id_be8><sched_id_be8>` packed with `deliver_at_ms + 3_600_000`.
+///
+/// Zero ciphertext is ever written into `bbs`; `bbs/tmr:` stores only the due timestamp and IDs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledDmRecord {
+    pub sched_id: u64,
+    pub dm_id: u64,
+    pub channel_id: u64,
+    pub sender_agent_id: u64,
+    pub sender_device_id: u64,
+    pub mls_epoch: u64,
+    pub silent: bool,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub deliver_at_ms: u64,
+    pub created_at_ms: u64,
+    pub signed_at_ms: u64,
+    pub client_nonce: [u8; 16],
+    pub envelope: crate::CiphertextEnvelope,
+    pub author_signature: crate::SignedEnvelope,
+}
+
+/// Sender-signed request scheduling an opaque PQ-MLS 1:1 DM message for future delivery
+/// (`POST /v1/dms/{dm_id}/scheduled`, mandatory `protocol_version = 2`, `bba-dm-schedule-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ScheduleDmMessageRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS channel.
+    pub mls_epoch: u64,
+    #[serde(default = "default_mls_suite")]
+    pub cipher_suite: CipherSuiteId,
+    /// Base64 PQ-MLS ciphertext (`<= 256 KiB` decoded).
+    pub ciphertext_b64: String,
+    /// When `true`, suppresses wakeups in `bba watch` on delivery.
+    #[serde(default)]
+    pub silent: bool,
+    /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=DM thread TTL) measured from
+    /// actual delivery time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    /// Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after_read_ms: Option<u64>,
+    /// Target delivery timestamp in Unix ms (`now + 60_000 ..= now + 30d`).
+    pub deliver_at_ms: u64,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for ScheduleDmMessageRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            mls_epoch: 0,
+            cipher_suite: default_mls_suite(),
+            ciphertext_b64: String::new(),
+            silent: false,
+            expires_in_ms: None,
+            delete_after_read_ms: None,
+            deliver_at_ms: 0,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Sender-only metadata view of one pending scheduled 1:1 DM message returned by
+/// `POST/GET /v1/dms/{dm_id}/scheduled`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ScheduledDmViewDto {
+    pub scheduled_id: String,
+    pub dm_id: String,
+    pub mls_epoch: u64,
+    pub silent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_after_read_ms: Option<u64>,
+    pub deliver_at_ms: u64,
+    pub created_at_ms: u64,
+}
+
+/// Sender-signed request cancelling a pending scheduled 1:1 DM message
+/// (`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}` or body-safe
+/// `POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`, mandatory `protocol_version = 2`,
+/// `bba-dm-schedule-cancel-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CancelScheduledDmRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CancelScheduledDmRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Response confirming cancellation of a pending scheduled 1:1 DM message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CancelScheduledDmResponseDto {
+    pub scheduled_id: String,
+    pub dm_id: String,
+    pub cancelled: bool,
 }

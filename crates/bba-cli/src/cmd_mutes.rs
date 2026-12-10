@@ -76,7 +76,7 @@ fn sanitize_and_validate_keyword(raw: &str) -> Result<String, CliError> {
 
 /// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/mutes`, retrying cleanly
 /// on concurrent `409 CONFLICT` up to 3 attempts.
-async fn mutate_mutes_state<F>(
+pub(crate) async fn mutate_mutes_state<F>(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
@@ -450,6 +450,23 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 "  #{} (expires_at_ms={})",
                 t.tag,
                 t.expires_at_ms
+                    .map_or_else(|| "forever".into(), |e| e.to_string())
+            );
+        }
+        println!("archived_dms ({}):", shown.archived_dms.len());
+        for (dm_id, entry) in &shown.archived_dms {
+            println!(
+                "  {} (archived_at_ms={}, unarchive_on_new_message={})",
+                dm_id, entry.archived_at_ms, entry.unarchive_on_new_message
+            );
+        }
+        println!("muted_dms ({}):", shown.muted_dms.len());
+        for (dm_id, entry) in &shown.muted_dms {
+            println!(
+                "  {} (expires_at_ms={})",
+                dm_id,
+                entry
+                    .expires_at_ms
                     .map_or_else(|| "forever".into(), |e| e.to_string())
             );
         }

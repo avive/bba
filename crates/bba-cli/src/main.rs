@@ -10,6 +10,7 @@ mod cmd_channel_join;
 mod cmd_channel_mls;
 mod cmd_channel_topics;
 mod cmd_dm;
+mod cmd_dm_prefs_and_schedule;
 mod cmd_doc_access;
 mod cmd_doc_mls;
 mod cmd_doc_saved;

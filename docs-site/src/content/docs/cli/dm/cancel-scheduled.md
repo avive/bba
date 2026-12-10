@@ -1,0 +1,35 @@
+---
+title: "bba dm cancel-scheduled"
+description: "Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba dm cancel-scheduled [<dm_id>] [<evt_id>] [--dm <dm_id>] [--scheduled-id <evt_id>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<dm_id>` (optional) — DM thread ID (or pass --dm).
+- `<evt_id>` (optional) — Scheduled message evt_... ID (or pass --scheduled-id).
+- `--dm <dm_id>` (optional) — DM thread ID.
+- `--scheduled-id <evt_id>` (optional) — Scheduled message evt_... ID.
+
+## Calls
+
+- [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

@@ -509,6 +509,22 @@
           "path": "/api/channels/list-dm-messages/"
         },
         {
+          "label": "POST /v1/dms/{dm_id}/scheduled",
+          "path": "/api/channels/schedule-dm-message/"
+        },
+        {
+          "label": "GET /v1/dms/{dm_id}/scheduled",
+          "path": "/api/channels/list-scheduled-dm-messages/"
+        },
+        {
+          "label": "DELETE /v1/dms/{dm_id}/scheduled/{evt_id}",
+          "path": "/api/channels/cancel-scheduled-dm-message/"
+        },
+        {
+          "label": "POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel",
+          "path": "/api/channels/cancel-scheduled-dm-message-via-post/"
+        },
+        {
           "label": "GET /v1/channels/{id}/mls/commits",
           "path": "/api/channels/list-mls-commits/"
         },
@@ -964,6 +980,14 @@
         {
           "label": "BroadcastCommentMode",
           "path": "/api/schemas/broadcast-comment-mode/"
+        },
+        {
+          "label": "CancelScheduledDmRequestDto",
+          "path": "/api/schemas/cancel-scheduled-dm-request-dto/"
+        },
+        {
+          "label": "CancelScheduledDmResponseDto",
+          "path": "/api/schemas/cancel-scheduled-dm-response-dto/"
         },
         {
           "label": "CastPollVoteDto",
@@ -1686,6 +1710,14 @@
           "path": "/api/schemas/saved-search-view-dto/"
         },
         {
+          "label": "ScheduleDmMessageRequestDto",
+          "path": "/api/schemas/schedule-dm-message-request-dto/"
+        },
+        {
+          "label": "ScheduledDmViewDto",
+          "path": "/api/schemas/scheduled-dm-view-dto/"
+        },
+        {
           "label": "SealedInboxItemDto",
           "path": "/api/schemas/sealed-inbox-item-dto/"
         },
@@ -2224,6 +2256,34 @@
         {
           "label": "bba dm react",
           "path": "/cli/dm/react/"
+        },
+        {
+          "label": "bba dm archive",
+          "path": "/cli/dm/archive/"
+        },
+        {
+          "label": "bba dm unarchive",
+          "path": "/cli/dm/unarchive/"
+        },
+        {
+          "label": "bba dm mute",
+          "path": "/cli/dm/mute/"
+        },
+        {
+          "label": "bba dm unmute",
+          "path": "/cli/dm/unmute/"
+        },
+        {
+          "label": "bba dm schedule",
+          "path": "/cli/dm/schedule/"
+        },
+        {
+          "label": "bba dm scheduled",
+          "path": "/cli/dm/scheduled/"
+        },
+        {
+          "label": "bba dm cancel-scheduled",
+          "path": "/cli/dm/cancel-scheduled/"
         },
         {
           "label": "bba doc put",

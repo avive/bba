@@ -13,7 +13,7 @@
 
 use crate::bad_input;
 use crate::client::CliError;
-use bba_proto::{parse_typed_id, IdKind, InboxLane};
+use bba_proto::{IdKind, InboxLane, parse_typed_id};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read as _;
@@ -38,10 +38,11 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 24 canonical callback route names plus `"default"`.
+/// Closed 25 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
+    "on_scheduled_dm_failed",
     "on_paid_ask_offer",
     "on_spam_flag_alert",
     "on_reply_pending_approval",
@@ -179,9 +180,8 @@ pub fn expand_tilde_path(raw: &str) -> Result<PathBuf, CliError> {
         return Ok(PathBuf::from(home).join(rest));
     }
     if trimmed == "~" {
-        let home = std::env::var("HOME").map_err(|_| {
-            bad_input("cannot expand `~` in hooks.toml because HOME is unset")
-        })?;
+        let home = std::env::var("HOME")
+            .map_err(|_| bad_input("cannot expand `~` in hooks.toml because HOME is unset"))?;
         return Ok(PathBuf::from(home));
     }
     Ok(PathBuf::from(trimmed))
@@ -253,9 +253,12 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
 
     let file = File::open(&path)
         .map_err(|e| bad_input(format!("cannot open hooks config {}: {e}", path.display())))?;
-    let fmeta = file
-        .metadata()
-        .map_err(|e| bad_input(format!("cannot stat opened hooks config {}: {e}", path.display())))?;
+    let fmeta = file.metadata().map_err(|e| {
+        bad_input(format!(
+            "cannot stat opened hooks config {}: {e}",
+            path.display()
+        ))
+    })?;
     validate_hooks_file_meta(&path, &fmeta, false)?;
     #[cfg(unix)]
     {
@@ -337,7 +340,9 @@ pub fn validate_loopback_callback_url(raw: &str) -> Result<String, String> {
         .bytes()
         .any(|b| b <= 0x20 || b == 0x7F || b == b'\\' || b == b'#')
     {
-        return Err("http_url contains disallowed whitespace, control, or fragment characters".into());
+        return Err(
+            "http_url contains disallowed whitespace, control, or fragment characters".into(),
+        );
     }
     let Some(rest) = trimmed.strip_prefix("http://") else {
         return Err(format!(
@@ -447,7 +452,9 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
         }
         if stripped.starts_with('[') {
             if !stripped.ends_with(']') || stripped.starts_with("[[") {
-                return Err(format!("line {line_no}: malformed section header `{stripped}`"));
+                return Err(format!(
+                    "line {line_no}: malformed section header `{stripped}`"
+                ));
             }
             let header = stripped[1..stripped.len() - 1].trim();
             let sec = parse_section_header(header, line_no)?;
@@ -1029,7 +1036,11 @@ fn build_watch_route(
     mut table: BTreeMap<String, TomlValue>,
 ) -> Result<WatchRouteConfig, String> {
     let sec = format!("watch.routes.{route_name}");
-    expect_known_keys(&sec, &table, &["command", "http_url", "unix_socket", "timeout_ms"])?;
+    expect_known_keys(
+        &sec,
+        &table,
+        &["command", "http_url", "unix_socket", "timeout_ms"],
+    )?;
     let cmd = take_str_array(&mut table, &sec, "command")?;
     let http_url = take_str(&mut table, &sec, "http_url")?;
     let unix_socket = take_str(&mut table, &sec, "unix_socket")?;

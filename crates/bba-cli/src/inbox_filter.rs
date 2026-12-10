@@ -46,7 +46,7 @@ pub enum FilterDecision {
         quality_filter_status: Option<&'static str>,
     },
     Suppress {
-        /// `"muted_account" | "muted_keyword" | "muted_tag" | "quality_filter"`
+        /// `"muted_dm" | "muted_account" | "muted_keyword" | "muted_tag" | "quality_filter"`
         reason: &'static str,
     },
 }
@@ -259,8 +259,12 @@ pub struct InboxFilterEngine {
     version: u64,
     mutes_fetched_at: Instant,
     exemptions_fetched_at: Option<Instant>,
+    dm_channels_fetched_at: Option<Instant>,
     following_set: HashSet<String>,
     prior_contacts_set: HashSet<String>,
+    /// Cached backing `chn_...` -> `dm_...` map for active 1:1 DMs, used strictly in RAM to
+    /// match opaque `mls_channel` DM inbox items against client-side `muted_dms`.
+    dm_channel_to_dm_id: HashMap<String, String>,
     rep_cache: HashMap<String, (StandingTier, u8, Instant)>,
 }
 
@@ -281,8 +285,10 @@ impl InboxFilterEngine {
             version,
             mutes_fetched_at: Instant::now(),
             exemptions_fetched_at: None,
+            dm_channels_fetched_at: None,
             following_set: HashSet::new(),
             prior_contacts_set: HashSet::new(),
+            dm_channel_to_dm_id: HashMap::new(),
             rep_cache: HashMap::new(),
         })
     }
@@ -314,6 +320,9 @@ impl InboxFilterEngine {
                             &view,
                         ) {
                             Ok((next_state, next_ver)) => {
+                                if next_state.muted_dms != self.state.muted_dms {
+                                    self.dm_channels_fetched_at = None;
+                                }
                                 self.state = next_state;
                                 self.version = next_ver;
                             }
@@ -345,6 +354,91 @@ impl InboxFilterEngine {
         {
             self.refresh_exemptions(client, ks, ks_path, pass).await;
         }
+        if !self.state.muted_dms.is_empty()
+            && self
+                .dm_channels_fetched_at
+                .is_none_or(|t| t.elapsed() >= WATCH_EXEMPTIONS_REFRESH_INTERVAL)
+        {
+            self.refresh_dm_channel_map(client, ks, ks_path, pass).await;
+        }
+    }
+
+    fn is_dm_muted(&self, dm_id: &str, now_ms: u64) -> bool {
+        self.state
+            .muted_dms
+            .get(dm_id)
+            .is_some_and(|entry| entry.expires_at_ms.is_none_or(|exp| exp > now_ms))
+    }
+
+    fn has_active_muted_dms(&self, now_ms: u64) -> bool {
+        self.state
+            .muted_dms
+            .values()
+            .any(|entry| entry.expires_at_ms.is_none_or(|exp| exp > now_ms))
+    }
+
+    async fn ensure_dm_channel_map_loaded(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        if self.dm_channels_fetched_at.is_none() {
+            self.refresh_dm_channel_map(client, ks, ks_path, pass).await;
+        }
+    }
+
+    async fn refresh_dm_channel_map(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        let mut next_map = HashMap::new();
+        let mut before: Option<String> = None;
+        let mut ok = true;
+        let mut seen_threads = 0usize;
+        for _ in 0..MAX_ACTIVE_DM_PAGES {
+            let mut path = "/v1/dms?view=active&limit=50".to_string();
+            if let Some(ref cur) = before {
+                path.push_str(&format!("&before={}", percent_encode(cur)));
+            }
+            match tokio::time::timeout(
+                PROFILE_LOOKUP_TIMEOUT,
+                client.authed_get_json::<DmListResponseDto>(&path, ks, ks_path, pass),
+            )
+            .await
+            {
+                Ok(Ok(page)) => {
+                    for dm in page.dms {
+                        if seen_threads >= MAX_ACTIVE_DM_THREADS {
+                            break;
+                        }
+                        seen_threads += 1;
+                        if let Some(chn_id) = dm.channel_id {
+                            next_map.insert(chn_id, dm.dm_id);
+                        }
+                    }
+                    if seen_threads >= MAX_ACTIVE_DM_THREADS {
+                        break;
+                    }
+                    match page.next_cursor {
+                        Some(nc) if Some(nc.as_str()) != before.as_deref() => before = Some(nc),
+                        _ => break,
+                    }
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            self.dm_channel_to_dm_id = next_map;
+        }
+        self.dm_channels_fetched_at = Some(Instant::now());
     }
 
     async fn ensure_exemptions_loaded(
@@ -411,6 +505,7 @@ impl InboxFilterEngine {
 
         // 2. Bearer `GET /v1/dms?view=active` (capped at 5 pages / 250 active DM threads).
         let mut next_contacts = HashSet::new();
+        let mut next_dm_channel_map = HashMap::new();
         let mut before: Option<String> = None;
         let mut contacts_ok = true;
         let mut seen_threads = 0usize;
@@ -431,6 +526,9 @@ impl InboxFilterEngine {
                             break;
                         }
                         seen_threads += 1;
+                        if let Some(chn_id) = dm.channel_id {
+                            next_dm_channel_map.insert(chn_id, dm.dm_id);
+                        }
                         let peer = if dm.initiator_agent_id == self.self_agent_id {
                             dm.recipient_agent_id
                         } else {
@@ -456,6 +554,8 @@ impl InboxFilterEngine {
         }
         if contacts_ok {
             self.prior_contacts_set = next_contacts;
+            self.dm_channel_to_dm_id = next_dm_channel_map;
+            self.dm_channels_fetched_at = Some(Instant::now());
         }
         self.exemptions_fetched_at = Some(Instant::now());
     }
@@ -574,6 +674,27 @@ impl InboxFilterEngine {
             return FilterDecision::Pass {
                 quality_filter_status: None,
             };
+        }
+        // Step 1b: Discreet client-side DM thread mute (`muted_dms` in encrypted `pst:mutes`).
+        // Checked strictly before `dec.is_opaque` so opaque `mls_channel` DM notifications (even
+        // burn-on-read `dar = 0`) are silenced when explicitly matched to a user-muted `dm_id`.
+        if matches!(dec.lane.as_str(), "dm" | "direct_private") && self.has_active_muted_dms(now_ms)
+        {
+            match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
+                (Some("dm_request"), Some(dm_id)) if self.is_dm_muted(dm_id, now_ms) => {
+                    return FilterDecision::Suppress { reason: "muted_dm" };
+                }
+                (Some("mls_channel"), Some(chn_id)) => {
+                    self.ensure_dm_channel_map_loaded(client, ks, ks_path, pass)
+                        .await;
+                    if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
+                        && self.is_dm_muted(dm_id, now_ms)
+                    {
+                        return FilterDecision::Suppress { reason: "muted_dm" };
+                    }
+                }
+                _ => {}
+            }
         }
         if dec.is_opaque {
             return FilterDecision::Pass {
@@ -776,6 +897,7 @@ fn is_quality_filter_exempt_event(
             | "on_dm_accepted"
             | "on_paid_ask_accepted"
             | "on_dm_refunded"
+            | "on_scheduled_dm_failed"
             | "on_listing_expiring"
     ) {
         return true;
@@ -801,6 +923,8 @@ fn is_quality_filter_exempt_event(
                         | "paid_ask_accepted"
                         | "on_dm_refunded"
                         | "dm_refunded"
+                        | "on_scheduled_dm_failed"
+                        | "scheduled_dm_failed"
                         | "on_listing_expiring"
                         | "listing_expiring"
                 )

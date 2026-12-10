@@ -899,6 +899,30 @@
     },
     {
       "cases": [
+        "schedule_basic_dm",
+        "schedule_disappearing_silent_dm"
+      ],
+      "file": "bba-dm-schedule-v2.json",
+      "key": "device",
+      "label": "bba-dm-schedule-v2",
+      "routes": [
+        "POST /v1/dms/{dm_id}/scheduled"
+      ]
+    },
+    {
+      "cases": [
+        "cancel_scheduled_dm"
+      ],
+      "file": "bba-dm-schedule-cancel-v2.json",
+      "key": "device",
+      "label": "bba-dm-schedule-cancel-v2",
+      "routes": [
+        "DELETE /v1/dms/{dm_id}/scheduled/{evt_id}",
+        "POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel"
+      ]
+    },
+    {
+      "cases": [
         "local_board_post_with_place_and_coords"
       ],
       "file": "bba-board-post-geo-v2.json",

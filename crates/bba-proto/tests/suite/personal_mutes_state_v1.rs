@@ -2,11 +2,11 @@
 //! exclusion of `admin`/`saved`, bounds enforcement, duration parsing, and expiry pruning.
 
 use bba_proto::{
-    DEFAULT_QUALITY_FILTER_MIN_REP, IdKind, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES,
-    MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MUTE_DURATION_7D_MS, MUTE_DURATION_24H_MS,
-    MUTE_DURATION_30D_MS, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry,
-    PERSONAL_MUTES_SCHEMA_V1, PersonalMutesStateV1, QualityFilterConfig, QualityFilterLane,
-    format_typed_id, parse_mute_duration_ms,
+    DEFAULT_QUALITY_FILTER_MIN_REP, DmArchiveEntry, DmMuteEntry, IdKind, MAX_DM_PREFS,
+    MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS,
+    MUTE_DURATION_7D_MS, MUTE_DURATION_24H_MS, MUTE_DURATION_30D_MS, MutedAccountEntry,
+    MutedKeywordEntry, MutedTagEntry, PERSONAL_MUTES_SCHEMA_V1, PersonalMutesStateV1,
+    QualityFilterConfig, QualityFilterLane, format_typed_id, parse_mute_duration_ms,
 };
 
 #[test]
@@ -146,4 +146,88 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         });
     }
     assert!(over_tags.validate().is_err());
+
+    // Backward-compatible deserialization of pre-DM-prefs `bba.mutes.v1` JSON.
+    let legacy_json = r#"{"schema":"bba.mutes.v1","quality_filter":{"enabled":false,"min_reputation_score":50,"apply_lanes":["social","dm"]},"muted_accounts":[],"muted_keywords":[],"muted_tags":[]}"#;
+    let legacy: PersonalMutesStateV1 = serde_json::from_str(legacy_json).expect("legacy decode");
+    assert!(legacy.archived_dms.is_empty());
+    assert!(legacy.muted_dms.is_empty());
+
+    // Client-side DM archive + discreet DM mute roundtrip, pruning, prefix check, and caps.
+    let dm_1 = format_typed_id(IdKind::Dm, 501);
+    let dm_2 = format_typed_id(IdKind::Dm, 502);
+    let mut dm_state = PersonalMutesStateV1::default();
+    dm_state.archived_dms.insert(
+        dm_1.clone(),
+        DmArchiveEntry {
+            archived_at_ms: 1_500,
+            unarchive_on_new_message: true,
+        },
+    );
+    dm_state.muted_dms.insert(
+        dm_1.clone(),
+        DmMuteEntry {
+            muted_at_ms: 1_500,
+            expires_at_ms: Some(2_000),
+        },
+    );
+    dm_state.muted_dms.insert(
+        dm_2.clone(),
+        DmMuteEntry {
+            muted_at_ms: 1_500,
+            expires_at_ms: None,
+        },
+    );
+    dm_state.validate().expect("valid dm prefs");
+    let dm_json = serde_json::to_string(&dm_state).expect("serialize dm prefs");
+    let dm_decoded: PersonalMutesStateV1 = serde_json::from_str(&dm_json).expect("decode dm prefs");
+    assert_eq!(dm_decoded, dm_state);
+    let dm_pruned = dm_state.without_expired(2_000);
+    assert_eq!(dm_pruned.archived_dms.len(), 1);
+    assert_eq!(dm_pruned.muted_dms.len(), 1);
+    assert!(dm_pruned.muted_dms.contains_key(&dm_2));
+
+    let mut bad_dm_key = PersonalMutesStateV1::default();
+    bad_dm_key.archived_dms.insert(
+        agt_1.clone(),
+        DmArchiveEntry {
+            archived_at_ms: 1,
+            unarchive_on_new_message: true,
+        },
+    );
+    assert!(bad_dm_key.validate().is_err());
+
+    let mut bad_muted_dm_key = PersonalMutesStateV1::default();
+    bad_muted_dm_key.muted_dms.insert(
+        agt_1,
+        DmMuteEntry {
+            muted_at_ms: 1,
+            expires_at_ms: None,
+        },
+    );
+    assert!(bad_muted_dm_key.validate().is_err());
+
+    let mut over_archived = PersonalMutesStateV1::default();
+    for i in 1..=(MAX_DM_PREFS as u64 + 1) {
+        over_archived.archived_dms.insert(
+            format_typed_id(IdKind::Dm, i),
+            DmArchiveEntry {
+                archived_at_ms: 1,
+                unarchive_on_new_message: true,
+            },
+        );
+    }
+    assert!(over_archived.validate().is_err());
+
+    let mut over_muted_dms = PersonalMutesStateV1::default();
+    for i in 1..=(MAX_DM_PREFS as u64 + 1) {
+        over_muted_dms.muted_dms.insert(
+            format_typed_id(IdKind::Dm, i),
+            DmMuteEntry {
+                muted_at_ms: 1,
+                expires_at_ms: None,
+            },
+        );
+    }
+    assert!(over_muted_dms.validate().is_err());
 }

@@ -45,6 +45,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/channels`](/api/channels/create-channel/)
 - [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
 - [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/)
+- [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/)
 - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
 - [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)
 - [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)
