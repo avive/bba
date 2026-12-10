@@ -21,6 +21,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Response of [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
+- Response of [`POST /v1/saved-searches/{id}/delete`](/api/rfqs/delete-saved-search-via-post/)
 
 ## Related
 

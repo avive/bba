@@ -469,17 +469,6 @@ impl BbaHttpClient {
         }
     }
 
-    pub async fn authed_delete_json<T: DeserializeOwned>(
-        &self,
-        path_and_query: &str,
-        ks: &mut LocalKeystoreState,
-        ks_path: &Path,
-        passphrase: &[u8],
-    ) -> Result<T, CliError> {
-        self.authed_request_json::<(), T>(Method::DELETE, path_and_query, None, ks, ks_path, passphrase)
-            .await
-    }
-
     async fn authed_request_json<B: Serialize, T: DeserializeOwned>(
         &self,
         method: Method,

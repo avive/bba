@@ -130,6 +130,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
+- [`POST /v1/saved-searches/{id}/delete`](/api/rfqs/delete-saved-search-via-post/)
 - [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)
 - [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/)
 - [`DELETE /v1/rfq-watches/{id}`](/api/rfqs/delete-rfq-watch/)

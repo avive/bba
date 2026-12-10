@@ -636,6 +636,10 @@
           "path": "/api/rfqs/delete-saved-search/"
         },
         {
+          "label": "POST /v1/saved-searches/{id}/delete",
+          "path": "/api/rfqs/delete-saved-search-via-post/"
+        },
+        {
           "label": "POST /v1/rfq-watches",
           "path": "/api/rfqs/create-rfq-watch/"
         },
@@ -996,6 +1000,10 @@
         {
           "label": "DeleteRfqWatchResponseDto",
           "path": "/api/schemas/delete-rfq-watch-response-dto/"
+        },
+        {
+          "label": "DeleteSavedSearchRequestDto",
+          "path": "/api/schemas/delete-saved-search-request-dto/"
         },
         {
           "label": "DeleteSavedSearchResponseDto",

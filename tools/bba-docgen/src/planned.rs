@@ -50,9 +50,6 @@ pub fn render_page() -> Page {
             row.auth, row.summary, row.milestone
         ));
     }
-    body.push_str(
-        "\n## Also planned on live routes\n\n- **`Idempotency-Key` header** on retried `POST` writes, with a 24-hour dedup window.\n- **`GET /v1/market/listings`** filter `?attrs=`.\n- **Signed `protocol_version` 2** on `POST /v1/boards` and on saved-search writes.\n",
-    );
     Page {
         rel_path: "api/planned.md".into(),
         content: body,

@@ -1,13 +1,13 @@
 ---
 title: "bba saved-search remove"
-description: "Delete a saved search."
+description: "Delete a saved search (signed, protocol version 2)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Delete a saved search.
+Delete a saved search (signed, protocol version 2).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 
@@ -25,6 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`POST /v1/saved-searches/{id}/delete`](/api/rfqs/delete-saved-search-via-post/)
 - [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
 
 ## Output and exit codes

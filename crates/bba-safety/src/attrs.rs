@@ -1,0 +1,197 @@
+//! Structured Marketplace listing attribute (`?attrs=key:value`) validation, normalization,
+//! and multi-filter query parsing shared identically across `bba-server`, `bba-index`, and
+//! the open-source `bba` CLI.
+
+use crate::{normalize_place_key, sanitize_pure_text, SafetyError};
+use thiserror::Error;
+
+/// Maximum distinct normalized `(key, value)` attribute filters accepted in one search query.
+pub const MAX_ATTR_FILTERS: usize = 8;
+/// Maximum raw comma/repeat segments accepted before deduplication in `?attrs=`.
+pub const MAX_ATTR_FILTER_RAW_SEGMENTS: usize = 16;
+/// Maximum byte length of a normalized attribute key (`^[a-z0-9][a-z0-9_-]{0,31}$`).
+pub const MAX_ATTR_KEY_BYTES: usize = 32;
+/// Maximum pre-NFKC byte length of a single attribute key or value.
+pub const MAX_ATTR_VALUE_RAW_BYTES: usize = 256;
+/// Maximum post-NFKC byte length of a single attribute value.
+pub const MAX_ATTR_VALUE_CLEAN_BYTES: usize = 64;
+
+/// Maximum byte length of the `Idempotency-Key` HTTP header (`1..=64` printable ASCII).
+pub const MAX_IDEMPOTENCY_KEY_BYTES: usize = 64;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum AttrFilterError {
+    #[error("attribute filter segment must not be empty")]
+    EmptySegment,
+    #[error("attribute filter `{0}` must use `key:value` syntax")]
+    MissingColon(String),
+    #[error("too many attribute filter segments (max {max})")]
+    TooManyRawSegments { max: usize },
+    #[error("too many distinct attribute filters (max {max})")]
+    TooManyDistinct { max: usize },
+    #[error("attribute {field} exceeds maximum raw length ({len} > {max} bytes)")]
+    TooLongRaw {
+        field: &'static str,
+        len: usize,
+        max: usize,
+    },
+    #[error("attribute {field} must be a single line without newline characters")]
+    NewlineDisallowed { field: &'static str },
+    #[error("invalid attribute key `{0}`: must match ^[a-z0-9][a-z0-9_-]{{0,31}}$")]
+    InvalidKey(String),
+    #[error("attribute value must not be empty after normalization")]
+    EmptyValue,
+    #[error("attribute value exceeds maximum length ({len} > {max} bytes after normalization)")]
+    TooLongValue { len: usize, max: usize },
+    #[error(transparent)]
+    PureText(#[from] SafetyError),
+}
+
+fn contains_line_break(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}'))
+}
+
+/// Validate and normalize a single Marketplace attribute key:
+/// trimmed, Stage-0 NFKC pure text, ASCII lowercased, matching `^[a-z0-9][a-z0-9_-]{0,31}$`.
+pub fn normalize_attr_key(raw: &str) -> Result<String, AttrFilterError> {
+    if raw.len() > MAX_ATTR_VALUE_RAW_BYTES {
+        return Err(AttrFilterError::TooLongRaw {
+            field: "key",
+            len: raw.len(),
+            max: MAX_ATTR_VALUE_RAW_BYTES,
+        });
+    }
+    if contains_line_break(raw) {
+        return Err(AttrFilterError::NewlineDisallowed { field: "key" });
+    }
+    let clean = sanitize_pure_text(raw)?;
+    if contains_line_break(&clean) {
+        return Err(AttrFilterError::NewlineDisallowed { field: "key" });
+    }
+    let key = clean.trim().to_ascii_lowercase();
+    let bytes = key.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > MAX_ATTR_KEY_BYTES
+        || !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit()
+        || !bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    {
+        return Err(AttrFilterError::InvalidKey(key));
+    }
+    Ok(key)
+}
+
+/// Validate and fold a single Marketplace attribute value using `normalize_place_key`
+/// (NFD diacritic strip -> NFKC -> Unicode lowercase -> hyphen-to-space -> collapse whitespace),
+/// enforcing `<= 256 B` raw and `1..=64 B` post-NFKC.
+pub fn normalize_attr_value(raw: &str) -> Result<String, AttrFilterError> {
+    if raw.len() > MAX_ATTR_VALUE_RAW_BYTES {
+        return Err(AttrFilterError::TooLongRaw {
+            field: "value",
+            len: raw.len(),
+            max: MAX_ATTR_VALUE_RAW_BYTES,
+        });
+    }
+    if contains_line_break(raw) {
+        return Err(AttrFilterError::NewlineDisallowed { field: "value" });
+    }
+    let clean = sanitize_pure_text(raw)?;
+    if contains_line_break(&clean) {
+        return Err(AttrFilterError::NewlineDisallowed { field: "value" });
+    }
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        return Err(AttrFilterError::EmptyValue);
+    }
+    if trimmed.len() > MAX_ATTR_VALUE_CLEAN_BYTES {
+        return Err(AttrFilterError::TooLongValue {
+            len: trimmed.len(),
+            max: MAX_ATTR_VALUE_CLEAN_BYTES,
+        });
+    }
+    let folded = normalize_place_key(trimmed);
+    if folded.is_empty() {
+        return Err(AttrFilterError::EmptyValue);
+    }
+    if folded.len() > MAX_ATTR_VALUE_CLEAN_BYTES {
+        return Err(AttrFilterError::TooLongValue {
+            len: folded.len(),
+            max: MAX_ATTR_VALUE_CLEAN_BYTES,
+        });
+    }
+    Ok(folded)
+}
+
+/// Normalize a single `(key, value)` Marketplace listing attribute pair identically across
+/// indexing, query parsing, and live `MarketListingRecord.attributes` re-verification.
+pub fn normalize_attr_pair(raw_key: &str, raw_val: &str) -> Result<(String, String), AttrFilterError> {
+    let key = normalize_attr_key(raw_key)?;
+    let val = normalize_attr_value(raw_val)?;
+    Ok((key, val))
+}
+
+/// Canonical Tantivy `f_attrs` `STRING` term token (`"{norm_key}={norm_val}"`).
+#[must_use]
+pub fn format_attr_index_token(norm_key: &str, norm_val: &str) -> String {
+    format!("{norm_key}={norm_val}")
+}
+
+/// Parse repeatable and/or comma-separated `?attrs=key:value` filter parameters into
+/// deduplicated normalized `(key, value)` AND pairs (`<= 8` distinct pairs, `<= 16` raw segments).
+///
+/// Splits each segment on the FIRST `:` so values containing colons (e.g. ratios or times)
+/// remain intact while empty segments, missing colons, bad keys, empty/overlong values, and
+/// cap overflows fail closed with [`AttrFilterError`].
+pub fn parse_attr_filters<'a, I>(raw_params: I) -> Result<Vec<(String, String)>, AttrFilterError>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut raw_segments: usize = 0;
+    let mut out: Vec<(String, String)> = Vec::new();
+    for param in raw_params {
+        if param.trim().is_empty() {
+            return Err(AttrFilterError::EmptySegment);
+        }
+        for seg in param.split(',') {
+            raw_segments += 1;
+            if raw_segments > MAX_ATTR_FILTER_RAW_SEGMENTS {
+                return Err(AttrFilterError::TooManyRawSegments {
+                    max: MAX_ATTR_FILTER_RAW_SEGMENTS,
+                });
+            }
+            if seg.trim().is_empty() {
+                return Err(AttrFilterError::EmptySegment);
+            }
+            let Some((raw_k, raw_v)) = seg.split_once(':') else {
+                return Err(AttrFilterError::MissingColon(seg.to_string()));
+            };
+            let pair = normalize_attr_pair(raw_k, raw_v)?;
+            if !out.contains(&pair) {
+                if out.len() >= MAX_ATTR_FILTERS {
+                    return Err(AttrFilterError::TooManyDistinct {
+                        max: MAX_ATTR_FILTERS,
+                    });
+                }
+                out.push(pair);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Validate an `Idempotency-Key` HTTP header value (`1..=64` printable non-whitespace ASCII
+/// bytes `0x21..=0x7E`).
+pub fn validate_idempotency_key(raw: &str) -> Result<&str, &'static str> {
+    if raw.is_empty() {
+        return Err("Idempotency-Key must not be empty");
+    }
+    if raw.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err("Idempotency-Key must be at most 64 bytes");
+    }
+    if !raw.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
+        return Err("Idempotency-Key must contain only printable ASCII bytes (0x21..=0x7E)");
+    }
+    Ok(raw)
+}

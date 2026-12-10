@@ -1,4 +1,5 @@
 mod markdown_media_unicode_and_dlp_evasion_regressions;
+mod market_attr_filters;
 mod mentions_extraction_and_bounds;
 mod place_normalization_and_sanitization;
 mod profile_handle_and_structured_field_validation;

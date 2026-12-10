@@ -20,17 +20,20 @@ use crate::{
 use bba_crypto::{
     canonical_bounty_action_bytes, canonical_inner_market_payload_bytes,
     canonical_market_action_bytes, canonical_market_create_v2_bytes,
-    canonical_market_status_v2_bytes, canonical_rfq_create_v2_bytes, geo_deg_to_e6, id_hash32,
-    random_bytes, MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput, PROTOCOL_VERSION,
+    canonical_market_status_v2_bytes, canonical_rfq_create_v2_bytes,
+    canonical_saved_search_create_v2_bytes, canonical_saved_search_delete_v2_bytes, geo_deg_to_e6,
+    id_hash32, random_bytes, MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput,
+    SavedSearchCreateV2SignInput, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, BountySurface, BountyViewDto,
     CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto,
-    CreateSavedSearchDto, ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto,
-    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
-    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS, WIRE_PROTOCOL_VERSION_V2,
+    CreateSavedSearchDto, DeleteSavedSearchRequestDto, ErrorCode, IdKind, MarketListingStatus,
+    MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto,
+    SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
+    WIRE_PROTOCOL_VERSION_V2,
 };
-use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
+use bba_safety::{parse_attr_filters, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -331,6 +334,7 @@ async fn cmd_market_search(
     let mut q = String::new();
     let mut section: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
+    let mut attrs: Vec<String> = Vec::new();
     let mut max_price: Option<u64> = None;
     let mut remote: Option<bool> = None;
     let mut country: Option<String> = None;
@@ -351,6 +355,7 @@ async fn cmd_market_search(
             Long("query") => q = next_str(parser)?,
             Long("section") => section = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
+            Long("attr") => attrs.push(next_str(parser)?),
             Long("max-price-cents") => max_price = Some(next_parse(parser)?),
             Long("remote") => remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?),
             Long("country") => country = Some(next_str(parser)?),
@@ -385,6 +390,13 @@ async fn cmd_market_search(
     for t in &tags {
         screen_search_input(t)?;
     }
+    for a in &attrs {
+        screen_search_input(a)?;
+    }
+    if !attrs.is_empty() {
+        parse_attr_filters(attrs.iter().map(String::as_str))
+            .map_err(|e| bad_input(format!("invalid --attr filter: {e}")))?;
+    }
     if let Some(ref cc) = country {
         screen_search_input(cc)?;
     }
@@ -403,6 +415,9 @@ async fn cmd_market_search(
     }
     for t in &tags {
         path.push_str(&format!("&tag={}", percent_encode(t)));
+    }
+    for a in &attrs {
+        path.push_str(&format!("&attrs={}", percent_encode(a)));
     }
     if let Some(p) = max_price {
         path.push_str(&format!("&max_price_cents={p}"));
@@ -1118,11 +1133,47 @@ pub async fn cmd_saved_search(
             let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let agent_id_str = ks
+                .agent_id
+                .as_deref()
+                .ok_or_else(|| bad_input("keystore has no registered agent_id"))?;
+            let agent_id_raw = parse_typed_id(IdKind::Agent, agent_id_str)
+                .map_err(|e| bad_input(format!("invalid keystore agent_id: {e}")))?;
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let client_nonce = random_bytes::<16>()
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let sign_bytes = canonical_saved_search_create_v2_bytes(&SavedSearchCreateV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                agent_id: agent_id_raw,
+                section,
+                keyword: &clean_keyword,
+                max_price_cents,
+                remote,
+                country: clean_country.as_deref(),
+                region: clean_region.as_deref(),
+                city: clean_city.as_deref(),
+                neighborhood: clean_neighborhood.as_deref(),
+                lat_e6: lat.map(geo_deg_to_e6),
+                lon_e6: lon.map(geo_deg_to_e6),
+                radius_km,
+                signed_at_ms: ts,
+                client_nonce: &client_nonce,
+            });
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let client = BbaHttpClient::new(&opts.server_url);
             let view: SavedSearchViewDto = client
                 .authed_post_json(
                     "/v1/saved-searches",
                     &CreateSavedSearchDto {
+                        protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+                        signature_suite: Some(CipherSuiteId::MlDsa87),
                         section,
                         keyword: clean_keyword,
                         max_price_cents,
@@ -1134,6 +1185,9 @@ pub async fn cmd_saved_search(
                         lat,
                         lon,
                         radius_km,
+                        signed_at_ms: Some(ts),
+                        client_nonce_b64: Some(b64_encode(&client_nonce)),
+                        signature_b64: Some(b64_encode(&sig)),
                     },
                     &mut ks,
                     &opts.keystore_path,
@@ -1162,12 +1216,46 @@ pub async fn cmd_saved_search(
                 }
             }
             let rule_id = id.ok_or_else(|| bad_input("--id <svd_id> required"))?;
+            let rule_id_raw = parse_typed_id(IdKind::SavedSearch, &rule_id)
+                .map_err(|e| bad_input(format!("invalid saved-search id: {e}")))?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let agent_id_str = ks
+                .agent_id
+                .as_deref()
+                .ok_or_else(|| bad_input("keystore has no registered agent_id"))?;
+            let agent_id_raw = parse_typed_id(IdKind::Agent, agent_id_str)
+                .map_err(|e| bad_input(format!("invalid keystore agent_id: {e}")))?;
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let client_nonce = random_bytes::<16>()
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let sign_bytes = canonical_saved_search_delete_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                agent_id_raw,
+                rule_id_raw,
+                ts,
+                &client_nonce,
+            );
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = DeleteSavedSearchRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                signed_at_ms: ts,
+                client_nonce_b64: b64_encode(&client_nonce),
+                signature_b64: b64_encode(&sig),
+            };
             let client = BbaHttpClient::new(&opts.server_url);
             let resp: Value = client
-                .authed_delete_json(
-                    &format!("/v1/saved-searches/{}", percent_encode(&rule_id)),
+                .authed_post_json(
+                    &format!("/v1/saved-searches/{}/delete", percent_encode(&rule_id)),
+                    &req,
                     &mut ks,
                     &opts.keystore_path,
                     pass,

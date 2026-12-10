@@ -1072,6 +1072,43 @@ pub struct SignedEnvelope {
     pub signature: Vec<u8>,
 }
 
+/// Default 24-hour TTL (`86,400,000 ms`) for completed `Idempotency-Key` records in `relay/idp:`.
+pub const IDEMPOTENCY_TTL_MS: u64 = 86_400_000;
+
+/// Crash-safe 60-second `InProgress` lease TTL for in-flight `Idempotency-Key` claims in `relay/idp:`.
+pub const IDEMPOTENCY_IN_PROGRESS_LEASE_MS: u64 = 60_000;
+
+/// Maximum response body size (`256 KiB`) cached inside a `Completed` `IdempotencyRecord`.
+pub const MAX_IDEMPOTENCY_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// Maximum byte length of the `Idempotency-Key` HTTP request header (`1..=64` printable ASCII).
+pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 64;
+
+/// Lifecycle state of an `Idempotency-Key` record stored in `relay/idp:<key_sha384_48>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum IdempotencyState {
+    InProgress = 0,
+    Completed = 1,
+}
+
+/// Persisted 24-hour `Idempotency-Key` deduplication record stored in TTL-wrapped `relay/idp:`.
+///
+/// Positional Postcard-safe: zero `skip_serializing_if` attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdempotencyRecord {
+    pub state: IdempotencyState,
+    /// Per-claim random non-zero lease token so `InProgress -> Completed` promotion and non-2xx
+    /// lease release compare-and-swap strictly against their own claim (a slow request finishing
+    /// past the 60 s lease can never overwrite or delete a retry's newer row).
+    pub lease_id: u64,
+    #[serde(with = "serde_bytes48")]
+    pub request_sha384: [u8; 48],
+    pub status_code: u16,
+    pub response_body: Vec<u8>,
+    pub created_at_ms: u64,
+}
+
 /// Algorithm-tagged encrypted ciphertext envelope stored blindly by `bba-server`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CiphertextEnvelope {

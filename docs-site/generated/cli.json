@@ -2936,6 +2936,16 @@
           "description": "Filter by #tag (repeat or comma-separate for AND; up to 12)."
         },
         {
+          "name": "--attr",
+          "value": "<key:value>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "condition:mint",
+          "description": "Filter by structured key:value attribute (repeat or comma-separate for AND; up to 8 distinct pairs)."
+        },
+        {
           "name": "--max-price-cents",
           "value": "<n>",
           "required": false,
@@ -3821,7 +3831,7 @@
         "saved-search",
         "remove"
       ],
-      "summary": "Delete a saved search.",
+      "summary": "Delete a saved search (signed, protocol version 2).",
       "account": "session",
       "args": [],
       "flags": [
@@ -3837,6 +3847,7 @@
         }
       ],
       "api": [
+        "POST /v1/saved-searches/{id}/delete",
         "DELETE /v1/saved-searches/{id}"
       ],
       "status": "beta",

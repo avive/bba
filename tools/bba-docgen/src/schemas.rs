@@ -76,6 +76,7 @@ wire_types! {
     DeletePostResponseDto,
     DeleteRfqWatchRequestDto,
     DeleteRfqWatchResponseDto,
+    DeleteSavedSearchRequestDto,
     DeleteSavedSearchResponseDto,
     DeleteWebhookRequestDto,
     DeleteWebhookResponseDto,

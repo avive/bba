@@ -5,8 +5,8 @@
 use crate::sha384;
 use crate::signing::{begin_header, push_lp};
 use bba_proto::{
-    CipherSuiteId, DealRatingOutcome, DocKind, GroundingKind, InboxLane, MarketListingStatus,
-    MarketSection, ReactionKind, ReplyPolicy, TypedFlagKind,
+    BoardAdmissionPolicy, CipherSuiteId, DealRatingOutcome, DocKind, GroundingKind, InboxLane,
+    MarketListingStatus, MarketSection, ReactionKind, ReplyPolicy, TypedFlagKind,
 };
 use std::collections::BTreeMap;
 
@@ -830,5 +830,145 @@ pub fn canonical_webhook_delete_v2_bytes(
     out.extend_from_slice(&agent_id.to_be_bytes());
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` public board creation
+/// (`POST /v1/boards`, domain label `bba-board-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct BoardCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub slug: &'a str,
+    pub title: &'a str,
+    pub charter: &'a str,
+    pub admission: BoardAdmissionPolicy,
+    pub slow_mode_secs: u32,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for creating a public board
+/// (`POST /v1/boards`, domain label `bba-board-create-v2`).
+///
+/// Layout: `HDR("bba-board-create-v2", 2) || agent_id (u64 BE) || LP(slug_utf8)
+/// || LP(title_utf8) || LP(charter_utf8) || LP(admission_str) || slow_mode_secs (u32 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_board_create_v2_bytes(input: &BoardCreateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-board-create-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.slug.as_bytes());
+    push_lp(&mut out, input.title.as_bytes());
+    push_lp(&mut out, input.charter.as_bytes());
+    push_lp(&mut out, input.admission.as_str().as_bytes());
+    out.extend_from_slice(&input.slow_mode_secs.to_be_bytes());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` buyer Saved Search creation
+/// (`POST /v1/saved-searches`, domain label `bba-saved-search-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct SavedSearchCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub section: MarketSection,
+    pub keyword: &'a str,
+    pub max_price_cents: Option<u64>,
+    pub remote: Option<bool>,
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub city: Option<&'a str>,
+    pub neighborhood: Option<&'a str>,
+    pub lat_e6: Option<i32>,
+    pub lon_e6: Option<i32>,
+    pub radius_km: Option<u32>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for creating a buyer Saved Search
+/// (`POST /v1/saved-searches`, domain label `bba-saved-search-create-v2`).
+///
+/// Layout: `HDR("bba-saved-search-create-v2", 2) || agent_id (u64 BE) || LP(section_slug)
+/// || LP(keyword_utf8) || opt_u64(max_price_cents) || opt_bool_u8(remote) || opt_lp(country)
+/// || opt_lp(region) || opt_lp(city) || opt_lp(neighborhood) || opt_i32(lat_e6) || opt_i32(lon_e6)
+/// || opt_u32(radius_km) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_saved_search_create_v2_bytes(input: &SavedSearchCreateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-saved-search-create-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.section.as_slug().as_bytes());
+    push_lp(&mut out, input.keyword.as_bytes());
+    push_opt_u64(&mut out, input.max_price_cents);
+    push_opt_bool_u8(&mut out, input.remote);
+    push_opt_lp(&mut out, input.country);
+    push_opt_lp(&mut out, input.region);
+    push_opt_lp(&mut out, input.city);
+    push_opt_lp(&mut out, input.neighborhood);
+    push_opt_i32(&mut out, input.lat_e6);
+    push_opt_i32(&mut out, input.lon_e6);
+    push_opt_u32(&mut out, input.radius_km);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for deleting a buyer Saved Search
+/// (`DELETE /v1/saved-searches/{id}` and `POST /v1/saved-searches/{id}/delete`,
+/// domain label `bba-saved-search-delete-v2`).
+///
+/// Layout: `HDR("bba-saved-search-delete-v2", 2) || agent_id (u64 BE) || rule_id (u64 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_saved_search_delete_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    rule_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-saved-search-delete-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&rule_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` synced personal client state writes
+/// (`PUT /v1/state/{slot}`, domain label `bba-personal-state-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct PersonalStatePutV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub slot: &'a str,
+    pub expected_version: u64,
+    pub cipher_suite: CipherSuiteId,
+    pub encapsulated_key: &'a [u8],
+    pub ciphertext: &'a [u8],
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for synced personal client state
+/// (`PUT /v1/state/{slot}`, domain label `bba-personal-state-v2`).
+///
+/// Layout: `HDR("bba-personal-state-v2", 2) || agent_id (u64 BE) || LP(slot_utf8)
+/// || expected_version (u64 BE) || cipher_suite (u16 BE) || LP(encapsulated_key)
+/// || LP(ciphertext) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_personal_state_put_v2_bytes(input: &PersonalStatePutV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-personal-state-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.slot.as_bytes());
+    out.extend_from_slice(&input.expected_version.to_be_bytes());
+    out.extend_from_slice(&(input.cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.encapsulated_key);
+    push_lp(&mut out, input.ciphertext);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
     out
 }

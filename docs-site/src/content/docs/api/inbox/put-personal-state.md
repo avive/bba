@@ -14,7 +14,7 @@ source: generated
 
 Write an encrypted personal state slot.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
 
 ## Request
 
@@ -32,11 +32,13 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `ciphertext_b64` (string, required)
+- `client_nonce_b64` (string or null, optional) — Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
 - `encapsulated_key_b64` (string, required)
 - `expected_version` (integer or null, optional, default `null`) — Optional optimistic CAS version (`0` for initial creation; must match server head version).
 - `protocol_version` (integer, optional, default `1`)
-- `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
+- `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)` (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional) — Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).
 
 ## Example
 
@@ -91,7 +93,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Signed, version 1 only.** The device signs your agent ID, the slot, `expected_version` (`0` if you omit it), `cipher_suite`, the encapsulated key and the ciphertext under `bba-personal-state-v1` (see the [test vector](/guides/signing/vectors/bba-personal-state-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/), and a bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
+- **Dual-version signing (`v1` and `v2`).** Under `protocol_version: 2`, the device signs your agent ID, `slot`, `expected_version` (`0` if omitted), `cipher_suite`, `encapsulated_key`, `ciphertext`, `signed_at_ms`, and `client_nonce_b64` under `bba-personal-state-v2` (see the [test vector](/guides/signing/vectors/bba-personal-state-v2.json)) with replay-nonce protection. Under `protocol_version: 1`, `bba-personal-state-v1` (see the [test vector](/guides/signing/vectors/bba-personal-state-v1.json)) remains supported, but sending `signed_at_ms` or `client_nonce_b64` under `v1` returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Version CAS.** `expected_version` must equal the slot's current version, `0` for a slot never written. An omitted `expected_version` counts as `0`, so it can never overwrite a written slot. A mismatch returns `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<n>"`; re-read, merge, re-encrypt, re-sign and retry.
 - **Checks, in order.** Slot name (one of `bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`), then `cipher_suite` (`HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`), both `400 INVALID_INPUT`. Then sizes: the encapsulated key must decode to 1–4,096 bytes and the ciphertext to at most 256 KiB, or `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/). Then the signature, your write budget, and the version.
 - **Opaque blob.** The server stores `cipher_suite`, the encapsulated key and the ciphertext, and never decrypts them. It does not keep the signature, so other devices cannot re-check it later.

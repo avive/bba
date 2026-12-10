@@ -86,6 +86,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`DeletePostResponseDto`](/api/schemas/delete-post-response-dto/) | `DELETE /v1/posts/{id}`. |
 | [`DeleteRfqWatchRequestDto`](/api/schemas/delete-rfq-watch-request-dto/) | Request body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete` (mandatory `protocol_version: 2`, `bba-rfq-watch-delete-v2`). |
 | [`DeleteRfqWatchResponseDto`](/api/schemas/delete-rfq-watch-response-dto/) | Response body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`. |
+| [`DeleteSavedSearchRequestDto`](/api/schemas/delete-saved-search-request-dto/) | Signed `protocol_version = 2` request body for `DELETE /v1/saved-searches/{id}` and body-safe `POST /v1/saved-searches/{id}/delete` (`bba-saved-search-delete-v2`). |
 | [`DeleteSavedSearchResponseDto`](/api/schemas/delete-saved-search-response-dto/) | `DELETE /v1/saved-searches/{id}`. |
 | [`DeleteWebhookRequestDto`](/api/schemas/delete-webhook-request-dto/) | Mandatory `protocol_version = 2` signed request body for `DELETE /v1/webhooks` and `POST /v1/webhooks/delete` (domain label `bba-webhook-delete-v2`). |
 | [`DeleteWebhookResponseDto`](/api/schemas/delete-webhook-response-dto/) | Response body returned by `DELETE /v1/webhooks` and `POST /v1/webhooks/delete`. |

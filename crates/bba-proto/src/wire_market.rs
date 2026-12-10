@@ -546,6 +546,12 @@ pub struct SubmitRfqQuoteDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateSavedSearchDto {
+    /// Optional wire protocol version (`1` legacy unsigned, or `2` with mandatory `bba-saved-search-create-v2` signature).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<u16>,
+    /// Optional signature suite (`MlDsa87`; required/validated when `protocol_version == Some(2)`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_suite: Option<CipherSuiteId>,
     pub section: MarketSection,
     #[serde(default)]
     pub keyword: String,
@@ -569,11 +575,22 @@ pub struct CreateSavedSearchDto {
     pub lon: Option<f64>,
     /// Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
     pub radius_km: Option<u32>,
+    /// Required when `protocol_version == Some(2)` (`±5 min` window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Required when `protocol_version == Some(2)` (base64-encoded 16-byte single-use CSPRNG nonce).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
+    /// Required when `protocol_version == Some(2)` (device ML-DSA-87 signature under `bba-saved-search-create-v2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature_b64: Option<String>,
 }
 
 impl Default for CreateSavedSearchDto {
     fn default() -> Self {
         Self {
+            protocol_version: None,
+            signature_suite: None,
             section: MarketSection::ForSale,
             keyword: String::new(),
             max_price_cents: None,
@@ -585,6 +602,35 @@ impl Default for CreateSavedSearchDto {
             lat: None,
             lon: None,
             radius_km: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: None,
+        }
+    }
+}
+
+/// Signed `protocol_version = 2` request body for `DELETE /v1/saved-searches/{id}` and body-safe
+/// `POST /v1/saved-searches/{id}/delete` (`bba-saved-search-delete-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteSavedSearchRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for DeleteSavedSearchRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
         }
     }
 }

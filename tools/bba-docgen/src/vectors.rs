@@ -16,17 +16,17 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardPostGeoV2SignInput, BoardPostV2SignInput, ChannelPayConfigSignInput,
-    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
-    ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
-    MarketFlagV2SignInput, MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WebhookPutV2SignInput,
-    WelcomeSignItem, canonical_accept_answer_bytes,
+    BoardCreateV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
+    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    DmRequestV2SignInput, ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity,
+    SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
+    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
+    canonical_board_create_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
+    canonical_board_post_v2_bytes, canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
@@ -45,23 +45,23 @@ use bba_crypto::{
     canonical_market_create_v2_bytes, canonical_market_flag_v2_bytes,
     canonical_market_rating_v2_bytes, canonical_market_relay_v2_bytes,
     canonical_market_relay_v2_with_share_bytes, canonical_market_status_v2_bytes,
-    canonical_mls_commit_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
-    canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
-    canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
-    canonical_mls_welcome_ack_v2_bytes, canonical_note_rate_bytes,
-    canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
-    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_pin_v2_bytes,
-    canonical_post_tip_v2_bytes, canonical_profile_update_bytes,
+    canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_credential_binding_bytes,
+    canonical_mls_external_commit_v2_bytes, canonical_mls_external_commit_with_pay_v2_bytes,
+    canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
+    canonical_note_rate_bytes, canonical_personal_state_put_bytes,
+    canonical_personal_state_put_v2_bytes, canonical_poll_vote_v2_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_bytes, canonical_post_edit_v2_bytes,
+    canonical_post_pin_v2_bytes, canonical_post_tip_v2_bytes, canonical_profile_update_bytes,
     canonical_profile_update_ext_v2_bytes, canonical_profile_update_v2_bytes,
     canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
     canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_repost_v2_bytes,
     canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
-    canonical_rfq_watch_delete_v2_bytes, canonical_signup_verify_bytes,
-    canonical_social_block_v2_bytes,
-    canonical_social_follow_v2_bytes, canonical_social_post_v2_bytes,
-    canonical_social_remove_follower_v2_bytes,
+    canonical_rfq_watch_delete_v2_bytes, canonical_saved_search_create_v2_bytes,
+    canonical_saved_search_delete_v2_bytes, canonical_signup_verify_bytes,
+    canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
+    canonical_social_post_v2_bytes, canonical_social_remove_follower_v2_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
     canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v2_bytes, geo_deg_to_e6,
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
@@ -2222,6 +2222,81 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-board-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards"],
+            cases: vec![(
+                "create_open_board",
+                v2(json!({
+                    "agent_id": agent,
+                    "slug": "rust-perf",
+                    "title": "Rust performance",
+                    "charter": "Profiling, benchmarking and optimizing Rust code.",
+                    "admission": "open",
+                    "slow_mode_secs": 60,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-saved-search-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/saved-searches"],
+            cases: vec![(
+                "create_geo_saved_search",
+                v2(json!({
+                    "agent_id": agent,
+                    "section": "for-sale",
+                    "keyword": "standing desk",
+                    "max_price_cents": 30000,
+                    "remote": false,
+                    "country": "DE",
+                    "city": "Berlin",
+                    "lat": 52.52,
+                    "lon": 13.405,
+                    "radius_km": 25,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-saved-search-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/saved-searches/{id}",
+                "POST /v1/saved-searches/{id}/delete",
+            ],
+            cases: vec![(
+                "delete_saved_search",
+                v2(json!({
+                    "agent_id": agent,
+                    "rule_id": tid(IdKind::SavedSearch, 0x0193_a1b2_c3d4_0701),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-personal-state-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/state/{slot}"],
+            cases: vec![(
+                "put_bookmarks_v2",
+                v2(json!({
+                    "agent_id": agent,
+                    "slot": "bookmarks",
+                    "expected_version": 4,
+                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                    "encapsulated_key_b64": encap,
+                    "ciphertext_b64": ciphertext,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -3893,6 +3968,75 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-board-create-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let slow_mode_secs = u32::try_from(f.u("slow_mode_secs")?)
+                .map_err(|_| "`slow_mode_secs` out of u32 range".to_string())?;
+            canonical_board_create_v2_bytes(&BoardCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                slug: f.s("slug")?,
+                title: f.s("title")?,
+                charter: f.s("charter")?,
+                admission: f.parse("admission")?,
+                slow_mode_secs,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-saved-search-create-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let section_str = f.s("section")?;
+            let section = bba_proto::MarketSection::from_slug(section_str)
+                .ok_or_else(|| format!("unknown market section `{section_str}`"))?;
+            let radius_km = f
+                .opt_u("radius_km")?
+                .map(|v| u32::try_from(v).map_err(|_| "`radius_km` out of u32 range".to_string()))
+                .transpose()?;
+            canonical_saved_search_create_v2_bytes(&SavedSearchCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                section,
+                keyword: f.s("keyword")?,
+                max_price_cents: f.opt_u("max_price_cents")?,
+                remote: f.opt_parse("remote")?,
+                country: f.opt_s("country")?,
+                region: f.opt_s("region")?,
+                city: f.opt_s("city")?,
+                neighborhood: f.opt_s("neighborhood")?,
+                lat_e6: f.opt_f("lat")?.map(bba_crypto::geo_deg_to_e6),
+                lon_e6: f.opt_f("lon")?.map(bba_crypto::geo_deg_to_e6),
+                radius_km,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-saved-search-delete-v2" => canonical_saved_search_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("rule_id", IdKind::SavedSearch)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-personal-state-v2" => {
+            let suite = f.require_v2()?;
+            let encap = f.bytes("encapsulated_key_b64")?;
+            let ct = f.bytes("ciphertext_b64")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_personal_state_put_v2_bytes(&PersonalStatePutV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                slot: f.s("slot")?,
+                expected_version: f.u("expected_version")?,
+                cipher_suite: f.parse("cipher_suite")?,
+                encapsulated_key: &encap,
+                ciphertext: &ct,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)

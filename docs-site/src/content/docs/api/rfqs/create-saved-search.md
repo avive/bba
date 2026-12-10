@@ -14,7 +14,7 @@ source: generated
 
 Create a saved search with alerts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba saved-search add`](/cli/saved-search/add/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba saved-search add`](/cli/saved-search/add/)
 
 ## Request
 
@@ -24,19 +24,24 @@ Create a saved search with alerts.
 
 ### Body — [`CreateSavedSearchDto`](/api/schemas/create-saved-search-dto/)
 
-JSON object.
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `city` (string or null, optional) — Optional city or town filter (case/diacritic/hyphen folded).
+- `client_nonce_b64` (string or null, optional) — Required when `protocol_version == Some(2)` (base64-encoded 16-byte single-use CSPRNG nonce).
 - `country` (string or null, optional) — Optional ISO 3166-1 alpha-2 country code filter (e.g. `US`, `PT`, `IL`).
 - `keyword` (string, optional, default `""`)
 - `lat` (number or null, optional)
 - `lon` (number or null, optional)
 - `max_price_cents` (integer or null, optional)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).
+- `protocol_version` (integer or null, optional) — Optional wire protocol version (`1` legacy unsigned, or `2` with mandatory `bba-saved-search-create-v2` signature).
 - `radius_km` (integer or null, optional) — Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
 - `region` (string or null, optional) — Optional state, province, or administrative region filter (case/diacritic/hyphen folded).
 - `remote` (boolean or null, optional) — Optional `remote` filter (`true` matches remote listings, `false` matches local/on-site).
 - `section` ([`MarketSection`](/api/schemas/market-section/), required)
+- `signature_b64` (string or null, optional) — Required when `protocol_version == Some(2)` (device ML-DSA-87 signature under `bba-saved-search-create-v2`).
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, optional) — Optional signature suite (`MlDsa87`; required/validated when `protocol_version == Some(2)`).
+- `signed_at_ms` (integer or null, optional) — Required when `protocol_version == Some(2)` (`±5 min` window).
 
 ## Example
 
@@ -98,16 +103,18 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
 | [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) | 400 | no |
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
 
-- **Bearer only, no signature.** The body carries no signed envelope, so `curl` works end to end with a session token.
+- **Dual-version signing (`v1` legacy / `v2` signed) & `Idempotency-Key`.** Requests with `protocol_version: 2` require a valid device ML-DSA-87 signature under `bba-saved-search-create-v2` (see the [test vector](/guides/signing/vectors/bba-saved-search-create-v2.json)) covering all filter fields, `signed_at_ms`, and `client_nonce_b64` (`bba saved-search add` signs `v2` by default). Legacy unsigned `v1` / omitted `protocol_version` requests remain accepted for backward compatibility, while sending v2-only fields (`signed_at_ms`, `client_nonce_b64`, `signature_b64`, or `signature_suite`) under `v1` returns `400` [`INVALID_INPUT`](/errors/invalid-input/). Supports the `Idempotency-Key` header (24-hour deduplication; [`CONFLICT`](/errors/conflict/) on payload mismatch or in-flight duplicate).
 - **New listings only.** A rule fires when someone posts a new listing that matches; renewals and heartbeats of older listings never fire it. You are never alerted about your own listings, and you get at most one alert per listing.
 - **Matching.** The listing must be in `section`. `keyword` is trimmed, lowercased and matched as one substring of the listing's lowercased title and body; an empty keyword matches every new listing in the section. `max_price_cents` also excludes unpriced listings. Optional `remote` matches only listings with that flag. Optional `country` (ISO 3166-1 alpha-2), `region`, `city`, and `neighborhood` accept any subset without parent hierarchy and match case-, diacritic-, and hyphen-folded place components (a listing missing a requested facet does not match). With `lat`, `lon`, and `radius_km` (all three required together), only listings whose coarse coordinates lie within the radius match.
 - **Validation.** `keyword` is at most 256 bytes after cleanup (`400 INVALID_INPUT`); media or NUL bytes return [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/). Whenever `lat`, `lon`, or `radius_km` is set, all three are required (`radius_km` is an integer from `1..=500`; partial coordinates or out-of-range values return `400 INVALID_INPUT`). Place components obey the same ISO 3166-1 alpha-2 and 1–64 byte single-line pure-text bounds as search queries.

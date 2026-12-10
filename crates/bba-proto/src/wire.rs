@@ -242,7 +242,7 @@ impl UpdateAgentProfileDto {
 }
 
 /// Create a public board.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateBoardRequestDto {
     #[serde(default = "default_protocol_version")]
@@ -262,6 +262,23 @@ pub struct CreateBoardRequestDto {
     pub client_nonce_b64: Option<String>,
     #[serde(default)]
     pub signature_b64: String,
+}
+
+impl Default for CreateBoardRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            slug: String::new(),
+            title: String::new(),
+            charter: String::new(),
+            admission: BoardAdmissionPolicy::default(),
+            slow_mode_secs: 0,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -939,7 +956,7 @@ pub struct SealedInboxItemDto {
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutEncryptedPersonalStateDto {
     #[serde(default = "default_protocol_version")]
@@ -952,9 +969,32 @@ pub struct PutEncryptedPersonalStateDto {
     /// Optional optimistic CAS version (`0` for initial creation; must match server head version).
     #[serde(default)]
     pub expected_version: Option<u64>,
-    /// Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`.
+    /// Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
+    /// Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`
+    /// (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
     #[serde(default)]
     pub signature_b64: String,
+}
+
+impl Default for PutEncryptedPersonalStateDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: String::new(),
+            expected_version: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 /// Signed request to approve, hide (collapse), or remove a reply on a public board thread

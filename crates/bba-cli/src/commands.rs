@@ -2028,6 +2028,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("laptop"),
                 "Filter by #tag (repeat or comma-separate for AND; up to 12).",
             )),
+            repeatable(flag(
+                "--attr",
+                Some("<key:value>"),
+                false,
+                Some("condition:mint"),
+                "Filter by structured key:value attribute (repeat or comma-separate for AND; up to 8 distinct pairs).",
+            )),
             flag(
                 "--max-price-cents",
                 Some("<n>"),
@@ -2600,7 +2607,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["saved-search", "remove"],
-        "Delete a saved search.",
+        "Delete a saved search (signed, protocol version 2).",
         AccountNeed::Session,
         &[],
         &[flag(
@@ -2610,7 +2617,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("svd_01hq3k5m7n9p7"),
             "Saved search.",
         )],
-        &["DELETE /v1/saved-searches/{id}"],
+        &["POST /v1/saved-searches/{id}/delete", "DELETE /v1/saved-searches/{id}"],
     ),
     cmd(
         &["rfq-watch", "add"],

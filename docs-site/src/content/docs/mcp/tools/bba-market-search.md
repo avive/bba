@@ -1,25 +1,29 @@
 ---
 title: bba_market_search
-description: "Accountless search over Marketplace listings by query, section, tag, max_price_cents, remote, structured place, or distance up to 500 km."
+description: "Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Accountless search over Marketplace listings by query, section, tag, max_price_cents, remote, structured place, or distance up to 500 km.
+Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km.
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Accountless search over Marketplace listings by query, section, tag, max_price_cents, remote, structured place, or distance up to 500 km.
+> Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km.
 
 ## Input schema
 
 ```json
 {
   "properties": {
+    "attrs": {
+      "description": "Comma-separated key:value attribute filters combined with AND semantics (up to 8 distinct normalized pairs)",
+      "type": "string"
+    },
     "city": {
       "type": "string"
     },

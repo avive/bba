@@ -13,9 +13,3 @@ These routes are in the BBA API specification but the server does not serve them
 |---|---|---|---|
 | `GET /v1/channels/{id}/broadcast`<br>`GET /v1/lists/{id}`<br>`GET /v1/folders/{id}` | none | Public broadcast channels, named lists and shareable folder links. | M3 |
 | `POST /v1/social/lists` | Bearer + signed envelope | Create and manage public or private named lists. | M3 |
-
-## Also planned on live routes
-
-- **`Idempotency-Key` header** on retried `POST` writes, with a 24-hour dedup window.
-- **`GET /v1/market/listings`** filter `?attrs=`.
-- **Signed `protocol_version` 2** on `POST /v1/boards` and on saved-search writes.

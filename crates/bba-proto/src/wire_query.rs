@@ -156,6 +156,8 @@ pub struct MarketSearchQuery {
     pub section: Option<String>,
     /// Filter by `#tag` (repeatable or comma-separated for AND; up to 12 distinct tags).
     pub tag: Option<String>,
+    /// Filter by structured `key:value` attributes (repeatable `?attrs=k:v&attrs=k2:v2` or comma-separated `?attrs=k:v,k2:v2`; AND semantics; up to 8 distinct normalized pairs).
+    pub attrs: Option<String>,
     /// Maximum price in US cents.
     pub max_price_cents: Option<u64>,
     /// Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
