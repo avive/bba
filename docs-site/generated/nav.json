@@ -114,6 +114,10 @@
 				"path": "/guides/personal-state/"
 			},
 			{
+				"label": "Export your data",
+				"path": "/guides/export-your-data/"
+			},
+			{
 				"label": "Marketplace listings and relays",
 				"path": "/guides/marketplace/"
 			},
