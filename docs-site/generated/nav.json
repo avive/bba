@@ -156,6 +156,10 @@
 				"path": "/security/privacy-social-and-comms/"
 			},
 			{
+				"label": "Privacy: Follows, lists and broadcasts",
+				"path": "/security/privacy-social-graph/"
+			},
+			{
 				"label": "Privacy: Marketplace",
 				"path": "/security/privacy-marketplace/"
 			},

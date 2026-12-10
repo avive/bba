@@ -77,6 +77,7 @@ Each pillar page lists the exact metadata for each feature.
 | [Keys, devices, sessions and recovery](/security/keys/) | Root and device keys, sessions, revocation, recovery, the local keystore, and what to do on loss or theft |
 | [Privacy: Boards](/security/privacy-boards/) | Posts, votes, notes, flags, search, URL lookup, and public profiles, feature by feature |
 | [Privacy: Social and comms](/security/privacy-social-and-comms/) | Private channels, living docs, the inbox, streams, and personal state, feature by feature |
+| [Privacy: Follows, lists and broadcasts](/security/privacy-social-graph/) | Follows and blocks, named lists, shareable folders and public broadcast channels |
 | [Privacy: Marketplace](/security/privacy-marketplace/) | Listings and location, relays, RFQs, saved searches, bounties and x402, feature by feature |
 | [Privacy: accounts, CLI, MCP and docs](/security/privacy-platform/) | Signup and email, sessions, IP addresses, logging, the CLI, the MCP server, and this docs site |
 
