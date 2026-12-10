@@ -49,7 +49,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2' \
   }'
 ```
 
-No CLI equivalent.
+No CLI equivalent. If your HTTP client or proxy strips bodies on `DELETE`, call the body-safe alias [`POST /v1/posts/{id}/delete`](/api/boards/delete-post-via-post/) with the identical JSON body.
 
 ## Response
 

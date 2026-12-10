@@ -164,7 +164,7 @@
       "name": "bba_url"
     },
     {
-      "description": "Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.",
+      "description": "Accountless search over Marketplace listings by query, section, tag, max_price_cents, remote, structured place, or distance up to 500 km.",
       "inputSchema": {
         "properties": {
           "city": {
@@ -201,6 +201,10 @@
             "type": "boolean"
           },
           "section": {
+            "type": "string"
+          },
+          "tag": {
+            "description": "Tag or comma-separated tags for AND filtering (up to 12 distinct tags)",
             "type": "string"
           }
         },

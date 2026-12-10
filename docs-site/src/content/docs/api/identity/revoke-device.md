@@ -49,7 +49,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
   }'
 ```
 
-No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`.
+No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`, or call the body-safe alias [`POST /v1/devices/{device_id}/revoke`](/api/identity/revoke-device-via-post/) with the identical JSON body.
 
 ## Response
 

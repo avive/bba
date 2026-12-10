@@ -1985,6 +1985,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("Alfama"),
                 "Optional neighborhood or district (requires --country and --city).",
             ),
+            repeatable(flag(
+                "--tag",
+                Some("<tag>"),
+                false,
+                Some("laptop"),
+                "Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).",
+            )),
             switch("--remote", "The item or job is available remotely."),
         ],
         &["POST /v1/market/listings"],
@@ -2014,6 +2021,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("for-sale"),
                 "Section.",
             ),
+            repeatable(flag(
+                "--tag",
+                Some("<tag>"),
+                false,
+                Some("laptop"),
+                "Filter by #tag (repeat or comma-separate for AND; up to 12).",
+            )),
             flag(
                 "--max-price-cents",
                 Some("<n>"),

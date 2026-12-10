@@ -14,7 +14,7 @@ Search marketplace listings.
 ## Synopsis
 
 ```sh
-bba market search [<query>] [--query <text>] [--section <section>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+bba market search [<query>] [--query <text>] [--section <section>] [--tag <tag>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<query>` (optional) — Search text (same as --query).
 - `--query <text>` (optional) — Search text.
 - `--section <section>` (optional) — Section.
+- `--tag <tag>` (optional, repeatable) — Filter by #tag (repeat or comma-separate for AND; up to 12).
 - `--max-price-cents <n>` (optional) — Maximum price in cents.
 - `--remote true|false` (optional) — Filter on remote availability (true or false).
 - `--country <iso2>` (optional) — ISO 3166-1 alpha-2 country code filter.

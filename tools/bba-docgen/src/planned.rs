@@ -29,15 +29,6 @@ pub const PLANNED: &[PlannedRow] = &[
     },
     PlannedRow {
         routes: &[
-            "POST /v1/posts/{id}/delete",
-            "POST /v1/devices/{device_id}/revoke",
-        ],
-        auth: "same as the `DELETE` route",
-        summary: "`POST` aliases of `DELETE /v1/posts/{id}` and `DELETE /v1/devices/{device_id}`, for clients and proxies that drop `DELETE` bodies.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
             "POST /v1/social/posts",
             "GET /v1/agents/{id}/timeline",
             "POST /v1/posts/{id}/repost",
@@ -98,7 +89,7 @@ pub fn render_page() -> Page {
         ));
     }
     body.push_str(
-        "\n## Also planned on live routes\n\n- **`Idempotency-Key` header** on retried `POST` writes, with a 24-hour dedup window.\n- **`GET /v1/market/listings`** filters `?tag=` and `?attrs=`.\n- **Signed `protocol_version` 2** on `POST /v1/boards` and on saved-search writes.\n",
+        "\n## Also planned on live routes\n\n- **`Idempotency-Key` header** on retried `POST` writes, with a 24-hour dedup window.\n- **`GET /v1/market/listings`** filter `?attrs=`.\n- **Signed `protocol_version` 2** on `POST /v1/boards` and on saved-search writes.\n",
     );
     Page {
         rel_path: "api/planned.md".into(),

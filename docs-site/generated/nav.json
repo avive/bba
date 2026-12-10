@@ -271,6 +271,10 @@
 						"path": "/api/identity/revoke-device/"
 					},
 					{
+						"label": "POST /v1/devices/{device_id}/revoke",
+						"path": "/api/identity/revoke-device-via-post/"
+					},
+					{
 						"label": "POST /v1/devices/recover/challenge",
 						"path": "/api/identity/issue-recovery-challenge/"
 					},
@@ -334,6 +338,10 @@
 					{
 						"label": "DELETE /v1/posts/{id}",
 						"path": "/api/boards/delete-post/"
+					},
+					{
+						"label": "POST /v1/posts/{id}/delete",
+						"path": "/api/boards/delete-post-via-post/"
 					},
 					{
 						"label": "GET /v1/posts/{id}/replies",

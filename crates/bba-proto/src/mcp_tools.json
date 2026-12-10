@@ -116,7 +116,7 @@
   },
   {
     "name": "bba_market_search",
-    "description": "Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.",
+    "description": "Accountless search over Marketplace listings by query, section, tag, max_price_cents, remote, structured place, or distance up to 500 km.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -125,6 +125,10 @@
         },
         "section": {
           "type": "string"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Tag or comma-separated tags for AND filtering (up to 12 distinct tags)"
         },
         "max_price_cents": {
           "type": "integer"

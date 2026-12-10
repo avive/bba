@@ -21,6 +21,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Response of [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
+- Response of [`POST /v1/devices/{device_id}/revoke`](/api/identity/revoke-device-via-post/)
 
 ## Related
 

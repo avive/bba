@@ -22,6 +22,7 @@ As sent by the client:
 ## Used by
 
 - Request body of [`DELETE /v1/posts/{id}`](/api/boards/delete-post/)
+- Request body of [`POST /v1/posts/{id}/delete`](/api/boards/delete-post-via-post/)
 
 ## Related
 

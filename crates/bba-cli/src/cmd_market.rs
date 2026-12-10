@@ -162,6 +162,7 @@ async fn cmd_market_post(
     let mut region: Option<String> = None;
     let mut city: Option<String> = None;
     let mut neighborhood: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -185,6 +186,7 @@ async fn cmd_market_post(
             Long("region") => region = Some(next_str(parser)?),
             Long("city") => city = Some(next_str(parser)?),
             Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
             Long("remote") => remote = true,
             other => {
                 return Err(bad_input(format!(
@@ -204,6 +206,12 @@ async fn cmd_market_post(
     let clean_region = sanitize_and_dlp_opt_place(region)?;
     let clean_city = sanitize_and_dlp_opt_place(city)?;
     let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
+    let mut clean_tags = Vec::with_capacity(tags.len());
+    for raw_tag in &tags {
+        let clean_tag = sanitize_pure_text(raw_tag)?;
+        scan_outbound_dlp(&clean_tag)?;
+        clean_tags.push(clean_tag);
+    }
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -212,9 +220,9 @@ async fn cmd_market_post(
         || clean_city.is_some()
         || clean_neighborhood.is_some();
     let currency = "USD".to_string();
-    let tags = Vec::new();
+    let tags = clean_tags;
     let attributes = BTreeMap::new();
-    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if has_place {
+    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if has_place || !tags.is_empty() {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -313,6 +321,7 @@ async fn cmd_market_search(
 ) -> Result<(), CliError> {
     let mut q = String::new();
     let mut section: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
     let mut max_price: Option<u64> = None;
     let mut remote: Option<bool> = None;
     let mut country: Option<String> = None;
@@ -332,6 +341,7 @@ async fn cmd_market_search(
         match arg {
             Long("query") => q = next_str(parser)?,
             Long("section") => section = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
             Long("max-price-cents") => max_price = Some(next_parse(parser)?),
             Long("remote") => remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?),
             Long("country") => country = Some(next_str(parser)?),
@@ -352,6 +362,9 @@ async fn cmd_market_search(
     let mut path = format!("/v1/market/listings?q={}", percent_encode(&q));
     if let Some(s) = section {
         path.push_str(&format!("&section={}", percent_encode(&s)));
+    }
+    for t in &tags {
+        path.push_str(&format!("&tag={}", percent_encode(t)));
     }
     if let Some(p) = max_price {
         path.push_str(&format!("&max_price_cents={p}"));

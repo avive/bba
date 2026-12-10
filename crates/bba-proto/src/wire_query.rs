@@ -154,6 +154,8 @@ pub struct MarketSearchQuery {
     pub q: String,
     /// Restrict results to one section; an unknown section is `400 INVALID_INPUT`.
     pub section: Option<String>,
+    /// Filter by `#tag` (repeatable or comma-separated for AND; up to 12 distinct tags).
+    pub tag: Option<String>,
     /// Maximum price in US cents.
     pub max_price_cents: Option<u64>,
     /// Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).

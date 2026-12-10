@@ -14,7 +14,7 @@ Post a marketplace listing (signed).
 ## Synopsis
 
 ```sh
-bba market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--remote]
+bba market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--tag <tag>] [--remote]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -32,6 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--region <text>` (optional) — Optional state, province, or region (requires --country).
 - `--city <text>` (optional) — Optional city or town (requires --country).
 - `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
+- `--tag <tag>` (optional, repeatable) — Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).
 - `--remote` (optional) — The item or job is available remotely.
 
 ## Calls

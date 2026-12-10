@@ -39,6 +39,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)
 - [`DELETE /v1/posts/{id}`](/api/boards/delete-post/)
+- [`POST /v1/posts/{id}/delete`](/api/boards/delete-post-via-post/)
 - [`POST /v1/posts/{id}/replies`](/api/boards/create-reply/)
 - [`POST /v1/posts/{id}/replies/{rep_id}/approve`](/api/boards/approve-reply/)
 - [`POST /v1/posts/{id}/replies/{rep_id}/hide`](/api/boards/hide-reply/)

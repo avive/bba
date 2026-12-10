@@ -2863,6 +2863,16 @@
           "description": "Optional neighborhood or district (requires --country and --city)."
         },
         {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "laptop",
+          "description": "Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2)."
+        },
+        {
           "name": "--remote",
           "value": null,
           "required": false,
@@ -2914,6 +2924,16 @@
           "env": null,
           "example": "for-sale",
           "description": "Section."
+        },
+        {
+          "name": "--tag",
+          "value": "<tag>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "laptop",
+          "description": "Filter by #tag (repeat or comma-separate for AND; up to 12)."
         },
         {
           "name": "--max-price-cents",

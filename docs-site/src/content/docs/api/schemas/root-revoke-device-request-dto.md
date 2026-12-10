@@ -23,6 +23,7 @@ As sent by the client:
 ## Used by
 
 - Request body of [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
+- Request body of [`POST /v1/devices/{device_id}/revoke`](/api/identity/revoke-device-via-post/)
 
 ## Related
 

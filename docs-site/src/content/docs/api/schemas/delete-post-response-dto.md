@@ -22,6 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Response of [`DELETE /v1/posts/{id}`](/api/boards/delete-post/)
+- Response of [`POST /v1/posts/{id}/delete`](/api/boards/delete-post-via-post/)
 
 ## Related
 
