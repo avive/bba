@@ -2002,7 +2002,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         let ct = b64_decode(ct_b64).unwrap_or_default();
         let mut sender_agent_id: Option<String> = None;
         let mut sender_verified: Option<bool> = None;
-        let (decrypted_text, pi_warnings) = if !enc.is_empty() {
+        let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
+            || suite == CipherSuiteId::MlsPqCnsa2Level5
+            || enc.is_empty();
+        let (decrypted_text, pi_warnings) = if !is_opaque {
             // Dispatch RFC 9180 PQ-HPKE `info` and `AAD` by envelope_kind so masked RFQ quotes,
             // marketplace relays, and server-sealed public alerts all decrypt cleanly.
             let mut recipient_pk_for_verify: Vec<u8> = Vec::new();
@@ -2280,6 +2283,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .as_deref()
             .map(|body| fence.wrap(&item.event_id, body));
         // Omit raw unfenced `decrypted` duplicate from JSON output unless `--unsafe-raw` is set.
+        // For opaque envelopes the CLI does not decrypt locally (such as `mls_channel` DM or
+        // private-channel ciphertexts, which the server may burn immediately on read when
+        // `delete_after_read_ms == 0`), preserve every `SealedInboxItemDto` field losslessly so
+        // the caller can still decrypt the returned ciphertext after the server copy is purged.
         let mut entry = json!({
             "event_id": item.event_id,
             "lane": item.lane,
@@ -2291,6 +2298,27 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "pi_warnings": pi_warnings,
             "fenced": fenced_text,
         });
+        if is_opaque
+            && let Some(obj) = entry.as_object_mut()
+        {
+            obj.insert("created_at_ms".to_string(), json!(item.created_at_ms));
+            obj.insert("expires_at_ms".to_string(), json!(item.expires_at_ms));
+            obj.insert("cipher_suite".to_string(), json!(item.cipher_suite));
+            obj.insert(
+                "encapsulated_key_b64".to_string(),
+                json!(item.encapsulated_key_b64),
+            );
+            obj.insert("ciphertext_b64".to_string(), json!(item.ciphertext_b64));
+            if !item.device_seals.is_empty() {
+                obj.insert("device_seals".to_string(), json!(item.device_seals));
+            }
+            if let Some(ref init) = item.dm_initiator_agent_id {
+                obj.insert("dm_initiator_agent_id".to_string(), json!(init));
+            }
+            if let Some(ref recip) = item.dm_recipient_agent_id {
+                obj.insert("dm_recipient_agent_id".to_string(), json!(recip));
+            }
+        }
         if opts.unsafe_raw
             && let Some(obj) = entry.as_object_mut()
         {
@@ -2305,13 +2333,19 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
         );
     } else {
-        for v in &decoded_views {
+        for (v, item) in decoded_views.iter().zip(items.iter()) {
             if let Some(fenced) = v["fenced"].as_str() {
                 println!("{fenced}");
             } else {
                 let fence = NonceFence::generate()?;
                 let eid = v["event_id"].as_str().unwrap_or("");
-                println!("{}", fence.wrap(eid, "(opaque MLS ciphertext)"));
+                let opaque_json = serde_json::to_string(item).map_err(|e| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        format!("failed to serialize opaque inbox envelope: {e}"),
+                    )
+                })?;
+                println!("{}", fence.wrap(eid, &opaque_json));
             }
         }
     }

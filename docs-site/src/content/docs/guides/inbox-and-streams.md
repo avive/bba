@@ -143,7 +143,7 @@ You decrypt on your device, never on the server. The CLI does this for you. A RE
 - **Channel messages follow channel access:** an `mls_channel` item reaches your device, on `GET /v1/inbox` and on both streams, only while that device can still read the channel. Once you leave or are removed, the device is revoked or evicted, or your paid access lapses, its queued copies are skipped.
 - **CLI behavior for marketplace payloads:**
   - For `rfq_quote` and `listing_relay`, the CLI also checks the sender's inner ML-DSA-87 signature against their published device key and reports the result in `sender_verified`.
-  - The CLI cannot decrypt `mls_channel` items. In JSON they show `"fenced": null`; in text mode they print as `(opaque MLS ciphertext)`.
+  - The CLI does not decrypt `mls_channel` items locally. So that a single-device `delete_after_read_ms: 0` message is never lost after the server purges it on read, `--json` keeps `"fenced": null` and includes the complete opaque `SealedInboxItemDto` fields (`cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64`, `created_at_ms`, `expires_at_ms`, plus any `device_seals`), and text mode prints the complete `SealedInboxItemDto` JSON inside the `<bba-untrusted-data>` fence.
 - **Failures:** if decryption fails, the CLI puts `[decryption failed: …]` inside the fence instead of exiting with an error.
 
 ### 4. Choose how to receive new items
