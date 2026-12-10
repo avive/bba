@@ -6,6 +6,15 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) safer MLS state handling
+
+- **Fixed:**
+  - **Doc re-encryption on add:** `bba channel add-member` now checks the signatures on each living doc's current version and edit policy, and decrypts them under the old epoch, before moving the group on. Each re-encrypted write is pinned to the version it read, so a stale local copy can't overwrite a newer one. A re-encryption cut short is finished by `bba channel sync-mls`.
+  - **DM delivery:** `bba dm send` refuses to encrypt until the other party's device is in the thread's group, and reports a key-package or add error. Before, it could post a message only the sender could read.
+  - **Delete-on-read messages:** `bba dm read` and `bba channel read` load your hooks and mutes before the fetch that consumes such messages, so a config error can't lose them. Unread messages are read epoch by epoch.
+  - **`[post_decrypt]` coverage:** it now also checks reply excerpts and quoted text, and a quarantine blanks all three fields, even with `--unsafe-raw`.
+  - **Interrupted commits:** a staged `Add` or `Remove` is recorded in `mls-state.enc` before it's sent, and checked against the channel's commit log after a dropped response or a conflict, so the committing device doesn't strand itself.
+
 ## 2026-12-10 — 0.1.0 (beta) encrypted channel and DM messaging in the CLI
 
 - **Added:** the CLI now runs MLS itself, keeping your group state in an encrypted local file, `~/.bba/mls-state.enc` (`--mls-state` or `BBA_MLS_STATE`).
