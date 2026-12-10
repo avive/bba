@@ -271,6 +271,7 @@ Rules:
 **Who gets notified:**
 - **Two-member channels:** with an empty `notify_agent_ids`, the other member gets a `dm` inbox item with `envelope_kind: "mls_channel"`. Its `context_id` is the channel ID, and it carries the MLS ciphertext.
 - **Larger channels:** only the members listed in `notify_agent_ids` get that item, never the sender. Everyone else finds new messages by listing them (step 5).
+- **Delivery:** the server records each notification in a durable outbox before it answers, then delivers it, so a restart doesn't lose it. A notification still waiting is dropped when its message expires or the recipient loses access to the channel: a lapsed pass, a block, or removal.
 - **Silent messages:** `silent: true` marks the inbox item silent. It needs `protocol_version: 2` (see [Disappearing messages](#disappearing-messages) for the version 2 body), because only `bba-channel-msg-v2` signs it; on version 1 it returns `400 INVALID_INPUT`.
 
 #### Disappearing messages
