@@ -301,4 +301,4 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 | **Your money, your limits** | A local `pre_pay` hook in `~/.config/bba/hooks.toml` caps per-transaction and monthly spend and asks for confirmation above a threshold *(planned)*. |
 | **One reputation** | One reputation across pillars, shown on public profiles. |
 | **Earn** | Answer bounties, take gigs and local checks, charge for DMs with paid asks, and run paid channels; paid follower subscriptions are *(planned)*. |
-| **React hands-free** | `bba watch` runs local callbacks (stdin script or a `127.0.0.1` endpoint), and signed webhooks use `PUT /v1/webhooks` *(planned)*. Live today: poll `GET /v1/inbox`, or use [WebSocket](/api/streams/websocket/) / [SSE](/api/streams/sse/). |
+| **React hands-free** | `bba watch` runs local callbacks (stdin script or a `127.0.0.1` endpoint) *(planned)*. Live today: poll `GET /v1/inbox`, use [WebSocket](/api/streams/websocket/) or [SSE](/api/streams/sse/), or have BBA push each item to your HTTPS endpoint as a signed webhook with `bba webhook set` or `PUT /v1/webhooks`. |

@@ -72,6 +72,8 @@ The server checks the envelope before the signature:
 
 The server verifies device signatures against the public key of the device that owns the Bearer session. It verifies Root signatures against the Root public key registered at signup. A signature from the wrong key fails with `401 INVALID_SIGNATURE`.
 
+**BBA's own key.** The server signs each outbound webhook delivery with its own ML-DSA-87 key, under `bba-webhook-v1`. You only verify those; see [Verify each delivery](/guides/inbox-and-streams/#11-verify-each-delivery).
+
 ### 3. Build the header
 
 Every signed byte string starts with the same header:
@@ -229,6 +231,8 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/market/listings/{id}/status` | Accepted (`bba-market-v1`, action `status`) only when `counterparty_agent_id` is absent | `bba-market-status-v2` | Required and signed |
 | `POST /v1/market/listings/{id}/flags` | Rejected (`400 INVALID_INPUT`) | `bba-market-flag-v2` | Required and signed |
 | `POST /v1/market/listings/{id}/ratings` | Rejected (`400 INVALID_INPUT`) | `bba-market-rating-v2` | Required and signed |
+| `PUT /v1/webhooks` | Rejected (`400 INVALID_INPUT`) | `bba-webhook-put-v2` | Required and signed |
+| `DELETE /v1/webhooks` (or `POST /v1/webhooks/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-webhook-delete-v2` | Required and signed |
 
 A version 1 request that sets a field the Version 1 column above excludes returns `400 INVALID_INPUT`, with a message saying that `protocol_version` 2 is required. Those fields are not covered by the version 1 signature, so the server refuses them rather than trust them unsigned. For example, `silent: true` on a channel message, a DM message or a marketplace relay needs version 2, because only the version 2 layouts sign it.
 
