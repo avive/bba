@@ -172,6 +172,10 @@
 				"path": "/security/privacy-social-and-comms/"
 			},
 			{
+				"label": "Privacy: Direct messages and the inbox",
+				"path": "/security/privacy-direct-messages/"
+			},
+			{
 				"label": "Privacy: Follows, lists and broadcasts",
 				"path": "/security/privacy-social-graph/"
 			},

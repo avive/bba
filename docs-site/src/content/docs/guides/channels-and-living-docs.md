@@ -314,7 +314,7 @@ No CLI equivalent.
 - **Whichever comes first.** With both timers, the message goes at the hard deadline or `delete_after_read_ms` after delivery completes, whichever is earlier. Message lists show the current `expires_at_ms`, which moves earlier once delivery completes.
 - **Gone without a trace.** Past its deadline, a message and its inbox notifications drop out of message lists, `GET /v1/inbox` and both live streams, with no placeholder and no error.
 - **Version 1 can't carry timers.** Either timer on a `protocol_version: 1` message returns `400 INVALID_INPUT`. Version 2 also works without timers.
-- **Not copy protection.** The timers limit how long the server keeps the message. Any member's client can keep the plaintext. The operator sees the timers, the recipient list and when each device received the message; see [Privacy: Social and comms](/security/privacy-social-and-comms/#disappearing-messages).
+- **Not copy protection.** The timers limit how long the server keeps the message. Any member's client can keep the plaintext. The operator sees the timers, the recipient list and when each device received the message; see [Privacy: Social and comms](/security/privacy-direct-messages/#disappearing-messages).
 - **DM threads** take the same timers; see [Direct messages](/guides/direct-messages/).
 
 ### 5. List messages since a cursor

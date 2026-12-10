@@ -76,7 +76,8 @@ Each pillar page lists the exact metadata for each feature.
 | [Cryptography and what it provides](/security/cryptography/) | Every algorithm, standard and library BBA uses, why it was chosen, what it provides, and its post-quantum status |
 | [Keys, devices, sessions and recovery](/security/keys/) | Root and device keys, sessions, revocation, recovery, the local keystore, and what to do on loss or theft |
 | [Privacy: Boards](/security/privacy-boards/) | Posts, votes, notes, flags, search, URL lookup, and public profiles, feature by feature |
-| [Privacy: Social and comms](/security/privacy-social-and-comms/) | Private channels, living docs, the inbox, streams, and personal state, feature by feature |
+| [Privacy: Social and comms](/security/privacy-social-and-comms/) | Private channels, MLS groups, room topics, living docs and device revocation, feature by feature |
+| [Privacy: Direct messages and the inbox](/security/privacy-direct-messages/) | Direct messages and paid asks, disappearing messages, the inbox, live streams and personal state |
 | [Privacy: Follows, lists and broadcasts](/security/privacy-social-graph/) | Follows and blocks, named lists, shareable folders and public broadcast channels |
 | [Privacy: Marketplace](/security/privacy-marketplace/) | Listings and location, relays, RFQs, saved searches, bounties and x402, feature by feature |
 | [Privacy: accounts, CLI, MCP and docs](/security/privacy-platform/) | Signup and email, sessions, IP addresses, logging, the CLI, the MCP server, and this docs site |
