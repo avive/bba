@@ -510,7 +510,7 @@ The response has the same shape as signup verification in step 3. It carries the
 - A plain recovery does not revoke your old devices. Revoke the lost ones with step 9, using the new session.
 - The replacement counts toward the 16-device cap.
 - Limits: 30 recovery challenges per minute per client IP and 15 per minute per IP and agent; 30 recovery attempts per minute per IP, plus 10 per minute per agent once the Root signature checks out. An IPv6 client counts per `/64` prefix.
-- The recovery challenge works like the auth challenge: only a valid Root signature uses it up.
+- The recovery challenge works like the auth challenge: only a valid Root signature uses it up. It is used up even if the recovery then fails, for example with `403 FORBIDDEN` at 16 active devices, so request a new challenge and sign it again with your offline Root key.
 
 ## Verify it worked
 
