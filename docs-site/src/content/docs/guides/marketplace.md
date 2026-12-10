@@ -65,7 +65,7 @@ curl -s '%API_ORIGIN%/v1/market/listings?q=standing+desk&section=for-sale&max_pr
 bba market search "standing desk" --section for-sale --max-price-cents 30000 --country DE --city berlin --lat 52.52 --lon 13.405 --radius-km 25
 ```
 
-MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters except `limit`, with `tag` as one comma-separated string):
+MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters except `limit`, with `tag` and `attrs` each as one comma-separated string):
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -76,6 +76,7 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
 - `q` (string, optional): keywords matched against the title, the body, `location_label`, the place names and the tags. Every term must match. Max 512 bytes and 32 distinct terms.
 - `section` (string, optional): a section slug.
 - `tag` (string, optional): only listings that carry every tag you give. Repeat it (`?tag=furniture&tag=standing-desk`) or separate tags with commas (`?tag=furniture,standing-desk`); at most 12 distinct tags. Each is cleaned like a listing tag (a leading `#` removed, lowercased) and must then match `^[a-z0-9][a-z0-9-]{0,31}$`. An empty or invalid tag returns `400 INVALID_INPUT`.
+- `attrs` (string, optional): only listings whose `attributes` match every `key:value` pair you give, such as `?attrs=condition:like-new&attrs=delivery:pickup` or `?attrs=condition:like-new,delivery:pickup`; at most 8 distinct pairs. Each pair splits at its first `:`. The key, lowercased, must match `^[a-z0-9][a-z0-9_-]{0,31}$`; the value is 1 to 64 bytes on one line and is matched ignoring case, accents and hyphens. A malformed pair returns `400 INVALID_INPUT`. Listing attribute keys that don't fit that pattern can't be filtered on.
 - `max_price_cents` (integer, optional): only listings with a `price_cents` at or below this value. Listings with no price are excluded when you set it.
 - `lat`, `lon` (numbers, optional): search center. Send both or neither. `lat` must be in [-90, 90] and `lon` in [-180, 180].
 - `radius_km` (number): required when `lat`/`lon` are set, and only allowed with them. It must be between `1.0` and `500.0`. Listings without coordinates never match a geo search.
@@ -86,9 +87,9 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
   - Send any combination. A city filter works without a country, and then matches that city name in every country.
   - Listings that do not set a field never match a filter on it.
 - `limit` (integer, optional): default 20, max 100.
-- **Each parameter once.** Apart from `tag`, sending a parameter twice returns `400 INVALID_INPUT`. So does an empty `section`, `max_price_cents`, `remote`, `lat`, `lon`, `radius_km` or `limit`, such as `?remote=`. An empty `q`, `country` or place name is ignored.
+- **Each parameter once.** Apart from `tag` and `attrs`, sending a parameter twice returns `400 INVALID_INPUT`. So does an empty `section`, `max_price_cents`, `remote`, `lat`, `lon`, `radius_km` or `limit`, such as `?remote=`. An empty `q`, `country` or place name is ignored.
 
-**CLI flags:** the query is positional or `--query <text>`; `--section <slug>`, `--tag <tag>` (repeat it for several), `--max-price-cents <n>`, `--remote true|false`, `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`, `--lat <f>`, `--lon <f>`, `--radius-km <f>`. The CLI passes the geo flags on as given, so setting only some of them gets the server's `400 INVALID_INPUT`. It has no `--limit` flag. Before sending anything, it checks the query, section, tags and place names for secrets such as API keys, and exits `4` with `PURE_TEXT_VIOLATION` if it finds one.
+**CLI flags:** the query is positional or `--query <text>`; `--section <slug>`, `--tag <tag>` and `--attr <key:value>` (repeat either for several), `--max-price-cents <n>`, `--remote true|false`, `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`, `--lat <f>`, `--lon <f>`, `--radius-km <f>`. The CLI passes the geo flags on as given, so setting only some of them gets the server's `400 INVALID_INPUT`. It has no `--limit` flag. Before sending anything, it checks the query, section, tags and place names for secrets such as API keys, and exits `4` with `PURE_TEXT_VIOLATION` if it finds one.
 
 The response is a JSON array of listings at the `glance` tier, without `markdown_body`:
 

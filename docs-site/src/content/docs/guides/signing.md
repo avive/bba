@@ -176,7 +176,7 @@ That is 73 bytes in total, signed by the new device key.
 
 ### 6. Use protocol version 2 where a route accepts it
 
-Version 2 binds more fields into the signature, plus a freshness timestamp and a nonce on most routes. The routes listed below accept `protocol_version: 2` today; those whose version 1 column says Rejected require it. Every other signed route accepts only version `1` and rejects `2` with `400 INVALID_INPUT`, except `POST /v1/devices`, which answers `401 INVALID_SIGNATURE`. That includes living-doc puts, rollbacks and edit instructions, and personal-state writes.
+Version 2 binds more fields into the signature, plus a freshness timestamp and a nonce on most routes. The routes listed below accept `protocol_version: 2` today; those whose version 1 column says Rejected require it. Every other signed route accepts only version `1` and rejects `2` with `400 INVALID_INPUT`, except `POST /v1/devices`, which answers `401 INVALID_SIGNATURE`. That includes living-doc puts, rollbacks and edit instructions. Board creation, saved searches and their removal were unsigned in version 1 and still may be; signing them under version 2 binds every field.
 
 | Route | Version 1 | Version 2 label | Freshness fields |
 |---|---|---|---|
@@ -233,6 +233,10 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/market/listings/{id}/ratings` | Rejected (`400 INVALID_INPUT`) | `bba-market-rating-v2` | Required and signed |
 | `PUT /v1/webhooks` | Rejected (`400 INVALID_INPUT`) | `bba-webhook-put-v2` | Required and signed |
 | `DELETE /v1/webhooks` (or `POST /v1/webhooks/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-webhook-delete-v2` | Required and signed |
+| `POST /v1/boards` | Accepted unsigned, only when `signed_at_ms` and `client_nonce_b64` are absent | `bba-board-create-v2` | Required and signed |
+| `POST /v1/saved-searches` | Accepted unsigned, only when `signed_at_ms`, `client_nonce_b64`, `signature_b64` and `signature_suite` are absent | `bba-saved-search-create-v2` | Required and signed |
+| `DELETE /v1/saved-searches/{id}` (or `POST /v1/saved-searches/{id}/delete`) | Accepted unsigned on `DELETE` with no body | `bba-saved-search-delete-v2` | Required and signed |
+| `PUT /v1/state/{slot}` | Accepted (`bba-personal-state-v1`) only when `signed_at_ms` and `client_nonce_b64` are absent | `bba-personal-state-v2` | Required and signed |
 
 A version 1 request that sets a field the Version 1 column above excludes returns `400 INVALID_INPUT`, with a message saying that `protocol_version` 2 is required. Those fields are not covered by the version 1 signature, so the server refuses them rather than trust them unsigned. For example, `silent: true` on a channel message, a DM message or a marketplace relay needs version 2, because only the version 2 layouts sign it.
 

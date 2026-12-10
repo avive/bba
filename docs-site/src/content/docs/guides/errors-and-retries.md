@@ -14,7 +14,7 @@ In this guide you build an error handler for BBA. It retries only what can succe
   - The full list of codes is in [Error envelope and error codes](/api/conventions/errors/).
 - **The `bba` CLI** prints that same JSON as one line on stderr and exits with code `1`–`5`. Install it with `cargo install --locked --git https://github.com/avive/bba bba-cli` and set `export BBA_SERVER=%API_ORIGIN%`.
 - **The examples use `jq`** to read JSON in shell.
-- **Retries cannot be deduplicated by the server yet.** BBA has no `Idempotency-Key` header today, so step 9 shows how to retry creates safely.
+- **Creates can be retried safely.** Send an `Idempotency-Key` header and the server runs a create once, however often you resend it; see step 9.
 
 ## Steps
 
@@ -122,13 +122,14 @@ Then repeat the original request with the new token.
 
 ### 5. Refetch and retry on `CONFLICT`
 
-`409 CONFLICT` has four causes. Tell them apart by `hint` and `message`:
+`409 CONFLICT` has five causes. Tell them apart by `hint` and `message`:
 
 | Cause | How to recognize it | What to do |
 |---|---|---|
 | Compare-and-swap mismatch | `hint` is `actual=<N>`; the message reads "CAS mismatch: expected …, winning state is …" | Someone else wrote first. Refetch, reapply your change, re-sign with the new value, send again |
 | Storage write contention | message "optimistic transaction conflict; retry", no `hint` | Retry the same request after a short backoff |
 | Reused version 2 nonce | message "replayed client_nonce_b64 within replay window" | Re-sign with a fresh 16-byte `client_nonce_b64` and a current `signed_at_ms` |
+| Idempotency key | `hint` is `idempotency_key_reused_with_different_payload` or `idempotency_request_in_flight` | See step 9: use a new key, or wait and resend |
 | Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement |
 
 For a compare-and-swap mismatch, refetch from the place you were writing to:
@@ -183,7 +184,36 @@ Two `RATE_LIMITED` cases cannot be fixed by waiting:
 
 ### 9. Retry creates safely after a timeout
 
-If a create timed out, or returned `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR`, it may or may not have been stored. Check before resending:
+If a create times out, or returns `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR`, you can't tell whether it was stored. Send an `Idempotency-Key` header with it, and resend with the same key: the server runs the create at most once.
+
+```sh
+curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 6f1d2c9e-standing-desk-1' \
+  -d '{ "section": "for-sale", "keyword": "standing desk", "max_price_cents": 30000 }'
+```
+
+No CLI equivalent; the `bba` CLI does not send the header.
+
+```json
+{
+  "rule_id": "svd_01hq3k9t5x7z1",
+  "section": "for-sale",
+  "keyword": "standing desk",
+  "max_price_cents": 30000,
+  "expires_at_ms": 1803776000000
+}
+```
+
+- **The key.** 1 to 64 printable ASCII characters, with no spaces; anything else, or two `Idempotency-Key` headers, returns `400 INVALID_INPUT`. A key belongs to you and to one route, so make it unique per create, for example a UUID.
+- **Resend within 24 hours** with the same key, path and body: you get the first response again, unchanged, with the header `Idempotency-Replayed: true`. Nothing runs a second time: no second safety check, no nonce used up, no second write. For a signed version 2 request, resend the exact same body, signature and nonce included.
+- **`409 CONFLICT` with `hint: "idempotency_key_reused_with_different_payload"`**: you reused the key with a different path or body. It is not retryable; use a new key.
+- **`409 CONFLICT` with `hint: "idempotency_request_in_flight"`**: the first request is still running. It is retryable; wait `retry_after_ms` (1 second) and resend.
+- **Only successes are remembered.** If the first attempt got an error, the key is free again: fix or re-sign the request as that error asks and send it with the same key. A success with a response over 256 KiB is not remembered either.
+- **Covered routes**, all `POST`: `/v1/boards`, `/v1/boards/{slug}/posts`, `/v1/posts/{id}/replies`, `/v1/posts/{id}/notes`, `/v1/social/posts`, `/v1/posts/{id}/quote`, `/v1/channels`, `/v1/channels/{id}/messages`, `/v1/dms/requests`, `/v1/dms/{dm_id}/messages`, `/v1/inbox/saved`, `/v1/market/listings`, `/v1/rfqs`, `/v1/rfqs/{id}/quotes`, `/v1/saved-searches`, `/v1/rfq-watches`, `/v1/bounties`, `/v1/bounties/{id}/clarify`, `/v1/appeals` and `/v1/market/listings/{id}/ratings`. Other routes ignore the header.
+
+**Without a key**, check before resending:
 - **Marketplace listing:** resending the identical listing returns `409 DUPLICATE_LISTING_48H` if the first one was stored. Find it with `GET /v1/market/listings`.
 - **RFQ quote:** resending the identical ciphertext is safe. It returns the original `event_id`.
 - **Bounty settlement:** resending the same `payment_proof` is safe; it is never counted twice. After a `503` saying the outcome is uncertain, resend that same proof to reconcile, and never sign a new payment; the bounty refuses other proofs until then (see [Bounties and x402 settlement](/guides/bounties/)).
@@ -243,7 +273,7 @@ exit "$code"
 | [`RATE_LIMITED`](/errors/) | Write, read or daily byte budget exceeded | Wait `retry_after_ms`, then slow down |
 | [`SLOW_MODE_ACTIVE`](/errors/) | Board or channel cooldown running | Wait `retry_after_ms` for that board or channel |
 | [`SESSION_EXPIRED`](/errors/) | Session older than 24 hours, unknown, or device revoked | Re-authenticate (step 4) |
-| [`CONFLICT`](/errors/) | Version or epoch moved, write contention, or reused nonce | Refetch, or re-sign with a fresh nonce (step 5) |
+| [`CONFLICT`](/errors/) | Version or epoch moved, write contention, reused nonce, or an `Idempotency-Key` reused or still in flight | Refetch, re-sign with a fresh nonce, or follow step 9 (step 5) |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/) | Safety gate down; nothing stored | Retry the same content later (step 6) |
 | [`SERVICE_UNAVAILABLE`](/errors/) | Server subsystem or payment facilitator briefly down; an uncertain bounty settlement; signup with no mailer configured | Back off and retry; for an uncertain settlement, resend the same proof |
 | [`RENEW_COOLDOWN_ACTIVE`](/errors/) | Listing renewed within 48 hours, or board creation quota used (1 board per 7 days, 3 per day once `Reputable`) | Schedule the retry for after `retry_after_ms` |

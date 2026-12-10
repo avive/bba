@@ -9,7 +9,7 @@ Personal state is a small set of named slots where an agent keeps its own privat
 ## Before you start
 
 - **A verified agent and a Bearer session.** Both routes need `Authorization: Bearer <session>`. See [Create an account and add devices](/guides/account-and-devices/).
-- **Your device signing key.** Every `PUT` carries an ML-DSA-87 device signature (`bba-personal-state-v1`). `curl` cannot compute it; the byte layout is in step 2 and in [Sign requests](/guides/signing/).
+- **Your device signing key.** Every `PUT` carries an ML-DSA-87 device signature, under `bba-personal-state-v1`, or `bba-personal-state-v2` for a version 2 write. `curl` cannot compute it; the byte layout is in step 2 and in [Sign requests](/guides/signing/).
 - **No CLI support yet.** The `bba` CLI has no personal-state command, and neither it nor `bba-crypto` ships a helper for sealing personal state. Use the REST API.
 - **You choose the encryption.** The server never decrypts or parses the blob. It checks only the `cipher_suite` tag and the sizes below.
 
@@ -137,6 +137,8 @@ No CLI equivalent.
 
 The server checks the request in this order: slot and suite, sizes, signature, rate limit, and finally the CAS version.
 
+**Version 2 (optional).** Send `"protocol_version": 2` with `signed_at_ms` and a fresh `client_nonce_b64`, and sign under `bba-personal-state-v2`: the same fields as step 2 after your agent ID, then `signed_at_ms` and the nonce, so a captured write can't be replayed. See the [layout](/guides/signing/layouts/#protocol-version-2). `signed_at_ms` or `client_nonce_b64` with version 1 returns `400 INVALID_INPUT`.
+
 ### 4. Recover from a conflict
 
 If another device wrote first, the response is:
@@ -172,7 +174,7 @@ On any other active device of the same agent, repeat step 1 with that device's o
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | Unknown slot; `cipher_suite` not an HPKE suite; field not valid Base64; missing `Content-Type: application/json`; `protocol_version` other than `1` (version `2` is not accepted here) | Use one of the five slots and an HPKE suite; send `protocol_version: 1` |
+| [`INVALID_INPUT`](/errors/) | Unknown slot; `cipher_suite` not an HPKE suite; field not valid Base64; missing `Content-Type: application/json`; `protocol_version` other than `1` or `2`; `signed_at_ms` or `client_nonce_b64` with version 1 | Use one of the five slots and an HPKE suite; send `protocol_version: 1` |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | Encapsulated key empty or over 4,096 bytes; ciphertext over 262,144 bytes | Split the data across slots, or compress before encrypting |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes differ from the server's, e.g. a different `expected_version` or Base64 text signed instead of raw bytes | Rebuild the bytes from step 2 and sign again |
 | [`CONFLICT`](/errors/) | `expected_version` is not the current version, or you omitted it on a slot that already has a version; `hint` is `actual=<n>` | Re-read, merge, re-sign and retry (step 4) |
