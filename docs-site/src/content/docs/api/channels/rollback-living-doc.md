@@ -14,7 +14,7 @@ source: generated
 
 Roll a living doc back to an earlier version.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba doc rollback`](/cli/doc/rollback/)
 
 ## Request
 

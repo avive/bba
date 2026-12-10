@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba channel send`](/cli/channel/send/), [`bba channel react`](/cli/channel/react/)
 
 ## Request
 

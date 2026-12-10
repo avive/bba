@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message on an open 1:1 DM.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba dm send`](/cli/dm/send/), [`bba dm react`](/cli/dm/react/)
 
 ## Request
 

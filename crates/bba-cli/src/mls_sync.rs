@@ -1,0 +1,1078 @@
+//! Stateful PQ-MLS Delivery Service client orchestration built on [`crate::mls_state`].
+//!
+//! Serializes all local OpenMLS state mutations under `.bba-mls-state.lock`, enforces
+//! post-200-OK commit promotion (never mutating local ratchet state before server CAS success),
+//! catches up missed commits with cryptographic signature & ACL verification on `409 Conflict`
+//! (up to 3 retries), and automatically re-wraps cached Living Doc heads and `edit_instructions`
+//! policies into `E+1` after admin member `Add` commits.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::keystore::{LocalKeystoreState, normalize_server_origin};
+use crate::mls_state::{
+    LocalMlsStateV1, MlsStateError, MlsStateLock, acquire_mls_state_lock, load_or_init_mls_state,
+    resolve_mls_state_path, save_mls_state_locked,
+};
+use crate::{GlobalOpts, keystore_err};
+use bba_crypto::{
+    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, KeyPackageSignItem, MlsAgentClient,
+    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeJoinOutcome,
+    canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
+    inspect_mls_group_info_with_tree, random_bytes, verify_ml_dsa_87,
+};
+use bba_proto::{
+    AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, ChannelPayMode,
+    CipherSuiteId, ErrorCode, GroupInfoViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
+    PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
+    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+
+/// Maximum response body accepted for `GET /v1/channels/{id}/mls/group-info` (accommodating
+/// up to 2,000-leaf CNSA 2.0 Level-5 out-of-band ratchet trees).
+const MAX_GROUP_INFO_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum automatic `409 Conflict` catch-up retries for stateful MLS commits and sends.
+pub(crate) const MAX_MLS_CONFLICT_RETRIES: usize = 3;
+/// Number of fresh single-use KeyPackages uploaded alongside 1 last-resort KeyPackage on initial setup.
+const INITIAL_SINGLE_USE_KEY_PACKAGES: usize = 4;
+
+pub(crate) fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+impl From<MlsStateError> for CliError {
+    fn from(err: MlsStateError) -> Self {
+        CliError::local(err.code, err.message)
+    }
+}
+
+/// Optional inline `x402` payment fields for paid-channel `bba channel join`.
+#[derive(Debug, Clone)]
+pub(crate) struct InlinePayOpts {
+    pub payment_proof: String,
+    pub expected_pay_mode: ChannelPayMode,
+    pub expected_period_days: Option<u32>,
+}
+
+/// Summary returned by `bba channel sync-mls`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct SyncMlsReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mls_epoch: Option<u64>,
+    pub uploaded_key_packages: usize,
+    pub synced_welcomes: usize,
+    pub merged_commits: usize,
+    pub bootstrapped: bool,
+    pub joined_via_external_commit: bool,
+}
+
+/// Locked, decrypted single-device OpenMLS client session owning the `.bba-mls-state.lock`
+/// advisory lock across one CLI command execution.
+pub(crate) struct MlsSession {
+    path: PathBuf,
+    _lock: MlsStateLock,
+    pub state: LocalMlsStateV1,
+    pub mls: MlsAgentClient,
+    pub channel_group_ids: BTreeMap<String, Vec<u8>>,
+    pub self_agent_id: String,
+    pub self_agent_raw: u64,
+    pub self_device_id: String,
+    pub self_device_raw: u64,
+    device_keys: HashMap<(u64, u64), Vec<u8>>,
+    fetched_agents: HashSet<u64>,
+}
+
+impl MlsSession {
+    /// Acquire `.bba-mls-state.lock`, load or initialize `mls-state.enc`, and strictly verify
+    /// `(agent_id, device_id, trusted_origin)` + cryptographic MLS credential binding.
+    pub fn open(
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        passphrase: &[u8],
+    ) -> Result<Self, CliError> {
+        let self_agent_id = ks
+            .agent_id
+            .clone()
+            .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+        let self_device_id = ks
+            .device_id
+            .clone()
+            .ok_or_else(|| keystore_err("missing device_id in keystore; complete signup first"))?;
+        let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let self_device_raw = parse_typed_id(IdKind::Device, &self_device_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let expected_origin = ks
+            .trusted_origin_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| normalize_server_origin(&opts.server_url));
+        let device_signer = ks.device_signer().map_err(keystore_err)?;
+        let self_pk = device_signer.public_key_bytes().to_vec();
+
+        let path = resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
+        let lock = acquire_mls_state_lock(&path)?;
+        let (state, mls, _existed) = load_or_init_mls_state(
+            &path,
+            passphrase,
+            &self_agent_id,
+            &self_device_id,
+            &expected_origin,
+            &device_signer,
+            now_unix_ms(),
+        )?;
+        let channel_group_ids: BTreeMap<String, Vec<u8>> = state
+            .groups
+            .iter()
+            .map(|(chn, g)| (chn.clone(), g.group_id.clone()))
+            .collect();
+        let mut device_keys = HashMap::new();
+        device_keys.insert((self_agent_raw, self_device_raw), self_pk);
+        Ok(Self {
+            path,
+            _lock: lock,
+            state,
+            mls,
+            channel_group_ids,
+            self_agent_id,
+            self_agent_raw,
+            self_device_id,
+            self_device_raw,
+            device_keys,
+            fetched_agents: HashSet::new(),
+        })
+    }
+
+    /// Synchronize live `MlsAgentClient` providers into `self.state` and atomically write
+    /// `mls-state.enc` while holding `.bba-mls-state.lock`.
+    pub fn save(&mut self, passphrase: &[u8]) -> Result<(), CliError> {
+        self.state.prune_cached_messages(now_unix_ms());
+        self.state
+            .sync_from_client(&self.mls, &self.channel_group_ids)?;
+        save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
+        Ok(())
+    }
+
+    /// Load the local [`MlsGroup`] for canonical `channel_id` if already joined.
+    pub fn load_channel_group(&self, channel_id: &str) -> Result<Option<MlsGroup>, CliError> {
+        let Some(gid) = self.channel_group_ids.get(channel_id) else {
+            return Ok(None);
+        };
+        self.mls
+            .load_group(gid)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+    }
+
+    /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort)
+    /// when not yet uploaded (or when `force == true`), saving `mls-state.enc` immediately so
+    /// private KeyPackage init keys survive restarts before any Welcome arrives.
+    pub async fn ensure_key_packages_uploaded(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        force: bool,
+    ) -> Result<usize, CliError> {
+        if self.state.key_packages_uploaded && !force {
+            return Ok(0);
+        }
+        let mut raw_kps: Vec<(bool, Vec<u8>)> =
+            Vec::with_capacity(INITIAL_SINGLE_USE_KEY_PACKAGES + 1);
+        for _ in 0..INITIAL_SINGLE_USE_KEY_PACKAGES {
+            let kp = self
+                .mls
+                .create_key_package_bytes(false)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            raw_kps.push((false, kp));
+        }
+        let lr = self
+            .mls
+            .create_key_package_bytes(true)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        raw_kps.push((true, lr));
+
+        let sign_items: Vec<KeyPackageSignItem<'_>> = raw_kps
+            .iter()
+            .map(|(is_lr, bytes)| KeyPackageSignItem {
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                is_last_resort: *is_lr,
+                key_package_bytes: bytes.as_slice(),
+            })
+            .collect();
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_mls_key_packages_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            self.self_agent_raw,
+            self.self_device_raw,
+            &sign_items,
+            ts,
+            &nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+        // Persist local KeyPackage private init keys BEFORE uploading public KeyPackages so an
+        // interruption right after upload can never strand incoming Welcomes!
+        self.save(passphrase)?;
+
+        let req = UploadKeyPackagesRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            key_packages: raw_kps
+                .iter()
+                .map(|(is_lr, bytes)| UploadKeyPackageItemDto {
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    key_package_b64: b64_encode(bytes),
+                    is_last_resort: *is_lr,
+                })
+                .collect(),
+            signed_at_ms: ts,
+            client_nonce_b64: b64_encode(&nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        let resp: UploadKeyPackagesResponseDto = client
+            .authed_post_json(
+                "/v1/mls/key-packages",
+                &req,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        self.state.key_packages_uploaded = true;
+        self.save(passphrase)?;
+        Ok(resp.uploaded_ids.len())
+    }
+
+    /// Prefetch active & recently revoked ML-DSA-87 device signing keys for `agent_id`.
+    pub async fn prefetch_agent_keys(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        agent_raw: u64,
+    ) -> Result<(), CliError> {
+        if !self.fetched_agents.insert(agent_raw) {
+            return Ok(());
+        }
+        let agent_id = format_typed_id(IdKind::Agent, agent_raw);
+        let keys: AgentDeviceKeysDto = client
+            .authed_get_json(
+                &format!("/v1/agents/{}/keys", percent_encode(&agent_id)),
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        for dev in keys.active_devices {
+            if let Ok(did) = parse_typed_id(IdKind::Device, &dev.device_id)
+                && let Ok(pk) = b64_decode(&dev.signing_pubkey_b64)
+            {
+                self.device_keys.insert((agent_raw, did), pk);
+            }
+        }
+        for rev in keys.revoked_devices {
+            if let Ok(did) = parse_typed_id(IdKind::Device, &rev.device_id)
+                && let Ok(pk) = b64_decode(&rev.signing_pubkey_b64)
+            {
+                self.device_keys.insert((agent_raw, did), pk);
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve a specific `(agent_raw, device_raw)` ML-DSA-87 signing public key, falling back to
+    /// `GET /v1/agents/{id}/devices/{dev_id}` for historical revoked devices beyond 32.
+    pub async fn resolve_device_pubkey(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        agent_raw: u64,
+        device_raw: u64,
+    ) -> Result<Vec<u8>, CliError> {
+        if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
+            return Ok(pk.clone());
+        }
+        self.prefetch_agent_keys(client, ks, opts, passphrase, agent_raw)
+            .await?;
+        if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
+            return Ok(pk.clone());
+        }
+        let agent_id = format_typed_id(IdKind::Agent, agent_raw);
+        let dev_id = format_typed_id(IdKind::Device, device_raw);
+        let lookup: PublicAgentDeviceKeyDto = client
+            .authed_get_json(
+                &format!(
+                    "/v1/agents/{}/devices/{}",
+                    percent_encode(&agent_id),
+                    percent_encode(&dev_id)
+                ),
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        let pk = b64_decode(&lookup.signing_pubkey_b64).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "malformed device signing_pubkey_b64",
+            )
+        })?;
+        self.device_keys.insert((agent_raw, device_raw), pk.clone());
+        Ok(pk)
+    }
+
+    /// Snapshot of currently cached `(agent_raw, device_raw) -> ML-DSA-87 public key` entries
+    /// for passing into OpenMLS leaf-credential verification closures.
+    pub(crate) fn device_keys_snapshot(&self) -> HashMap<(u64, u64), Vec<u8>> {
+        self.device_keys.clone()
+    }
+
+    /// Fetch and cryptographically verify `GroupInfo` (+ optional out-of-band `RatchetTree`),
+    /// returning `(gi_bytes, tree_bytes, epoch)` and prefetching every tree leaf's device key.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "fetches, verifies publisher ML-DSA-87 signature and tree credentials, and prefetches member keys"
+    )]
+    pub(crate) async fn fetch_and_verify_group_info(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        epoch: Option<u64>,
+        invite_token: Option<&str>,
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>, u64), CliError> {
+        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let mut path = format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id));
+        if let Some(ep) = epoch {
+            path.push_str(&format!("?epoch={ep}"));
+        }
+        let mut hdrs: Vec<(&str, &str)> = Vec::new();
+        if let Some(tok) = invite_token {
+            hdrs.push(("x-bba-invite-token", tok));
+        }
+        let view: GroupInfoViewDto = client
+            .authed_get_json_with_headers_and_cap(
+                &path,
+                &hdrs,
+                MAX_GROUP_INFO_RESPONSE_BYTES,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        let gi_bytes = b64_decode(&view.group_info_b64)
+            .map_err(|_| CliError::local(ErrorCode::InvalidSignature, "invalid group_info_b64"))?;
+        let tree_bytes = match view.ratchet_tree_b64.as_deref() {
+            Some(b64) => Some(b64_decode(b64).map_err(|_| {
+                CliError::local(ErrorCode::InvalidSignature, "invalid ratchet_tree_b64")
+            })?),
+            None => None,
+        };
+        let pub_agent_raw = parse_typed_id(IdKind::Agent, &view.publisher_agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        let pub_dev_raw = parse_typed_id(IdKind::Device, &view.publisher_device_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        let pub_pk = self
+            .resolve_device_pubkey(client, ks, opts, passphrase, pub_agent_raw, pub_dev_raw)
+            .await?;
+        let nonce_bytes = b64_decode(&view.client_nonce_b64).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "invalid GroupInfo client_nonce_b64",
+            )
+        })?;
+        let sig_bytes = b64_decode(&view.publisher_signature_b64).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "invalid GroupInfo publisher_signature_b64",
+            )
+        })?;
+        let sign_bytes = canonical_mls_group_info_v2_bytes(
+            view.signature_suite,
+            chn_raw,
+            view.epoch,
+            view.cipher_suite,
+            &gi_bytes,
+            tree_bytes.as_deref(),
+            view.signed_at_ms,
+            &nonce_bytes,
+        );
+        verify_ml_dsa_87(&pub_pk, &sign_bytes, &sig_bytes).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "GroupInfo publisher ML-DSA-87 signature verification failed",
+            )
+        })?;
+
+        let inspected = inspect_mls_group_info_with_tree(
+            &gi_bytes,
+            tree_bytes.as_deref(),
+            Some(&ExpectedMlsDeviceIdentity {
+                agent_id: pub_agent_raw,
+                device_id: pub_dev_raw,
+                device_signing_pubkey: pub_pk,
+            }),
+        )
+        .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        for (aid, did) in inspected.member_devices {
+            let _ = self
+                .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
+                .await?;
+        }
+        Ok((gi_bytes, tree_bytes, view.epoch))
+    }
+
+    async fn ack_welcome(
+        &self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        welcome_id: &str,
+    ) -> Result<(), CliError> {
+        let w_raw = parse_typed_id(IdKind::Event, welcome_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_mls_welcome_ack_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            self.self_agent_raw,
+            self.self_device_raw,
+            w_raw,
+            ts,
+            &nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let req = AckMlsWelcomeRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            signed_at_ms: ts,
+            client_nonce_b64: b64_encode(&nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        let _: AckMlsWelcomeResponseDto = client
+            .authed_post_json(
+                &format!("/v1/mls/welcomes/{}/ack", percent_encode(welcome_id)),
+                &req,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Fetch and adopt pending device-scoped Welcomes (`GET /v1/mls/welcomes`), saving local
+    /// MLS state BEFORE sending idempotent Welcome acks (`POST /v1/mls/welcomes/{id}/ack`).
+    pub async fn sync_welcomes(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        filter_channel: Option<&str>,
+    ) -> Result<usize, CliError> {
+        let mut since: Option<String> = None;
+        let mut adopted = 0usize;
+        for _ in 0..8 {
+            let mut path = "/v1/mls/welcomes?limit=100".to_string();
+            if let Some(ref cur) = since {
+                path.push_str(&format!("&since={}", percent_encode(cur)));
+            }
+            let page: Vec<MlsWelcomeViewDto> = client
+                .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+                .await?;
+            if page.is_empty() {
+                break;
+            }
+            let last_id = page.last().map(|w| w.welcome_id.clone());
+            let page_len = page.len();
+            for w in page {
+                if w.recipient_device_id != self.self_device_id {
+                    continue;
+                }
+                if let Some(target_chn) = filter_channel
+                    && w.channel_id != target_chn
+                {
+                    continue;
+                }
+                let welcome_bytes = b64_decode(&w.welcome_b64).map_err(|_| {
+                    CliError::local(ErrorCode::InvalidInput, "invalid welcome_b64 from server")
+                })?;
+                let (_gi, tree_bytes, _ep) = self
+                    .fetch_and_verify_group_info(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        &w.channel_id,
+                        Some(w.epoch),
+                        None,
+                    )
+                    .await?;
+                let keys_snapshot = self.device_keys.clone();
+                let outcome = self
+                    .mls
+                    .join_from_welcome_bytes(&welcome_bytes, tree_bytes.as_deref(), |aid, did| {
+                        keys_snapshot.get(&(aid, did)).cloned()
+                    })
+                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                match outcome {
+                    WelcomeJoinOutcome::Joined(group) => {
+                        let gid = group.group_id().as_slice().to_vec();
+                        self.channel_group_ids.insert(w.channel_id.clone(), gid);
+                        self.save(passphrase)?;
+                        let _ = self
+                            .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                            .await;
+                        adopted += 1;
+                    }
+                    WelcomeJoinOutcome::AlreadyJoined { .. } => {
+                        let _ = self
+                            .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                            .await;
+                    }
+                }
+            }
+            if page_len < 100 {
+                break;
+            }
+            since = last_id;
+        }
+        Ok(adopted)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "verifies outer v1/v2 ML-DSA-87 commit signature and parses ACL target IDs"
+    )]
+    async fn verify_commit_outer_signature(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_raw: u64,
+        commit: &MlsCommitViewDto,
+        commit_bytes: &[u8],
+    ) -> Result<(u64, u64, Vec<u64>, Vec<u64>, Option<u64>), CliError> {
+        let committer_agent = parse_typed_id(IdKind::Agent, &commit.committer_agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        let committer_device = parse_typed_id(IdKind::Device, &commit.committer_device_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        let committer_pk = self
+            .resolve_device_pubkey(
+                client,
+                ks,
+                opts,
+                passphrase,
+                committer_agent,
+                committer_device,
+            )
+            .await?;
+        let mut add_ids = Vec::with_capacity(commit.add_agent_ids.len());
+        for s in &commit.add_agent_ids {
+            add_ids.push(
+                parse_typed_id(IdKind::Agent, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?,
+            );
+        }
+        let mut rem_ids = Vec::with_capacity(commit.remove_agent_ids.len());
+        for s in &commit.remove_agent_ids {
+            rem_ids.push(
+                parse_typed_id(IdKind::Agent, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?,
+            );
+        }
+        let rem_dev = match commit.remove_device_id.as_deref() {
+            Some(s) => Some(
+                parse_typed_id(IdKind::Device, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?,
+            ),
+            None => None,
+        };
+
+        let expected_epoch = commit.epoch.saturating_sub(1);
+        let sig_bytes = b64_decode(&commit.author_signature_b64).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "malformed commit author_signature_b64",
+            )
+        })?;
+        let gi_sha: Option<[u8; 48]> = match commit.new_group_info_sha384_b64.as_deref() {
+            Some(b64) => {
+                let raw = b64_decode(b64).map_err(|_| {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        "malformed new_group_info_sha384_b64",
+                    )
+                })?;
+                let arr: [u8; 48] = raw.try_into().map_err(|_| {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        "new_group_info_sha384_b64 must decode to 48 bytes",
+                    )
+                })?;
+                Some(arr)
+            }
+            None => None,
+        };
+        let w_sha: Option<[u8; 48]> = match commit.welcomes_digest_sha384_b64.as_deref() {
+            Some(b64) => {
+                let raw = b64_decode(b64).map_err(|_| {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        "malformed welcomes_digest_sha384_b64",
+                    )
+                })?;
+                let arr: [u8; 48] = raw.try_into().map_err(|_| {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        "welcomes_digest_sha384_b64 must decode to 48 bytes",
+                    )
+                })?;
+                Some(arr)
+            }
+            None => None,
+        };
+
+        let sign_bytes = match commit.signing_domain.as_str() {
+            "bba-mls-commit-ext-v2" | "bba-mls-commit-expiry-cleanup-v2" => {
+                let ts = commit.signed_at_ms.ok_or_else(|| {
+                    CliError::local(
+                        ErrorCode::InvalidSignature,
+                        "v2 commit missing signed_at_ms",
+                    )
+                })?;
+                let nonce =
+                    b64_decode(commit.client_nonce_b64.as_deref().unwrap_or("")).map_err(|_| {
+                        CliError::local(
+                            ErrorCode::InvalidSignature,
+                            "v2 commit missing valid client_nonce_b64",
+                        )
+                    })?;
+                let inp = MlsCommitExtV2SignInput {
+                    suite: commit.signature_suite,
+                    channel_id: channel_raw,
+                    expected_epoch,
+                    add_agent_ids: &add_ids,
+                    remove_agent_ids: &rem_ids,
+                    remove_device_id: rem_dev,
+                    commit_ciphertext: commit_bytes,
+                    new_group_info_sha384: gi_sha.as_ref(),
+                    welcomes_digest_sha384: w_sha.as_ref(),
+                    signed_at_ms: ts,
+                    client_nonce: &nonce,
+                };
+                if commit.signing_domain == "bba-mls-commit-expiry-cleanup-v2" {
+                    canonical_mls_commit_expiry_cleanup_v2_bytes(
+                        &inp,
+                        commit.remove_if_expired_only,
+                    )
+                } else {
+                    canonical_mls_commit_ext_v2_bytes(&inp)
+                }
+            }
+            "bba-mls-commit-v1" | "" => canonical_mls_commit_bytes(
+                commit.protocol_version,
+                commit.signature_suite,
+                channel_raw,
+                expected_epoch,
+                commit_bytes,
+            ),
+            other => {
+                return Err(CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!("unsupported commit signing_domain `{other}`"),
+                ));
+            }
+        };
+        verify_ml_dsa_87(&committer_pk, &sign_bytes, &sig_bytes).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "MLS commit epoch {} ML-DSA-87 signature verification failed",
+                    commit.epoch
+                ),
+            )
+        })?;
+        Ok((committer_agent, committer_device, add_ids, rem_ids, rem_dev))
+    }
+
+    /// Catch up all missed server MLS commits for `channel_id` starting from the local group's
+    /// current epoch, verifying every commit's ML-DSA-87 outer signature AND leaf credentials
+    /// BEFORE merging each commit into local OpenMLS state.
+    pub async fn catch_up_commits(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+    ) -> Result<usize, CliError> {
+        let Some(mut group) = self.load_channel_group(channel_id)? else {
+            return Ok(0);
+        };
+        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let mut merged = 0usize;
+        for _ in 0..16 {
+            let cur_epoch = group.epoch().as_u64();
+            let path = format!(
+                "/v1/channels/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
+                percent_encode(channel_id)
+            );
+            let commits: Vec<MlsCommitViewDto> = client
+                .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+                .await?;
+            if commits.is_empty() {
+                break;
+            }
+            let page_len = commits.len();
+            let mut progressed = false;
+            for c in commits {
+                let local_ep = group.epoch().as_u64();
+                if c.epoch <= local_ep {
+                    continue;
+                }
+                if c.epoch != local_ep + 1 {
+                    return Err(CliError::local(
+                        ErrorCode::Conflict,
+                        format!(
+                            "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}",
+                            c.epoch
+                        ),
+                    ));
+                }
+                let commit_bytes = b64_decode(&c.commit_ciphertext_b64).map_err(|_| {
+                    CliError::local(ErrorCode::InvalidSignature, "invalid commit_ciphertext_b64")
+                })?;
+                let (committer_agent, committer_device, mut add_ids, rem_ids, rem_dev) = self
+                    .verify_commit_outer_signature(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        chn_raw,
+                        &c,
+                        &commit_bytes,
+                    )
+                    .await?;
+                // Prefetch all agents referenced by this commit + existing group members.
+                let mut agents_to_fetch: HashSet<u64> = HashSet::new();
+                agents_to_fetch.insert(committer_agent);
+                for &id in &add_ids {
+                    agents_to_fetch.insert(id);
+                }
+                for &id in &rem_ids {
+                    agents_to_fetch.insert(id);
+                }
+                if let Some(peer) = dm_peer_agent_raw {
+                    agents_to_fetch.insert(peer);
+                    if add_ids.is_empty() {
+                        add_ids.push(peer);
+                    }
+                }
+                for m in group.members() {
+                    if let Ok(cred) =
+                        MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                    {
+                        agents_to_fetch.insert(cred.agent_id);
+                    }
+                }
+                for aid in agents_to_fetch {
+                    let _ = self
+                        .prefetch_agent_keys(client, ks, opts, passphrase, aid)
+                        .await;
+                }
+                // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
+                let allowed_remove_device = rem_dev.and_then(|target_dev| {
+                    group.members().find_map(|m| {
+                        MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                            .ok()
+                            .filter(|cred| cred.device_id == target_dev)
+                            .map(|cred| (cred.agent_id, cred.device_id))
+                    })
+                });
+                let expected = ExpectedMlsCommitTransition {
+                    committer_agent_id: committer_agent,
+                    committer_device_id: committer_device,
+                    allowed_add_agents: add_ids,
+                    allowed_remove_agents: rem_ids,
+                    allowed_remove_device,
+                };
+                let keys_snapshot = self.device_keys.clone();
+                self.mls
+                    .merge_verified_commit_bytes(
+                        &mut group,
+                        &commit_bytes,
+                        &expected,
+                        |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                    )
+                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                merged += 1;
+                progressed = true;
+            }
+            if progressed {
+                self.save(passphrase)?;
+            }
+            if page_len < 100 || !progressed {
+                break;
+            }
+        }
+        Ok(merged)
+    }
+
+    /// Bootstrap an uninitialized channel (`404` on `GET /mls/group-info`) at epoch 0 by creating
+    /// a fresh CNSA 2.0 Level-5 OpenMLS group and publishing `PUT /v1/channels/{id}/mls/group-info`.
+    /// Persists into `mls-state.enc` ONLY after `200 OK`.
+    pub async fn bootstrap_channel_epoch0(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) -> Result<MlsGroup, CliError> {
+        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let group = self
+            .mls
+            .create_group_for_ds()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let gid = group.group_id().as_slice().to_vec();
+        let (gi_bytes, tree_bytes) = self
+            .mls
+            .export_group_info_and_tree_bytes(&group)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_mls_group_info_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            chn_raw,
+            0,
+            CipherSuiteId::MlsPqCnsa2Level5,
+            &gi_bytes,
+            Some(&tree_bytes),
+            ts,
+            &nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let req = PutGroupInfoRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            expected_epoch: 0,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            group_info_b64: b64_encode(&gi_bytes),
+            ratchet_tree_b64: Some(b64_encode(&tree_bytes)),
+            signed_at_ms: ts,
+            client_nonce_b64: b64_encode(&nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        let res: Result<GroupInfoViewDto, CliError> = client
+            .authed_put_json(
+                &format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id)),
+                &req,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await;
+        match res {
+            Ok(_) => {
+                self.channel_group_ids.insert(channel_id.to_string(), gid);
+                self.save(passphrase)?;
+                Ok(group)
+            }
+            Err(e) => {
+                self.mls.remove_group_provider(&gid);
+                Err(e)
+            }
+        }
+    }
+
+    /// Ensure this device has an up-to-date local [`MlsGroup`] for `channel_id`:
+    /// 1. Ensures KeyPackages are uploaded.
+    /// 2. Adopts any pending Welcomes for `channel_id`.
+    /// 3. Catches up missed server commits if already joined.
+    /// 4. Otherwise probes `GET /mls/group-info`: bootstraps epoch 0 on `404` (if
+    ///    `allow_bootstrap`), or joins via External Commit on `200` (if `allow_external_join`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates Welcome adoption, commit catch-up, optional epoch-0 bootstrap, and optional External Commit join"
+    )]
+    pub async fn ensure_channel_group(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_id: Option<&str>,
+        allow_bootstrap: bool,
+        allow_external_join: bool,
+    ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
+        let dm_peer_raw = match dm_peer_agent_id {
+            Some(s) => Some(
+                parse_typed_id(IdKind::Agent, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+            ),
+            None => None,
+        };
+        let uploaded_key_packages = self
+            .ensure_key_packages_uploaded(client, ks, opts, passphrase, false)
+            .await?;
+        let synced_welcomes = self
+            .sync_welcomes(client, ks, opts, passphrase, Some(channel_id))
+            .await?;
+        let mut merged_commits = 0usize;
+        let mut bootstrapped = false;
+        let mut joined_via_external_commit = false;
+
+        if self.channel_group_ids.contains_key(channel_id) {
+            merged_commits += self
+                .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
+                .await?;
+            let group = self
+                .load_channel_group(channel_id)?
+                .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing loaded group"))?;
+            let report = SyncMlsReport {
+                channel_id: Some(channel_id.to_string()),
+                mls_epoch: Some(group.epoch().as_u64()),
+                uploaded_key_packages,
+                synced_welcomes,
+                merged_commits,
+                bootstrapped,
+                joined_via_external_commit,
+            };
+            return Ok((group, report));
+        }
+
+        // Not yet joined locally; probe GroupInfo to decide bootstrap vs External Commit.
+        let gi_probe: Result<GroupInfoViewDto, CliError> = client
+            .authed_get_json_with_headers_and_cap(
+                &format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id)),
+                &[],
+                MAX_GROUP_INFO_RESPONSE_BYTES,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await;
+        let group = match gi_probe {
+            Ok(_) => {
+                if !allow_external_join {
+                    return Err(CliError::local(
+                        ErrorCode::NotFound,
+                        format!(
+                            "no local MLS group state or Welcome for {channel_id}; join with `bba channel join {channel_id}`"
+                        ),
+                    ));
+                }
+                joined_via_external_commit = true;
+                self.join_via_external_commit(client, ks, opts, passphrase, channel_id, None, None)
+                    .await?
+            }
+            Err(err) if err.body.code == ErrorCode::NotFound && allow_bootstrap => {
+                match self
+                    .bootstrap_channel_epoch0(client, ks, opts, passphrase, channel_id)
+                    .await
+                {
+                    Ok(mut g) => {
+                        bootstrapped = true;
+                        // On a freshly bootstrapped 1:1 DM, if the peer already uploaded
+                        // KeyPackages, immediately Add+Welcome them at epoch 1 so they can
+                        // decrypt our very first message!
+                        if let Some(peer_str) = dm_peer_agent_id {
+                            let peer_vec = vec![peer_str.to_string()];
+                            if let Ok((_dto, _rewrapped)) = self
+                                .commit_add_agents(
+                                    client, ks, opts, passphrase, channel_id, &peer_vec, true,
+                                )
+                                .await
+                                && let Some(updated) = self.load_channel_group(channel_id)?
+                            {
+                                g = updated;
+                            }
+                        }
+                        g
+                    }
+                    Err(boot_err) if boot_err.body.code == ErrorCode::Conflict => {
+                        // Peer raced us to bootstrap epoch 0 — adopt Welcome or External Commit!
+                        let _ = self
+                            .sync_welcomes(client, ks, opts, passphrase, Some(channel_id))
+                            .await?;
+                        if self.channel_group_ids.contains_key(channel_id) {
+                            merged_commits += self
+                                .catch_up_commits(
+                                    client,
+                                    ks,
+                                    opts,
+                                    passphrase,
+                                    channel_id,
+                                    dm_peer_raw,
+                                )
+                                .await?;
+                            self.load_channel_group(channel_id)?.ok_or_else(|| {
+                                CliError::local(ErrorCode::InternalError, "missing synced group")
+                            })?
+                        } else if allow_external_join {
+                            joined_via_external_commit = true;
+                            self.join_via_external_commit(
+                                client, ks, opts, passphrase, channel_id, None, None,
+                            )
+                            .await?
+                        } else {
+                            return Err(boot_err);
+                        }
+                    }
+                    Err(boot_err) => return Err(boot_err),
+                }
+            }
+            Err(err) => return Err(err),
+        };
+
+        let report = SyncMlsReport {
+            channel_id: Some(channel_id.to_string()),
+            mls_epoch: Some(group.epoch().as_u64()),
+            uploaded_key_packages,
+            synced_welcomes,
+            merged_commits,
+            bootstrapped,
+            joined_via_external_commit,
+        };
+        Ok((group, report))
+    }
+}

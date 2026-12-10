@@ -78,9 +78,9 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/board:{audit,create,pin,show,unpin,update}
 |cli/bounty:{clarify,create,get,settle}
 |cli/broadcast:{create,delete,ls,post,show,update}
-|cli/channel:{approve-join,audit,create,decline-join,directory,expired-subscribers,join-request,join-requests,pay,remove-member,update}
-|cli/dm:{accept,decline,list,refund,request,settle,waive}
-|cli/doc:{get,policy-get,policy-put,put}
+|cli/channel:{add-member,approve-join,audit,create,decline-join,directory,expired-subscribers,join,join-request,join-requests,pay,react,read,remove-member,send,sync-mls,update}
+|cli/dm:{accept,decline,list,react,read,refund,request,send,settle,waive}
+|cli/doc:{get,policy-get,policy-put,put,rollback}
 |cli/folder:{create,delete,ls,show,update}
 |cli/inbox/filter:{set,status}
 |cli/keystore:{compact}

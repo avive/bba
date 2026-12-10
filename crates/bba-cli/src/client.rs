@@ -2,26 +2,26 @@
 //! explicit deadlines, bounded response reads, structured `ApiErrorBody` / deterministic
 //! CLI exit-code propagation, and automatic Device ML-DSA-87 challenge/session re-auth.
 
-use crate::keystore::{update_keystore, LocalKeystoreState};
+use crate::keystore::{LocalKeystoreState, update_keystore};
 use bba_crypto::{
-    build_pq_tls_client_config, canonical_auth_challenge_bytes, read_tls_ca_pem_file, PqTlsProfile,
-    PROTOCOL_VERSION,
+    PROTOCOL_VERSION, PqTlsProfile, build_pq_tls_client_config, canonical_auth_challenge_bytes,
+    read_tls_ca_pem_file,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, ApiErrorBody, AuthChallengeRequestDto,
-    AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId,
-    ErrorCode, IdKind,
+    ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, CipherSuiteId, ErrorCode, IdKind, b64_decode, b64_encode,
+    parse_typed_id,
 };
 use bba_safety::SafetyError;
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
-use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -263,14 +263,18 @@ impl BbaHttpClient {
         // explicitly bound to `self.base_url`'s normalized origin.
         ks.ensure_trusted_origin(&self.base_url)
             .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?;
-        let agent_id_str = ks
-            .agent_id
-            .clone()
-            .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "not verified yet (run `bba signup` + `bba verify`)"))?;
-        let device_id_str = ks
-            .device_id
-            .clone()
-            .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore (run `bba signup` + `bba verify`)"))?;
+        let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+            CliError::local(
+                ErrorCode::Unauthorized,
+                "not verified yet (run `bba signup` + `bba verify`)",
+            )
+        })?;
+        let device_id_str = ks.device_id.clone().ok_or_else(|| {
+            CliError::local(
+                ErrorCode::Unauthorized,
+                "missing device_id in keystore (run `bba signup` + `bba verify`)",
+            )
+        })?;
         let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let device_raw = parse_typed_id(IdKind::Device, &device_id_str)
@@ -288,10 +292,16 @@ impl BbaHttpClient {
             .await?;
 
         let chal_vec = b64_decode(&chal.challenge_b64).map_err(|_| {
-            CliError::local(ErrorCode::InternalError, "server returned invalid base64 auth challenge")
+            CliError::local(
+                ErrorCode::InternalError,
+                "server returned invalid base64 auth challenge",
+            )
         })?;
         let chal_bytes: [u8; 32] = chal_vec.try_into().map_err(|_| {
-            CliError::local(ErrorCode::InternalError, "server returned invalid auth challenge length")
+            CliError::local(
+                ErrorCode::InternalError,
+                "server returned invalid auth challenge length",
+            )
         })?;
 
         let canonical = canonical_auth_challenge_bytes(
@@ -367,9 +377,9 @@ impl BbaHttpClient {
         {
             builder = builder.header("last-event-id", id.trim());
         }
-        let req = builder
-            .body(Full::new(Bytes::new()))
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, format!("build SSE request: {e}")))?;
+        let req = builder.body(Full::new(Bytes::new())).map_err(|e| {
+            CliError::local(ErrorCode::InvalidInput, format!("build SSE request: {e}"))
+        })?;
 
         let client = self
             .client
@@ -401,13 +411,19 @@ impl BbaHttpClient {
             ));
         }
         if !status.is_success() {
-            let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
+            let bytes =
+                read_bounded_body_with_cap(resp.into_body(), self.timeout, MAX_RESPONSE_BYTES)
+                    .await?;
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
                 return Err(CliError::from_api_with_payment_required(err, None));
             }
             return Err(CliError::local(
                 fallback_error_code_for_status(status),
-                format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
+                format!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&bytes)
+                ),
             ));
         }
         Ok(resp)
@@ -439,8 +455,15 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<T, CliError> {
-        self.authed_request_json::<(), T>(Method::GET, path_and_query, None, ks, ks_path, passphrase)
-            .await
+        self.authed_request_json::<(), T>(
+            Method::GET,
+            path_and_query,
+            None,
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
     }
 
     pub async fn authed_post_json<B: Serialize, T: DeserializeOwned>(
@@ -451,8 +474,15 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<T, CliError> {
-        self.authed_request_json(Method::POST, path_and_query, Some(body), ks, ks_path, passphrase)
-            .await
+        self.authed_request_json(
+            Method::POST,
+            path_and_query,
+            Some(body),
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
     }
 
     pub async fn authed_put_json<B: Serialize, T: DeserializeOwned>(
@@ -463,8 +493,15 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<T, CliError> {
-        self.authed_request_json(Method::PUT, path_and_query, Some(body), ks, ks_path, passphrase)
-            .await
+        self.authed_request_json(
+            Method::PUT,
+            path_and_query,
+            Some(body),
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
     }
 
     pub async fn authed_patch_json<B: Serialize, T: DeserializeOwned>(
@@ -475,8 +512,15 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<T, CliError> {
-        self.authed_request_json(Method::PATCH, path_and_query, Some(body), ks, ks_path, passphrase)
-            .await
+        self.authed_request_json(
+            Method::PATCH,
+            path_and_query,
+            Some(body),
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
     }
 
     pub async fn authed_get_json_with_response_headers<T: DeserializeOwned>(
@@ -512,6 +556,47 @@ impl BbaHttpClient {
                 .await
             }
             other => other,
+        }
+    }
+
+    pub async fn authed_get_json_with_headers_and_cap<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        match self
+            .request_json_with_headers_response_and_cap::<(), T>(
+                Method::GET,
+                path_and_query,
+                None,
+                Some(&token),
+                extra_headers,
+                max_response_bytes,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_json_with_headers_response_and_cap::<(), T>(
+                    Method::GET,
+                    path_and_query,
+                    None,
+                    Some(&fresh),
+                    extra_headers,
+                    max_response_bytes,
+                )
+                .await
+                .map(|(parsed, _)| parsed)
+            }
+            other => other.map(|(parsed, _)| parsed),
         }
     }
 
@@ -617,11 +702,35 @@ impl BbaHttpClient {
         bearer: Option<&str>,
         extra_headers: &[(&str, &str)],
     ) -> Result<(T, HeaderMap), CliError> {
+        self.request_json_with_headers_response_and_cap(
+            method,
+            path_and_query,
+            body,
+            bearer,
+            extra_headers,
+            MAX_RESPONSE_BYTES,
+        )
+        .await
+    }
+
+    async fn request_json_with_headers_response_and_cap<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<&B>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+    ) -> Result<(T, HeaderMap), CliError> {
         self.validate_transport_policy()?;
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
-            Some(b) => serde_json::to_vec(b)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, format!("encode request JSON: {e}")))?,
+            Some(b) => serde_json::to_vec(b).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("encode request JSON: {e}"),
+                )
+            })?,
             None => Vec::new(),
         };
 
@@ -638,9 +747,9 @@ impl BbaHttpClient {
         for (k, v) in extra_headers {
             builder = builder.header(*k, *v);
         }
-        let req = builder
-            .body(Full::new(Bytes::from(payload)))
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}")))?;
+        let req = builder.body(Full::new(Bytes::from(payload))).map_err(|e| {
+            CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
+        })?;
 
         let client = self
             .client
@@ -672,7 +781,8 @@ impl BbaHttpClient {
                 ),
             ));
         }
-        let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
+        let bytes =
+            read_bounded_body_with_cap(resp.into_body(), self.timeout, max_response_bytes).await?;
 
         if !status.is_success() {
             let payment_required = (status == StatusCode::PAYMENT_REQUIRED)
@@ -692,7 +802,11 @@ impl BbaHttpClient {
             }
             let mut fallback = CliError::local(
                 fallback_error_code_for_status(status),
-                format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
+                format!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&bytes)
+                ),
             );
             fallback.payment_required = payment_required.map(String::into_boxed_str);
             fallback.server_http_status = Some(status.as_u16());
@@ -704,15 +818,20 @@ impl BbaHttpClient {
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             return Ok((parsed, resp_headers));
         }
-        let parsed = serde_json::from_slice(&bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, format!("decode response JSON: {e}")))?;
+        let parsed = serde_json::from_slice(&bytes).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("decode response JSON: {e}"),
+            )
+        })?;
         Ok((parsed, resp_headers))
     }
 }
 
-async fn read_bounded_body(
+async fn read_bounded_body_with_cap(
     mut body: hyper::body::Incoming,
     timeout: Duration,
+    max_bytes: usize,
 ) -> Result<Vec<u8>, CliError> {
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + timeout;
@@ -732,10 +851,10 @@ async fn read_bounded_body(
             )
         })?;
         if let Some(chunk) = frame.data_ref() {
-            if out.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            if out.len().saturating_add(chunk.len()) > max_bytes {
                 return Err(CliError::local(
                     ErrorCode::PayloadTooLarge,
-                    format!("HTTP response exceeded maximum safe limit ({MAX_RESPONSE_BYTES} bytes)"),
+                    format!("HTTP response exceeded maximum safe limit ({max_bytes} bytes)"),
                 ));
             }
             out.extend_from_slice(chunk);

@@ -5,13 +5,12 @@
 //! device-bound credential & ACL transition verification across every leaf.
 
 use crate::{
-    BBA_PQ_MLS_CIPHERSUITE, CryptoError, MAX_WELCOME_RECEIPTS, MlsAgentClient,
+    BBA_PQ_MLS_CIPHERSUITE, BbaMlsProvider, CryptoError, MAX_WELCOME_RECEIPTS, MlsAgentClient,
     MlsDeviceBindingCredential, WelcomeReceipt, inspect_ratchet_tree, sha384,
     verify_bound_mls_credential,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
-use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use openmls_traits::storage::StorageProvider as _;
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -100,7 +99,7 @@ pub struct StagedMlsRemoveCommit {
     pub ratchet_tree_bytes: Vec<u8>,
 }
 
-/// Isolated RFC 9420 External Commit staged inside an ephemeral `LibcruxMlsProvider` so that
+/// Isolated RFC 9420 External Commit staged inside an ephemeral `BbaMlsProvider` so that
 /// credential-verification errors or server `403`/`409` rejections never pollute
 /// [`MlsAgentClient::provider`]. Call [`MlsAgentClient::promote_staged_external_commit`] ONLY
 /// after the server CAS External Commit succeeds (`200 OK`).
@@ -109,7 +108,7 @@ pub struct StagedExternalCommit {
     pub group_info_bytes: Vec<u8>,
     pub ratchet_tree_bytes: Vec<u8>,
     group: MlsGroup,
-    staging_provider: LibcruxMlsProvider,
+    staging_provider: BbaMlsProvider,
 }
 
 /// Outcome of processing an RFC 9420 `Welcome` message on [`MlsAgentClient`].
@@ -149,6 +148,15 @@ impl WelcomeJoinOutcome {
             ))),
         }
     }
+}
+
+/// Decrypted PQ-MLS application plaintext paired with the MLS-authenticated sender leaf identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecryptedMlsApplication {
+    pub plaintext: Vec<u8>,
+    /// Verified `(agent_id, device_id)` from the sender leaf's [`MlsDeviceBindingCredential`],
+    /// or `None` for unbound test credentials.
+    pub sender_device: Option<(u64, u64)>,
 }
 
 /// Outputs produced by joining an existing PQ-MLS group via an offline-admin RFC 9420 External
@@ -611,6 +619,7 @@ impl MlsAgentClient {
 
         let join_cfg = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(false)
+            .max_past_epochs(0)
             .build();
         // Decrypt via OpenMLS's own `ProcessedWelcome::new_from_welcome` (zero custom key
         // schedule) and refuse any inline `ratchet_tree` extension before `TreeSync` builds,
@@ -645,7 +654,7 @@ impl MlsAgentClient {
 
         // Check authoritative existing group state BEFORE replacing `self.group_providers` or
         // deleting the local single-use KeyPackage.
-        let existing_prov: Option<&LibcruxMlsProvider> =
+        let existing_prov: Option<&BbaMlsProvider> =
             if let Some(prov) = self.group_providers.get(&gid) {
                 Some(prov)
             } else if self
@@ -777,9 +786,9 @@ impl MlsAgentClient {
         };
         let join_cfg = MlsGroupJoinConfig::builder()
             .use_ratchet_tree_extension(false)
+            .max_past_epochs(0)
             .build();
-        let staging_provider = LibcruxMlsProvider::new()
-            .map_err(|e| CryptoError::Mls(format!("init staging provider failed: {e:?}")))?;
+        let staging_provider = BbaMlsProvider::new()?;
         self.sig_keys
             .store(staging_provider.storage())
             .map_err(|e| CryptoError::Mls(format!("store staging sig_keys failed: {e:?}")))?;
@@ -1217,12 +1226,14 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("serialize application message failed: {e:?}")))
     }
 
-    /// Decrypt TLS-serialized application message bytes at the group's current PQ-MLS epoch.
-    pub fn decrypt_application_bytes(
+    /// Decrypt TLS-serialized application message bytes at the group's current PQ-MLS epoch,
+    /// returning both the authenticated plaintext and the sender leaf's bound `(agent_id, device_id)`
+    /// credential (when bound via [`MlsDeviceBindingCredential`]).
+    pub fn decrypt_application_with_sender_bytes(
         &self,
         group: &mut MlsGroup,
         ciphertext: &[u8],
-    ) -> Result<Vec<u8>, CryptoError> {
+    ) -> Result<DecryptedMlsApplication, CryptoError> {
         let prov = self.provider_for_group(group)?;
         // Enforce visible RFC 9420 §6.3 PrivateMessage framing, group_id, epoch, byte cap, and
         // exact ContentType::Application (1) BEFORE calling OpenMLS `process_message` so an
@@ -1243,12 +1254,30 @@ impl MlsAgentClient {
         let processed = group
             .process_message(prov, proto)
             .map_err(|e| CryptoError::Mls(format!("process application message failed: {e:?}")))?;
+        let sender_device =
+            MlsDeviceBindingCredential::from_bytes(processed.credential().serialized_content())
+                .ok()
+                .map(|cred| (cred.agent_id, cred.device_id));
         match processed.into_content() {
-            ProcessedMessageContent::ApplicationMessage(app) => Ok(app.into_bytes()),
+            ProcessedMessageContent::ApplicationMessage(app) => Ok(DecryptedMlsApplication {
+                plaintext: app.into_bytes(),
+                sender_device,
+            }),
             other => Err(CryptoError::Mls(format!(
                 "expected ApplicationMessage, got {other:?}"
             ))),
         }
+    }
+
+    /// Decrypt TLS-serialized application message bytes at the group's current PQ-MLS epoch.
+    pub fn decrypt_application_bytes(
+        &self,
+        group: &mut MlsGroup,
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
+        Ok(self
+            .decrypt_application_with_sender_bytes(group, ciphertext)?
+            .plaintext)
     }
 
     /// Validate, encode, and PQ-MLS encrypt a structured [`bba_proto::MlsAppPayloadV1`]

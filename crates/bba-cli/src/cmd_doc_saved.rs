@@ -1,34 +1,30 @@
 //! Shared Living Markdown Docs (including separate admin-signed `edit_instructions` policies)
 //! and private `Saved Messages` self-inbox writes.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::keystore::{
-    decode_hex_32_zeroizing, load_keystore, read_key_hex_file, LocalKeystoreState,
-};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_doc_mls::{execute_doc_rollback, resolve_doc_key_and_session};
+use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
-    parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
+    HpkePublicKey, InboxSavedV2SignInput, PROTOCOL_VERSION, PqHpkeBox, SavedDeviceSealSignItem,
     aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes, living_doc_aead_aad,
     living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
-    HpkePublicKey, InboxSavedV2SignInput, PqHpkeBox, SavedDeviceSealSignItem, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId, DeviceInboxSealDto,
-    ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto,
+    AgentDeviceKeysDto, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
+    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto,
     PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SaveInboxMessageRequestDto,
-    SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
-use bba_safety::{
-    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
-};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use zeroize::Zeroizing;
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -185,7 +181,10 @@ async fn verify_and_decrypt_policy_envelope(
     if pol.signature_suite != CipherSuiteId::MlDsa87 {
         return Err(CliError::local(
             ErrorCode::InvalidSignature,
-            format!("unsupported living doc policy signature suite {:?}", pol.signature_suite),
+            format!(
+                "unsupported living doc policy signature suite {:?}",
+                pol.signature_suite
+            ),
         ));
     }
     let sign_bytes = canonical_living_doc_policy_bytes(
@@ -231,7 +230,7 @@ pub(crate) async fn cmd_doc(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba doc put|get|policy-put|policy-get --channel <chn_id> --name <doc> --key-file <0600-path> ...",
+            "usage: bba doc put|get|policy-put|policy-get|rollback --channel <chn_id> --name <doc> [--key-file <0600-path>] ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -239,10 +238,11 @@ pub(crate) async fn cmd_doc(
     let mut name: Option<String> = None;
     let mut key_file: Option<PathBuf> = None;
     let mut body: Option<String> = None;
-    let mut expected_version: u64 = 0;
-    let mut policy_version: u64 = 0;
+    let mut expected_version: Option<u64> = None;
+    let mut policy_version: Option<u64> = None;
     let mut expected_policy_version: u64 = 0;
-    let mut epoch: u64 = 0;
+    let mut epoch: Option<u64> = None;
+    let mut to_version: Option<u64> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -258,23 +258,32 @@ pub(crate) async fn cmd_doc(
             }
             Long("key-hex") => {
                 return Err(bad_input(
-                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
+                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, BBA_DOC_KEY_HEX, or omit to derive via ~/.bba/mls-state.enc",
                 ));
             }
             Long("body") if matches!(action_str.as_str(), "put" | "policy-put") => {
                 body = Some(next_str(parser)?);
             }
-            Long("expected-version") if action_str == "put" => {
-                expected_version = next_parse(parser)?;
+            Long("expected-version") if matches!(action_str.as_str(), "put" | "rollback") => {
+                expected_version = Some(next_parse(parser)?);
             }
-            Long("policy-version") if action_str == "put" => {
-                policy_version = next_parse(parser)?;
+            Long("policy-version") if matches!(action_str.as_str(), "put" | "rollback") => {
+                policy_version = Some(next_parse(parser)?);
             }
             Long("expected-policy-version") if action_str == "policy-put" => {
                 expected_policy_version = next_parse(parser)?;
             }
-            Long("epoch") if matches!(action_str.as_str(), "put" | "policy-put") => {
-                epoch = next_parse(parser)?;
+            Long("epoch") if matches!(action_str.as_str(), "put" | "policy-put" | "rollback") => {
+                epoch = Some(next_parse(parser)?);
+            }
+            Long("to-version") if action_str == "rollback" => {
+                to_version = Some(next_parse(parser)?);
+            }
+            Value(v) if action_str == "rollback" && channel.is_none() => {
+                channel = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if action_str == "rollback" && name.is_none() => {
+                name = Some(v.to_string_lossy().into_owned());
             }
             other => {
                 return Err(bad_input(format!(
@@ -286,21 +295,6 @@ pub(crate) async fn cmd_doc(
 
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
     let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
-    let key: Zeroizing<[u8; 32]> = if let Some(ref kf) = key_file {
-        read_key_hex_file(kf, "doc key file").map_err(bad_input)?
-    } else if let Ok(path) = std::env::var("BBA_DOC_KEY_FILE")
-        && !path.trim().is_empty()
-    {
-        read_key_hex_file(&PathBuf::from(path), "BBA_DOC_KEY_FILE").map_err(bad_input)?
-    } else if let Ok(hex) = std::env::var("BBA_DOC_KEY_HEX")
-        && !hex.trim().is_empty()
-    {
-        decode_hex_32_zeroizing(&hex, "BBA_DOC_KEY_HEX").map_err(bad_input)?
-    } else {
-        return Err(bad_input(
-            "32-byte doc key required via --key-file <0600-path>, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX",
-        ));
-    };
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -324,9 +318,25 @@ pub(crate) async fn cmd_doc(
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
-            let next_version = expected_version.saturating_add(1);
-            let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, epoch);
-            let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
+            let mut resolved = resolve_doc_key_and_session(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &clean_name,
+                key_file.as_deref(),
+                epoch,
+                true,
+            )
+            .await?;
+            let exp_ver = expected_version.unwrap_or(0);
+            let pol_ver = policy_version.unwrap_or(0);
+            let next_version = exp_ver.saturating_add(1);
+            let aad =
+                living_doc_aead_aad(channel_raw, &clean_name, next_version, resolved.mls_epoch);
+            let (nonce, ct) = aes256_gcm_seal(&resolved.key, &aad, clean.as_bytes())
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let dev_signer = ks.device_signer().map_err(keystore_err)?;
             let sign_bytes = canonical_living_doc_put_bytes(
@@ -334,9 +344,9 @@ pub(crate) async fn cmd_doc(
                 CipherSuiteId::MlDsa87,
                 channel_raw,
                 &clean_name,
-                expected_version,
-                policy_version,
-                epoch,
+                exp_ver,
+                pol_ver,
+                resolved.mls_epoch,
                 &nonce,
                 &ct,
             );
@@ -346,9 +356,9 @@ pub(crate) async fn cmd_doc(
             let req = PutLivingDocRequestDto {
                 protocol_version: PROTOCOL_VERSION,
                 signature_suite: CipherSuiteId::MlDsa87,
-                expected_version,
-                policy_version,
-                mls_epoch: epoch,
+                expected_version: exp_ver,
+                policy_version: pol_ver,
+                mls_epoch: resolved.mls_epoch,
                 nonce_b64: b64_encode(&nonce),
                 ciphertext_b64: b64_encode(&ct),
                 author_signature_b64: b64_encode(&sig),
@@ -366,13 +376,40 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            if let Some(ref mut session) = resolved.session {
+                session.state.record_doc_snapshot(
+                    &channel,
+                    &clean_name,
+                    view.version,
+                    view.mls_epoch,
+                    clean,
+                    now_unix_ms(),
+                );
+                session.save(pass)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "get" => {
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
+            let mut resolved = resolve_doc_key_and_session(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &name,
+                key_file.as_deref(),
+                epoch,
+                false,
+            )
+            .await?;
             let view: LivingDocViewDto = client
                 .authed_get_json(
                     &format!(
@@ -393,7 +430,7 @@ pub(crate) async fn cmd_doc(
             let ct = b64_decode(&view.ciphertext_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let aad = living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch);
-            let plain = aes256_gcm_open(&key, &nonce, &aad, &ct).map_err(|e| {
+            let plain = aes256_gcm_open(&resolved.key, &nonce, &aad, &ct).map_err(|e| {
                 CliError::local(
                     ErrorCode::InvalidInput,
                     format!("failed to decrypt living doc (wrong key or mismatched AAD): {e}"),
@@ -437,7 +474,7 @@ pub(crate) async fn cmd_doc(
             let policy_decoded = if let Some(ref pol) = view.policy {
                 match verify_and_decrypt_policy_envelope(
                     &client,
-                    &key,
+                    &resolved.key,
                     channel_raw,
                     &name,
                     pol,
@@ -485,6 +522,43 @@ pub(crate) async fn cmd_doc(
                 None
             };
 
+            if let Some(ref mut session) = resolved.session {
+                let ts_now = now_unix_ms();
+                if !doc_quarantined {
+                    session.state.record_doc_snapshot(
+                        &channel,
+                        &name,
+                        view.version,
+                        view.mls_epoch,
+                        text.clone(),
+                        ts_now,
+                    );
+                }
+                if let Some(RenderedPolicy::Verified {
+                    policy_version: pv,
+                    text: ref pol_text,
+                    quarantined: pol_q,
+                    ..
+                }) = policy_decoded
+                    && !pol_q
+                {
+                    let pol_ep = view
+                        .policy
+                        .as_ref()
+                        .map(|p| p.mls_epoch)
+                        .unwrap_or(view.mls_epoch);
+                    session.state.record_doc_policy(
+                        &channel,
+                        &name,
+                        pv,
+                        pol_ep,
+                        pol_text.clone(),
+                        ts_now,
+                    );
+                }
+                session.save(pass)?;
+            }
+
             if opts.json_output {
                 // Omit raw unfenced `body` unless `--unsafe-raw` is explicitly passed AND the
                 // `[post_decrypt]` hook did not quarantine the payload.
@@ -494,9 +568,7 @@ pub(crate) async fn cmd_doc(
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
-                if doc_quarantined
-                    && let Some(obj) = out.as_object_mut()
-                {
+                if doc_quarantined && let Some(obj) = out.as_object_mut() {
                     obj.insert("quarantined".to_string(), json!(true));
                 }
                 if let Some(rendered_pol) = policy_decoded
@@ -528,9 +600,7 @@ pub(crate) async fn cmd_doc(
                                 "pi_warnings": pol_warnings,
                                 "fenced": pol_fenced,
                             });
-                            if pol_quarantined
-                                && let Some(p_map) = p.as_object_mut()
-                            {
+                            if pol_quarantined && let Some(p_map) = p.as_object_mut() {
                                 p_map.insert("quarantined".to_string(), json!(true));
                             } else if opts.unsafe_raw
                                 && let Some(p_map) = p.as_object_mut()
@@ -578,9 +648,13 @@ pub(crate) async fn cmd_doc(
                         } else {
                             pol_text.as_str()
                         };
-                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_out}\n---");
+                        println!(
+                            "--- edit_instructions policy v{pv}{rev_note} ---\n{pol_out}\n---"
+                        );
                     }
-                    Some(RenderedPolicy::LegacyNeedsReattestation { policy_version: pv, .. }) => {
+                    Some(RenderedPolicy::LegacyNeedsReattestation {
+                        policy_version: pv, ..
+                    }) => {
                         println!(
                             "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
                         );
@@ -607,7 +681,9 @@ pub(crate) async fn cmd_doc(
                         };
                         println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_fenced}");
                     }
-                    Some(RenderedPolicy::LegacyNeedsReattestation { policy_version: pv, .. }) => {
+                    Some(RenderedPolicy::LegacyNeedsReattestation {
+                        policy_version: pv, ..
+                    }) => {
                         println!(
                             "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
                         );
@@ -635,9 +711,23 @@ pub(crate) async fn cmd_doc(
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
+            let mut resolved = resolve_doc_key_and_session(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &clean_name,
+                key_file.as_deref(),
+                epoch,
+                true,
+            )
+            .await?;
             let next_pv = expected_policy_version.saturating_add(1);
-            let aad = living_doc_policy_aead_aad(channel_raw, &clean_name, next_pv, epoch);
-            let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
+            let aad =
+                living_doc_policy_aead_aad(channel_raw, &clean_name, next_pv, resolved.mls_epoch);
+            let (nonce, ct) = aes256_gcm_seal(&resolved.key, &aad, clean.as_bytes())
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let dev_signer = ks.device_signer().map_err(keystore_err)?;
             let sign_bytes = canonical_living_doc_policy_bytes(
@@ -646,7 +736,7 @@ pub(crate) async fn cmd_doc(
                 channel_raw,
                 &clean_name,
                 expected_policy_version,
-                epoch,
+                resolved.mls_epoch,
                 &nonce,
                 &ct,
             );
@@ -657,7 +747,7 @@ pub(crate) async fn cmd_doc(
                 protocol_version: PROTOCOL_VERSION,
                 signature_suite: CipherSuiteId::MlDsa87,
                 expected_policy_version,
-                mls_epoch: epoch,
+                mls_epoch: resolved.mls_epoch,
                 nonce_b64: b64_encode(&nonce),
                 ciphertext_b64: b64_encode(&ct),
                 admin_signature_b64: b64_encode(&sig),
@@ -675,13 +765,40 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            if let Some(ref mut session) = resolved.session {
+                session.state.record_doc_policy(
+                    &channel,
+                    &clean_name,
+                    view.policy_version,
+                    view.mls_epoch,
+                    clean,
+                    now_unix_ms(),
+                );
+                session.save(pass)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "policy-get" => {
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
+            let mut resolved = resolve_doc_key_and_session(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &name,
+                key_file.as_deref(),
+                epoch,
+                false,
+            )
+            .await?;
             let pol: LivingDocPolicyViewDto = client
                 .authed_get_json(
                     &format!(
@@ -694,17 +811,18 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
-            let (text, pi_warnings, signer_device_revoked) = match verify_and_decrypt_policy_envelope(
-                &client,
-                &key,
-                channel_raw,
-                &name,
-                &pol,
-                &mut ks,
-                opts,
-            )
-            .await?
-            {
+            let (text, pi_warnings, signer_device_revoked) =
+                match verify_and_decrypt_policy_envelope(
+                    &client,
+                    &resolved.key,
+                    channel_raw,
+                    &name,
+                    &pol,
+                    &mut ks,
+                    opts,
+                )
+                .await?
+                {
                     VerifiedPolicyEnvelope::Verified {
                         text,
                         warnings,
@@ -731,6 +849,19 @@ pub(crate) async fn cmd_doc(
             .await?;
             let fenced = pd.fenced_body;
             let quarantined = pd.quarantined;
+            if let Some(ref mut session) = resolved.session
+                && !quarantined
+            {
+                session.state.record_doc_policy(
+                    &channel,
+                    &name,
+                    pol.policy_version,
+                    pol.mls_epoch,
+                    text.clone(),
+                    now_unix_ms(),
+                );
+                session.save(pass)?;
+            }
             if opts.json_output {
                 let status = if signer_device_revoked {
                     "verified_revoked_signer"
@@ -748,9 +879,7 @@ pub(crate) async fn cmd_doc(
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
-                if quarantined
-                    && let Some(obj) = out.as_object_mut()
-                {
+                if quarantined && let Some(obj) = out.as_object_mut() {
                     obj.insert("quarantined".to_string(), json!(true));
                 } else if opts.unsafe_raw
                     && let Some(obj) = out.as_object_mut()
@@ -781,8 +910,42 @@ pub(crate) async fn cmd_doc(
             }
             Ok(())
         }
+        "rollback" => {
+            let target_version = to_version
+                .ok_or_else(|| bad_input("--to-version <n> required for doc rollback"))?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
+            let resolved = resolve_doc_key_and_session(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &name,
+                key_file.as_deref(),
+                epoch,
+                false,
+            )
+            .await?;
+            execute_doc_rollback(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &channel,
+                channel_raw,
+                &name,
+                target_version,
+                expected_version,
+                policy_version,
+                resolved,
+            )
+            .await
+        }
         other => Err(bad_input(format!(
-            "unknown doc action `{other}` (use put|get|policy-put|policy-get)"
+            "unknown doc action `{other}` (use put|get|policy-put|policy-get|rollback)"
         ))),
     }
 }
@@ -845,7 +1008,10 @@ async fn resolve_own_device_hpke_targets(
         let dev_raw = parse_typed_id(IdKind::Device, &dev.device_id).map_err(|e| {
             CliError::local(
                 ErrorCode::InvalidInput,
-                format!("malformed device_id `{}` in active device roster: {e}", dev.device_id),
+                format!(
+                    "malformed device_id `{}` in active device roster: {e}",
+                    dev.device_id
+                ),
             )
         })?;
         let pk_bytes = b64_decode(&dev.hpke_pubkey_b64).map_err(|_| {
@@ -863,7 +1029,10 @@ async fn resolve_own_device_hpke_targets(
         if !seen.insert(dev_raw) {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
-                format!("duplicate device `{}` in active device roster", dev.device_id),
+                format!(
+                    "duplicate device `{}` in active device roster",
+                    dev.device_id
+                ),
             ));
         }
         targets.push((dev_raw, dev.device_id.clone(), dev.hpke_suite, pk_bytes));
@@ -871,7 +1040,9 @@ async fn resolve_own_device_hpke_targets(
     if !seen.contains(&self_dev_raw) {
         return Err(CliError::local(
             ErrorCode::Forbidden,
-            format!("local device `{self_dev_str}` is not listed among active devices for `{agent_id}`"),
+            format!(
+                "local device `{self_dev_str}` is not listed among active devices for `{agent_id}`"
+            ),
         ));
     }
     Ok(targets)
@@ -1031,7 +1202,10 @@ pub(crate) async fn cmd_save(
         .authed_post_json("/v1/inbox/saved", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
     } else {
         println!(
             "Saved note {} (client_saved_id={}) to saved inbox lane",

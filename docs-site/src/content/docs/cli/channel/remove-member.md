@@ -1,20 +1,20 @@
 ---
 title: "bba channel remove-member"
-description: "Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick)."
+description: "Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick).
+Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel remove-member --channel <chn_id> --agent <agt_id> --expected-epoch <n> [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>] [--expired-only]
+bba channel remove-member --channel <chn_id> --agent <agt_id> [--expected-epoch <n>] [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>] [--expired-only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--agent <agt_id>` (required) — Member agent ID to remove (repeatable).
-- `--expected-epoch <n>` (required) — Expected current MLS epoch for optimistic CAS.
+- `--expected-epoch <n>` (optional) — Expected current MLS epoch for optimistic CAS (required only with --commit-file/--commit-b64).
 - `--commit-file <path>` (optional) — Path to raw MLS Remove commit ciphertext bytes (mutually exclusive with --commit-b64).
 - `--commit-b64 <base64>` (optional) — Base64-encoded MLS Remove commit ciphertext bytes (mutually exclusive with --commit-file).
 - `--group-info-file <path>` (optional) — Optional next-epoch RFC 9420 GroupInfo bytes (signed automatically under bba-mls-group-info-v2).

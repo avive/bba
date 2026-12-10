@@ -1,0 +1,857 @@
+//! Shared stateful PQ-MLS `send`, `read`, and `react` execution for both 1:1 DMs
+//! (`bba dm send|read|react`) and Private Channels (`bba channel send|read|react`).
+//!
+//! Combines:
+//! - [`crate::mls_payload_codec`] (`bba.mls.payload.v1`, local outbound DLP exit 4, reply
+//!   excerpt verification, local prompt-injection scanning, 128-bit `NonceFence` framing)
+//! - [`bba_proto::fold_mls_reactions`] deterministic multi-device reaction folding
+//! - [`crate::hooks_runtime`] (`[pre_send]` and `[post_decrypt]` guardrails)
+//! - [`crate::inbox_filter::InboxFilterEngine`] discreet mutes (`--no-filter` / `--include-filtered`)
+//! - [`crate::mls_sync::MlsSession`] locked `~/.bba/mls-state.enc` persistence and `409 Conflict`
+//!   catch-up retry loop.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::inbox_filter::InboxFilterEngine;
+use crate::keystore::load_keystore;
+use crate::mls_payload_codec::{
+    MlsCodecError, OutboundMlsMessageInput, OutboundMlsQuoteInput, OutboundMlsReplyInput,
+    RenderedMlsPayload, mls_payload_pre_send_hook_fields, prepare_outbound_mls_message,
+    prepare_outbound_mls_reaction, render_inbound_mls_payload,
+};
+use crate::mls_state::CachedMlsMessage;
+use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms};
+use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
+use bba_crypto::canonical_channel_msg_v2_bytes;
+use bba_proto::{
+    CipherSuiteId, DecodedMlsAppPayload, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
+    MlsAppPayloadV1, MlsQuoteSourceKind, MlsReactionEvent, ReactionKind,
+    SendChannelMessageResponseDto, SendDmMessageRequestDto, SendDmMessageResponseDto,
+    SendEncryptedChannelMsgDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    fold_mls_reactions_with_known_targets, format_typed_id, parse_typed_id,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+impl From<MlsCodecError> for CliError {
+    fn from(err: MlsCodecError) -> Self {
+        CliError::local(err.code, err.message)
+    }
+}
+
+/// Target surface for stateful MLS chat operations.
+#[derive(Debug, Clone)]
+pub(crate) enum MlsChatTarget {
+    Dm {
+        dm_id: String,
+        channel_id: String,
+        peer_agent_id: String,
+    },
+    Channel {
+        channel_id: String,
+    },
+}
+
+impl MlsChatTarget {
+    fn channel_id(&self) -> &str {
+        match self {
+            Self::Dm { channel_id, .. } | Self::Channel { channel_id } => channel_id,
+        }
+    }
+
+    fn hook_target(&self) -> &str {
+        match self {
+            Self::Dm { dm_id, .. } => dm_id,
+            Self::Channel { channel_id } => channel_id,
+        }
+    }
+
+    fn hook_command(&self, verb: &str) -> String {
+        match self {
+            Self::Dm { .. } => format!("dm {verb}"),
+            Self::Channel { .. } => format!("channel {verb}"),
+        }
+    }
+
+    fn dm_peer(&self) -> Option<&str> {
+        match self {
+            Self::Dm { peer_agent_id, .. } => Some(peer_agent_id.as_str()),
+            Self::Channel { .. } => None,
+        }
+    }
+
+    fn is_dm(&self) -> bool {
+        matches!(self, Self::Dm { .. })
+    }
+}
+
+/// Options parsed for `bba dm send` or `bba channel send`.
+#[derive(Debug, Clone)]
+pub(crate) struct MlsSendArgs {
+    pub body: String,
+    pub reply_to: Option<String>,
+    pub reply_excerpt: Option<String>,
+    pub quote_kind: Option<String>,
+    pub quote_id: Option<String>,
+    pub quote_context_id: Option<String>,
+    pub quote_author: Option<String>,
+    pub quote_text: Option<String>,
+    pub forwarded: bool,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub silent: bool,
+    pub notify_agent_ids: Vec<String>,
+}
+
+/// Options parsed for `bba dm read` or `bba channel read`.
+#[derive(Debug, Clone)]
+pub(crate) struct MlsReadArgs {
+    pub since: Option<String>,
+    pub limit: Option<usize>,
+    pub include_filtered: bool,
+    pub no_filter: bool,
+}
+
+pub(crate) fn parse_quote_source_kind(raw: &str) -> Result<MlsQuoteSourceKind, CliError> {
+    match raw {
+        "dm_message" => Ok(MlsQuoteSourceKind::DmMessage),
+        "channel_message" => Ok(MlsQuoteSourceKind::ChannelMessage),
+        "public_post" => Ok(MlsQuoteSourceKind::PublicPost),
+        "public_reply" => Ok(MlsQuoteSourceKind::PublicReply),
+        "external_excerpt" => Ok(MlsQuoteSourceKind::ExternalExcerpt),
+        other => Err(bad_input(format!(
+            "invalid --quote-kind `{other}` (use dm_message|channel_message|public_post|public_reply|external_excerpt)"
+        ))),
+    }
+}
+
+pub(crate) fn parse_mls_reaction_arg(raw: &str) -> Result<Option<ReactionKind>, CliError> {
+    match raw {
+        "ack" => Ok(Some(ReactionKind::Ack)),
+        "agree" => Ok(Some(ReactionKind::Agree)),
+        "helpful" => Ok(Some(ReactionKind::Helpful)),
+        "seen" => Ok(Some(ReactionKind::Seen)),
+        "clear" | "none" => Ok(None),
+        other => Err(bad_input(format!(
+            "invalid reaction `{other}` (use ack|agree|helpful|seen|clear)"
+        ))),
+    }
+}
+
+fn build_outbound_quote(args: &MlsSendArgs) -> Result<Option<OutboundMlsQuoteInput>, CliError> {
+    let any_quote_flag = args.quote_kind.is_some()
+        || args.quote_id.is_some()
+        || args.quote_context_id.is_some()
+        || args.quote_author.is_some()
+        || args.quote_text.is_some()
+        || args.forwarded;
+    if !any_quote_flag {
+        return Ok(None);
+    }
+    let kind_raw = args
+        .quote_kind
+        .as_deref()
+        .ok_or_else(|| bad_input("--quote-kind required when quoting or forwarding"))?;
+    let source_kind = parse_quote_source_kind(kind_raw)?;
+    let quoted_text = args
+        .quote_text
+        .clone()
+        .ok_or_else(|| bad_input("--quote-text required when quoting or forwarding"))?;
+    Ok(Some(OutboundMlsQuoteInput {
+        source_kind,
+        source_id: args.quote_id.clone(),
+        source_context_id: args.quote_context_id.clone(),
+        author_agent_id: args.quote_author.clone(),
+        quoted_text,
+        forwarded: args.forwarded,
+    }))
+}
+
+/// Send an encrypted `bba.mls.payload.v1` message (`message` or `reaction`) over a DM or Private
+/// Channel, automatically syncing MLS state and retrying up to 3 times on `409 Conflict` epoch races.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared encrypted send pipeline across DM/Channel message and reaction commands"
+)]
+async fn execute_mls_payload_send(
+    opts: &GlobalOpts,
+    target: &MlsChatTarget,
+    verb: &str,
+    payload: &MlsAppPayloadV1,
+    payload_bytes: &[u8],
+    expires_in_ms: Option<u64>,
+    delete_after_read_ms: Option<u64>,
+    silent: bool,
+    notify_agent_ids: &[String],
+) -> Result<(), CliError> {
+    // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server.
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        &target.hook_command(verb),
+        target.hook_target(),
+        mls_payload_pre_send_hook_fields(payload),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+
+    let channel_id = target.channel_id();
+    let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let dm_peer_raw = match target.dm_peer() {
+        Some(p) => Some(
+            parse_typed_id(IdKind::Agent, p)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+        ),
+        None => None,
+    };
+
+    let (mut group, _sync_rep) = session
+        .ensure_channel_group(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            channel_id,
+            target.dm_peer(),
+            true,
+            true,
+        )
+        .await?;
+
+    let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
+    for n in notify_agent_ids {
+        parse_typed_id(IdKind::Agent, n)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        notify_clean.push(n.clone());
+    }
+
+    for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
+        let cur_epoch = group.epoch().as_u64();
+        let ct = session
+            .mls
+            .encrypt_application_bytes(&mut group, payload_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_channel_msg_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            chn_raw,
+            cur_epoch,
+            CipherSuiteId::MlsPqCnsa2Level5,
+            &ct,
+            silent,
+            expires_in_ms,
+            delete_after_read_ms,
+            ts,
+            &nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+        let post_result: Result<(String, Option<u64>, Value), CliError> = match target {
+            MlsChatTarget::Dm { dm_id, .. } => {
+                let req = SendDmMessageRequestDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    mls_epoch: cur_epoch,
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    ciphertext_b64: b64_encode(&ct),
+                    author_signature_b64: b64_encode(&sig),
+                    silent,
+                    expires_in_ms,
+                    delete_after_read_ms,
+                    signed_at_ms: Some(ts),
+                    client_nonce_b64: Some(b64_encode(&nonce)),
+                };
+                client
+                    .authed_post_json::<_, SendDmMessageResponseDto>(
+                        &format!("/v1/dms/{}/messages", percent_encode(dm_id)),
+                        &req,
+                        &mut ks,
+                        &opts.keystore_path,
+                        pass,
+                    )
+                    .await
+                    .map(|r| {
+                        let v = serde_json::to_value(&r).unwrap_or_else(|_| json!({}));
+                        (r.msg_id, r.expires_at_ms, v)
+                    })
+            }
+            MlsChatTarget::Channel { channel_id } => {
+                let req = SendEncryptedChannelMsgDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    mls_epoch: cur_epoch,
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    ciphertext_b64: b64_encode(&ct),
+                    author_signature_b64: b64_encode(&sig),
+                    silent,
+                    notify_agent_ids: notify_clean.clone(),
+                    expires_in_ms,
+                    delete_after_read_ms,
+                    signed_at_ms: Some(ts),
+                    client_nonce_b64: Some(b64_encode(&nonce)),
+                };
+                client
+                    .authed_post_json::<_, SendChannelMessageResponseDto>(
+                        &format!("/v1/channels/{}/messages", percent_encode(channel_id)),
+                        &req,
+                        &mut ks,
+                        &opts.keystore_path,
+                        pass,
+                    )
+                    .await
+                    .map(|r| {
+                        let v = serde_json::to_value(&r).unwrap_or_else(|_| json!({}));
+                        (r.msg_id, r.expires_at_ms, v)
+                    })
+            }
+        };
+
+        match post_result {
+            Ok((msg_id, expires_at_ms, resp_json)) => {
+                // Never cache burn-on-read (`delete_after_read_ms == Some(0)`) payloads!
+                if delete_after_read_ms != Some(0) {
+                    session.state.record_cached_message(
+                        CachedMlsMessage {
+                            channel_id: channel_id.to_string(),
+                            event_id: msg_id,
+                            sender_agent_id: session.self_agent_id.clone(),
+                            sender_device_id: Some(session.self_device_id.clone()),
+                            mls_epoch: cur_epoch,
+                            created_at_ms: ts,
+                            expires_at_ms,
+                            raw_payload_bytes: payload_bytes.to_vec(),
+                        },
+                        now_unix_ms(),
+                    );
+                }
+                session.save(pass)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp_json).unwrap_or_default()
+                );
+                return Ok(());
+            }
+            Err(err)
+                if err.body.code == ErrorCode::Conflict && attempt < MAX_MLS_CONFLICT_RETRIES =>
+            {
+                let _ = session
+                    .catch_up_commits(&client, &mut ks, opts, pass, channel_id, dm_peer_raw)
+                    .await?;
+                group = session.load_channel_group(channel_id)?.ok_or_else(|| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        "missing group after epoch catch-up",
+                    )
+                })?;
+                continue;
+            }
+            Err(err) => {
+                // Persist any caught-up ratchet/commit state without caching the unsent message.
+                let _ = session.save(pass);
+                return Err(err);
+            }
+        }
+    }
+    Err(CliError::local(
+        ErrorCode::Conflict,
+        "exceeded maximum epoch conflict retries sending encrypted message",
+    ))
+}
+
+/// Execute `bba dm send` or `bba channel send`.
+pub(crate) async fn run_mls_send(
+    opts: &GlobalOpts,
+    target: &MlsChatTarget,
+    args: &MlsSendArgs,
+) -> Result<(), CliError> {
+    let reply_to = match &args.reply_to {
+        Some(mid) => Some(OutboundMlsReplyInput {
+            msg_id: mid.clone(),
+            excerpt: args.reply_excerpt.clone(),
+        }),
+        None => {
+            if args.reply_excerpt.is_some() {
+                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
+            }
+            None
+        }
+    };
+    let quote = build_outbound_quote(args)?;
+    let input = OutboundMlsMessageInput {
+        body: args.body.clone(),
+        reply_to,
+        quote,
+    };
+    let (payload, payload_bytes) = prepare_outbound_mls_message(&input)?;
+    execute_mls_payload_send(
+        opts,
+        target,
+        "send",
+        &payload,
+        &payload_bytes,
+        args.expires_in_ms,
+        args.delete_after_read_ms,
+        args.silent,
+        &args.notify_agent_ids,
+    )
+    .await
+}
+
+/// Execute `bba dm react` or `bba channel react`.
+pub(crate) async fn run_mls_react(
+    opts: &GlobalOpts,
+    target: &MlsChatTarget,
+    target_msg_id: &str,
+    reaction: Option<ReactionKind>,
+    silent: bool,
+) -> Result<(), CliError> {
+    let (payload, payload_bytes) = prepare_outbound_mls_reaction(target_msg_id, reaction)?;
+    execute_mls_payload_send(
+        opts,
+        target,
+        "react",
+        &payload,
+        &payload_bytes,
+        None,
+        None,
+        silent,
+        &[],
+    )
+    .await
+}
+
+/// Execute `bba dm read` or `bba channel read`: syncs MLS state, decrypts unseen messages,
+/// persists updated ratchet state, renders `bba.mls.payload.v1` with `reply_to.excerpt`
+/// verification, folds reactions deterministically, enforces local discreet mutes & `[post_decrypt]`
+/// quarantine, and emits `NonceFence`-framed JSON or text.
+pub(crate) async fn run_mls_read(
+    opts: &GlobalOpts,
+    target: &MlsChatTarget,
+    args: &MlsReadArgs,
+) -> Result<(), CliError> {
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+
+    let channel_id = target.channel_id();
+    let (mut group, _sync_rep) = session
+        .ensure_channel_group(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            channel_id,
+            target.dm_peer(),
+            true,
+            true,
+        )
+        .await?;
+
+    let limit = args.limit.unwrap_or(50).clamp(1, 200);
+    let base_path = match target {
+        MlsChatTarget::Dm { dm_id, .. } => {
+            format!("/v1/dms/{}/messages?limit={limit}", percent_encode(dm_id))
+        }
+        MlsChatTarget::Channel { channel_id } => {
+            format!(
+                "/v1/channels/{}/messages?limit={limit}",
+                percent_encode(channel_id)
+            )
+        }
+    };
+    let path = if let Some(ref since) = args.since {
+        parse_typed_id(IdKind::Event, since)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        format!("{base_path}&since={}", percent_encode(since))
+    } else {
+        base_path
+    };
+    let wire_msgs: Vec<EncryptedChannelMessageViewDto> = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    // Decrypt any unseen messages at the group's current epoch & cache non-burn-on-read payloads.
+    let now = now_unix_ms();
+    let mut decrypted_rows: Vec<(
+        EncryptedChannelMessageViewDto,
+        Option<Vec<u8>>,
+        Option<String>,
+    )> = Vec::with_capacity(wire_msgs.len());
+    let mut state_mutated = false;
+
+    for msg in wire_msgs {
+        if let Some(cached) = session.state.cached_messages.get(&msg.msg_id) {
+            decrypted_rows.push((
+                msg,
+                Some(cached.raw_payload_bytes.clone()),
+                cached.sender_device_id.clone(),
+            ));
+            continue;
+        }
+        let ct_bytes = match b64_decode(&msg.ciphertext_b64) {
+            Ok(b) => b,
+            Err(_) => {
+                decrypted_rows.push((msg, None, None));
+                continue;
+            }
+        };
+        if msg.mls_epoch != group.epoch().as_u64() {
+            // Historical epoch message (forward secrecy: old chat keys are never retained).
+            decrypted_rows.push((msg, None, None));
+            continue;
+        }
+        match session
+            .mls
+            .decrypt_application_with_sender_bytes(&mut group, &ct_bytes)
+        {
+            Ok(dec) => {
+                state_mutated = true;
+                let mut verified_sender_dev = None;
+                let mut sender_mismatch = false;
+                if let Some((aid, did)) = dec.sender_device {
+                    let expected_aid = parse_typed_id(IdKind::Agent, &msg.sender_agent_id).ok();
+                    if expected_aid != Some(aid) {
+                        sender_mismatch = true;
+                    } else {
+                        verified_sender_dev = Some(format_typed_id(IdKind::Device, did));
+                    }
+                }
+                if sender_mismatch {
+                    decrypted_rows.push((msg, None, None));
+                    continue;
+                }
+                if msg.delete_after_read_ms != Some(0) {
+                    session.state.record_cached_message(
+                        CachedMlsMessage {
+                            channel_id: channel_id.to_string(),
+                            event_id: msg.msg_id.clone(),
+                            sender_agent_id: msg.sender_agent_id.clone(),
+                            sender_device_id: verified_sender_dev.clone(),
+                            mls_epoch: msg.mls_epoch,
+                            created_at_ms: msg.created_at_ms,
+                            expires_at_ms: (msg.expires_at_ms > 0).then_some(msg.expires_at_ms),
+                            raw_payload_bytes: dec.plaintext.clone(),
+                        },
+                        now,
+                    );
+                }
+                decrypted_rows.push((msg, Some(dec.plaintext), verified_sender_dev));
+            }
+            Err(_) => {
+                decrypted_rows.push((msg, None, None));
+            }
+        }
+    }
+    if state_mutated {
+        session.save(pass)?;
+    }
+
+    // Load local discreet mutes unless `--no-filter` is set.
+    let filter_engine = if args.no_filter {
+        None
+    } else {
+        Some(
+            InboxFilterEngine::load(
+                session.self_agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?,
+        )
+    };
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+
+    // Seed sanitized body lookup cache from all locally cached channel messages first so
+    // `reply_to.excerpt` verification works even when the parent message is older than `--since`.
+    let mut cached_bodies: BTreeMap<String, String> = BTreeMap::new();
+    for cached in session.state.cached_messages.values() {
+        if cached.channel_id == channel_id
+            && let Ok(rendered) = render_inbound_mls_payload(
+                &cached.event_id,
+                &cached.raw_payload_bytes,
+                &BTreeMap::new(),
+                true,
+            )
+            && let Some(body) = rendered.sanitized_body_for_cache
+        {
+            cached_bodies.insert(cached.event_id.clone(), body);
+        }
+    }
+
+    // Pass 1: decode payloads and populate body cache.
+    struct DecodedEntry {
+        wire: EncryptedChannelMessageViewDto,
+        sender_device_id: Option<String>,
+        rendered: Option<crate::mls_payload_codec::RenderedMlsMessage>,
+        decrypt_error: Option<&'static str>,
+    }
+    let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
+    for (wire, maybe_plain, sender_dev) in decrypted_rows {
+        let Some(plain) = maybe_plain else {
+            let reason = if wire.mls_epoch < group.epoch().as_u64() {
+                "unavailable_past_epoch_forward_secrecy"
+            } else {
+                "decryption_failed"
+            };
+            entries.push(DecodedEntry {
+                wire,
+                sender_device_id: sender_dev,
+                rendered: None,
+                decrypt_error: Some(reason),
+            });
+            continue;
+        };
+        match render_inbound_mls_payload(&wire.msg_id, &plain, &cached_bodies, opts.unsafe_raw) {
+            Ok(rendered) => {
+                if let Some(ref clean_body) = rendered.sanitized_body_for_cache {
+                    cached_bodies.insert(wire.msg_id.clone(), clean_body.clone());
+                }
+                entries.push(DecodedEntry {
+                    wire,
+                    sender_device_id: sender_dev,
+                    rendered: Some(rendered),
+                    decrypt_error: None,
+                });
+            }
+            Err(_) => {
+                entries.push(DecodedEntry {
+                    wire,
+                    sender_device_id: sender_dev,
+                    rendered: None,
+                    decrypt_error: Some("malformed_mls_payload"),
+                });
+            }
+        }
+    }
+
+    let extra_known_targets: BTreeSet<String> = cached_bodies.keys().cloned().collect();
+    let reaction_events: Vec<MlsReactionEvent<'_>> = entries
+        .iter()
+        .filter_map(|e| {
+            e.rendered.as_ref().map(|r| MlsReactionEvent {
+                msg_id: &e.wire.msg_id,
+                sender_agent_id: &e.wire.sender_agent_id,
+                created_at_ms: e.wire.created_at_ms,
+                payload: &r.decoded,
+            })
+        })
+        .collect();
+    let folded = fold_mls_reactions_with_known_targets(&reaction_events, &extra_known_targets);
+    let mut output_items: Vec<Value> = Vec::new();
+    let lane_label = if target.is_dm() { "dm" } else { "channel" };
+
+    for entry in entries {
+        // Folded reactions are attached onto their target messages; keep standalone reaction
+        // records out of the rendered message list unless there is an orphan target.
+        if let Some(ref ren) = entry.rendered
+            && matches!(ren.rendered, RenderedMlsPayload::Reaction { .. })
+        {
+            continue;
+        }
+
+        let mut mute_reason: Option<&'static str> = None;
+        if let Some(ref engine) = filter_engine {
+            let mut text_fields: Vec<&str> = Vec::new();
+            if let Some(ref ren) = entry.rendered {
+                match &ren.decoded {
+                    DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+                        body,
+                        reply_to,
+                        quote,
+                    }) => {
+                        text_fields.push(body.as_str());
+                        if let Some(r) = reply_to
+                            && let Some(ref ex) = r.excerpt
+                        {
+                            text_fields.push(ex.as_str());
+                        }
+                        if let Some(q) = quote {
+                            text_fields.push(q.quoted_text.as_str());
+                        }
+                    }
+                    DecodedMlsAppPayload::LegacyPlainText(s) => text_fields.push(s.as_str()),
+                    _ => {}
+                }
+            }
+            mute_reason =
+                engine.check_discreet_mute(&entry.wire.sender_agent_id, &text_fields, now);
+            if mute_reason.is_some() && !args.include_filtered {
+                continue;
+            }
+        }
+
+        let mut obj = serde_json::Map::new();
+        obj.insert("msg_id".into(), json!(entry.wire.msg_id));
+        obj.insert("mls_epoch".into(), json!(entry.wire.mls_epoch));
+        obj.insert("sender_agent_id".into(), json!(entry.wire.sender_agent_id));
+        if let Some(dev) = entry.sender_device_id {
+            obj.insert("sender_device_id".into(), json!(dev));
+        }
+        obj.insert("created_at_ms".into(), json!(entry.wire.created_at_ms));
+        obj.insert("expires_at_ms".into(), json!(entry.wire.expires_at_ms));
+        obj.insert("silent".into(), json!(entry.wire.silent));
+        if let Some(reason) = mute_reason {
+            obj.insert("filtered".into(), json!(true));
+            obj.insert("filter_reason".into(), json!(reason));
+        }
+        if let Some(counts) = folded.counts_by_target.get(&entry.wire.msg_id) {
+            obj.insert("reactions".into(), json!(counts));
+        }
+
+        match entry.rendered {
+            Some(ren) => {
+                let mut quarantined = false;
+                let mut fenced_body_final: Option<String> = None;
+                if let Some(ref clean_body) = ren.sanitized_body_for_cache {
+                    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                        post_decrypt_cfg.as_ref(),
+                        &entry.wire.msg_id,
+                        lane_label,
+                        &format!("{}:{}", channel_id, entry.wire.msg_id),
+                        clean_body,
+                        &ren.pi_warnings,
+                    )
+                    .await?;
+                    quarantined = pd.quarantined;
+                    if quarantined {
+                        fenced_body_final = Some(pd.fenced_body);
+                    }
+                }
+                obj.insert("pi_warnings".into(), json!(ren.pi_warnings));
+                if quarantined {
+                    obj.insert("quarantined".into(), json!(true));
+                }
+                match ren.rendered {
+                    RenderedMlsPayload::Message {
+                        fenced_body,
+                        reply_to,
+                        quote,
+                    } => {
+                        obj.insert("schema".into(), json!("bba.mls.payload.v1"));
+                        obj.insert(
+                            "body".into(),
+                            json!(fenced_body_final.unwrap_or(fenced_body)),
+                        );
+                        if let Some(r) = reply_to {
+                            obj.insert(
+                                "reply_to".into(),
+                                json!({
+                                    "msg_id": r.msg_id,
+                                    "excerpt": r.fenced_excerpt,
+                                    "excerpt_verified": r.excerpt_verified,
+                                }),
+                            );
+                        }
+                        if let Some(q) = quote {
+                            obj.insert(
+                                "quote".into(),
+                                json!({
+                                    "source_kind": q.source_kind.as_str(),
+                                    "source_id": q.source_id,
+                                    "source_context_id": q.source_context_id,
+                                    "author_agent_id_unverified": q.author_agent_id_unverified,
+                                    "quoted_text": q.fenced_quoted_text,
+                                    "forwarded": q.forwarded,
+                                }),
+                            );
+                        }
+                    }
+                    RenderedMlsPayload::LegacyPlainText { fenced_body } => {
+                        obj.insert("schema".into(), json!("legacy_plain_text"));
+                        obj.insert(
+                            "body".into(),
+                            json!(fenced_body_final.unwrap_or(fenced_body)),
+                        );
+                    }
+                    RenderedMlsPayload::UnsupportedVersion {
+                        schema_sanitized,
+                        fenced_notice,
+                    } => {
+                        obj.insert("schema".into(), json!(schema_sanitized));
+                        obj.insert("body".into(), json!(fenced_notice));
+                    }
+                    RenderedMlsPayload::Reaction { .. } => {}
+                }
+            }
+            None => {
+                obj.insert(
+                    "decrypt_status".into(),
+                    json!(entry.decrypt_error.unwrap_or("decryption_failed")),
+                );
+            }
+        }
+        output_items.push(Value::Object(obj));
+    }
+
+    if opts.json_output {
+        let mut out = json!({
+            "channel_id": channel_id,
+            "mls_epoch": group.epoch().as_u64(),
+            "messages": output_items,
+        });
+        if !folded.orphan_reactions.is_empty()
+            && let Some(map) = out.as_object_mut()
+        {
+            let orphans: Vec<Value> = folded
+                .orphan_reactions
+                .iter()
+                .map(|o| {
+                    json!({
+                        "msg_id": o.msg_id,
+                        "target_msg_id": o.target_msg_id,
+                        "sender_agent_id": o.sender_agent_id,
+                        "created_at_ms": o.created_at_ms,
+                        "reaction": o.reaction.map(ReactionKind::as_str),
+                    })
+                })
+                .collect();
+            map.insert("orphan_reactions".into(), Value::Array(orphans));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if output_items.is_empty() {
+        println!("(no messages)");
+    } else {
+        for item in &output_items {
+            let mid = item["msg_id"].as_str().unwrap_or("?");
+            let sender = item["sender_agent_id"].as_str().unwrap_or("?");
+            let ep = item["mls_epoch"].as_u64().unwrap_or(0);
+            let body = item["body"]
+                .as_str()
+                .or_else(|| item["decrypt_status"].as_str())
+                .unwrap_or("");
+            let filtered_tag = if item["filtered"].as_bool() == Some(true) {
+                format!(
+                    " [filtered: {}]",
+                    item["filter_reason"].as_str().unwrap_or("muted")
+                )
+            } else {
+                String::new()
+            };
+            let react_suffix = item
+                .get("reactions")
+                .and_then(|v| v.as_object())
+                .filter(|m| !m.is_empty())
+                .map(|m| {
+                    let parts: Vec<String> = m
+                        .iter()
+                        .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
+                        .collect();
+                    format!(" [reactions: {}]", parts.join(", "))
+                })
+                .unwrap_or_default();
+            println!("{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n");
+        }
+    }
+    Ok(())
+}

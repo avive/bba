@@ -13,6 +13,7 @@
 //! - **Digests & Blind Email Uniqueness:** **SHA-384** & **HMAC-SHA-384** (`aws-lc-rs`).
 
 pub mod mls_inspect;
+pub mod mls_storage;
 pub mod mls_wire;
 pub mod personal_state;
 pub mod signing;
@@ -23,6 +24,7 @@ pub mod signing_mls;
 pub mod signing_v2;
 pub mod tls;
 pub use mls_inspect::*;
+pub use mls_storage::*;
 pub use mls_wire::*;
 pub use personal_state::*;
 pub use signing::*;
@@ -44,10 +46,11 @@ use bba_proto::{b64_decode, b64_encode, CipherSuiteId, DeviceAuthCert, SignedEnv
 use hpke_rs::hpke_types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm};
 use hpke_rs::{Hpke, Mode};
 pub use hpke_rs::{HpkePrivateKey, HpkePublicKey};
+pub use openmls::prelude::MlsGroup;
 use hpke_rs_libcrux::HpkeLibcrux;
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use openmls_traits::storage::StorageProvider as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -490,9 +493,14 @@ pub struct SealedKeystore {
     pub ciphertext: Vec<u8>,
 }
 
-/// Seal a local agent keystore payload at rest using Argon2id + AES-256-GCM.
-/// Rejects empty or whitespace-only passphrases.
-pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedKeystore, CryptoError> {
+/// Domain-separated Argon2id (64 MiB, t=3, p=1) + AES-256-GCM encryption for local client
+/// secret blobs (`keystore.json` under `aad = b"bba-keystore-v1"`, `mls-state.enc` under
+/// `aad = b"bba-mls-state-v1"`). Rejects empty or whitespace-only passphrases.
+pub fn seal_passphrase_blob(
+    passphrase: &[u8],
+    aad: &[u8],
+    secret_payload: &[u8],
+) -> Result<SealedKeystore, CryptoError> {
     if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
         return Err(CryptoError::EmptyPassphrase);
     }
@@ -505,7 +513,7 @@ pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedK
     argon2
         .hash_password_into(passphrase, &salt, &mut *key)
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
-    let (nonce, ciphertext) = aes256_gcm_seal(&key, b"bba-keystore-v1", secret_payload)?;
+    let (nonce, ciphertext) = aes256_gcm_seal(&key, aad, secret_payload)?;
     Ok(SealedKeystore {
         suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
         salt,
@@ -514,8 +522,13 @@ pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedK
     })
 }
 
-/// Open an Argon2id + AES-256-GCM sealed local CLI keystore.
-pub fn open_keystore(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u8>, CryptoError> {
+/// Decrypt a domain-separated Argon2id + AES-256-GCM local client secret blob, authenticating
+/// the exact `aad` domain string so cross-file substitution fails AEAD verification.
+pub fn open_passphrase_blob(
+    passphrase: &[u8],
+    aad: &[u8],
+    sealed: &SealedKeystore,
+) -> Result<Vec<u8>, CryptoError> {
     if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
         return Err(CryptoError::EmptyPassphrase);
     }
@@ -529,7 +542,33 @@ pub fn open_keystore(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u
     argon2
         .hash_password_into(passphrase, &sealed.salt, &mut *key)
         .map_err(|e| CryptoError::Argon2(e.to_string()))?;
-    aes256_gcm_open(&key, &sealed.nonce, b"bba-keystore-v1", &sealed.ciphertext)
+    aes256_gcm_open(&key, &sealed.nonce, aad, &sealed.ciphertext)
+}
+
+/// Seal a local agent keystore payload at rest using Argon2id + AES-256-GCM (`aad = b"bba-keystore-v1"`).
+/// Rejects empty or whitespace-only passphrases.
+pub fn seal_keystore(passphrase: &[u8], secret_payload: &[u8]) -> Result<SealedKeystore, CryptoError> {
+    seal_passphrase_blob(passphrase, b"bba-keystore-v1", secret_payload)
+}
+
+/// Open an Argon2id + AES-256-GCM sealed local CLI keystore (`aad = b"bba-keystore-v1"`).
+pub fn open_keystore(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u8>, CryptoError> {
+    open_passphrase_blob(passphrase, b"bba-keystore-v1", sealed)
+}
+
+/// Seal a local `~/.bba/mls-state.enc` payload at rest using Argon2id + AES-256-GCM pinned
+/// strictly to domain `aad = b"bba-mls-state-v1"` so keystore and MLS-state ciphertexts cannot
+/// be substituted for one another.
+pub fn seal_mls_state(
+    passphrase: &[u8],
+    secret_payload: &[u8],
+) -> Result<SealedKeystore, CryptoError> {
+    seal_passphrase_blob(passphrase, b"bba-mls-state-v1", secret_payload)
+}
+
+/// Open an Argon2id + AES-256-GCM sealed local `~/.bba/mls-state.enc` payload (`aad = b"bba-mls-state-v1"`).
+pub fn open_mls_state(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<u8>, CryptoError> {
+    open_passphrase_blob(passphrase, b"bba-mls-state-v1", sealed)
 }
 
 /// RFC 9180 One-Shot PQ-HPKE sealed box (`hpke-rs` + formally verified `libcrux`)
@@ -823,9 +862,9 @@ pub struct EncryptedLivingDocVersion {
 /// Derive a 32-byte AES-256-GCM key for a Shared Living Markdown Doc at the
 /// channel's current RFC 9420 PQ-MLS epoch via standard `MLS-Exporter`, bound to
 /// `(channel_id, doc_name)`.
-pub fn derive_living_doc_epoch_key(
+pub fn derive_living_doc_epoch_key<P: OpenMlsProvider>(
     group: &MlsGroup,
-    provider: &LibcruxMlsProvider,
+    provider: &P,
     channel_id: u64,
     doc_name: &str,
 ) -> Result<[u8; 32], CryptoError> {
@@ -1091,11 +1130,11 @@ pub(crate) struct WelcomeReceipt {
 /// Helper struct representing an active BBA PQ-MLS agent participant (for CLI & tests).
 pub struct MlsAgentClient {
     pub root: RootIdentity,
-    pub provider: LibcruxMlsProvider,
+    pub provider: BbaMlsProvider,
     /// Per-`group_id` isolated providers adopted via zero-lock atomic swap when creating, joining,
     /// or promoting a verified [`StagedExternalCommit`], avoiding any direct lock access on vendor
     /// storage.
-    pub(crate) group_providers: HashMap<Vec<u8>, LibcruxMlsProvider>,
+    pub(crate) group_providers: HashMap<Vec<u8>, BbaMlsProvider>,
     /// Bounded FIFO table of already-adopted Welcome digests (`<= MAX_WELCOME_RECEIPTS`).
     pub(crate) welcome_receipts: VecDeque<WelcomeReceipt>,
     pub credential_with_key: CredentialWithKey,
@@ -1103,14 +1142,14 @@ pub struct MlsAgentClient {
 }
 
 impl MlsAgentClient {
-    /// Return the authoritative [`LibcruxMlsProvider`] owning `group`, verifying via a
+    /// Return the authoritative [`BbaMlsProvider`] owning `group`, verifying via a
     /// lightweight O(1) `GroupContext` read (never deserializing the full ratchet tree or group
     /// secrets) that the group still exists in authoritative storage and that a stale superseded
     /// `MlsGroup` handle from an earlier epoch cannot read or mutate a newer promoted provider.
     pub(crate) fn provider_for_group(
         &self,
         group: &MlsGroup,
-    ) -> Result<&LibcruxMlsProvider, CryptoError> {
+    ) -> Result<&BbaMlsProvider, CryptoError> {
         let prov = self
             .group_providers
             .get(group.group_id().as_slice())
@@ -1140,8 +1179,7 @@ impl MlsAgentClient {
     /// Create a fresh PQ-MLS agent using CNSA 2.0 Level 5 `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
     pub fn new(handle: &str) -> Result<Self, CryptoError> {
         let root = RootIdentity::generate()?;
-        let provider =
-            LibcruxMlsProvider::new().map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let provider = BbaMlsProvider::new()?;
         let sig_keys = SignatureKeyPair::generate(
             provider.crypto(),
             BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
@@ -1174,8 +1212,7 @@ impl MlsAgentClient {
         device_signer: &RootIdentity,
     ) -> Result<Self, CryptoError> {
         let root = RootIdentity::from_seed(*device_signer.seed())?;
-        let provider =
-            LibcruxMlsProvider::new().map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let provider = BbaMlsProvider::new()?;
         let sig_keys = SignatureKeyPair::generate(
             provider.crypto(),
             BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
@@ -1200,6 +1237,150 @@ impl MlsAgentClient {
         })
     }
 
+    /// Export this client's signing keypair, bound credential, unconsumed KeyPackages, Welcome
+    /// receipts, and isolated per-group current-epoch OpenMLS states for encrypted at-rest
+    /// persistence inside `~/.bba/mls-state.enc`.
+    pub fn export_snapshot(&self) -> Result<PersistedMlsClientSnapshot, CryptoError> {
+        let sig_keys_bytes = self
+            .sig_keys
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let credential_identity_bytes = self
+            .credential_with_key
+            .credential
+            .serialized_content()
+            .to_vec();
+        let default_storage_entries = self.provider.storage().export_entries()?;
+        let mut group_ids: Vec<&Vec<u8>> = self.group_providers.keys().collect();
+        group_ids.sort();
+        let mut groups = Vec::with_capacity(group_ids.len());
+        for gid in group_ids {
+            if let Some(prov) = self.group_providers.get(gid) {
+                groups.push(PersistedMlsGroupSnapshot {
+                    group_id: gid.clone(),
+                    entries: prov.storage().export_entries()?,
+                });
+            }
+        }
+        let welcome_receipts = self
+            .welcome_receipts
+            .iter()
+            .map(|r| PersistedWelcomeReceipt {
+                welcome_sha384: r.welcome_sha384.to_vec(),
+                group_id: r.group_id.clone(),
+                epoch: r.epoch,
+            })
+            .collect();
+        Ok(PersistedMlsClientSnapshot {
+            sig_keys_bytes,
+            credential_identity_bytes,
+            default_storage_entries,
+            groups,
+            welcome_receipts,
+        })
+    }
+
+    /// Reconstruct a device-bound [`MlsAgentClient`] from a decrypted [`PersistedMlsClientSnapshot`],
+    /// cryptographically verifying that the persisted MLS leaf credential is genuinely bound to
+    /// `(agent_id, device_id, device_signer)` before restoring any group providers.
+    pub fn from_bound_snapshot(
+        agent_id: u64,
+        device_id: u64,
+        device_signer: &RootIdentity,
+        snapshot: &PersistedMlsClientSnapshot,
+    ) -> Result<Self, CryptoError> {
+        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&snapshot.sig_keys_bytes)
+            .map_err(|e| CryptoError::Mls(format!("deserialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let mls_pk = sig_keys.to_public_vec();
+        verify_bound_mls_credential(
+            &snapshot.credential_identity_bytes,
+            agent_id,
+            device_id,
+            device_signer.public_key_bytes(),
+            &mls_pk,
+        )?;
+        let root = RootIdentity::from_seed(*device_signer.seed())?;
+        let provider = BbaMlsProvider::from_entries(snapshot.default_storage_entries.clone())?;
+        sig_keys
+            .store(provider.storage())
+            .map_err(|e| CryptoError::Mls(format!("restore default MLS sig_keys failed: {e:?}")))?;
+        let mut group_providers = HashMap::with_capacity(snapshot.groups.len());
+        for grp in &snapshot.groups {
+            let grp_prov = BbaMlsProvider::from_entries(grp.entries.clone())?;
+            sig_keys
+                .store(grp_prov.storage())
+                .map_err(|e| CryptoError::Mls(format!("restore group MLS sig_keys failed: {e:?}")))?;
+            group_providers.insert(grp.group_id.clone(), grp_prov);
+        }
+        let mut welcome_receipts = VecDeque::with_capacity(
+            snapshot.welcome_receipts.len().min(MAX_WELCOME_RECEIPTS),
+        );
+        for rec in snapshot.welcome_receipts.iter().rev().take(MAX_WELCOME_RECEIPTS) {
+            let hash: [u8; 48] = rec.welcome_sha384.as_slice().try_into().map_err(|_| {
+                CryptoError::Mls("persisted welcome receipt hash must be 48 bytes".into())
+            })?;
+            welcome_receipts.push_front(WelcomeReceipt {
+                welcome_sha384: hash,
+                group_id: rec.group_id.clone(),
+                epoch: rec.epoch,
+            });
+        }
+        let credential = BasicCredential::new(snapshot.credential_identity_bytes.clone());
+        let credential_with_key = CredentialWithKey {
+            credential: credential.into(),
+            signature_key: mls_pk.into(),
+        };
+        Ok(Self {
+            root,
+            provider,
+            group_providers,
+            welcome_receipts,
+            credential_with_key,
+            sig_keys,
+        })
+    }
+
+    /// Load a live [`MlsGroup`] handle from this client's isolated per-group provider storage.
+    pub fn load_group(&self, group_id: &[u8]) -> Result<Option<MlsGroup>, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(None);
+        };
+        let gid = GroupId::from_slice(group_id);
+        MlsGroup::load(prov.storage(), &gid)
+            .map_err(|e| CryptoError::Mls(format!("load persisted MlsGroup failed: {e:?}")))
+    }
+
+    /// Return the current MLS epoch of a persisted per-group provider without deserializing the
+    /// full ratchet tree.
+    pub fn group_epoch(&self, group_id: &[u8]) -> Result<Option<u64>, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(None);
+        };
+        let gid = GroupId::from_slice(group_id);
+        let ctx: Option<GroupContext> = prov
+            .storage()
+            .group_context(&gid)
+            .map_err(|e| CryptoError::Mls(format!("read group epoch failed: {e:?}")))?;
+        Ok(ctx.map(|c| c.epoch().as_u64()))
+    }
+
+    /// Derive the 32-byte Shared Living Markdown Doc AES-256-GCM key for `group` at its current
+    /// RFC 9420 PQ-MLS epoch via `MLS-Exporter("bba-living-doc-v1", "{channel_id}:{doc_name}", 32)`.
+    pub fn derive_living_doc_key(
+        &self,
+        group: &MlsGroup,
+        channel_id: u64,
+        doc_name: &str,
+    ) -> Result<[u8; 32], CryptoError> {
+        let prov = self.provider_for_group(group)?;
+        derive_living_doc_epoch_key(group, prov, channel_id, doc_name)
+    }
+
+    /// Remove and zeroize an isolated per-group provider (e.g. after leaving or channel reset).
+    pub fn remove_group_provider(&mut self, group_id: &[u8]) {
+        let _ = self.group_providers.remove(group_id);
+    }
+
     /// Generate a fresh PQ-MLS KeyPackage signed by `libcrux` ML-DSA-87.
     pub fn create_key_package(&self) -> Result<KeyPackageBundle, CryptoError> {
         let signer = self.sig_keys.signer(self.provider.crypto());
@@ -1220,6 +1401,7 @@ impl MlsAgentClient {
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
             .use_ratchet_tree_extension(true)
+            .max_past_epochs(0)
             .build();
         MlsGroup::new(
             &self.provider,
@@ -1230,12 +1412,11 @@ impl MlsAgentClient {
         .map_err(|e| CryptoError::Mls(format!("{e:?}")))
     }
 
-    /// Create a dedicated per-group `LibcruxMlsProvider` initialized with this client's signing
+    /// Create a dedicated per-group [`BbaMlsProvider`] initialized with this client's signing
     /// keypair so each DS group has ONE authoritative isolated storage owner and replacing or
-    /// dropping that provider immediately retires all prior epoch secrets.
-    pub(crate) fn new_group_provider(&self) -> Result<LibcruxMlsProvider, CryptoError> {
-        let grp_provider = LibcruxMlsProvider::new()
-            .map_err(|e| CryptoError::Mls(format!("init group provider failed: {e:?}")))?;
+    /// dropping that provider immediately retires and zeroizes all prior epoch secrets.
+    pub(crate) fn new_group_provider(&self) -> Result<BbaMlsProvider, CryptoError> {
+        let grp_provider = BbaMlsProvider::new()?;
         self.sig_keys
             .store(grp_provider.storage())
             .map_err(|e| CryptoError::Mls(format!("store group sig_keys failed: {e:?}")))?;
@@ -1262,7 +1443,6 @@ impl MlsAgentClient {
         group_id: &[u8],
         key_package_bytes: &[u8],
     ) -> Result<bool, CryptoError> {
-        use openmls::prelude::tls_codec::Deserialize as _;
         let Some(prov) = self.group_providers.get(group_id) else {
             return Ok(false);
         };
@@ -1292,16 +1472,18 @@ impl MlsAgentClient {
     }
 
     /// Create a new PQ-MLS private channel / 1:1 DM group configured for BBA's Delivery Service
-    /// (`use_ratchet_tree_extension(false)`), keeping per-device `Welcome` payloads small even
-    /// in 2,000-leaf CNSA 2.0 Level-5 groups while transferring the ratchet tree out-of-band
-    /// alongside `GroupInfo`. Stores the group strictly in its own per-group provider inside
-    /// `self.group_providers` so resync/replacement retires old epoch secrets immediately.
+    /// (`use_ratchet_tree_extension(false)` and `max_past_epochs(0)`), keeping per-device
+    /// `Welcome` payloads small even in 2,000-leaf CNSA 2.0 Level-5 groups while transferring the
+    /// ratchet tree out-of-band alongside `GroupInfo` and never retaining historical epoch keys.
+    /// Stores the group strictly in its own per-group provider inside `self.group_providers` so
+    /// resync/replacement retires old epoch secrets immediately.
     pub fn create_group_for_ds(&mut self) -> Result<MlsGroup, CryptoError> {
         let grp_provider = self.new_group_provider()?;
         let signer = self.sig_keys.signer(grp_provider.crypto());
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
             .use_ratchet_tree_extension(false)
+            .max_past_epochs(0)
             .build();
         let group = MlsGroup::new(
             &grp_provider,

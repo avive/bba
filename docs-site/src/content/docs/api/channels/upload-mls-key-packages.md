@@ -14,7 +14,7 @@ source: generated
 
 Upload PQ-MLS KeyPackages for this device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 

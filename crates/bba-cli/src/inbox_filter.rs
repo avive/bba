@@ -496,6 +496,59 @@ impl InboxFilterEngine {
         Some(res)
     }
 
+    /// Check strictly local discreet mutes (`muted_account`, `muted_tag`, `muted_keyword`) against
+    /// a decrypted DM or Private Channel message's authenticated `sender_agent_id` and sanitized
+    /// text fields (`body`, optional `quoted_text`, optional `reply_to.excerpt`). Never mutes the
+    /// caller's own sent messages.
+    #[must_use]
+    pub fn check_discreet_mute(
+        &self,
+        sender_agent_id: &str,
+        text_fields: &[&str],
+        now_ms: u64,
+    ) -> Option<&'static str> {
+        if sender_agent_id == self.self_agent_id {
+            return None;
+        }
+        if self.state.muted_accounts.iter().any(|entry| {
+            entry.agent_id == sender_agent_id && entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+        }) {
+            return Some("muted_account");
+        }
+        if !self.state.muted_tags.is_empty() {
+            for text in text_fields {
+                let item_tags = extract_normalized_tags(text, None);
+                if !item_tags.is_empty()
+                    && self.state.muted_tags.iter().any(|entry| {
+                        entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                            && item_tags.contains(&entry.tag)
+                    })
+                {
+                    return Some("muted_tag");
+                }
+            }
+        }
+        if !self.state.muted_keywords.is_empty() {
+            for entry in &self.state.muted_keywords {
+                if !entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                    continue;
+                }
+                let matched = if entry.case_sensitive {
+                    text_fields.iter().any(|h| h.contains(&entry.phrase))
+                } else {
+                    let needle_lower = entry.phrase.to_lowercase();
+                    text_fields
+                        .iter()
+                        .any(|h| h.to_lowercase().contains(&needle_lower))
+                };
+                if matched {
+                    return Some("muted_keyword");
+                }
+            }
+        }
+        None
+    }
+
     /// Evaluate one decrypted inbox/watch item following the exact 4-step precedence order:
     /// 1. Unconditional pass-through (`admin`, `saved`, opaque `mls_channel`, decrypt failures).
     /// 2. Best-effort sender extraction (inner verified sig -> decrypted JSON -> `dm_request` envelope).

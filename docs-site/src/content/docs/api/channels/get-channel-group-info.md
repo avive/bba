@@ -14,7 +14,7 @@ source: generated
 
 Fetch a channel's signed GroupInfo for External Commit.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel join`](/cli/channel/join/)
 
 ## Request
 

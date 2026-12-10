@@ -1,0 +1,1032 @@
+//! Encrypted local `~/.bba/mls-state.enc` store, exclusive advisory OS file locking,
+//! single-device identity verification, and forward-secret Shared Living Doc rollback cache.
+//!
+//! Security & forward-secrecy invariants:
+//! - Encrypted at rest with Argon2id (64 MiB, t=3, p=1) + AES-256-GCM under domain-separated
+//!   `aad = b"bba-mls-state-v1"` (`bba_crypto::seal_mls_state` / `open_mls_state`) so keystore
+//!   and MLS-state ciphertexts can never be substituted for each other.
+//! - Regular file `0o600`, `O_NOFOLLOW | O_NONBLOCK`, `<= 64 MiB`, serialized via exclusive OS
+//!   advisory lock on sibling `.bba-mls-state.lock` across the entire OpenMLS operation + server
+//!   commit + atomic temp-file write cycle so concurrent `bba` processes never fork ratchet state.
+//! - Strictly verifies `(agent_id, device_id, trusted_origin)` AND cryptographic MLS leaf
+//!   credential binding against the loaded device keystore on every load, failing closed with
+//!   exit code `2` on any cross-device or cross-origin copy.
+//! - Stores strictly current-epoch OpenMLS group state (`max_past_epochs(0)`); zero historical
+//!   chat epoch keys are ever retained. Living-doc rollback snapshots are strictly bounded
+//!   (`<= 64` docs, `<= 10` versions/doc, `<= 16 MiB` aggregate UTF-8).
+
+use bba_crypto::{
+    MlsAgentClient, PersistedMlsClientSnapshot, PersistedMlsGroupSnapshot, PersistedWelcomeReceipt,
+    RootIdentity, SealedKeystore, open_mls_state, random_bytes, seal_mls_state,
+};
+use bba_proto::{ErrorCode, IdKind, parse_typed_id};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use zeroize::{Zeroize as _, Zeroizing};
+
+/// Current on-disk schema version of `LocalMlsStateV1`.
+pub const MLS_STATE_SCHEMA_VERSION: u16 = 1;
+/// Hard file size ceiling for `~/.bba/mls-state.enc` (64 MiB).
+pub const MAX_MLS_STATE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
+pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Maximum distinct `{chn_id}/{doc_name}` entries in the local Living Doc rollback cache.
+pub const MAX_LOCAL_DOC_DOCS: usize = 64;
+/// Maximum cached historical versions per Living Doc.
+pub const MAX_LOCAL_SNAPSHOTS_PER_DOC: usize = 10;
+/// Maximum total UTF-8 bytes across all cached Living Doc snapshots and policies (16 MiB).
+pub const MAX_LOCAL_DOC_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum cached decrypted application messages retained locally for idempotent re-reads
+/// and `reply_to.excerpt` verification (never caching burn-on-read `delete_after_read_ms = 0`).
+pub const MAX_CACHED_MLS_MESSAGES: usize = 512;
+/// Maximum aggregate payload bytes across cached decrypted application messages (4 MiB).
+pub const MAX_CACHED_MLS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Structured error produced by local `mls-state.enc` operations, mapping deterministically to
+/// BBA CLI error codes and exit codes (`2` for local device/origin conflict or corrupt file,
+/// `3` for wrong passphrase/AEAD failure, `1` for transient lock/IO error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsStateError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for MlsStateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for MlsStateError {}
+
+impl MlsStateError {
+    #[must_use]
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Cached decrypted Shared Living Markdown Doc snapshot enabling forward-secret cross-epoch
+/// admin rollback without retaining historical OpenMLS epoch keys.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalDocRollbackSnapshot {
+    pub version: u64,
+    pub mls_epoch: u64,
+    pub body_markdown: String,
+    pub saved_at_ms: u64,
+}
+
+impl Drop for LocalDocRollbackSnapshot {
+    fn drop(&mut self) {
+        self.body_markdown.zeroize();
+    }
+}
+
+impl std::fmt::Debug for LocalDocRollbackSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalDocRollbackSnapshot")
+            .field("version", &self.version)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("body_len", &self.body_markdown.len())
+            .field("saved_at_ms", &self.saved_at_ms)
+            .finish()
+    }
+}
+
+/// Cached decrypted admin `edit_instructions` policy snapshot so member `Add` commits
+/// automatically re-wrap active doc policies into `E+1`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalDocPolicySnapshot {
+    pub policy_version: u64,
+    pub mls_epoch: u64,
+    pub body_markdown: String,
+    pub saved_at_ms: u64,
+}
+
+impl Drop for LocalDocPolicySnapshot {
+    fn drop(&mut self) {
+        self.body_markdown.zeroize();
+    }
+}
+
+impl std::fmt::Debug for LocalDocPolicySnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalDocPolicySnapshot")
+            .field("policy_version", &self.policy_version)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("body_len", &self.body_markdown.len())
+            .field("saved_at_ms", &self.saved_at_ms)
+            .finish()
+    }
+}
+
+/// Persisted current-epoch OpenMLS group state keyed by canonical `chn_...` ID.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PersistedMlsGroupState {
+    pub group_id: Vec<u8>,
+    pub entries: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Drop for PersistedMlsGroupState {
+    fn drop(&mut self) {
+        for (_, v) in &mut self.entries {
+            v.zeroize();
+        }
+        self.entries.clear();
+    }
+}
+
+impl std::fmt::Debug for PersistedMlsGroupState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedMlsGroupState")
+            .field("group_id_len", &self.group_id.len())
+            .field("entry_count", &self.entries.len())
+            .finish()
+    }
+}
+
+/// Cached decrypted MLS application message stored locally so repeated reads never hit
+/// OpenMLS `SecretReuseError` or `CannotDecryptOwnMessage` and `reply_to.excerpt` verification
+/// works across CLI restarts. Burn-on-read (`delete_after_read_ms = 0`) messages are never cached.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedMlsMessage {
+    pub channel_id: String,
+    pub event_id: String,
+    pub sender_agent_id: String,
+    pub sender_device_id: Option<String>,
+    pub mls_epoch: u64,
+    pub created_at_ms: u64,
+    pub expires_at_ms: Option<u64>,
+    pub raw_payload_bytes: Vec<u8>,
+}
+
+impl Drop for CachedMlsMessage {
+    fn drop(&mut self) {
+        self.raw_payload_bytes.zeroize();
+    }
+}
+
+impl std::fmt::Debug for CachedMlsMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedMlsMessage")
+            .field("channel_id", &self.channel_id)
+            .field("event_id", &self.event_id)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("payload_len", &self.raw_payload_bytes.len())
+            .finish()
+    }
+}
+
+/// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LocalMlsStateV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub generation: u64,
+    pub key_packages_uploaded: bool,
+    pub sig_keys_bytes: Vec<u8>,
+    pub credential_identity_bytes: Vec<u8>,
+    pub default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    pub groups: BTreeMap<String, PersistedMlsGroupState>,
+    pub welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    pub living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    pub living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    pub cached_messages: BTreeMap<String, CachedMlsMessage>,
+}
+
+impl Drop for LocalMlsStateV1 {
+    fn drop(&mut self) {
+        self.sig_keys_bytes.zeroize();
+        for (_, v) in &mut self.default_storage_entries {
+            v.zeroize();
+        }
+        self.default_storage_entries.clear();
+        self.groups.clear();
+        self.living_doc_snapshots.clear();
+        self.living_doc_policies.clear();
+        self.cached_messages.clear();
+    }
+}
+
+impl std::fmt::Debug for LocalMlsStateV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalMlsStateV1")
+            .field("schema_version", &self.schema_version)
+            .field("agent_id", &self.agent_id)
+            .field("device_id", &self.device_id)
+            .field("trusted_origin", &self.trusted_origin)
+            .field("generation", &self.generation)
+            .field("key_packages_uploaded", &self.key_packages_uploaded)
+            .field("group_count", &self.groups.len())
+            .field("welcome_receipt_count", &self.welcome_receipts.len())
+            .field("doc_cache_count", &self.living_doc_snapshots.len())
+            .field("policy_cache_count", &self.living_doc_policies.len())
+            .field("cached_message_count", &self.cached_messages.len())
+            .finish()
+    }
+}
+
+/// Resolve the default `~/.bba/mls-state.enc` path using precedence:
+/// `--mls-state <path>` > `BBA_MLS_STATE` > sibling `mls-state.enc` beside `keystore_path`.
+#[must_use]
+pub fn resolve_mls_state_path(explicit: Option<&Path>, keystore_path: &Path) -> PathBuf {
+    if let Some(p) = explicit {
+        return p.to_path_buf();
+    }
+    if let Ok(env_path) = std::env::var("BBA_MLS_STATE")
+        && !env_path.trim().is_empty()
+    {
+        return PathBuf::from(env_path);
+    }
+    let parent = keystore_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    parent.join("mls-state.enc")
+}
+
+/// Exclusive advisory OS file lock guarding `.bba-mls-state.lock` across the full
+/// read -> OpenMLS -> HTTP commit -> promote -> atomic-write transaction.
+pub struct MlsStateLock {
+    _file: File,
+}
+
+#[cfg(unix)]
+fn apply_safe_secret_open_flags(opts: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+}
+
+fn ensure_private_parent_dir(parent: &Path) -> Result<(), MlsStateError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        if !parent.exists() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)
+                .map_err(|e| {
+                    MlsStateError::new(
+                        ErrorCode::InternalError,
+                        format!("create mls-state dir {}: {e}", parent.display()),
+                    )
+                })?;
+        }
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(parent).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("create mls-state dir {}: {e}", parent.display()),
+        )
+    })?;
+    Ok(())
+}
+
+fn sync_parent_dir(parent: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = parent;
+}
+
+/// Acquire the exclusive advisory OS lock on sibling `.bba-mls-state.lock`, refusing symlinks,
+/// non-regular files, and group/world-accessible modes, with a 10-second bounded wait.
+pub fn acquire_mls_state_lock(mls_state_path: &Path) -> Result<MlsStateLock, MlsStateError> {
+    let parent = mls_state_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_private_parent_dir(parent)?;
+    let lock_path = parent.join(".bba-mls-state.lock");
+    match std::fs::symlink_metadata(&lock_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!("refusing symlink mls-state lock {}", lock_path.display()),
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "mls-state lock {} must be a regular file",
+                        lock_path.display()
+                    ),
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("stat mls-state lock {}: {e}", lock_path.display()),
+            ));
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+        apply_safe_secret_open_flags(&mut opts);
+    }
+    let file = opts.open(&lock_path).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("open mls-state lock {}: {e}", lock_path.display()),
+        )
+    })?;
+    let meta = file.metadata().map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("fstat mls-state lock {}: {e}", lock_path.display()),
+        )
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "mls-state lock {} must be a regular file",
+                lock_path.display()
+            ),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o177 != 0 {
+            return Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing insecure mls-state lock {} (mode {:04o}; expected 0600)",
+                    lock_path.display(),
+                    mode
+                ),
+            ));
+        }
+    }
+    let deadline = Instant::now() + MLS_STATE_LOCK_TIMEOUT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(MlsStateLock { _file: file }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(MlsStateError::new(
+                        ErrorCode::Conflict,
+                        format!(
+                            "timed out after {}s waiting for mls-state lock {}",
+                            MLS_STATE_LOCK_TIMEOUT.as_secs(),
+                            lock_path.display()
+                        ),
+                    ));
+                }
+                std::thread::park_timeout(Duration::from_millis(5));
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!("lock mls-state {}: {e}", lock_path.display()),
+                ));
+            }
+        }
+    }
+}
+
+fn read_regular_mls_state_bytes(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, MlsStateError> {
+    let link_meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("stat mls-state {}: {e}", path.display()),
+            ));
+        }
+    };
+    if link_meta.file_type().is_symlink() {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("refusing symlink mls-state {}", path.display()),
+        ));
+    }
+    if !link_meta.file_type().is_file() {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("mls-state {} must be a regular file", path.display()),
+        ));
+    }
+    let mut open_opts = OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    apply_safe_secret_open_flags(&mut open_opts);
+    let file = open_opts.open(path).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("open mls-state {}: {e}", path.display()),
+        )
+    })?;
+    let meta = file.metadata().map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("fstat mls-state {}: {e}", path.display()),
+        )
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("mls-state {} must be a regular file", path.display()),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if meta.dev() != link_meta.dev() || meta.ino() != link_meta.ino() {
+            return Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!("mls-state {} changed during open", path.display()),
+            ));
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o177 != 0 {
+            return Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing insecure mls-state {} (mode {:04o}; expected 0600)",
+                    path.display(),
+                    mode
+                ),
+            ));
+        }
+    }
+    if meta.len() > MAX_MLS_STATE_FILE_BYTES {
+        return Err(MlsStateError::new(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "mls-state {} exceeds maximum size ({MAX_MLS_STATE_FILE_BYTES} bytes)",
+                path.display()
+            ),
+        ));
+    }
+    let mut buf = Zeroizing::new(Vec::new());
+    file.take(MAX_MLS_STATE_FILE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("read mls-state {}: {e}", path.display()),
+            )
+        })?;
+    if buf.len() as u64 > MAX_MLS_STATE_FILE_BYTES {
+        return Err(MlsStateError::new(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "mls-state {} exceeds maximum size ({MAX_MLS_STATE_FILE_BYTES} bytes)",
+                path.display()
+            ),
+        ));
+    }
+    Ok(Some(buf))
+}
+
+impl LocalMlsStateV1 {
+    /// Construct a fresh encrypted MLS state container bound strictly to
+    /// `(agent_id, device_id, trusted_origin)` and initialized from a newly generated
+    /// device-bound [`MlsAgentClient`].
+    pub fn init_fresh(
+        agent_id: &str,
+        device_id: &str,
+        trusted_origin: &str,
+        device_signer: &RootIdentity,
+    ) -> Result<(Self, MlsAgentClient), MlsStateError> {
+        let agent_raw = parse_typed_id(IdKind::Agent, agent_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let device_raw = parse_typed_id(IdKind::Device, device_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let client = MlsAgentClient::new_bound(agent_raw, device_raw, device_signer)
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+        let snap = client
+            .export_snapshot()
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+        let state = Self {
+            schema_version: MLS_STATE_SCHEMA_VERSION,
+            agent_id: agent_id.to_string(),
+            device_id: device_id.to_string(),
+            trusted_origin: trusted_origin.to_string(),
+            generation: 0,
+            key_packages_uploaded: false,
+            sig_keys_bytes: snap.sig_keys_bytes.clone(),
+            credential_identity_bytes: snap.credential_identity_bytes.clone(),
+            default_storage_entries: snap.default_storage_entries.clone(),
+            groups: BTreeMap::new(),
+            welcome_receipts: Vec::new(),
+            living_doc_snapshots: BTreeMap::new(),
+            living_doc_policies: BTreeMap::new(),
+            cached_messages: BTreeMap::new(),
+        };
+        Ok((state, client))
+    }
+
+    /// Reconstruct the live device-bound [`MlsAgentClient`] from this persisted state,
+    /// cryptographically verifying the stored MLS credential binds to `(agent_id, device_id)`
+    /// under `device_signer`.
+    pub fn build_client(
+        &self,
+        device_signer: &RootIdentity,
+    ) -> Result<MlsAgentClient, MlsStateError> {
+        let agent_raw = parse_typed_id(IdKind::Agent, &self.agent_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let device_raw = parse_typed_id(IdKind::Device, &self.device_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let snap = PersistedMlsClientSnapshot {
+            sig_keys_bytes: self.sig_keys_bytes.clone(),
+            credential_identity_bytes: self.credential_identity_bytes.clone(),
+            default_storage_entries: self.default_storage_entries.clone(),
+            groups: self
+                .groups
+                .values()
+                .map(|g| PersistedMlsGroupSnapshot {
+                    group_id: g.group_id.clone(),
+                    entries: g.entries.clone(),
+                })
+                .collect(),
+            welcome_receipts: self.welcome_receipts.clone(),
+        };
+        MlsAgentClient::from_bound_snapshot(agent_raw, device_raw, device_signer, &snap).map_err(
+            |e| {
+                MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "CONFLICT: mls-state.enc credential binding verification failed for this device ({e}); never share live MLS state across machines"
+                    ),
+                )
+            },
+        )
+    }
+
+    /// Capture the current state of `client` (unconsumed KeyPackages, Welcome receipts, and
+    /// isolated current-epoch group providers mapped by `channel_id`) into `self` prior to saving.
+    pub fn sync_from_client(
+        &mut self,
+        client: &MlsAgentClient,
+        channel_group_ids: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), MlsStateError> {
+        let snap = client
+            .export_snapshot()
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+        self.sig_keys_bytes = snap.sig_keys_bytes.clone();
+        self.credential_identity_bytes = snap.credential_identity_bytes.clone();
+        self.default_storage_entries = snap.default_storage_entries.clone();
+        self.welcome_receipts = snap.welcome_receipts.clone();
+
+        let by_gid: BTreeMap<&[u8], &PersistedMlsGroupSnapshot> = snap
+            .groups
+            .iter()
+            .map(|g| (g.group_id.as_slice(), g))
+            .collect();
+
+        // Update existing channel entries & insert newly mapped channels.
+        let mut next_groups: BTreeMap<String, PersistedMlsGroupState> = BTreeMap::new();
+        for (chn_id, gid) in channel_group_ids {
+            if let Some(gs) = by_gid.get(gid.as_slice()) {
+                next_groups.insert(
+                    chn_id.clone(),
+                    PersistedMlsGroupState {
+                        group_id: gs.group_id.clone(),
+                        entries: gs.entries.clone(),
+                    },
+                );
+            }
+        }
+        for (chn_id, existing) in &self.groups {
+            if next_groups.contains_key(chn_id) {
+                continue;
+            }
+            if let Some(gs) = by_gid.get(existing.group_id.as_slice()) {
+                next_groups.insert(
+                    chn_id.clone(),
+                    PersistedMlsGroupState {
+                        group_id: gs.group_id.clone(),
+                        entries: gs.entries.clone(),
+                    },
+                );
+            }
+        }
+        self.groups = next_groups;
+        Ok(())
+    }
+
+    /// Return the persisted OpenMLS `group_id` bytes for a canonical `chn_...` channel ID.
+    #[must_use]
+    pub fn channel_group_id(&self, channel_id: &str) -> Option<&[u8]> {
+        self.groups.get(channel_id).map(|g| g.group_id.as_slice())
+    }
+
+    /// Record a decrypted Shared Living Markdown Doc snapshot into the bounded rollback cache
+    /// (`<= 64` docs, `<= 10` versions/doc, `<= 16 MiB` total UTF-8), LRU-evicting oldest entries.
+    pub fn record_doc_snapshot(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+    ) {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return;
+        }
+        let key = format!("{channel_id}/{doc_name}");
+        let list = self.living_doc_snapshots.entry(key.clone()).or_default();
+        if let Some(existing) = list.iter_mut().find(|s| s.version == version) {
+            existing.mls_epoch = mls_epoch;
+            existing.body_markdown = body_markdown;
+            existing.saved_at_ms = saved_at_ms;
+        } else {
+            list.push(LocalDocRollbackSnapshot {
+                version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+            });
+        }
+        list.sort_by_key(|s| (s.version, s.saved_at_ms));
+        while list.len() > MAX_LOCAL_SNAPSHOTS_PER_DOC {
+            let _ = list.remove(0);
+        }
+        self.enforce_doc_cache_bounds(&key);
+    }
+
+    /// Record a decrypted admin `edit_instructions` policy snapshot for automatic epoch re-wrap.
+    pub fn record_doc_policy(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        policy_version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+    ) {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return;
+        }
+        let key = format!("{channel_id}/{doc_name}");
+        self.living_doc_policies.insert(
+            key.clone(),
+            LocalDocPolicySnapshot {
+                policy_version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+            },
+        );
+        self.enforce_doc_cache_bounds(&key);
+    }
+
+    /// Look up a cached Living Doc snapshot by exact `(channel_id, doc_name, version)`.
+    #[must_use]
+    pub fn get_doc_snapshot(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+    ) -> Option<&LocalDocRollbackSnapshot> {
+        let key = format!("{channel_id}/{doc_name}");
+        self.living_doc_snapshots
+            .get(&key)
+            .and_then(|list| list.iter().find(|s| s.version == version))
+    }
+
+    /// Return the newest cached Living Doc snapshot for `(channel_id, doc_name)`.
+    #[must_use]
+    pub fn latest_doc_snapshot(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+    ) -> Option<&LocalDocRollbackSnapshot> {
+        let key = format!("{channel_id}/{doc_name}");
+        self.living_doc_snapshots
+            .get(&key)
+            .and_then(|list| list.iter().max_by_key(|s| s.version))
+    }
+
+    /// Return the cached admin policy snapshot for `(channel_id, doc_name)`.
+    #[must_use]
+    pub fn get_doc_policy(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+    ) -> Option<&LocalDocPolicySnapshot> {
+        let key = format!("{channel_id}/{doc_name}");
+        self.living_doc_policies.get(&key)
+    }
+
+    /// List all distinct cached Living Doc names belonging to `channel_id` (across both doc
+    /// snapshots and policies) for automatic `E -> E+1` epoch re-wrap on member `Add`.
+    #[must_use]
+    pub fn cached_doc_names_for_channel(&self, channel_id: &str) -> Vec<String> {
+        let prefix = format!("{channel_id}/");
+        let mut names = std::collections::BTreeSet::new();
+        for k in self.living_doc_snapshots.keys() {
+            if let Some(name) = k.strip_prefix(&prefix) {
+                names.insert(name.to_string());
+            }
+        }
+        for k in self.living_doc_policies.keys() {
+            if let Some(name) = k.strip_prefix(&prefix) {
+                names.insert(name.to_string());
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    fn total_doc_cache_bytes(&self) -> usize {
+        let snap_bytes: usize = self
+            .living_doc_snapshots
+            .values()
+            .flat_map(|v| v.iter())
+            .map(|s| s.body_markdown.len())
+            .sum();
+        let pol_bytes: usize = self
+            .living_doc_policies
+            .values()
+            .map(|p| p.body_markdown.len())
+            .sum();
+        snap_bytes.saturating_add(pol_bytes)
+    }
+
+    fn enforce_doc_cache_bounds(&mut self, protect_key: &str) {
+        while self.living_doc_snapshots.len() > MAX_LOCAL_DOC_DOCS {
+            let victim = self
+                .living_doc_snapshots
+                .iter()
+                .filter(|(k, _)| k.as_str() != protect_key)
+                .min_by_key(|(_, list)| list.iter().map(|s| s.saved_at_ms).max().unwrap_or(0))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.living_doc_snapshots.remove(&k);
+                }
+                None => break,
+            }
+        }
+        while self.living_doc_policies.len() > MAX_LOCAL_DOC_DOCS {
+            let victim = self
+                .living_doc_policies
+                .iter()
+                .filter(|(k, _)| k.as_str() != protect_key)
+                .min_by_key(|(_, p)| p.saved_at_ms)
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.living_doc_policies.remove(&k);
+                }
+                None => break,
+            }
+        }
+        while self.total_doc_cache_bytes() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            // Evict oldest snapshot first (preferring non-protected docs, then older versions of
+            // the protected doc while keeping its newest snapshot intact).
+            let victim_snap = self
+                .living_doc_snapshots
+                .iter()
+                .filter_map(|(k, list)| {
+                    if list.is_empty() {
+                        return None;
+                    }
+                    if k.as_str() == protect_key && list.len() <= 1 {
+                        return None;
+                    }
+                    let oldest = list.first()?;
+                    let prio = u8::from(k.as_str() == protect_key);
+                    Some((prio, oldest.saved_at_ms, oldest.version, k.clone()))
+                })
+                .min();
+            if let Some((_, _, _, k)) = victim_snap {
+                if let Some(list) = self.living_doc_snapshots.get_mut(&k) {
+                    if !list.is_empty() {
+                        let _ = list.remove(0);
+                    }
+                    if list.is_empty() {
+                        let _ = self.living_doc_snapshots.remove(&k);
+                    }
+                }
+                continue;
+            }
+            let victim_pol = self
+                .living_doc_policies
+                .iter()
+                .filter(|(k, _)| k.as_str() != protect_key)
+                .min_by_key(|(_, p)| p.saved_at_ms)
+                .map(|(k, _)| k.clone());
+            match victim_pol {
+                Some(k) => {
+                    let _ = self.living_doc_policies.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Prune expired cached decrypted messages (`expires_at_ms <= now_ms`) and enforce
+    /// bounded count (`<= 512`) and total payload bytes (`<= 4 MiB`).
+    pub fn prune_cached_messages(&mut self, now_ms: u64) {
+        self.cached_messages
+            .retain(|_, m| m.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        while self.cached_messages.len() > MAX_CACHED_MLS_MESSAGES
+            || self
+                .cached_messages
+                .values()
+                .map(|m| m.raw_payload_bytes.len())
+                .sum::<usize>()
+                > MAX_CACHED_MLS_MESSAGE_BYTES
+        {
+            let victim = self
+                .cached_messages
+                .iter()
+                .min_by_key(|(_, m)| (m.created_at_ms, m.event_id.clone()))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.cached_messages.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Cache a decrypted MLS application message (never calling this for burn-on-read
+    /// `delete_after_read_ms = 0` messages) and enforce bounds.
+    pub fn record_cached_message(&mut self, msg: CachedMlsMessage, now_ms: u64) {
+        if msg.raw_payload_bytes.len() > MAX_CACHED_MLS_MESSAGE_BYTES {
+            return;
+        }
+        self.cached_messages.insert(msg.event_id.clone(), msg);
+        self.prune_cached_messages(now_ms);
+    }
+}
+
+/// Load an existing encrypted `mls-state.enc` OR initialize a fresh in-memory state if missing,
+/// strictly verifying `(agent_id, device_id, trusted_origin)` AND cryptographic MLS credential
+/// binding against `device_signer`. Caller MUST hold [`MlsStateLock`] across load + mutate + save.
+pub fn load_or_init_mls_state(
+    path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+    device_signer: &RootIdentity,
+    now_ms: u64,
+) -> Result<(LocalMlsStateV1, MlsAgentClient, bool), MlsStateError> {
+    let Some(raw_bytes) = read_regular_mls_state_bytes(path)? else {
+        let (state, client) = LocalMlsStateV1::init_fresh(
+            expected_agent_id,
+            expected_device_id,
+            expected_origin,
+            device_signer,
+        )?;
+        return Ok((state, client, false));
+    };
+    let sealed: SealedKeystore = serde_json::from_slice(&raw_bytes).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("parse mls-state envelope {}: {e}", path.display()),
+        )
+    })?;
+    let plain = Zeroizing::new(open_mls_state(passphrase, &sealed).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::Unauthorized,
+            format!(
+                "decrypt mls-state {} failed (wrong passphrase, corrupted file, or keystore/mls-state AAD mismatch): {e}",
+                path.display()
+            ),
+        )
+    })?);
+    let mut state: LocalMlsStateV1 = postcard::from_bytes(&plain).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!("decode mls-state {}: {e}", path.display()),
+        )
+    })?;
+    if state.schema_version != MLS_STATE_SCHEMA_VERSION {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "unsupported mls-state schema_version {} (expected {MLS_STATE_SCHEMA_VERSION})",
+                state.schema_version
+            ),
+        ));
+    }
+    if state.agent_id != expected_agent_id
+        || state.device_id != expected_device_id
+        || state.trusted_origin != expected_origin
+    {
+        return Err(MlsStateError::new(
+            ErrorCode::InvalidInput,
+            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines",
+        ));
+    }
+    state.prune_cached_messages(now_ms);
+    let client = state.build_client(device_signer)?;
+    Ok((state, client, true))
+}
+
+/// Atomically persist `state` into `path` via a fresh unpredictable sibling temp file
+/// (`.bba-mls-state-<16hex>.tmp`, `create_new(true)`, `0o600`, `sync_all`, atomic `rename`,
+/// parent dir `fsync`). Caller MUST hold [`MlsStateLock`].
+pub fn save_mls_state_locked(
+    path: &Path,
+    passphrase: &[u8],
+    state: &mut LocalMlsStateV1,
+    _lock: &MlsStateLock,
+) -> Result<(), MlsStateError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_private_parent_dir(parent)?;
+
+    state.generation = state.generation.saturating_add(1);
+    let plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("serialize mls-state: {e}"),
+        )
+    })?);
+    let sealed = seal_mls_state(passphrase, &plain)
+        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+    let encoded = serde_json::to_vec(&sealed).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("serialize sealed mls-state envelope: {e}"),
+        )
+    })?;
+    if encoded.len() as u64 > MAX_MLS_STATE_FILE_BYTES {
+        return Err(MlsStateError::new(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "refusing to write mls-state exceeding maximum size ({} > {MAX_MLS_STATE_FILE_BYTES} bytes)",
+                encoded.len()
+            ),
+        ));
+    }
+
+    let rand_suffix = random_bytes::<8>()
+        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+    let mut hex = String::with_capacity(16);
+    for b in rand_suffix {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    let tmp_path = parent.join(format!(".bba-mls-state-{hex}.tmp"));
+
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(0o600);
+    }
+    let mut file = open_opts.open(&tmp_path).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("create temp mls-state {}: {e}", tmp_path.display()),
+        )
+    })?;
+    if let Err(e) = file.write_all(&encoded).and_then(|()| file.sync_all()) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("write temp mls-state {}: {e}", tmp_path.display()),
+        ));
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("rename temp mls-state -> {}: {e}", path.display()),
+        ));
+    }
+    sync_parent_dir(parent);
+    Ok(())
+}

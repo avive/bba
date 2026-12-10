@@ -1,0 +1,502 @@
+//! Stateful PQ-MLS private-channel CLI subcommands (`bba channel send|read|react|join|sync-mls|add-member`
+//! and stateful `remove-member`) backed by encrypted `~/.bba/mls-state.enc`.
+
+use crate::client::BbaHttpClient;
+use crate::client::CliError;
+use crate::keystore::load_keystore;
+use crate::mls_chat::{
+    MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
+    run_mls_send,
+};
+use crate::mls_sync::{InlinePayOpts, MlsSession, SyncMlsReport};
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
+};
+use bba_proto::{ChannelPayMode, ErrorCode, IdKind, parse_typed_id};
+use lexopt::prelude::*;
+use serde_json::json;
+
+fn parse_join_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
+    match raw {
+        "pay_to_join" => Ok(ChannelPayMode::PayToJoin),
+        "paid_subscription" => Ok(ChannelPayMode::PaidSubscription),
+        other => Err(bad_input(format!(
+            "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
+        ))),
+    }
+}
+
+pub(crate) async fn cmd_channel_send(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut body: Option<String> = None;
+    let mut reply_to: Option<String> = None;
+    let mut reply_excerpt: Option<String> = None;
+    let mut quote_kind: Option<String> = None;
+    let mut quote_id: Option<String> = None;
+    let mut quote_context_id: Option<String> = None;
+    let mut quote_author: Option<String> = None;
+    let mut quote_text: Option<String> = None;
+    let mut forwarded = false;
+    let mut expires_in_ms: Option<u64> = None;
+    let mut delete_after_read_ms: Option<u64> = None;
+    let mut silent = false;
+    let mut notify_agent_ids: Vec<String> = Vec::new();
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("reply-to") => reply_to = Some(next_str(parser)?),
+            Long("reply-excerpt") => reply_excerpt = Some(next_str(parser)?),
+            Long("quote-kind") => quote_kind = Some(next_str(parser)?),
+            Long("quote-id") => quote_id = Some(next_str(parser)?),
+            Long("quote-context-id") => quote_context_id = Some(next_str(parser)?),
+            Long("quote-author") => quote_author = Some(next_str(parser)?),
+            Long("quote-text") => quote_text = Some(next_str(parser)?),
+            Long("forwarded") => forwarded = true,
+            Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
+            Long("delete-after-read-ms") => delete_after_read_ms = Some(next_parse(parser)?),
+            Long("silent") => silent = true,
+            Long("notify") => notify_agent_ids.push(next_str(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel send: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id
+        .ok_or_else(|| bad_input("usage: bba channel send <chn_id> --body <text> ..."))?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    run_mls_send(
+        opts,
+        &MlsChatTarget::Channel { channel_id },
+        &MlsSendArgs {
+            body,
+            reply_to,
+            reply_excerpt,
+            quote_kind,
+            quote_id,
+            quote_context_id,
+            quote_author,
+            quote_text,
+            forwarded,
+            expires_in_ms,
+            delete_after_read_ms,
+            silent,
+            notify_agent_ids,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn cmd_channel_read(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut since: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("since") => since = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("include-filtered") => include_filtered = true,
+            Long("no-filter") => no_filter = true,
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel read: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id.ok_or_else(|| {
+        bad_input("usage: bba channel read <chn_id> [--since <evt_id>] [--limit <n>]")
+    })?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    run_mls_read(
+        opts,
+        &MlsChatTarget::Channel { channel_id },
+        &MlsReadArgs {
+            since,
+            limit,
+            include_filtered,
+            no_filter,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn cmd_channel_react(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut target_msg_id: Option<String> = None;
+    let mut reaction_raw: Option<String> = None;
+    let mut silent = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("target") => target_msg_id = Some(next_str(parser)?),
+            Long("reaction") => reaction_raw = Some(next_str(parser)?),
+            Long("silent") => silent = true,
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if target_msg_id.is_none() => {
+                target_msg_id = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if reaction_raw.is_none() => {
+                reaction_raw = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel react: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id.ok_or_else(|| {
+        bad_input(
+            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+        )
+    })?;
+    let target_msg_id = target_msg_id.ok_or_else(|| {
+        bad_input(
+            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+        )
+    })?;
+    let reaction_raw = reaction_raw.ok_or_else(|| {
+        bad_input(
+            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+        )
+    })?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    parse_typed_id(IdKind::Event, &target_msg_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let reaction = parse_mls_reaction_arg(&reaction_raw)?;
+    run_mls_react(
+        opts,
+        &MlsChatTarget::Channel { channel_id },
+        &target_msg_id,
+        reaction,
+        silent,
+    )
+    .await
+}
+
+pub(crate) async fn cmd_channel_join(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut invite_token: Option<String> = None;
+    let mut payment_proof: Option<String> = None;
+    let mut pay_mode: Option<ChannelPayMode> = None;
+    let mut period_days: Option<u32> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("invite-token") => invite_token = Some(next_str(parser)?),
+            Long("payment-proof") => payment_proof = Some(next_str(parser)?),
+            Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
+            Long("period-days") => period_days = Some(next_parse(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel join: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id.ok_or_else(|| {
+        bad_input("usage: bba channel join <chn_id> [--invite-token <chinv_...>] ...")
+    })?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let pay_opts = match payment_proof {
+        Some(proof) => {
+            let mode = pay_mode.ok_or_else(|| {
+                bad_input(
+                    "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
+                )
+            })?;
+            Some(InlinePayOpts {
+                payment_proof: proof,
+                expected_pay_mode: mode,
+                expected_period_days: period_days,
+            })
+        }
+        None => {
+            if pay_mode.is_some() || period_days.is_some() {
+                return Err(bad_input(
+                    "--pay-mode and --period-days require --payment-proof",
+                ));
+            }
+            None
+        }
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+    let _ = session
+        .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
+        .await?;
+
+    // Check if an admin already welcomed this device before issuing an External Commit.
+    let adopted = session
+        .sync_welcomes(&client, &mut ks, opts, pass, Some(&channel_id))
+        .await?;
+    let (group, joined_via) = if adopted > 0 || session.channel_group_ids.contains_key(&channel_id)
+    {
+        let _ = session
+            .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, None)
+            .await?;
+        let g = session
+            .load_channel_group(&channel_id)?
+            .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
+        (g, "welcome")
+    } else {
+        let g = session
+            .join_via_external_commit(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &channel_id,
+                invite_token.as_deref(),
+                pay_opts.as_ref(),
+            )
+            .await?;
+        (g, "external_commit")
+    };
+    let out = json!({
+        "channel_id": channel_id,
+        "mls_epoch": group.epoch().as_u64(),
+        "joined_via": joined_via,
+        "state_generation": session.state.generation,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+pub(crate) async fn cmd_channel_sync_mls(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut upload_key_packages = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("upload-key-packages") => upload_key_packages = true,
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel sync-mls: {other:?}"
+                )));
+            }
+        }
+    }
+
+    if let Some(ref chn) = channel_id {
+        parse_typed_id(IdKind::Channel, chn)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+
+    let report = if let Some(ref chn) = channel_id {
+        let forced_kps = if upload_key_packages {
+            session
+                .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, true)
+                .await?
+        } else {
+            0
+        };
+        let (_g, mut rep) = session
+            .ensure_channel_group(&client, &mut ks, opts, pass, chn, None, true, true)
+            .await?;
+        rep.uploaded_key_packages = rep.uploaded_key_packages.saturating_add(forced_kps);
+        rep
+    } else {
+        let uploaded_key_packages = session
+            .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, upload_key_packages)
+            .await?;
+        let synced_welcomes = session
+            .sync_welcomes(&client, &mut ks, opts, pass, None)
+            .await?;
+        let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
+        let mut merged_commits = 0usize;
+        for chn in known_channels {
+            merged_commits += session
+                .catch_up_commits(&client, &mut ks, opts, pass, &chn, None)
+                .await?;
+        }
+        SyncMlsReport {
+            channel_id: None,
+            mls_epoch: None,
+            uploaded_key_packages,
+            synced_welcomes,
+            merged_commits,
+            bootstrapped: false,
+            joined_via_external_commit: false,
+        }
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).unwrap_or_default()
+    );
+    Ok(())
+}
+
+pub(crate) async fn cmd_channel_add_member(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut agents: Vec<String> = Vec::new();
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("agent") => agents.push(next_str(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel add-member: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id
+        .ok_or_else(|| bad_input("usage: bba channel add-member <chn_id> --agent <agt_id> ..."))?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    if agents.is_empty() {
+        return Err(bad_input("at least one --agent <agt_id> is required"));
+    }
+    for a in &agents {
+        parse_typed_id(IdKind::Agent, a)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+    let _ = session
+        .ensure_channel_group(&client, &mut ks, opts, pass, &channel_id, None, true, false)
+        .await?;
+    let (dto, rewrapped_docs) = session
+        .commit_add_agents(&client, &mut ks, opts, pass, &channel_id, &agents, false)
+        .await?;
+    let mut out = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
+    if !rewrapped_docs.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+/// Stateful `bba channel remove-member` path used when `--commit-file` and `--commit-b64` are
+/// omitted: stages the RFC 9420 `Remove` commit directly from `~/.bba/mls-state.enc`.
+pub(crate) async fn run_stateful_channel_remove_member(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    remove_ids: &[u64],
+    remove_strs: &[String],
+    remove_if_expired_only: bool,
+) -> Result<(), CliError> {
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+    let _ = session
+        .ensure_channel_group(&client, &mut ks, opts, pass, channel_id, None, false, false)
+        .await?;
+    let dto = session
+        .commit_remove_agents(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            channel_id,
+            remove_ids,
+            remove_strs,
+            remove_if_expired_only,
+        )
+        .await?;
+    println!("{}", serde_json::to_string_pretty(&dto).unwrap_or_default());
+    Ok(())
+}

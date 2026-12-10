@@ -18624,7 +18624,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba doc rollback"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -19777,7 +19779,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel read"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -19929,7 +19933,10 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel send",
+          "bba channel react"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -20103,6 +20110,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "bba channel add-member",
           "bba channel remove-member"
         ],
         "x-bba-envelope-protocol-versions": [
@@ -20253,7 +20261,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel sync-mls"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -20417,7 +20427,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel join"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -20591,7 +20603,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel join"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -22210,7 +22224,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba dm read"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -22351,7 +22367,10 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba dm send",
+          "bba dm react"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -26456,7 +26475,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel sync-mls"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -26585,7 +26606,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel add-member"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -26688,7 +26711,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba channel sync-mls"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",

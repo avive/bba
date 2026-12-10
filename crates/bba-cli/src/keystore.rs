@@ -8,10 +8,10 @@
 //! `create_new(true)` at `0o600` and `sync_all()` before atomic rename.
 
 use bba_crypto::{
-    open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes, DeviceKeyMaterial, PqHpkeBox,
-    RootIdentity, SealedKeystore, ML_DSA_87_SEED_BYTES,
+    DeviceKeyMaterial, ML_DSA_87_SEED_BYTES, PqHpkeBox, RootIdentity, SealedKeystore,
+    open_keystore, random_bytes, seal_keystore, serde_b64_or_bytes,
 };
-use bba_proto::{format_typed_id, parse_typed_id, CipherSuiteId, IdKind};
+use bba_proto::{CipherSuiteId, IdKind, format_typed_id, parse_typed_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -58,11 +58,23 @@ fn canonicalize_rfq_key_id(rfq_id: &str) -> String {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EphemeralRfqKey {
     pub cipher_suite: CipherSuiteId,
-    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_b64_or_bytes"
+    )]
     pub key_seed: Vec<u8>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_b64_or_bytes"
+    )]
     pub private_key: Vec<u8>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "serde_b64_or_bytes")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "serde_b64_or_bytes"
+    )]
     pub public_key: Vec<u8>,
     pub expires_at_ms: u64,
 }
@@ -185,7 +197,11 @@ pub fn normalize_server_origin(server_url: &str) -> String {
     let trimmed = server_url.trim().trim_end_matches('/');
     if let Some((scheme, rest)) = trimmed.split_once("://") {
         let authority = rest.split('/').next().unwrap_or(rest);
-        format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase())
+        format!(
+            "{}://{}",
+            scheme.to_ascii_lowercase(),
+            authority.to_ascii_lowercase()
+        )
     } else {
         trimmed.to_ascii_lowercase()
     }
@@ -194,11 +210,9 @@ pub fn normalize_server_origin(server_url: &str) -> String {
 impl LocalKeystoreState {
     pub fn generate(device_label: impl Into<String>) -> Result<Self, String> {
         let root = RootIdentity::generate().map_err(|e| e.to_string())?;
-        let device = DeviceKeyMaterial::generate(
-            device_label,
-            CipherSuiteId::HpkeXwingChaCha20Poly1305,
-        )
-        .map_err(|e| e.to_string())?;
+        let device =
+            DeviceKeyMaterial::generate(device_label, CipherSuiteId::HpkeXwingChaCha20Poly1305)
+                .map_err(|e| e.to_string())?;
         Ok(Self {
             root_seed: Some(*root.seed()),
             device,
@@ -558,6 +572,12 @@ impl LocalKeystoreState {
 }
 
 impl LocalKeystoreState {
+    /// Return the persistently bound trusted server origin (`scheme://host[:port]`) if set.
+    #[must_use]
+    pub fn trusted_origin_str(&self) -> Option<&str> {
+        self.trusted_origin.as_deref()
+    }
+
     pub fn root_identity(&self) -> Result<RootIdentity, String> {
         let seed = self
             .root_seed
@@ -695,10 +715,12 @@ fn read_regular_secret_bytes(
 /// FIFOs/directories, TOCTOU swaps, oversize files, group/world-readable modes, or blank text.
 pub fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>, String> {
     let bytes = read_regular_secret_bytes(path, MAX_PASSPHRASE_FILE_BYTES, "passphrase file")?;
-    let raw = Zeroizing::new(
-        String::from_utf8(bytes.to_vec())
-            .map_err(|_| format!("passphrase file {} must contain valid UTF-8", path.display()))?,
-    );
+    let raw = Zeroizing::new(String::from_utf8(bytes.to_vec()).map_err(|_| {
+        format!(
+            "passphrase file {} must contain valid UTF-8",
+            path.display()
+        )
+    })?);
     let trimmed = Zeroizing::new(raw.trim_end_matches(['\r', '\n']).to_string());
     if trimmed.trim().is_empty() {
         return Err("passphrase file must not be empty or whitespace-only".into());
@@ -1025,8 +1047,8 @@ pub fn create_keystore_new(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let tmp_path = write_temp_keystore(parent, passphrase, state)
-        .map_err(CreateKeystoreError::Other)?;
+    let tmp_path =
+        write_temp_keystore(parent, passphrase, state).map_err(CreateKeystoreError::Other)?;
 
     // `hard_link` atomically fails with `AlreadyExists` if another process created `path`
     // concurrently — unlike `rename`, it NEVER silently replaces an existing keystore.
@@ -1116,7 +1138,8 @@ pub fn compact_legacy_keystore(
     let original_bytes = std::fs::symlink_metadata(path)
         .map_err(|e| format!("stat keystore {}: {e}", path.display()))?
         .len();
-    let mut state = load_keystore_unlocked_with_cap(path, passphrase, MAX_LEGACY_KEYSTORE_FILE_BYTES)?;
+    let mut state =
+        load_keystore_unlocked_with_cap(path, passphrase, MAX_LEGACY_KEYSTORE_FILE_BYTES)?;
     let before_rfq = state.rfq_ephemeral_keys.len();
     state.prune_expired_rfq_keys(now_ms);
     let after_rfq = state.rfq_ephemeral_keys.len();
@@ -1127,9 +1150,7 @@ pub fn compact_legacy_keystore(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let tmp_path = write_temp_keystore(parent, passphrase, &state)?;
-    let compacted_bytes = std::fs::metadata(&tmp_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let compacted_bytes = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
 
     // Verify the freshly sealed temp file decrypts cleanly and preserves identity + active RFQ keys
     // BEFORE replacing the original file.
@@ -1154,9 +1175,7 @@ pub fn compact_legacy_keystore(
             .eq(state.rfq_ephemeral_keys.keys())
     {
         let _ = std::fs::remove_file(&tmp_path);
-        return Err(
-            "compacted keystore verification mismatch (original left untouched)".into(),
-        );
+        return Err("compacted keystore verification mismatch (original left untouched)".into());
     }
 
     std::fs::rename(&tmp_path, path).map_err(|e| {

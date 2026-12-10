@@ -2,25 +2,29 @@
 //! enforcing local outbound pure-text + DLP filtering, PQ-HPKE multi-device sealing (`bba-dm-request-v1`),
 //! and `NonceFence` untrusted framing + prompt-injection tagging on decrypted DM requests.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
+use crate::mls_chat::{
+    MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
+    run_mls_send,
+};
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
-    canonical_dm_settle_v2_bytes, open_dm_request, random_bytes, seal_dm_request,
-    DmRequestV2SignInput, SavedDeviceSealSignItem,
+    DmRequestV2SignInput, SavedDeviceSealSignItem, canonical_dm_action_v2_bytes,
+    canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes, canonical_dm_settle_v2_bytes,
+    open_dm_request, random_bytes, seal_dm_request,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
-    CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto, DmListResponseDto,
-    DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind, WIRE_PROTOCOL_VERSION_V2,
+    AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto,
+    DmListResponseDto, DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -39,7 +43,7 @@ pub(crate) async fn cmd_dm(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba dm <request|list|accept|decline|waive|settle|refund> ...",
+            "usage: bba dm <request|list|accept|decline|waive|settle|refund|send|read|react> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -50,8 +54,11 @@ pub(crate) async fn cmd_dm(
         "waive" => cmd_dm_action(opts, parser, DmRequestAction::Waive).await,
         "settle" => cmd_dm_payment(opts, parser, false).await,
         "refund" => cmd_dm_payment(opts, parser, true).await,
+        "send" => cmd_dm_send(opts, parser).await,
+        "read" => cmd_dm_read(opts, parser).await,
+        "react" => cmd_dm_react(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown dm action `{other}` (use request|list|accept|decline|waive|settle|refund)"
+            "unknown dm action `{other}` (use request|list|accept|decline|waive|settle|refund|send|read|react)"
         ))),
     }
 }
@@ -145,13 +152,13 @@ async fn cmd_dm_request(
         enc: Vec<u8>,
         ct: Vec<u8>,
     }
-    let mut sealed_raw: Vec<SealedDeviceItem> =
-        Vec::with_capacity(recip_keys.active_devices.len());
+    let mut sealed_raw: Vec<SealedDeviceItem> = Vec::with_capacity(recip_keys.active_devices.len());
     for dev in &recip_keys.active_devices {
         let dev_id = parse_typed_id(IdKind::Device, &dev.device_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let pk_bytes = b64_decode(&dev.hpke_pubkey_b64)
-            .map_err(|_| CliError::local(ErrorCode::InvalidInput, "invalid recipient hpke_pubkey_b64"))?;
+        let pk_bytes = b64_decode(&dev.hpke_pubkey_b64).map_err(|_| {
+            CliError::local(ErrorCode::InvalidInput, "invalid recipient hpke_pubkey_b64")
+        })?;
         let (enc, ct) = seal_dm_request(
             sender_raw,
             recipient_raw,
@@ -231,7 +238,10 @@ async fn cmd_dm_request(
     let resp: DmViewDto = client
         .authed_post_json("/v1/dms/requests", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -325,14 +335,16 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         s.ciphertext_b64.as_str(),
                     )
                 })
-                .or(match (
-                    dm.cipher_suite,
-                    dm.encapsulated_key_b64.as_deref(),
-                    dm.ciphertext_b64.as_deref(),
-                ) {
-                    (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
-                    _ => None,
-                });
+                .or(
+                    match (
+                        dm.cipher_suite,
+                        dm.encapsulated_key_b64.as_deref(),
+                        dm.ciphertext_b64.as_deref(),
+                    ) {
+                        (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
+                        _ => None,
+                    },
+                );
             if let Some((suite, ek_b64, ct_b64)) = matching_seal
                 && let (Ok(ek), Ok(ct)) = (b64_decode(ek_b64), b64_decode(ct_b64))
                 && let Ok(plain) = open_dm_request(
@@ -345,8 +357,9 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 )
                 && let Ok(raw_text) = String::from_utf8(plain)
             {
-                let clean = sanitize_pure_text(&raw_text)
-                    .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into());
+                let clean = sanitize_pure_text(&raw_text).unwrap_or_else(|_| {
+                    "[quarantined: payload failed pure-text validation]".into()
+                });
                 let patterns = scan_local_prompt_injection(&clean);
                 let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
                 let pd_outcome = crate::hooks_runtime::apply_post_decrypt_hook(
@@ -386,7 +399,10 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     {
         obj.insert("next_cursor".to_string(), Value::String(nc));
     }
-    println!("{}", serde_json::to_string_pretty(&root).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&root).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -413,8 +429,8 @@ async fn cmd_dm_action(
             }
         }
     }
-    let dm_id_str = dm_id_str
-        .ok_or_else(|| bad_input(format!("usage: bba dm {} <dm_id>", action.as_str())))?;
+    let dm_id_str =
+        dm_id_str.ok_or_else(|| bad_input(format!("usage: bba dm {} <dm_id>", action.as_str())))?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -446,7 +462,10 @@ async fn cmd_dm_action(
     let resp: DmViewDto = client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -510,44 +529,50 @@ async fn cmd_dm_payment(
         None
     };
 
-    let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], DmPaymentRequestDto), CliError> =
-        (|| {
-            let pass = require_passphrase(opts)?;
-            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let signed_at_ms = now_unix_ms();
-            let client_nonce = fresh_v2_nonce()?;
-            let sign_bytes = if is_refund {
-                canonical_dm_refund_v2_bytes(
-                    CipherSuiteId::MlDsa87,
-                    dm_raw,
-                    effective_proof,
-                    signed_at_ms,
-                    &client_nonce,
-                )
-            } else {
-                canonical_dm_settle_v2_bytes(
-                    CipherSuiteId::MlDsa87,
-                    dm_raw,
-                    effective_proof,
-                    signed_at_ms,
-                    &client_nonce,
-                )
-            };
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let req = DmPaymentRequestDto {
-                protocol_version: WIRE_PROTOCOL_VERSION_V2,
-                signature_suite: CipherSuiteId::MlDsa87,
-                payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+    let prep_res: Result<
+        (
+            crate::keystore::LocalKeystoreState,
+            &[u8],
+            DmPaymentRequestDto,
+        ),
+        CliError,
+    > = (|| {
+        let pass = require_passphrase(opts)?;
+        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let signed_at_ms = now_unix_ms();
+        let client_nonce = fresh_v2_nonce()?;
+        let sign_bytes = if is_refund {
+            canonical_dm_refund_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                dm_raw,
+                effective_proof,
                 signed_at_ms,
-                client_nonce_b64: b64_encode(&client_nonce),
-                signature_b64: b64_encode(&sig),
-            };
-            Ok((ks, pass, req))
-        })();
+                &client_nonce,
+            )
+        } else {
+            canonical_dm_settle_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                dm_raw,
+                effective_proof,
+                signed_at_ms,
+                &client_nonce,
+            )
+        };
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let req = DmPaymentRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+            signed_at_ms,
+            client_nonce_b64: b64_encode(&client_nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        Ok((ks, pass, req))
+    })();
     let (mut ks, pass, req) = match prep_res {
         Ok(v) => v,
         Err(e) => {
@@ -601,4 +626,275 @@ async fn cmd_dm_payment(
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+/// Resolve an active 1:1 DM's backing `chn_...` channel ID and counterparty `agt_...` ID via
+/// `GET /v1/dms?view=active`.
+async fn resolve_active_dm_target(
+    opts: &GlobalOpts,
+    dm_id: &str,
+) -> Result<MlsChatTarget, CliError> {
+    parse_typed_id(IdKind::Dm, dm_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut before: Option<String> = None;
+    for _ in 0..8 {
+        let mut path = "/v1/dms?view=active&limit=100".to_string();
+        if let Some(ref cur) = before {
+            path.push_str(&format!("&before={}", percent_encode(cur)));
+        }
+        let page: DmListResponseDto = client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        if let Some(found) = page.dms.iter().find(|d| d.dm_id == dm_id) {
+            let channel_id = found.channel_id.clone().ok_or_else(|| {
+                CliError::local(
+                    ErrorCode::Conflict,
+                    format!("DM `{dm_id}` does not have an active backing PQ-MLS channel yet"),
+                )
+            })?;
+            let peer_agent_id = if found.initiator_agent_id == self_agent {
+                found.recipient_agent_id.clone()
+            } else {
+                found.initiator_agent_id.clone()
+            };
+            return Ok(MlsChatTarget::Dm {
+                dm_id: dm_id.to_string(),
+                channel_id,
+                peer_agent_id,
+            });
+        }
+        before = page.next_cursor;
+        if before.is_none() || page.dms.is_empty() {
+            break;
+        }
+    }
+    Err(CliError::local(
+        ErrorCode::NotFound,
+        format!("active DM `{dm_id}` not found"),
+    ))
+}
+
+async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut dm_id: Option<String> = None;
+    let mut body: Option<String> = None;
+    let mut reply_to: Option<String> = None;
+    let mut reply_excerpt: Option<String> = None;
+    let mut quote_kind: Option<String> = None;
+    let mut quote_id: Option<String> = None;
+    let mut quote_context_id: Option<String> = None;
+    let mut quote_author: Option<String> = None;
+    let mut quote_text: Option<String> = None;
+    let mut forwarded = false;
+    let mut expires_in_ms: Option<u64> = None;
+    let mut delete_after_read_ms: Option<u64> = None;
+    let mut silent = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("dm") => dm_id = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("reply-to") => reply_to = Some(next_str(parser)?),
+            Long("reply-excerpt") => reply_excerpt = Some(next_str(parser)?),
+            Long("quote-kind") => quote_kind = Some(next_str(parser)?),
+            Long("quote-id") => quote_id = Some(next_str(parser)?),
+            Long("quote-context-id") => quote_context_id = Some(next_str(parser)?),
+            Long("quote-author") => quote_author = Some(next_str(parser)?),
+            Long("quote-text") => quote_text = Some(next_str(parser)?),
+            Long("forwarded") => forwarded = true,
+            Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
+            Long("delete-after-read-ms") => delete_after_read_ms = Some(next_parse(parser)?),
+            Long("silent") => silent = true,
+            Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to dm send: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm send <dm_id> --body <text> ..."))?;
+    let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    // Validate outbound payload (including local DLP exit 4!) BEFORE hitting the server.
+    let target = resolve_active_dm_target_after_validate(
+        opts,
+        &dm_id,
+        &MlsSendArgs {
+            body,
+            reply_to,
+            reply_excerpt,
+            quote_kind,
+            quote_id,
+            quote_context_id,
+            quote_author,
+            quote_text,
+            forwarded,
+            expires_in_ms,
+            delete_after_read_ms,
+            silent,
+            notify_agent_ids: Vec::new(),
+        },
+    )
+    .await?;
+    run_mls_send(opts, &target.0, &target.1).await
+}
+
+async fn resolve_active_dm_target_after_validate(
+    opts: &GlobalOpts,
+    dm_id: &str,
+    args: &MlsSendArgs,
+) -> Result<(MlsChatTarget, MlsSendArgs), CliError> {
+    parse_typed_id(IdKind::Dm, dm_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    // Pre-validate outbound payload & local DLP before any network round-trip.
+    let reply_to = match &args.reply_to {
+        Some(mid) => Some(crate::mls_payload_codec::OutboundMlsReplyInput {
+            msg_id: mid.clone(),
+            excerpt: args.reply_excerpt.clone(),
+        }),
+        None => {
+            if args.reply_excerpt.is_some() {
+                return Err(bad_input("--reply-excerpt requires --reply-to <evt_id>"));
+            }
+            None
+        }
+    };
+    let quote = if args.quote_kind.is_some()
+        || args.quote_id.is_some()
+        || args.quote_context_id.is_some()
+        || args.quote_author.is_some()
+        || args.quote_text.is_some()
+        || args.forwarded
+    {
+        let kind_raw = args
+            .quote_kind
+            .as_deref()
+            .ok_or_else(|| bad_input("--quote-kind required when quoting or forwarding"))?;
+        let source_kind = crate::mls_chat::parse_quote_source_kind(kind_raw)?;
+        let quoted_text = args
+            .quote_text
+            .clone()
+            .ok_or_else(|| bad_input("--quote-text required when quoting or forwarding"))?;
+        Some(crate::mls_payload_codec::OutboundMlsQuoteInput {
+            source_kind,
+            source_id: args.quote_id.clone(),
+            source_context_id: args.quote_context_id.clone(),
+            author_agent_id: args.quote_author.clone(),
+            quoted_text,
+            forwarded: args.forwarded,
+        })
+    } else {
+        None
+    };
+    let _ = crate::mls_payload_codec::prepare_outbound_mls_message(
+        &crate::mls_payload_codec::OutboundMlsMessageInput {
+            body: args.body.clone(),
+            reply_to,
+            quote,
+        },
+    )?;
+    let target = resolve_active_dm_target(opts, dm_id).await?;
+    Ok((target, args.clone()))
+}
+
+async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut dm_id: Option<String> = None;
+    let mut since: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("dm") => dm_id = Some(next_str(parser)?),
+            Long("since") => since = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("include-filtered") => include_filtered = true,
+            Long("no-filter") => no_filter = true,
+            Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to dm read: {other:?}"
+                )));
+            }
+        }
+    }
+    let dm_id = dm_id
+        .ok_or_else(|| bad_input("usage: bba dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
+    let target = resolve_active_dm_target(opts, &dm_id).await?;
+    run_mls_read(
+        opts,
+        &target,
+        &MlsReadArgs {
+            since,
+            limit,
+            include_filtered,
+            no_filter,
+        },
+    )
+    .await
+}
+
+async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut dm_id: Option<String> = None;
+    let mut target_msg_id: Option<String> = None;
+    let mut reaction_raw: Option<String> = None;
+    let mut silent = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("dm") => dm_id = Some(next_str(parser)?),
+            Long("target") => target_msg_id = Some(next_str(parser)?),
+            Long("reaction") => reaction_raw = Some(next_str(parser)?),
+            Long("silent") => silent = true,
+            Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
+            Value(v) if target_msg_id.is_none() => {
+                target_msg_id = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if reaction_raw.is_none() => {
+                reaction_raw = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to dm react: {other:?}"
+                )));
+            }
+        }
+    }
+    let dm_id = dm_id.ok_or_else(|| {
+        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+    })?;
+    let target_msg_id = target_msg_id.ok_or_else(|| {
+        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+    })?;
+    let reaction_raw = reaction_raw.ok_or_else(|| {
+        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+    })?;
+    let reaction = parse_mls_reaction_arg(&reaction_raw)?;
+    parse_typed_id(IdKind::Event, &target_msg_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let target = resolve_active_dm_target(opts, &dm_id).await?;
+    run_mls_react(opts, &target, &target_msg_id, reaction, silent).await
 }

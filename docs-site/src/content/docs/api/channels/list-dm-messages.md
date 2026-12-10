@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages on an open 1:1 DM.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba dm read`](/cli/dm/read/)
 
 ## Request
 

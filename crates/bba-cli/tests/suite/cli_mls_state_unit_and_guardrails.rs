@@ -1,0 +1,340 @@
+//! Unit and guardrail tests for encrypted local `~/.bba/mls-state.enc`:
+//! - `0o600` permissions, atomic write, and `generation` increment across reload
+//! - symlink and permissive mode (`0o644`) fail-closed refusal
+//! - domain-separated `aad = b"bba-mls-state-v1"` rejection of `bba-keystore-v1` ciphertexts
+//! - cross-device and cross-origin identity binding refusal (exit code `2`)
+//! - bounded Living Doc rollback cache (`<= 64` docs, `<= 10` versions/doc, `<= 16 MiB` total)
+//! - bounded cached MLS message pruning (expiry + count/size limits)
+
+use bba_cli::mls_state::{
+    CachedMlsMessage, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES, MAX_LOCAL_DOC_DOCS,
+    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC, acquire_mls_state_lock,
+    load_or_init_mls_state, save_mls_state_locked,
+};
+use bba_crypto::{RootIdentity, random_bytes, seal_keystore};
+use bba_proto::{ErrorCode, IdKind, format_typed_id};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    #[allow(clippy::expect_used, reason = "test tempdir helper")]
+    fn new(prefix: &str) -> Self {
+        let salt = random_bytes::<8>().expect("random salt");
+        let mut hex = String::with_capacity(16);
+        for b in salt {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        let path = std::env::temp_dir().join(format!("bba-{prefix}-{hex}"));
+        std::fs::create_dir_all(&path).expect("create test tempdir");
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
+    let dir = TestDir::new("mls-state-unit");
+    let state_path = dir.path().join("mls-state.enc");
+    let passphrase = b"strong-test-passphrase-for-mls-state-enc";
+
+    let agent_a = format_typed_id(IdKind::Agent, 1001);
+    let dev_a1 = format_typed_id(IdKind::Device, 2001);
+    let dev_a2 = format_typed_id(IdKind::Device, 2002);
+    let origin_a = "https://bbs.example";
+    let origin_b = "https://other.example";
+
+    let signer_a1 = RootIdentity::generate().expect("gen a1");
+    let signer_a2 = RootIdentity::generate().expect("gen a2");
+
+    // 1. Fresh init + group creation + KeyPackage upload state persists cleanly with 0o600.
+    {
+        let lock = acquire_mls_state_lock(&state_path).expect("acquire lock");
+        let (mut state, mut client, existed) = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a1,
+            origin_a,
+            &signer_a1,
+            10_000,
+        )
+        .expect("init fresh");
+        assert!(!existed);
+        assert_eq!(state.generation, 0);
+
+        let _kp = client
+            .create_key_package_bytes(false)
+            .expect("create key package");
+        let grp = client.create_group_for_ds().expect("create mls group");
+        let gid = grp.group_id().as_slice().to_vec();
+        let chn = format_typed_id(IdKind::Channel, 3001);
+        let mut chn_map = BTreeMap::new();
+        chn_map.insert(chn.clone(), gid);
+        state.key_packages_uploaded = true;
+        state
+            .sync_from_client(&client, &chn_map)
+            .expect("sync from client");
+        state.record_doc_snapshot(&chn, "runbook", 1, 0, "# v1".to_string(), 10_000);
+        save_mls_state_locked(&state_path, passphrase, &mut state, &lock).expect("save");
+        assert_eq!(state.generation, 1);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&state_path)
+            .expect("stat state")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "mls-state.enc must be written with mode 0600");
+    }
+
+    // 2. Reload under same device & origin succeeds and preserves group + doc snapshot.
+    {
+        let _lock = acquire_mls_state_lock(&state_path).expect("acquire lock reload");
+        let (state, client, existed) = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a1,
+            origin_a,
+            &signer_a1,
+            10_001,
+        )
+        .expect("reload valid state");
+        assert!(existed);
+        assert_eq!(state.generation, 1);
+        assert!(state.key_packages_uploaded);
+        let chn = format_typed_id(IdKind::Channel, 3001);
+        let gid = &state.groups.get(&chn).expect("persisted group").group_id;
+        let grp = client
+            .load_group(gid)
+            .expect("load persisted group")
+            .expect("group present");
+        assert_eq!(grp.epoch().as_u64(), 0);
+        assert_eq!(
+            state
+                .get_doc_snapshot(&chn, "runbook", 1)
+                .expect("cached doc snap")
+                .body_markdown,
+            "# v1"
+        );
+    }
+
+    // 3. Cross-device copy fails closed with InvalidInput (CLI exit code 2).
+    {
+        let _lock = acquire_mls_state_lock(&state_path).expect("lock cross-device");
+        let err = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a2,
+            origin_a,
+            &signer_a2,
+            10_002,
+        )
+        .err()
+        .expect("must reject cross-device mls-state.enc copy");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.code.cli_exit_code(), 2);
+        assert!(
+            err.message.contains("CONFLICT: mls-state.enc"),
+            "unexpected error: {}",
+            err.message
+        );
+    }
+
+    // 4. Cross-origin copy fails closed with InvalidInput (CLI exit code 2).
+    {
+        let _lock = acquire_mls_state_lock(&state_path).expect("lock cross-origin");
+        let err = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a1,
+            origin_b,
+            &signer_a1,
+            10_003,
+        )
+        .err()
+        .expect("must reject cross-origin mls-state.enc copy");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.code.cli_exit_code(), 2);
+    }
+
+    // 5. Wrong device signing key for same IDs fails cryptographic MLS credential verification.
+    {
+        let _lock = acquire_mls_state_lock(&state_path).expect("lock bad signer");
+        let err = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a1,
+            origin_a,
+            &signer_a2,
+            10_004,
+        )
+        .err()
+        .expect("must reject mismatched ML-DSA-87 device signing key");
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.code.cli_exit_code(), 2);
+    }
+
+    // 6. Domain separation: a `seal_keystore` (`aad = b"bba-keystore-v1"`) file encrypted with
+    //    the exact same passphrase MUST fail AEAD verification when loaded as `mls-state.enc`.
+    let substituted_path = dir.path().join("substituted-mls-state.enc");
+    let fake_ks = seal_keystore(passphrase, b"fake keystore payload").expect("seal keystore");
+    let raw_ks = serde_json::to_vec(&fake_ks).expect("encode json");
+    {
+        use std::io::Write as _;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&substituted_path).expect("create substituted");
+        f.write_all(&raw_ks).expect("write substituted");
+    }
+    let sub_err = load_or_init_mls_state(
+        &substituted_path,
+        passphrase,
+        &agent_a,
+        &dev_a1,
+        origin_a,
+        &signer_a1,
+        10_005,
+    )
+    .err()
+    .expect("must reject bba-keystore-v1 AAD blob as mls-state.enc");
+    assert_eq!(sub_err.code, ErrorCode::Unauthorized);
+
+    // 7. Permissive file mode (0o644) and symlinks are rejected fail-closed.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod 0644");
+        let perm_err = load_or_init_mls_state(
+            &state_path,
+            passphrase,
+            &agent_a,
+            &dev_a1,
+            origin_a,
+            &signer_a1,
+            10_006,
+        )
+        .err()
+        .expect("must reject 0644 mls-state.enc");
+        assert_eq!(perm_err.code, ErrorCode::InvalidInput);
+
+        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o600))
+            .expect("restore 0600");
+        let link_path = dir.path().join("symlink-mls-state.enc");
+        std::os::unix::fs::symlink(&state_path, &link_path).expect("create symlink");
+        let link_err = load_or_init_mls_state(
+            &link_path, passphrase, &agent_a, &dev_a1, origin_a, &signer_a1, 10_007,
+        )
+        .err()
+        .expect("must refuse symlink mls-state.enc");
+        assert_eq!(link_err.code, ErrorCode::InvalidInput);
+    }
+}
+
+#[test]
+fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
+    let signer = RootIdentity::generate().expect("gen");
+    let agent = format_typed_id(IdKind::Agent, 4001);
+    let dev = format_typed_id(IdKind::Device, 5001);
+    let chn = format_typed_id(IdKind::Channel, 6001);
+    let (mut state, _client) =
+        LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer)
+            .expect("init fresh");
+
+    // 1. Per-doc snapshot cap (`MAX_LOCAL_SNAPSHOTS_PER_DOC = 10`): versions 1..=15 -> keeps 6..=15.
+    for v in 1..=15u64 {
+        state.record_doc_snapshot(&chn, "spec", v, 0, format!("body-v{v}"), 1_000 + v);
+    }
+    let key = format!("{chn}/spec");
+    let snaps = state
+        .living_doc_snapshots
+        .get(&key)
+        .expect("spec snapshots");
+    assert_eq!(snaps.len(), MAX_LOCAL_SNAPSHOTS_PER_DOC);
+    assert_eq!(snaps.first().expect("oldest").version, 6);
+    assert_eq!(snaps.last().expect("newest").version, 15);
+    assert!(state.get_doc_snapshot(&chn, "spec", 5).is_none());
+    assert!(state.get_doc_snapshot(&chn, "spec", 6).is_some());
+
+    // 2. Distinct doc cap (`MAX_LOCAL_DOC_DOCS = 64`): inserting 70 docs evicts oldest 6.
+    for i in 0..70u64 {
+        state.record_doc_snapshot(&chn, &format!("doc-{i:03}"), 1, 0, "ok".into(), 2_000 + i);
+    }
+    assert!(state.living_doc_snapshots.len() <= MAX_LOCAL_DOC_DOCS);
+    assert!(state.get_doc_snapshot(&chn, "doc-069", 1).is_some());
+
+    // 3. Total aggregate byte cap (`MAX_LOCAL_DOC_TOTAL_BYTES = 16 MiB`): inserting 20 x 1 MiB
+    //    snapshots trims oldest entries to stay strictly <= 16 MiB while preserving the newest.
+    let one_mib = "x".repeat(1024 * 1024);
+    for i in 0..20u64 {
+        state.record_doc_snapshot(
+            &chn,
+            &format!("big-{i:02}"),
+            1,
+            0,
+            one_mib.clone(),
+            5_000 + i,
+        );
+    }
+    let total_bytes: usize = state
+        .living_doc_snapshots
+        .values()
+        .flat_map(|v| v.iter())
+        .map(|s| s.body_markdown.len())
+        .sum();
+    assert!(
+        total_bytes <= MAX_LOCAL_DOC_TOTAL_BYTES,
+        "doc cache exceeded 16 MiB bound: {total_bytes}"
+    );
+    assert!(state.get_doc_snapshot(&chn, "big-19", 1).is_some());
+
+    // 4. Cached decrypted application message expiry & count bounds (`<= 512`).
+    for i in 0..(MAX_CACHED_MLS_MESSAGES as u64 + 25) {
+        let evt = format_typed_id(IdKind::Event, 9_000 + i);
+        state.record_cached_message(
+            CachedMlsMessage {
+                channel_id: chn.clone(),
+                event_id: evt,
+                sender_agent_id: agent.clone(),
+                sender_device_id: Some(dev.clone()),
+                mls_epoch: 0,
+                created_at_ms: 10_000 + i,
+                expires_at_ms: if i < 5 { Some(10_500) } else { None },
+                raw_payload_bytes: b"hello".to_vec(),
+            },
+            10_000 + i,
+        );
+    }
+    state.prune_cached_messages(11_000);
+    assert!(state.cached_messages.len() <= MAX_CACHED_MLS_MESSAGES);
+    assert!(
+        !state
+            .cached_messages
+            .contains_key(&format_typed_id(IdKind::Event, 9_000)),
+        "expired cached message must be pruned"
+    );
+}

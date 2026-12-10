@@ -1,34 +1,38 @@
 //! Channel creation, discovery directory cards, SysOp/co-admin governance, and join-request queues.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel_join::{
     cmd_channel_join_request, cmd_channel_join_requests, cmd_channel_resolve_join,
 };
+use crate::cmd_channel_mls::{
+    cmd_channel_add_member, cmd_channel_join, cmd_channel_react, cmd_channel_read,
+    cmd_channel_send, cmd_channel_sync_mls, run_stateful_channel_remove_member,
+};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
 };
 use bba_crypto::{
-    canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
+    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    MlsCommitExtV2SignInput, canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
     canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
     canonical_channel_update_with_pay_v2_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
-    mls_group_info_bundle_digest_sha384, random_bytes, ChannelPayConfigSignInput,
-    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, MlsCommitExtV2SignInput,
+    mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, ChannelAccessPassDto,
-    ChannelAuditEntryDto, ChannelDirectoryCardDto, ChannelInviteLinkMode, ChannelPayConfigDto,
-    ChannelPayMode, CipherSuiteId, CreateInviteLinkSpecDto, CreatePrivateChannelDto,
-    DirectoryJoinMode, ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayChannelAccessRequestDto,
-    PrivateChannelDto, UpdateChannelRequestDto, UpdateChannelResponseDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    ChannelAccessPassDto, ChannelAuditEntryDto, ChannelDirectoryCardDto, ChannelInviteLinkMode,
+    ChannelPayConfigDto, ChannelPayMode, CipherSuiteId, CreateInviteLinkSpecDto,
+    CreatePrivateChannelDto, DirectoryJoinMode, ErrorCode, ExistingMembersPolicy,
+    ExpiredSubscribersResponseDto, IdKind, JoinRequestResolution, LivingDocEditPolicy,
+    MlsCommitRequestDto, PayChannelAccessRequestDto, PrivateChannelDto, UpdateChannelRequestDto,
+    UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -150,7 +154,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba channel <create|directory|update|pay|expired-subscribers|remove-member|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: bba channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -159,7 +163,13 @@ pub(crate) async fn cmd_channel(
         "update" => cmd_channel_update(opts, parser).await,
         "pay" => cmd_channel_pay(opts, parser).await,
         "expired-subscribers" => cmd_channel_expired_subscribers(opts, parser).await,
+        "add-member" => cmd_channel_add_member(opts, parser).await,
         "remove-member" => cmd_channel_remove_member(opts, parser).await,
+        "send" => cmd_channel_send(opts, parser).await,
+        "read" => cmd_channel_read(opts, parser).await,
+        "react" => cmd_channel_react(opts, parser).await,
+        "join" => cmd_channel_join(opts, parser).await,
+        "sync-mls" => cmd_channel_sync_mls(opts, parser).await,
         "audit" => cmd_channel_audit(opts, parser).await,
         "join-request" => cmd_channel_join_request(opts, parser).await,
         "join-requests" => cmd_channel_join_requests(opts, parser).await,
@@ -170,7 +180,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|directory|update|pay|expired-subscribers|remove-member|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown channel action `{other}` (use create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
@@ -257,7 +267,10 @@ async fn cmd_channel_create(
     let resp: PrivateChannelDto = client
         .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -283,8 +296,9 @@ async fn cmd_channel_directory(
             }
         }
     }
-    let channel = channel
-        .ok_or_else(|| bad_input("usage: bba channel directory <chn_id> [--mode raw|facts_only]"))?;
+    let channel = channel.ok_or_else(|| {
+        bad_input("usage: bba channel directory <chn_id> [--mode raw|facts_only]")
+    })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -297,7 +311,10 @@ async fn cmd_channel_directory(
     if mode == "facts_only" {
         validate_facts_only_directory_card(&card)?;
         if opts.json_output {
-            println!("{}", serde_json::to_string_pretty(&card).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&card).unwrap_or_default()
+            );
         } else {
             println!(
                 "{} | sysop={} | members={} | join_mode={} | doc_edit_policy={:?}",
@@ -311,7 +328,10 @@ async fn cmd_channel_directory(
         return Ok(());
     }
     let framed = frame_directory_card(card, opts.unsafe_raw)?;
-    println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&framed).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -402,10 +422,14 @@ async fn cmd_channel_update(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     if clear_co_admins && !co_admins.is_empty() {
-        return Err(bad_input("cannot combine --clear-co-admins with --co-admin"));
+        return Err(bad_input(
+            "cannot combine --clear-co-admins with --co-admin",
+        ));
     }
     if clear_read_only && !read_only.is_empty() {
-        return Err(bad_input("cannot combine --clear-read-only with --read-only"));
+        return Err(bad_input(
+            "cannot combine --clear-read-only with --read-only",
+        ));
     }
     if clear_directory && (title.is_some() || description.is_some()) {
         return Err(bad_input(
@@ -500,8 +524,7 @@ async fn cmd_channel_update(
     let pay_config = match pay_mode {
         Some(mode) => {
             if notice_period_days.is_some()
-                && existing_members_policy
-                    != Some(ExistingMembersPolicy::RequirePaymentAfterNotice)
+                && existing_members_policy != Some(ExistingMembersPolicy::RequirePaymentAfterNotice)
             {
                 return Err(bad_input(
                     "--notice-period-days requires --existing-members-policy require_payment_after_notice",
@@ -552,12 +575,14 @@ async fn cmd_channel_update(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
-    let sign_link = create_invite_link.as_ref().map(|l| CreateInviteLinkSignInput {
-        label: &l.label,
-        mode: l.mode,
-        max_uses: l.max_uses,
-        expires_at_ms: l.expires_at_ms,
-    });
+    let sign_link = create_invite_link
+        .as_ref()
+        .map(|l| CreateInviteLinkSignInput {
+            label: &l.label,
+            mode: l.mode,
+            max_uses: l.max_uses,
+            expires_at_ms: l.expires_at_ms,
+        });
     let base_sign_input = ChannelUpdateV2SignInput {
         suite: CipherSuiteId::MlDsa87,
         channel_id: channel_raw,
@@ -634,15 +659,20 @@ async fn cmd_channel_update(
                 Some(frame_untrusted_field(&format!("{channel}:title"), title)?);
         }
         if let Some(desc) = resp.channel.public_directory_description.as_deref() {
-            resp.channel.public_directory_description =
-                Some(frame_untrusted_field(&format!("{channel}:description"), desc)?);
+            resp.channel.public_directory_description = Some(frame_untrusted_field(
+                &format!("{channel}:description"),
+                desc,
+            )?);
         }
         for link in &mut resp.invite_links {
             let lid = link.link_id.clone();
             link.label = frame_untrusted_field(&format!("{channel}:link:{lid}"), &link.label)?;
         }
     }
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -708,7 +738,9 @@ async fn cmd_channel_pay(
             }
             Some(ChannelPayMode::PaidSubscription) => {
                 let days = expected_period_days.ok_or_else(|| {
-                    bad_input("--period-days <1..=365> is required when --pay-mode is paid_subscription")
+                    bad_input(
+                        "--period-days <1..=365> is required when --pay-mode is paid_subscription",
+                    )
                 })?;
                 if !(1..=365).contains(&days) {
                     return Err(bad_input("--period-days must be between 1 and 365"));
@@ -748,38 +780,44 @@ async fn cmd_channel_pay(
         None
     };
 
-    let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], PayChannelAccessRequestDto), CliError> =
-        (|| {
-            let pass = require_passphrase(opts)?;
-            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let signed_at_ms = now_unix_ms();
-            let client_nonce = fresh_v2_nonce()?;
-            let sign_bytes = canonical_channel_pay_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                channel_raw,
-                effective_proof,
-                expected_pay_mode,
-                expected_period_days,
-                signed_at_ms,
-                &client_nonce,
-            );
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let req = PayChannelAccessRequestDto {
-                protocol_version: WIRE_PROTOCOL_VERSION_V2,
-                signature_suite: CipherSuiteId::MlDsa87,
-                payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
-                expected_pay_mode,
-                expected_period_days,
-                signed_at_ms,
-                client_nonce_b64: b64_encode(&client_nonce),
-                signature_b64: b64_encode(&sig),
-            };
-            Ok((ks, pass, req))
-        })();
+    let prep_res: Result<
+        (
+            crate::keystore::LocalKeystoreState,
+            &[u8],
+            PayChannelAccessRequestDto,
+        ),
+        CliError,
+    > = (|| {
+        let pass = require_passphrase(opts)?;
+        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let signed_at_ms = now_unix_ms();
+        let client_nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_channel_pay_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            channel_raw,
+            effective_proof,
+            expected_pay_mode,
+            expected_period_days,
+            signed_at_ms,
+            &client_nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let req = PayChannelAccessRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+            expected_pay_mode,
+            expected_period_days,
+            signed_at_ms,
+            client_nonce_b64: b64_encode(&client_nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        Ok((ks, pass, req))
+    })();
     let (mut ks, pass, req) = match prep_res {
         Ok(v) => v,
         Err(e) => {
@@ -878,7 +916,10 @@ async fn cmd_channel_expired_subscribers(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -930,11 +971,34 @@ async fn cmd_channel_remove_member(
     if agents.is_empty() {
         return Err(bad_input("at least one --agent <agt_id> is required"));
     }
-    let expected_epoch =
-        expected_epoch.ok_or_else(|| bad_input("--expected-epoch <n> required"))?;
     if commit_file.is_some() && commit_b64.is_some() {
-        return Err(bad_input("specify either --commit-file or --commit-b64, not both"));
+        return Err(bad_input(
+            "specify either --commit-file or --commit-b64, not both",
+        ));
     }
+    let (remove_ids, remove_strs) = sort_dedup_agent_ids(&agents)?;
+    if commit_file.is_none() && commit_b64.is_none() {
+        if expected_epoch.is_some()
+            || group_info_file.is_some()
+            || ratchet_tree_file.is_some()
+            || new_active_device_leaves.is_some()
+        {
+            return Err(bad_input(
+                "--expected-epoch, --group-info-file, --ratchet-tree-file, and --new-active-device-leaves require --commit-file or --commit-b64; omit them to stage automatically via ~/.bba/mls-state.enc",
+            ));
+        }
+        return run_stateful_channel_remove_member(
+            opts,
+            &channel,
+            &remove_ids,
+            &remove_strs,
+            remove_if_expired_only,
+        )
+        .await;
+    }
+    let expected_epoch = expected_epoch.ok_or_else(|| {
+        bad_input("--expected-epoch <n> required with --commit-file/--commit-b64")
+    })?;
     let commit_bytes = match (commit_file, commit_b64) {
         (Some(path), None) => std::fs::read(&path).map_err(|e| {
             CliError::local(
@@ -942,8 +1006,9 @@ async fn cmd_channel_remove_member(
                 format!("read --commit-file {}: {e}", path.display()),
             )
         })?,
-        (None, Some(b64)) => b64_decode(b64.trim())
-            .map_err(|_| bad_input("invalid base64 for --commit-b64"))?,
+        (None, Some(b64)) => {
+            b64_decode(b64.trim()).map_err(|_| bad_input("invalid base64 for --commit-b64"))?
+        }
         _ => {
             return Err(bad_input(
                 "--commit-file <path> or --commit-b64 <base64> is required",
@@ -972,7 +1037,6 @@ async fn cmd_channel_remove_member(
         None => None,
     };
 
-    let (remove_ids, remove_strs) = sort_dedup_agent_ids(&agents)?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let signer = ks.device_signer().map_err(keystore_err)?;
@@ -1052,7 +1116,10 @@ async fn cmd_channel_remove_member(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 

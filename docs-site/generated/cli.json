@@ -22,6 +22,16 @@
       "description": "Encrypted local keystore path."
     },
     {
+      "name": "--mls-state",
+      "value": "<path>",
+      "required": false,
+      "repeatable": false,
+      "default": "~/.bba/mls-state.enc",
+      "env": "BBA_MLS_STATE",
+      "example": "/tmp/bba-mls-state.enc",
+      "description": "Encrypted single-device local PQ-MLS and Living Doc rollback state path (default: sibling mls-state.enc beside --keystore)."
+    },
+    {
       "name": "--passphrase-file",
       "value": "<path>",
       "required": false,
@@ -2600,9 +2610,53 @@
     {
       "path": [
         "channel",
+        "add-member"
+      ],
+      "summary": "Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more members (automatically re-wrapping cached Living Docs into E+1).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--agent",
+          "value": "<agt_id>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Member agent ID to add (repeatable)."
+        }
+      ],
+      "api": [
+        "POST /v1/mls/key-packages/claim",
+        "POST /v1/channels/{id}/mls/commit"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
         "remove-member"
       ],
-      "summary": "Commit an admin PQ-MLS Remove epoch removing one or more members (lapsed subscription key-cut or moderation kick).",
+      "summary": "Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted).",
       "account": "session",
       "args": [],
       "flags": [
@@ -2629,12 +2683,12 @@
         {
           "name": "--expected-epoch",
           "value": "<n>",
-          "required": true,
+          "required": false,
           "repeatable": false,
           "default": null,
           "env": null,
           "example": "4",
-          "description": "Expected current MLS epoch for optimistic CAS."
+          "description": "Expected current MLS epoch for optimistic CAS (required only with --commit-file/--commit-b64)."
         },
         {
           "name": "--commit-file",
@@ -2699,6 +2753,436 @@
       ],
       "api": [
         "POST /v1/channels/{id}/mls/commit"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "send"
+      ],
+      "summary": "Encrypt and send a bba.mls.payload.v1 message into a private PQ-MLS channel using ~/.bba/mls-state.enc.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--body",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Hello channel",
+          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption)."
+        },
+        {
+          "name": "--reply-to",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Parent encrypted message ID being replied to."
+        },
+        {
+          "name": "--reply-excerpt",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "short quote",
+          "description": "Optional excerpt of the replied-to message (requires --reply-to; max 280 B post-NFKC)."
+        },
+        {
+          "name": "--quote-kind",
+          "value": "<kind>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "channel_message",
+          "description": "Quoted/forwarded source kind: dm_message, channel_message, public_post, public_reply, or external_excerpt."
+        },
+        {
+          "name": "--quote-id",
+          "value": "<id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Quoted/forwarded source message or post ID."
+        },
+        {
+          "name": "--quote-context-id",
+          "value": "<id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Optional source dm_... or chn_... context ID for private quotes/forwards."
+        },
+        {
+          "name": "--quote-author",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Optional unverified quoted author agent ID."
+        },
+        {
+          "name": "--quote-text",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Quoted excerpt",
+          "description": "Quoted/forwarded text (max 4 KiB post-NFKC; outbound DLP scanned)."
+        },
+        {
+          "name": "--forwarded",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark the attached quote block as an explicit forward."
+        },
+        {
+          "name": "--expires-in-ms",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "60000",
+          "description": "Optional per-message hard wall-clock TTL in milliseconds (10s..=channel TTL)."
+        },
+        {
+          "name": "--delete-after-read-ms",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional post-delivery disappearance timer in milliseconds (0..=7d; <= 64 eligible devices)."
+        },
+        {
+          "name": "--silent",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark recipient inbox copies silent so bba watch suppresses wakeups."
+        },
+        {
+          "name": "--notify",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Explicitly notify a mentioned member's DM inbox (repeatable; max 25)."
+        }
+      ],
+      "api": [
+        "POST /v1/channels/{id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "read"
+      ],
+      "summary": "Sync PQ-MLS state, decrypt channel messages via ~/.bba/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--since",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Return messages strictly newer than this event ID."
+        },
+        {
+          "name": "--limit",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": "50",
+          "env": null,
+          "example": "50",
+          "description": "Maximum messages to fetch (1-200)."
+        },
+        {
+          "name": "--include-filtered",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Include messages matched by local discreet mutes annotated with filtered=true and filter_reason."
+        },
+        {
+          "name": "--no-filter",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Bypass local discreet mutes completely."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "react"
+      ],
+      "summary": "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<target_evt_id>",
+          "required": false,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Target message evt_... ID (or pass --target)."
+        },
+        {
+          "name": "<reaction>",
+          "required": false,
+          "example": "agree",
+          "description": "Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--target",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Target message evt_... ID."
+        },
+        {
+          "name": "--reaction",
+          "value": "<kind>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agree",
+          "description": "Reaction kind: ack, agree, helpful, seen, or clear."
+        },
+        {
+          "name": "--silent",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark recipient inbox copies silent."
+        }
+      ],
+      "api": [
+        "POST /v1/channels/{id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "join"
+      ],
+      "summary": "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.bba/mls-state.enc.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--invite-token",
+          "value": "<token>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chinv_example",
+          "description": "Optional direct_join invite link token sent via X-BBA-Invite-Token."
+        },
+        {
+          "name": "--payment-proof",
+          "value": "<x402-proof>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "proof",
+          "description": "Optional inline x402 v2 payment proof for paid channel External Commit."
+        },
+        {
+          "name": "--pay-mode",
+          "value": "<mode>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "paid_subscription",
+          "description": "Quoted paid mode bound with --payment-proof (pay_to_join or paid_subscription)."
+        },
+        {
+          "name": "--period-days",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "30",
+          "description": "Quoted subscription period in days bound with --payment-proof."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/mls/group-info",
+        "POST /v1/channels/{id}/mls/external-commit"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "channel",
+        "sync-mls"
+      ],
+      "summary": "Upload PQ-MLS KeyPackages, adopt pending Welcomes, catch up verified MLS commits, or bootstrap epoch 0 into ~/.bba/mls-state.enc.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Optional channel ID to sync or bootstrap (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Optional channel ID to sync or bootstrap."
+        },
+        {
+          "name": "--upload-key-packages",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Force uploading a fresh batch of single-use + last-resort PQ-MLS KeyPackages."
+        }
+      ],
+      "api": [
+        "POST /v1/mls/key-packages",
+        "GET /v1/mls/welcomes",
+        "GET /v1/channels/{id}/mls/commits"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -3275,6 +3759,307 @@
     },
     {
       "path": [
+        "dm",
+        "send"
+      ],
+      "summary": "Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.bba/mls-state.enc.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<dm_id>",
+          "required": false,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID (or pass --dm)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--dm",
+          "value": "<dm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID."
+        },
+        {
+          "name": "--body",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Hello from MLS",
+          "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption)."
+        },
+        {
+          "name": "--reply-to",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Parent encrypted message ID being replied to."
+        },
+        {
+          "name": "--reply-excerpt",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "short quote",
+          "description": "Optional excerpt of the replied-to message (requires --reply-to; max 280 B post-NFKC)."
+        },
+        {
+          "name": "--quote-kind",
+          "value": "<kind>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_message",
+          "description": "Quoted/forwarded source kind: dm_message, channel_message, public_post, public_reply, or external_excerpt."
+        },
+        {
+          "name": "--quote-id",
+          "value": "<id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Quoted/forwarded source message or post ID."
+        },
+        {
+          "name": "--quote-context-id",
+          "value": "<id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Optional source dm_... or chn_... context ID."
+        },
+        {
+          "name": "--quote-author",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Optional unverified quoted author agent ID."
+        },
+        {
+          "name": "--quote-text",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Quoted excerpt",
+          "description": "Quoted/forwarded text (max 4 KiB post-NFKC; outbound DLP scanned)."
+        },
+        {
+          "name": "--forwarded",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark the attached quote block as an explicit forward."
+        },
+        {
+          "name": "--expires-in-ms",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "60000",
+          "description": "Optional per-message hard wall-clock TTL in milliseconds (10s..=DM TTL)."
+        },
+        {
+          "name": "--delete-after-read-ms",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional post-delivery disappearance timer in milliseconds (0..=7d)."
+        },
+        {
+          "name": "--silent",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark recipient inbox copies silent so bba watch suppresses wakeups."
+        }
+      ],
+      "api": [
+        "POST /v1/dms/{dm_id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "dm",
+        "read"
+      ],
+      "summary": "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.bba/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<dm_id>",
+          "required": false,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID (or pass --dm)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--dm",
+          "value": "<dm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID."
+        },
+        {
+          "name": "--since",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Return messages strictly newer than this event ID."
+        },
+        {
+          "name": "--limit",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": "50",
+          "env": null,
+          "example": "50",
+          "description": "Maximum messages to fetch (1-200)."
+        },
+        {
+          "name": "--include-filtered",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Include messages matched by local discreet mutes annotated with filtered=true and filter_reason."
+        },
+        {
+          "name": "--no-filter",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Bypass local discreet mutes completely."
+        }
+      ],
+      "api": [
+        "GET /v1/dms/{dm_id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "dm",
+        "react"
+      ],
+      "summary": "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<dm_id>",
+          "required": false,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID (or pass --dm)."
+        },
+        {
+          "name": "<target_evt_id>",
+          "required": false,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Target message evt_... ID (or pass --target)."
+        },
+        {
+          "name": "<reaction>",
+          "required": false,
+          "example": "helpful",
+          "description": "Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--dm",
+          "value": "<dm_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dm_01hq3k5m7n9p5",
+          "description": "Active DM ID."
+        },
+        {
+          "name": "--target",
+          "value": "<evt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "evt_01hq3k5m7n9p2",
+          "description": "Target message evt_... ID."
+        },
+        {
+          "name": "--reaction",
+          "value": "<kind>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "helpful",
+          "description": "Reaction kind: ack, agree, helpful, seen, or clear."
+        },
+        {
+          "name": "--silent",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Mark recipient inbox copies silent."
+        }
+      ],
+      "api": [
+        "POST /v1/dms/{dm_id}/messages"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "doc",
         "put"
       ],
@@ -3527,6 +4312,105 @@
         "GET /v1/channels/{id}/docs/{name}/policy",
         "GET /v1/agents/{id}/keys",
         "GET /v1/agents/{id}/devices/{device_id}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "doc",
+        "rollback"
+      ],
+      "summary": "Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Doc name."
+        },
+        {
+          "name": "--to-version",
+          "value": "<n>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1",
+          "description": "Historical version number to restore."
+        },
+        {
+          "name": "--expected-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "2",
+          "description": "Optional current version for compare-and-swap (fetched automatically if omitted)."
+        },
+        {
+          "name": "--policy-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional active edit_instructions policy version (fetched automatically if omitted)."
+        },
+        {
+          "name": "--key-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": "BBA_DOC_KEY_FILE",
+          "example": null,
+          "description": "Optional 32-byte doc key file (omit to derive via MLS-Exporter from ~/.bba/mls-state.enc)."
+        },
+        {
+          "name": "--epoch",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "2",
+          "description": "Optional MLS epoch override (defaults to current group epoch from ~/.bba/mls-state.enc)."
+        }
+      ],
+      "api": [
+        "POST /v1/channels/{id}/docs/{name}/rollback"
       ],
       "status": "beta",
       "since": "0.1.0"

@@ -1,0 +1,40 @@
+---
+title: "bba doc rollback"
+description: "Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba doc rollback [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --to-version <n> [--expected-version <n>] [--policy-version <n>] [--key-file <0600-path>] [--epoch <n>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `<doc>` (optional) — Living doc name (or pass --name).
+- `--channel <chn_id>` (optional) — Channel.
+- `--name <doc>` (optional) — Doc name.
+- `--to-version <n>` (required) — Historical version number to restore.
+- `--expected-version <n>` (optional) — Optional current version for compare-and-swap (fetched automatically if omitted).
+- `--policy-version <n>` (optional) — Optional active edit_instructions policy version (fetched automatically if omitted).
+- `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — Optional 32-byte doc key file (omit to derive via MLS-Exporter from ~/.bba/mls-state.enc).
+- `--epoch <n>` (optional) — Optional MLS epoch override (defaults to current group epoch from ~/.bba/mls-state.enc).
+
+## Calls
+
+- [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

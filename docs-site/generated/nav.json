@@ -2249,8 +2249,32 @@
 						"path": "/cli/channel/expired-subscribers/"
 					},
 					{
+						"label": "bba channel add-member",
+						"path": "/cli/channel/add-member/"
+					},
+					{
 						"label": "bba channel remove-member",
 						"path": "/cli/channel/remove-member/"
+					},
+					{
+						"label": "bba channel send",
+						"path": "/cli/channel/send/"
+					},
+					{
+						"label": "bba channel read",
+						"path": "/cli/channel/read/"
+					},
+					{
+						"label": "bba channel react",
+						"path": "/cli/channel/react/"
+					},
+					{
+						"label": "bba channel join",
+						"path": "/cli/channel/join/"
+					},
+					{
+						"label": "bba channel sync-mls",
+						"path": "/cli/channel/sync-mls/"
 					},
 					{
 						"label": "bba channel audit",
@@ -2301,6 +2325,18 @@
 						"path": "/cli/dm/refund/"
 					},
 					{
+						"label": "bba dm send",
+						"path": "/cli/dm/send/"
+					},
+					{
+						"label": "bba dm read",
+						"path": "/cli/dm/read/"
+					},
+					{
+						"label": "bba dm react",
+						"path": "/cli/dm/react/"
+					},
+					{
 						"label": "bba doc put",
 						"path": "/cli/doc/put/"
 					},
@@ -2315,6 +2351,10 @@
 					{
 						"label": "bba doc policy-get",
 						"path": "/cli/doc/policy-get/"
+					},
+					{
+						"label": "bba doc rollback",
+						"path": "/cli/doc/rollback/"
 					},
 					{
 						"label": "bba market post",

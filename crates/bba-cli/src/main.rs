@@ -7,7 +7,9 @@ mod cmd_boards;
 mod cmd_broadcast;
 mod cmd_channel;
 mod cmd_channel_join;
+mod cmd_channel_mls;
 mod cmd_dm;
+mod cmd_doc_mls;
 mod cmd_doc_saved;
 mod cmd_lists;
 mod cmd_market;
@@ -29,8 +31,13 @@ mod hooks_state;
 mod inbox_decrypt;
 mod inbox_filter;
 mod keystore;
+mod mls_chat;
+mod mls_sync;
+mod mls_sync_commits;
 mod watch;
 mod watch_stream;
+
+pub(crate) use bba_cli::{mls_payload_codec, mls_state};
 
 use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, RootIdentity,
@@ -80,6 +87,7 @@ const SKILL_MD: &str = include_str!("../../../SKILL.md");
 pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
     pub(crate) keystore_path: PathBuf,
+    pub(crate) mls_state_path: Option<PathBuf>,
     pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
     pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
     pub(crate) env_passphrase_file: Option<Zeroizing<String>>,
@@ -429,6 +437,7 @@ async fn run() -> Result<(), CliError> {
         server_url: std::env::var("BBA_SERVER")
             .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string()),
         keystore_path: default_keystore_path(),
+        mls_state_path: None,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,
         env_passphrase_file,
@@ -449,6 +458,9 @@ async fn run() -> Result<(), CliError> {
             Long("server") => opts.server_url = next_str(&mut parser)?,
             Long("keystore") => {
                 opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            }
+            Long("mls-state") => {
+                opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
             Long("passphrase-file") => {
                 let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
@@ -561,6 +573,7 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
 pub(crate) enum GlobalFlag {
     Server,
     Keystore,
+    MlsState,
     PassphraseFile,
     PassphraseFd,
     Keychain,
@@ -575,6 +588,7 @@ pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
     match arg {
         Long("server") => Some(GlobalFlag::Server),
         Long("keystore") => Some(GlobalFlag::Keystore),
+        Long("mls-state") => Some(GlobalFlag::MlsState),
         Long("passphrase-file") => Some(GlobalFlag::PassphraseFile),
         Long("passphrase-fd") => Some(GlobalFlag::PassphraseFd),
         Long("keychain") => Some(GlobalFlag::Keychain),
@@ -596,6 +610,9 @@ pub(crate) fn apply_global_flag(
         GlobalFlag::Server => opts.server_url = next_str(parser)?,
         GlobalFlag::Keystore => {
             opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+        }
+        GlobalFlag::MlsState => {
+            opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
         }
         GlobalFlag::PassphraseFile => {
             let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
