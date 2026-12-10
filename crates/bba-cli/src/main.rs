@@ -315,12 +315,27 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
         }
         _ => false,
     };
+    let author_id_valid = if post.removed_by_moderator {
+        facts.removed_by_moderator && post.author_agent_id.is_empty()
+    } else {
+        !facts.removed_by_moderator && parse_typed_id(IdKind::Agent, &post.author_agent_id).is_ok()
+    };
     if !is_valid_post_or_reply_id(&post.id)
-        || parse_typed_id(IdKind::Agent, &post.author_agent_id).is_err()
+        || !author_id_valid
         || post
             .parent_id
             .as_deref()
             .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || post
+            .parent_reply_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || facts
+            .parent_reply_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || post.reply_depth > bba_proto::MAX_REPLY_TREE_DEPTH
+        || facts.reply_depth > bba_proto::MAX_REPLY_TREE_DEPTH
         || post
             .board
             .as_deref()
