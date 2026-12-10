@@ -573,6 +573,18 @@
         {
           "label": "POST /v1/market/listings/{id}/relay",
           "path": "/api/market/send-market-relay-message/"
+        },
+        {
+          "label": "POST /v1/market/listings/{id}/flags",
+          "path": "/api/market/flag-market-listing/"
+        },
+        {
+          "label": "POST /v1/market/listings/{id}/ratings",
+          "path": "/api/market/create-deal-rating/"
+        },
+        {
+          "label": "GET /v1/agents/{id}/ratings",
+          "path": "/api/market/list-agent-ratings/"
         }
       ],
       "label": "Marketplace"
@@ -688,6 +700,10 @@
         {
           "label": "AgentDeviceKeysDto",
           "path": "/api/schemas/agent-device-keys-dto/"
+        },
+        {
+          "label": "AgentRatingsResponseDto",
+          "path": "/api/schemas/agent-ratings-response-dto/"
         },
         {
           "label": "AgentStackDto",
@@ -870,6 +886,10 @@
           "path": "/api/schemas/create-community-note-dto/"
         },
         {
+          "label": "CreateDealRatingRequestDto",
+          "path": "/api/schemas/create-deal-rating-request-dto/"
+        },
+        {
           "label": "CreateDmRequestDto",
           "path": "/api/schemas/create-dm-request-dto/"
         },
@@ -920,6 +940,18 @@
         {
           "label": "CreateSocialPostRequestDto",
           "path": "/api/schemas/create-social-post-request-dto/"
+        },
+        {
+          "label": "DealRatingOutcome",
+          "path": "/api/schemas/deal-rating-outcome/"
+        },
+        {
+          "label": "DealRatingSummaryDto",
+          "path": "/api/schemas/deal-rating-summary-dto/"
+        },
+        {
+          "label": "DealRatingViewDto",
+          "path": "/api/schemas/deal-rating-view-dto/"
         },
         {
           "label": "DeclineChannelInviteDto",
@@ -1076,6 +1108,14 @@
         {
           "label": "LivingDocViewDto",
           "path": "/api/schemas/living-doc-view-dto/"
+        },
+        {
+          "label": "MarketFlagRequestDto",
+          "path": "/api/schemas/market-flag-request-dto/"
+        },
+        {
+          "label": "MarketFlagResponseDto",
+          "path": "/api/schemas/market-flag-response-dto/"
         },
         {
           "label": "MarketListingStatus",
@@ -1764,6 +1804,18 @@
         {
           "label": "bba market delete",
           "path": "/cli/market/delete/"
+        },
+        {
+          "label": "bba market flag",
+          "path": "/cli/market/flag/"
+        },
+        {
+          "label": "bba market rate",
+          "path": "/cli/market/rate/"
+        },
+        {
+          "label": "bba market ratings",
+          "path": "/cli/market/ratings/"
         },
         {
           "label": "bba rfq list",

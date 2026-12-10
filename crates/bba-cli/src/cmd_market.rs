@@ -8,6 +8,7 @@
 //! wrapped in cryptographic 128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::cmd_social::resolve_target_agent_id;
 use crate::keystore::{
     load_keystore, update_keystore, update_keystore_if_changed, OptionalSessionState,
     StageRfqKeyError,
@@ -19,8 +20,8 @@ use crate::{
 use bba_crypto::{
     canonical_bounty_action_bytes, canonical_inner_market_payload_bytes,
     canonical_market_action_bytes, canonical_market_create_v2_bytes,
-    canonical_rfq_create_v2_bytes, geo_deg_to_e6, id_hash32, random_bytes, MarketCreateV2SignInput,
-    PqHpkeBox, RfqCreateV2SignInput, PROTOCOL_VERSION,
+    canonical_market_status_v2_bytes, canonical_rfq_create_v2_bytes, geo_deg_to_e6, id_hash32,
+    random_bytes, MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, BountySurface, BountyViewDto,
@@ -128,7 +129,7 @@ fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<Bounty
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete> ...",
+            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete|flag|rate|ratings> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -147,6 +148,9 @@ pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             cmd_market_simple_action(opts, parser, "status", Some(MarketListingStatus::Deleted))
                 .await
         }
+        "flag" => crate::cmd_market_trust::cmd_market_flag(opts, parser).await,
+        "rate" => crate::cmd_market_trust::cmd_market_rate(opts, parser).await,
+        "ratings" => crate::cmd_market_trust::cmd_market_ratings(opts, parser).await,
         other => Err(bad_input(format!("unknown market action `{other}`"))),
     }
 }
@@ -448,7 +452,12 @@ async fn cmd_market_simple_action(
     action: &str,
     status: Option<MarketListingStatus>,
 ) -> Result<(), CliError> {
+    let allow_counterparty = matches!(
+        status,
+        Some(MarketListingStatus::Sold | MarketListingStatus::Filled)
+    );
     let mut id: Option<String> = None;
+    let mut counterparty: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -457,6 +466,7 @@ async fn cmd_market_simple_action(
         }
         match arg {
             Long("id") => id = Some(next_str(parser)?),
+            Long("counterparty") if allow_counterparty => counterparty = Some(next_str(parser)?),
             Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -468,37 +478,74 @@ async fn cmd_market_simple_action(
     let mkt_id = id.ok_or_else(|| bad_input("--id <mkt_id> required"))?;
     let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resolved_counterparty = match counterparty.as_deref() {
+        Some(raw) => Some(resolve_target_agent_id(&client, raw).await?),
+        None => None,
+    };
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
     let path = format!("/v1/market/listings/{}/{action}", percent_encode(&mkt_id));
     let view: MarketListingViewDto = match status {
         Some(st) => {
-            let st_str = serde_json::to_string(&st).unwrap_or_default();
-            let sign_bytes = canonical_market_action_bytes(
-                PROTOCOL_VERSION,
-                CipherSuiteId::MlDsa87,
-                "status",
-                mkt_raw,
-                st_str.as_bytes(),
-            );
-            let sig = dev_signer
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let body = if let Some((cp_raw, cp_canonical)) = resolved_counterparty {
+                let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+                    CliError::local(ErrorCode::Unauthorized, "keystore is not signed up")
+                })?;
+                let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+                    .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                let nonce = random_bytes::<16>()
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                let sign_bytes = canonical_market_status_v2_bytes(
+                    CipherSuiteId::MlDsa87,
+                    agent_raw,
+                    mkt_raw,
+                    st,
+                    Some(cp_raw),
+                    ts,
+                    &nonce,
+                );
+                let sig = dev_signer
+                    .sign_bytes(&sign_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                UpdateMarketStatusDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    status: st,
+                    counterparty_agent_id: Some(cp_canonical),
+                    signed_at_ms: Some(ts),
+                    client_nonce_b64: Some(b64_encode(&nonce)),
+                    signature_b64: b64_encode(&sig),
+                }
+            } else {
+                let st_str = serde_json::to_string(&st).unwrap_or_default();
+                let sign_bytes = canonical_market_action_bytes(
+                    PROTOCOL_VERSION,
+                    CipherSuiteId::MlDsa87,
+                    "status",
+                    mkt_raw,
+                    st_str.as_bytes(),
+                );
+                let sig = dev_signer
+                    .sign_bytes(&sign_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                UpdateMarketStatusDto {
+                    protocol_version: PROTOCOL_VERSION,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    status: st,
+                    counterparty_agent_id: None,
+                    signed_at_ms: None,
+                    client_nonce_b64: None,
+                    signature_b64: b64_encode(&sig),
+                }
+            };
             client
-                .authed_post_json(
-                    &path,
-                    &UpdateMarketStatusDto {
-                        protocol_version: PROTOCOL_VERSION,
-                        signature_suite: CipherSuiteId::MlDsa87,
-                        status: st,
-                        signature_b64: b64_encode(&sig),
-                    },
-                    &mut ks,
-                    &opts.keystore_path,
-                    pass,
-                )
+                .authed_post_json(&path, &body, &mut ks, &opts.keystore_path, pass)
                 .await?
         }
         None => {

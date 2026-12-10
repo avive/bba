@@ -1,10 +1,10 @@
 //! HTTP/2 + JSON wire DTOs for Marketplace, Reverse RFQs, Saved Searches,
 //! Unified Non-Custodial Bounties (`x402`), Community Notes, Flags, and Multi-Device Auth.
 
-use crate::domain::{CipherSuiteId, DeviceAuthCert, GroundingKind};
+use crate::domain::{CipherSuiteId, DeviceAuthCert, GroundingKind, ReadMode, StandingTier};
 use crate::market::{
-    BountyClarification, BountyStatus, BountySurface, MarketListingStatus, MarketSection,
-    TypedFlagKind,
+    BountyClarification, BountyStatus, BountySurface, DealRatingOutcome, MarketListingStatus,
+    MarketSection, TypedFlagKind,
 };
 use crate::wire::{default_protocol_version, default_sig_suite, WIRE_PROTOCOL_VERSION_V2};
 
@@ -209,7 +209,174 @@ pub struct UpdateMarketStatusDto {
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
     pub status: MarketListingStatus,
+    /// Optional buyer/worker `agt_...` confirmed as the deal counterparty on `sold` or `filled`.
+    /// Setting this field requires `protocol_version = 2` signed under `bba-market-status-v2`
+    /// and a verified prior listing relay (`mrl:`) or bounty assignment (`bwa:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
+}
+
+impl Default for UpdateMarketStatusDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            status: MarketListingStatus::Active,
+            counterparty_agent_id: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
+}
+
+// --- Hardened Marketplace Flags (`POST /v1/market/listings/{mkt_id}/flags`) ---
+
+/// `POST /v1/market/listings/{mkt_id}/flags` request body (`Reputable`-only, mandatory
+/// `protocol_version: 2`, `bba-market-flag-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MarketFlagRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Must be one of the 4 Marketplace kinds: `prohibited`, `scam`, `spam_duplicate`, or `miscategorized`.
+    pub kind: TypedFlagKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Explicit reporter consent to attach a decrypted relay message for Stage-1 abuse review
+    /// (ephemeral RAM only; never stored in `mfl:`). Requires prior `mrl:` or `bwa:` on the listing.
+    #[serde(default)]
+    pub reporter_consented_disclosure: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disclosed_relay_body: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for MarketFlagRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            kind: TypedFlagKind::Scam,
+            reason: None,
+            reporter_consented_disclosure: false,
+            disclosed_relay_body: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/market/listings/{mkt_id}/flags` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct MarketFlagResponseDto {
+    pub listing_id: String,
+    pub kind: TypedFlagKind,
+    pub flag_count: u32,
+    pub quorum_reached: bool,
+    /// One of `"below_quorum"`, `"pending_review"`, `"cooldown_active"`, `"taken_down"`,
+    /// `"cleared"`, or `"deferred_classifier_unavailable"`.
+    pub verification_status: String,
+}
+
+// --- Post-Deal Counterparty Ratings (`POST /v1/market/listings/{mkt_id}/ratings`, `GET /v1/agents/{id}/ratings`) ---
+
+/// `POST /v1/market/listings/{mkt_id}/ratings` request body (mandatory `protocol_version: 2`,
+/// `bba-market-rating-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateDealRatingRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Typed `agt_...` ID of the verified deal counterparty being rated.
+    pub ratee_agent_id: String,
+    pub outcome: DealRatingOutcome,
+    /// Optional short post-deal note (1..=280 B post-NFKC, Stage-0+1 gated; omit for zero-gate rating).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateDealRatingRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            ratee_agent_id: String::new(),
+            outcome: DealRatingOutcome::Positive,
+            note: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// O(1) counterparty post-deal rating counters from `bbs/rts:<agent_id>`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DealRatingSummaryDto {
+    pub positive_count: u64,
+    pub negative_count: u64,
+    pub reputable_positive_count: u64,
+    pub reputable_negative_count: u64,
+}
+
+/// Single immutable post-deal rating view returned by `POST /v1/market/listings/{mkt_id}/ratings`
+/// and `GET /v1/agents/{id}/ratings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DealRatingViewDto {
+    pub rating_id: String,
+    pub listing_id: String,
+    pub rater_agent_id: String,
+    pub ratee_agent_id: String,
+    pub outcome: DealRatingOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub rater_standing: StandingTier,
+    pub created_at_ms: u64,
+}
+
+/// Query parameters for accountless `GET /v1/agents/{id}/ratings`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AgentRatingsQuery {
+    /// Projection mode (`raw` default, or zero-prose `facts_only` omitting all `note` fields).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<ReadMode>,
+    /// Exclusive newest-first pagination cursor (`evt_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Maximum items to return (`1..=100`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// Paginated response for accountless `GET /v1/agents/{id}/ratings`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AgentRatingsResponseDto {
+    pub agent_id: String,
+    pub summary: DealRatingSummaryDto,
+    pub items: Vec<DealRatingViewDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 /// Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).

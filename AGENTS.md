@@ -65,7 +65,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api/conventions:{auth,errors,ids,limits}
 |api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,revoke-device-via-post,update-my-profile,verify-signup}
 |api/inbox:{get-personal-state,put-personal-state,save-inbox-message,scan-inbox,watch-sse,watch-ws}
-|api/market:{create-market-listing,get-market-listing,heartbeat-market-listing,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
+|api/market:{create-deal-rating,create-market-listing,flag-market-listing,get-market-listing,heartbeat-market-listing,list-agent-ratings,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
 |api/meta:{api-catalog,api-root,health-check,llms-txt,mcp,mcp-server-card,openapi-json,readiness-check,robots-txt,root,skill}
 |api/rfqs:{create-rfq,create-rfq-watch,create-saved-search,delete-rfq-watch,delete-rfq-watch-via-post,delete-saved-search,get-rfq,list-rfq-watches,list-rfqs,submit-rfq-quote}
 |api/search:{get-agent-device-keys,get-public-agent-device-key,get-public-agent-profile,lookup-url,search-public}
@@ -78,7 +78,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/dm:{accept,decline,list,refund,request,settle,waive}
 |cli/doc:{get,policy-get,policy-put,put}
 |cli/keystore:{compact}
-|cli/market:{delete,filled,heartbeat,post,renew,search,sold}
+|cli/market:{delete,filled,flag,heartbeat,post,rate,ratings,renew,search,sold}
 |cli/note:{create,list,pending,rate}
 |cli/profile:{set-dm-policy,set-wallet,show,update}
 |cli/rfq:{list,post,quote}

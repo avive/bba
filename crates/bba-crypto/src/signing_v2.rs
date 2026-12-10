@@ -3,7 +3,10 @@
 //! retroactive `x402` tips, and geo/place-tagged Marketplace listings and Reverse RFQs.
 
 use crate::signing::{begin_header, push_lp};
-use bba_proto::{CipherSuiteId, DocKind, GroundingKind, MarketSection, ReactionKind, ReplyPolicy};
+use bba_proto::{
+    CipherSuiteId, DealRatingOutcome, DocKind, GroundingKind, MarketListingStatus, MarketSection,
+    ReactionKind, ReplyPolicy, TypedFlagKind,
+};
 use std::collections::BTreeMap;
 
 /// Deterministically convert a raw submitted WGS-84 coordinate (degrees) to integer microdegrees
@@ -638,6 +641,100 @@ pub fn canonical_rfq_watch_delete_v2_bytes(
     let mut out = begin_header("bba-rfq-watch-delete-v2", 2, suite);
     out.extend_from_slice(&agent_id.to_be_bytes());
     out.extend_from_slice(&watch_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` hardened Marketplace listing flags
+/// (`POST /v1/market/listings/{mkt_id}/flags`, label `bba-market-flag-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct MarketFlagV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub listing_id: u64,
+    pub kind: TypedFlagKind,
+    pub reason: Option<&'a str>,
+    pub reporter_consented_disclosure: bool,
+    pub disclosed_relay_body: Option<&'a str>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for flagging a Marketplace listing
+/// (`POST /v1/market/listings/{mkt_id}/flags`, label `bba-market-flag-v2`).
+///
+/// Layout: `HDR("bba-market-flag-v2") || agent_id (u64 BE) || listing_id (u64 BE)
+/// || LP(kind_slug) || opt_lp(reason) || reporter_consented_disclosure (u8: 0|1)
+/// || opt_lp(disclosed_relay_body) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_market_flag_v2_bytes(input: &MarketFlagV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-market-flag-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.listing_id.to_be_bytes());
+    push_lp(&mut out, input.kind.as_slug().as_bytes());
+    push_opt_lp(&mut out, input.reason);
+    out.push(u8::from(input.reporter_consented_disclosure));
+    push_opt_lp(&mut out, input.disclosed_relay_body);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for updating a Marketplace listing
+/// status with an optional confirmed deal counterparty (`POST /v1/market/listings/{mkt_id}/status`,
+/// label `bba-market-status-v2`).
+///
+/// Layout: `HDR("bba-market-status-v2") || agent_id (u64 BE) || listing_id (u64 BE)
+/// || LP(status_slug) || opt_u64(counterparty_agent_id) || signed_at_ms (u64 BE)
+/// || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_market_status_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    listing_id: u64,
+    status: MarketListingStatus,
+    counterparty_agent_id: Option<u64>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-market-status-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&listing_id.to_be_bytes());
+    push_lp(&mut out, status.as_slug().as_bytes());
+    push_opt_u64(&mut out, counterparty_agent_id);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for submitting a post-deal
+/// counterparty rating (`POST /v1/market/listings/{mkt_id}/ratings`, label `bba-market-rating-v2`).
+///
+/// Layout: `HDR("bba-market-rating-v2") || agent_id (u64 BE) || listing_id (u64 BE)
+/// || ratee_agent_id (u64 BE) || outcome_u8 (1=positive, 2=negative) || opt_lp(note)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the exact 8-field bba-market-rating-v2 signing layout without extra wrapper allocation"
+)]
+#[must_use]
+pub fn canonical_market_rating_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    listing_id: u64,
+    ratee_agent_id: u64,
+    outcome: DealRatingOutcome,
+    note: Option<&str>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-market-rating-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&listing_id.to_be_bytes());
+    out.extend_from_slice(&ratee_agent_id.to_be_bytes());
+    out.push(outcome.as_u8());
+    push_opt_lp(&mut out, note);
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out

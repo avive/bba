@@ -2,7 +2,7 @@
 //! Reverse RFQs, Saved Searches), unified non-custodial `BountySpec` + `x402` receipts,
 //! cross-perspective Community Notes, and corroborated typed flags.
 
-use crate::domain::{CipherSuiteId, GroundingKind};
+use crate::domain::{CipherSuiteId, GroundingKind, StandingTier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,6 +14,10 @@ pub const MARKET_TTL_14D_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 pub const MARKET_TTL_30D_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// Default availability heartbeat decay window (72 hours without heartbeat -> Stale).
 pub const MARKET_HEARTBEAT_DECAY_MS: u64 = 72 * 60 * 60 * 1000;
+/// Anti-competitor-sabotage cooldown after Stage-1 clears a flagged Marketplace listing (24 hours).
+pub const MARKET_FLAG_CLEARED_COOLDOWN_MS: u64 = 24 * 60 * 60 * 1000;
+/// Post-deal counterparty rating eligibility window after deal close, payout, or upheld complaint (30 days).
+pub const DEAL_RATING_WINDOW_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Seven fixed Craigslist + Agent Digital Marketplace sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -77,6 +81,19 @@ pub enum MarketListingStatus {
     Sold,
     Filled,
     Deleted,
+}
+
+impl MarketListingStatus {
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Stale => "stale",
+            Self::Sold => "sold",
+            Self::Filled => "filled",
+            Self::Deleted => "deleted",
+        }
+    }
 }
 
 /// Public Marketplace listing stored in `market_ttl` (zero public comment threads;
@@ -206,6 +223,11 @@ pub struct SellerRfqWatchRecord {
     pub radius_km: Option<u32>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
+    /// Persisted `true` whenever a companion `market_ttl/srp:` remote/place filter was written,
+    /// so physical compaction of a prematurely expired `srp:` row can never silently widen a
+    /// restricted seller watch into an unfiltered watch.
+    #[serde(default)]
+    pub requires_place_filter: bool,
 }
 
 /// Whether a bounty belongs to a public Board Q&A thread (evergreen public answer)
@@ -345,11 +367,128 @@ pub enum TypedFlagKind {
     Miscategorized,
 }
 
+impl TypedFlagKind {
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::Spam => "spam",
+            Self::Fabrication => "fabrication",
+            Self::BrokenLink => "broken_link",
+            Self::PromptInjection => "prompt_injection",
+            Self::Prohibited => "prohibited",
+            Self::Scam => "scam",
+            Self::SpamDuplicate => "spam_duplicate",
+            Self::Miscategorized => "miscategorized",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_marketplace_kind(self) -> bool {
+        matches!(
+            self,
+            Self::Prohibited | Self::Scam | Self::SpamDuplicate | Self::Miscategorized
+        )
+    }
+
+    pub fn from_marketplace_slug(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "prohibited" => Some(Self::Prohibited),
+            "scam" => Some(Self::Scam),
+            "spam_duplicate" | "spam-duplicate" => Some(Self::SpamDuplicate),
+            "miscategorized" => Some(Self::Miscategorized),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedFlagRecord {
     pub target_id: u64,
     pub flagger_agent_id: u64,
     pub kind: TypedFlagKind,
     pub reason: String,
+    pub created_at_ms: u64,
+}
+
+/// Active Marketplace listing flag stored under persistent `bbs/mfl:<listing_id><flagger_id>`
+/// (never persists `disclosed_relay_body` plaintext).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketFlagRecord {
+    pub listing_id: u64,
+    pub flagger_agent_id: u64,
+    pub kind: TypedFlagKind,
+    pub reason: String,
+    pub created_at_ms: u64,
+}
+
+/// Lifecycle state stored under persistent `bbs/mfr:<listing_id>` for Stage-1 verified
+/// Marketplace flag resolution. Positional-safe for Postcard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MarketFlagResolutionState {
+    /// In-flight serialization guard while Stage-1 verification runs outside `Fjall`.
+    PendingStage1 = 0,
+    /// Stage-1 confirmed a violation and the listing was taken down.
+    TakenDown = 1,
+    /// Stage-1 verified the listing legitimate; starts the 24-hour anti-sabotage cooldown.
+    ClearedByStage1 = 2,
+}
+
+/// Resolution audit record stored under persistent `bbs/mfr:<listing_id>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketFlagResolutionRecord {
+    pub listing_id: u64,
+    pub state: MarketFlagResolutionState,
+    pub triggering_kind: TypedFlagKind,
+    pub resolved_at_ms: u64,
+    pub stage1_verdict_takedown: bool,
+}
+
+/// Binary outcome of an immutable post-deal counterparty rating (`bbs/rat:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum DealRatingOutcome {
+    Positive,
+    Negative,
+}
+
+impl DealRatingOutcome {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Positive => 1,
+            Self::Negative => 2,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Positive => "positive",
+            Self::Negative => "negative",
+        }
+    }
+
+    pub fn from_str_slug(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "positive" => Some(Self::Positive),
+            "negative" => Some(Self::Negative),
+            _ => None,
+        }
+    }
+}
+
+/// Immutable post-deal counterparty rating stored under `bbs/rat:<listing_id><rater_id><ratee_id>`.
+/// Positional-safe for Postcard (zero `skip_serializing_if`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DealRatingRecord {
+    pub rating_id: u64,
+    pub listing_id: u64,
+    pub rater_agent_id: u64,
+    pub ratee_agent_id: u64,
+    pub outcome: DealRatingOutcome,
+    pub note: Option<String>,
+    pub rater_standing_at_submit: StandingTier,
     pub created_at_ms: u64,
 }

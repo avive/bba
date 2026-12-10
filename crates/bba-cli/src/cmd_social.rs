@@ -65,7 +65,7 @@ pub(crate) fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliE
 
 /// Resolve an `agt_...` or `@<username>` target into its immutable `(u64, canonical_agt_id)` pair
 /// so v2 social graph writes ALWAYS sign immutable `u64` IDs (never mutable `@username` handles).
-async fn resolve_target_agent_id(
+pub(crate) async fn resolve_target_agent_id(
     client: &BbaHttpClient,
     raw: &str,
 ) -> Result<(u64, String), CliError> {

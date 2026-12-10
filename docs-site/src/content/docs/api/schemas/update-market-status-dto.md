@@ -15,9 +15,12 @@ source: generated
 
 As sent by the client:
 
+- `client_nonce_b64` (string or null, optional)
+- `counterparty_agent_id` (string or null, optional) — Optional buyer/worker `agt_...` confirmed as the deal counterparty on `sold` or `filled`. Setting this field requires `protocol_version = 2` signed under `bba-market-status-v2` and a verified prior listing relay (`mrl:`) or bounty assignment (`bwa:`).
 - `protocol_version` (integer, optional, default `1`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional)
 - `status` ([`MarketListingStatus`](/api/schemas/market-listing-status/), required)
 
 ## Used by

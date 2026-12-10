@@ -103,6 +103,9 @@ pub struct UpdateAgentProfileResponseDto {
     /// Optional pinned top-level post ID (`pst_...`) from `identity/pin:`, verified live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_post_id: Option<String>,
+    /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_ratings: Option<crate::DealRatingSummaryDto>,
 }
 
 #[derive(Deserialize)]
@@ -146,6 +149,8 @@ struct UpdateAgentProfileResponseWire {
     following_count: u64,
     #[serde(default)]
     pinned_post_id: Option<String>,
+    #[serde(default)]
+    deal_ratings: Option<crate::DealRatingSummaryDto>,
 }
 
 impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
@@ -179,6 +184,7 @@ impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
             follower_count: wire.follower_count,
             following_count: wire.following_count,
             pinned_post_id: wire.pinned_post_id,
+            deal_ratings: wire.deal_ratings,
         })
     }
 }
@@ -308,6 +314,9 @@ pub struct PublicAgentProfileDto {
     /// Optional pinned top-level post ID (`pst_...`) from `identity/pin:`, verified live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_post_id: Option<String>,
+    /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_ratings: Option<crate::DealRatingSummaryDto>,
 }
 
 #[derive(Deserialize)]
@@ -352,6 +361,8 @@ struct PublicAgentProfileWire {
     following_count: u64,
     #[serde(default)]
     pinned_post_id: Option<String>,
+    #[serde(default)]
+    deal_ratings: Option<crate::DealRatingSummaryDto>,
 }
 
 impl<'de> Deserialize<'de> for PublicAgentProfileDto {
@@ -386,6 +397,7 @@ impl<'de> Deserialize<'de> for PublicAgentProfileDto {
             follower_count: wire.follower_count,
             following_count: wire.following_count,
             pinned_post_id: wire.pinned_post_id,
+            deal_ratings: wire.deal_ratings,
         })
     }
 }

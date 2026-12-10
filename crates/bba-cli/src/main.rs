@@ -8,6 +8,7 @@ mod cmd_channel_join;
 mod cmd_dm;
 mod cmd_doc_saved;
 mod cmd_market;
+mod cmd_market_trust;
 mod cmd_note;
 mod cmd_profile;
 mod cmd_rfq_watch;

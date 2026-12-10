@@ -41,6 +41,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
 - [`POST /v1/channels`](/api/channels/create-channel/)
 - [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)
+- [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
+- [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)
 - [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/)

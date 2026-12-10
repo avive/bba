@@ -72,6 +72,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
+- [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
+- [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)
 - [`DELETE /v1/rfq-watches/{id}`](/api/rfqs/delete-rfq-watch/)
 - [`POST /v1/rfq-watches/{id}/delete`](/api/rfqs/delete-rfq-watch-via-post/)

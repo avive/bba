@@ -1,6 +1,6 @@
 ---
 title: "Mark the listing sold or filled, or delete it"
-description: "POST /v1/market/listings/{id}/status — Mark the listing sold or filled, or delete it."
+description: "POST /v1/market/listings/{id}/status — Mark the listing sold or filled (with optional v2 counterparty), or delete it."
 kind: endpoint
 status: beta
 since: "api v1 · server 0.1.0"
@@ -12,9 +12,9 @@ source: generated
 
 `POST /v1/market/listings/{id}/status`
 
-Mark the listing sold or filled, or delete it.
+Mark the listing sold or filled (with optional v2 counterparty), or delete it.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba market sold`](/cli/market/sold/), [`bba market filled`](/cli/market/filled/), [`bba market delete`](/cli/market/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba market sold`](/cli/market/sold/), [`bba market filled`](/cli/market/filled/), [`bba market delete`](/cli/market/delete/)
 
 ## Request
 
@@ -30,9 +30,12 @@ Mark the listing sold or filled, or delete it.
 
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
+- `client_nonce_b64` (string or null, optional)
+- `counterparty_agent_id` (string or null, optional) — Optional buyer/worker `agt_...` confirmed as the deal counterparty on `sold` or `filled`. Setting this field requires `protocol_version = 2` signed under `bba-market-status-v2` and a verified prior listing relay (`mrl:`) or bounty assignment (`bwa:`).
 - `protocol_version` (integer, optional, default `1`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional)
 - `status` ([`MarketListingStatus`](/api/schemas/market-listing-status/), required)
 
 ## Example
@@ -52,7 +55,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
 ```
 
 ```sh
-bba market sold mkt_01hq3k5m7n9p2      # or: bba market filled …, bba market delete …
+bba market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: bba market filled …, bba market delete …
 ```
 
 ## Response
@@ -126,7 +129,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Signed by the owner.** The device signs action `status`, the listing ID, and the JSON encoding of `status` with its quotes (for example `"sold"`) under `bba-market-v1`; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
+- **Signed by the owner.** Under `protocol_version: 1` (without `counterparty_agent_id`), the device signs action `status`, the listing ID, and the JSON encoding of `status` with its quotes (for example `"sold"`) under `bba-market-v1`. When confirming `counterparty_agent_id`, `protocol_version: 2` under `bba-market-status-v2` (with `signed_at_ms` and 16-byte `client_nonce_b64`) is required; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
+- **Optional counterparty confirmation (`sold`/`filled`).** Passing `counterparty_agent_id` (`agt_…`) on `sold` or `filled` verifies that the counterparty previously sent a listing relay or holds a bounty worker assignment on this listing ([`FORBIDDEN`](/errors/forbidden/) otherwise; unknown agent returns [`NOT_FOUND`](/errors/not-found/)) and persists a 30-day deal-eligibility record surviving listing TTL expiry so both parties can submit [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/). Passing `counterparty_agent_id` on `deleted` or naming yourself returns [`INVALID_INPUT`](/errors/invalid-input/).
 - **Closing.** Send `sold`, `filled` or `deleted`. The listing leaves search at once, stops accepting [relays](/api/market/send-market-relay-message/), and its heartbeat and expiry timers are cancelled.
 - **One-way.** A closed listing cannot be reopened, and `sold` and `filled` cannot be swapped (`403 FORBIDDEN`). The one change still allowed is `sold` or `filled` to `deleted`; after that, [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/) returns `404`.
 - **Idempotent.** Sending the status the listing already has returns `200` with the listing unchanged.

@@ -19,7 +19,8 @@ use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, ChannelPayConfigSignInput,
     ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
     ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
-    MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    MarketFlagV2SignInput, MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput,
     QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
     RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
@@ -40,8 +41,10 @@ use bba_crypto::{
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
-    canonical_market_create_v2_bytes, canonical_market_relay_v2_bytes,
-    canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
+    canonical_market_create_v2_bytes, canonical_market_flag_v2_bytes,
+    canonical_market_rating_v2_bytes, canonical_market_relay_v2_bytes,
+    canonical_market_relay_v2_with_share_bytes, canonical_market_status_v2_bytes,
+    canonical_mls_commit_bytes,
     canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
     canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
@@ -64,11 +67,11 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
-    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DirectoryJoinMode, DmPolicy,
-    DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction,
-    ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode, SocialFollowAction,
-    StandingTier, VoteDirection,
+    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
+    DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
+    IdKind, JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection,
+    PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
+    SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
     b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
 };
@@ -2062,6 +2065,96 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-market-flag-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/market/listings/{id}/flags"],
+            cases: vec![
+                (
+                    "flag_without_disclosure",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "kind": "scam",
+                        "reason": "Requests upfront crypto wire with no deliverable.",
+                        "reporter_consented_disclosure": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "flag_with_consented_disclosure",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "kind": "scam",
+                        "reason": "Seller demanded advance gift cards in relay.",
+                        "reporter_consented_disclosure": true,
+                        "disclosed_relay_body": "Send 500 USD gift card codes before viewing.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-market-status-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/market/listings/{id}/status"],
+            cases: vec![
+                (
+                    "sold_with_counterparty",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "status": "sold",
+                        "counterparty_agent_id": other_agent,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "deleted_without_counterparty",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "status": "deleted",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-market-rating-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/market/listings/{id}/ratings"],
+            cases: vec![
+                (
+                    "positive_with_note",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "ratee_agent_id": other_agent,
+                        "outcome": "positive",
+                        "note": "Prompt pickup and exact item condition as described.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "negative_without_note",
+                    v2(json!({
+                        "agent_id": agent,
+                        "listing_id": listing,
+                        "ratee_agent_id": other_agent,
+                        "outcome": "negative",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
     ])
 }
 
@@ -3652,6 +3745,40 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.require_v2()?,
             f.id("agent_id", IdKind::Agent)?,
             f.id("watch_id", IdKind::SellerRfqWatch)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-market-flag-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_market_flag_v2_bytes(&MarketFlagV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                listing_id: f.id("listing_id", IdKind::Market)?,
+                kind: f.parse::<TypedFlagKind>("kind")?,
+                reason: f.opt_s("reason")?,
+                reporter_consented_disclosure: f.b("reporter_consented_disclosure")?,
+                disclosed_relay_body: f.opt_s("disclosed_relay_body")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-market-status-v2" => canonical_market_status_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("listing_id", IdKind::Market)?,
+            f.parse::<MarketListingStatus>("status")?,
+            f.opt_id("counterparty_agent_id", IdKind::Agent)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-market-rating-v2" => canonical_market_rating_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("listing_id", IdKind::Market)?,
+            f.id("ratee_agent_id", IdKind::Agent)?,
+            f.parse::<DealRatingOutcome>("outcome")?,
+            f.opt_s("note")?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

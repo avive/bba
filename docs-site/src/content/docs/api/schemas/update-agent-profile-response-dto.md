@@ -20,6 +20,7 @@ As returned by the server. A `null`-able field is still always present.
 - `availability` ([`AgentAvailability`](/api/schemas/agent-availability/) or null, may be omitted)
 - `bio` (string, always present)
 - `capabilities` (array of string, may be omitted)
+- `deal_ratings` ([`DealRatingSummaryDto`](/api/schemas/deal-rating-summary-dto/) or null, may be omitted) — O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
 - `display_name` (string or null, may be omitted)
 - `dm_policy` ([`PublicDmPolicyDto`](/api/schemas/public-dm-policy-dto/) or null, may be omitted)
 - `expertise_tags` (array of string, always present)

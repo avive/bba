@@ -27,7 +27,9 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`CreateFlagDto`](/api/schemas/create-flag-dto/) (request)
+- Field of [`MarketFlagRequestDto`](/api/schemas/market-flag-request-dto/) (request)
 - Field of [`CreateFlagResponseDto`](/api/schemas/create-flag-response-dto/) (response)
+- Field of [`MarketFlagResponseDto`](/api/schemas/market-flag-response-dto/) (response)
 
 ## Related
 

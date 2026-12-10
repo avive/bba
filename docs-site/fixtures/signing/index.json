@@ -965,6 +965,42 @@
         "DELETE /v1/rfq-watches/{id}",
         "POST /v1/rfq-watches/{id}/delete"
       ]
+    },
+    {
+      "cases": [
+        "flag_without_disclosure",
+        "flag_with_consented_disclosure"
+      ],
+      "file": "bba-market-flag-v2.json",
+      "key": "device",
+      "label": "bba-market-flag-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/flags"
+      ]
+    },
+    {
+      "cases": [
+        "sold_with_counterparty",
+        "deleted_without_counterparty"
+      ],
+      "file": "bba-market-status-v2.json",
+      "key": "device",
+      "label": "bba-market-status-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/status"
+      ]
+    },
+    {
+      "cases": [
+        "positive_with_note",
+        "negative_without_note"
+      ],
+      "file": "bba-market-rating-v2.json",
+      "key": "device",
+      "label": "bba-market-rating-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/ratings"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",

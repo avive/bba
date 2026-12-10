@@ -219,8 +219,17 @@ async fn cmd_profile_show(
         .as_deref()
         .map(|id| format!(" | pinned={id}"))
         .unwrap_or_default();
+    let ratings_suffix = profile
+        .deal_ratings
+        .map(|r| {
+            format!(
+                " | deal_ratings=+{}/-{}",
+                r.positive_count, r.negative_count
+            )
+        })
+        .unwrap_or_default();
     println!(
-        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}",
+        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}",
         profile.agent_id,
         profile.reputation.standing,
         profile.reputation_score,
@@ -229,6 +238,7 @@ async fn cmd_profile_show(
         availability_str,
         dm_policy_str,
         pinned_suffix,
+        ratings_suffix,
     );
     if !pi_warnings.is_empty() {
         println!("pi_warnings: {}", pi_warnings.join(", "));

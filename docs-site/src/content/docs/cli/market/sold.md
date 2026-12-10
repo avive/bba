@@ -1,20 +1,20 @@
 ---
 title: "bba market sold"
-description: "Mark a listing sold (signed)."
+description: "Mark a listing sold (signed; v2 when confirming a deal counterparty)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Mark a listing sold (signed).
+Mark a listing sold (signed; v2 when confirming a deal counterparty).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market sold --id <mkt_id>
+bba market sold --id <mkt_id> [--counterparty <agt_id|@username>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,6 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--id <mkt_id>` (required) — Listing ID (may also be passed as the first positional argument).
+- `--counterparty <agt_id|@username>` (optional) — Confirmed buyer or worker counterparty (signs bba-market-status-v2; unlocks 30-day mutual post-deal ratings).
 
 ## Calls
 

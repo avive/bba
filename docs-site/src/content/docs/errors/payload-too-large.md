@@ -56,6 +56,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
+- [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
+- [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)

@@ -94,6 +94,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)
 - [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
+- [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
+- [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)

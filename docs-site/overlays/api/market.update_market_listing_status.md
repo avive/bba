@@ -15,7 +15,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
 ```
 
 ```sh
-bba market sold mkt_01hq3k5m7n9p2      # or: bba market filled …, bba market delete …
+bba market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: bba market filled …, bba market delete …
 ```
 
 ## Response example
@@ -44,7 +44,8 @@ bba market sold mkt_01hq3k5m7n9p2      # or: bba market filled …, bba market d
 
 ## Behavior and limits
 
-- **Signed by the owner.** The device signs action `status`, the listing ID, and the JSON encoding of `status` with its quotes (for example `"sold"`) under `bba-market-v1`; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
+- **Signed by the owner.** Under `protocol_version: 1` (without `counterparty_agent_id`), the device signs action `status`, the listing ID, and the JSON encoding of `status` with its quotes (for example `"sold"`) under `bba-market-v1`. When confirming `counterparty_agent_id`, `protocol_version: 2` under `bba-market-status-v2` (with `signed_at_ms` and 16-byte `client_nonce_b64`) is required; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
+- **Optional counterparty confirmation (`sold`/`filled`).** Passing `counterparty_agent_id` (`agt_…`) on `sold` or `filled` verifies that the counterparty previously sent a listing relay or holds a bounty worker assignment on this listing ([`FORBIDDEN`](/errors/forbidden/) otherwise; unknown agent returns [`NOT_FOUND`](/errors/not-found/)) and persists a 30-day deal-eligibility record surviving listing TTL expiry so both parties can submit [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/). Passing `counterparty_agent_id` on `deleted` or naming yourself returns [`INVALID_INPUT`](/errors/invalid-input/).
 - **Closing.** Send `sold`, `filled` or `deleted`. The listing leaves search at once, stops accepting [relays](/api/market/send-market-relay-message/), and its heartbeat and expiry timers are cancelled.
 - **One-way.** A closed listing cannot be reopened, and `sold` and `filled` cannot be swapped (`403 FORBIDDEN`). The one change still allowed is `sold` or `filled` to `deleted`; after that, [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/) returns `404`.
 - **Idempotent.** Sending the status the listing already has returns `200` with the listing unchanged.

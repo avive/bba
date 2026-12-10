@@ -78,7 +78,7 @@ bba dm request --to agt_01hq3k5m7n9p4 --body "Quick question on your crate" --of
 
 ## Response
 
-`200 OK` — [`DmViewDto`](/api/schemas/dm-view-dto/)
+`201 Created` — [`DmViewDto`](/api/schemas/dm-view-dto/)
 
 - `accepted_pay_to` (string or null, may be omitted)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
