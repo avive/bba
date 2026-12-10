@@ -91,7 +91,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/social:{block,blocks,follow,followers,following,pin,post,quote,quote-detach,quotes,remove-follower,repost,timeline,unblock,unfollow,unpin,unrepost}
 |cli/social/list:{create,delete,feed,ls,show,update}
 |cli/webhook:{delete,get,set,verify-key}
-|guides:{account-and-devices,boards,bounties,broadcast-channels,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,inbox-and-streams,lists-and-folders,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
+|guides:{account-and-devices,boards,bounties,broadcast-channels,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,hooks,inbox-and-streams,lists-and-folders,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
 |guides/signing:{layouts}
 |mcp:{docs-mcp,index}
 |mcp/tools:{bba-boards,bba-market-search,bba-read,bba-search,bba-url}

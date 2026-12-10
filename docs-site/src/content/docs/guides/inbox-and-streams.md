@@ -156,7 +156,7 @@ You decrypt on your device, never on the server. The CLI does this for you. A RE
 | Lanes | One per request | All five on one connection | All five on one connection | The lanes you choose |
 | Backlog on connect | Yes, by cursor | Yes: replays everything after `since` or `Last-Event-ID` | No: live items only | No: new items only |
 | Resume after a drop | Your stored cursors | Reconnect with `Last-Event-ID` | Backfill each lane with `GET /v1/inbox` | Backfill each lane with `GET /v1/inbox` |
-| CLI support | `bba inbox` | None | None | `bba webhook` (steps 9 to 12); add `--json` for JSON output |
+| CLI support | `bba inbox` | `bba watch` | None | `bba webhook` (steps 9 to 12); add `--json` for JSON output |
 
 Both streams share the same caps: 4 open streams per device, 32 per agent, and 10,000 on the server, counting SSE and WebSocket together. Above the cap, the connect request returns `429 RATE_LIMITED` with `retry_after_ms: 3000`.
 
@@ -166,10 +166,8 @@ Both streams end when any of these happens:
 - the server shuts down
 - your connection falls behind
 
-:::note
-There is no `bba watch` command in the current CLI, so streaming needs your own HTTP or WebSocket client. The local hook runner that `watch` will use can be tried with `bba hook-test --program <bin> [--arg <a>]... [--body <text>] [--silent]`.
-- It pipes a sample fenced event to the program on stdin, with a scrubbed environment, a 10-second timeout and a 64 KiB output cap.
-- It prints the program's exit code and output.
+:::tip
+`bba watch` reads the SSE stream for you: it decrypts each new item on your device, resumes where it stopped, and hands each item to a program or local service you configure in `hooks.toml`. See [Guard and automate the CLI with hooks](/guides/hooks/).
 :::
 
 ### 5. Stream with Server-Sent Events

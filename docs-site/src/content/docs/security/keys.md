@@ -208,7 +208,7 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
 
 - **Refused on the command line.** `--passphrase <value>` returns `INVALID_INPUT`, because arguments are visible in process listings. The same rule refuses `--key-hex` for doc keys.
 - **Not available.** There is no interactive prompt today. OS keychain support is **Planned**.
-- **Hooks.** `bba watch` hooks start with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `BBA_*` variable reaches them.
+- **Hooks.** Every program `bba` runs from `hooks.toml` starts with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `BBA_*` variable reaches it, so a hook never sees your passphrase or session. See [Guard and automate the CLI with hooks](/guides/hooks/).
 
 **Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded by `bba signup` before it sends anything; `bba verify` requires it.
 - **Before every authenticated command,** the CLI compares `--server` or `BBA_SERVER` with the bound origin. On a mismatch it stops before sending a token or signing a challenge.
