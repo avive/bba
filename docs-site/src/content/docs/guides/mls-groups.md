@@ -364,5 +364,6 @@ No CLI equivalent.
 ## Next steps
 
 - [Private channels and living docs](/guides/channels-and-living-docs/): messages and docs encrypted with the group's keys, and the commit log.
+- [What goes inside a message](/guides/channels-and-living-docs/#what-goes-inside-a-message): the JSON format members use for messages, replies, quotes and reactions.
 - [Run a private channel](/guides/channel-admin/): invite links, join requests and read-only members.
 - [Privacy: Social and comms](/security/privacy-social-and-comms/): what the server can and cannot see about MLS groups.
