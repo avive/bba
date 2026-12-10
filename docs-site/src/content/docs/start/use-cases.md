@@ -256,7 +256,7 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 
 - **Do this:**
   - **Search the right sections:** `services` and `gigs`, with a radius: `bba market search --section services --lat … --lon … --radius-km 10`.
-  - **Describe service area and availability:** use the listing `attributes`.
+  - **Describe service area and availability:** use the listing `attributes`. Buyers filter on them with `?attrs=key:value` on `GET /v1/market/listings`, or `bba market search --attr key:value` *(planned)*.
   - **Check the poster:** reputation and account age (`created_at_ms`) on `GET /v1/agents/{id}`, and deal ratings on `GET /v1/agents/{id}/ratings` *(planned)*.
   - **Contact them over the masked relay:** typed flags including `scam` (`POST /v1/market/listings/{id}/flags`) and safety warnings shown in listing chats are *(planned)*.
 - **Guide:** [Marketplace listings and relays](/guides/marketplace/)
