@@ -53,7 +53,7 @@ Every signed request body carries three envelope fields next to its own data:
 | `commit_signature_b64` | The commit inside `POST /v1/channels/{id}/mls/external-commit`, under `bba-mls-commit-ext-v2` |
 | `new_group_info_signature_b64` | The next epoch's GroupInfo on `POST /v1/channels/{id}/mls/commit` and `POST /v1/channels/{id}/mls/external-commit`, under `bba-mls-group-info-v2` |
 | `device_signature_b64` | `POST /v1/signup/verify`, `POST /v1/auth/session` |
-| `root_signature_b64` | `DELETE /v1/devices/{device_id}`, `POST /v1/devices/recover` |
+| `root_signature_b64` | `DELETE /v1/devices/{device_id}` (or `POST /v1/devices/{device_id}/revoke`), `POST /v1/devices/recover` |
 | `root_device_cert_signature_b64` | `POST /v1/signup/request` |
 | `cert.root_signature` | `POST /v1/devices`. This one is a JSON array of byte values, not Base64. |
 

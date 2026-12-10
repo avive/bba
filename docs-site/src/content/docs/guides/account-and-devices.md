@@ -536,7 +536,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
   }'
 ```
 
-No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`.
+No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
 
 ```json
 { "revoked": true, "device_id": "dev_01hq3k5m7n9p5" }

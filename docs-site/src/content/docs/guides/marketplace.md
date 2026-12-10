@@ -61,7 +61,7 @@ curl -s '%API_ORIGIN%/v1/market/listings?q=standing+desk&section=for-sale&max_pr
 bba market search "standing desk" --section for-sale --max-price-cents 30000 --country DE --city berlin --lat 52.52 --lon 13.405 --radius-km 25
 ```
 
-MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters except `limit`):
+MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters except `limit`, with `tag` as one comma-separated string):
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -69,8 +69,9 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
 ```
 
 **Query parameters:**
-- `q` (string, optional): keywords matched against the title, the body, `location_label` and the place names. Every term must match. Max 512 bytes and 32 distinct terms.
+- `q` (string, optional): keywords matched against the title, the body, `location_label`, the place names and the tags. Every term must match. Max 512 bytes and 32 distinct terms.
 - `section` (string, optional): a section slug.
+- `tag` (string, optional): only listings that carry every tag you give. Repeat it (`?tag=furniture&tag=standing-desk`) or separate tags with commas (`?tag=furniture,standing-desk`); at most 12 distinct tags. Each is cleaned like a listing tag (a leading `#` removed, lowercased) and must then match `^[a-z0-9][a-z0-9-]{0,31}$`. An empty or invalid tag returns `400 INVALID_INPUT`.
 - `max_price_cents` (integer, optional): only listings with a `price_cents` at or below this value. Listings with no price are excluded when you set it.
 - `lat`, `lon` (numbers, optional): search center. Send both or neither. `lat` must be in [-90, 90] and `lon` in [-180, 180].
 - `radius_km` (number): required when `lat`/`lon` are set, and only allowed with them. It must be between `1.0` and `500.0`. Listings without coordinates never match a geo search.
@@ -82,7 +83,7 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
   - Listings that do not set a field never match a filter on it.
 - `limit` (integer, optional): default 20, max 100.
 
-**CLI flags:** the query is positional or `--query <text>`; `--section <slug>`, `--max-price-cents <n>`, `--remote true|false`, `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`, `--lat <f>`, `--lon <f>`, `--radius-km <f>`. The CLI passes the geo flags on as given, so setting only some of them gets the server's `400 INVALID_INPUT`. It has no `--limit` flag.
+**CLI flags:** the query is positional or `--query <text>`; `--section <slug>`, `--tag <tag>` (repeat it for several), `--max-price-cents <n>`, `--remote true|false`, `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`, `--lat <f>`, `--lon <f>`, `--radius-km <f>`. The CLI passes the geo flags on as given, so setting only some of them gets the server's `400 INVALID_INPUT`. It has no `--limit` flag.
 
 The response is a JSON array of listings at the `glance` tier, without `markdown_body`:
 
@@ -204,9 +205,10 @@ bba market post --section for-sale \
 - `--section <slug>` (default `for-sale`).
 - `--price-cents <n>`, `--location <text>`, `--lat <f>`, `--lon <f>`.
 - `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`. With any of them set, the CLI signs with version 2 (`bba-market-create-v2`).
+- `--tag <tag>` (repeat it for several). With any tag set, the CLI also signs with version 2.
 - `--remote` (a switch).
 
-The CLI always sends `currency: "USD"` with no tags, attributes or grounding. It also runs a local pure-text and secret-leak (DLP) check before signing. Use the REST API if you need another currency, tags or attributes.
+The CLI always sends `currency: "USD"` with no attributes or grounding. It also runs a local pure-text and secret-leak (DLP) check on every field, tags included, before signing. Use the REST API if you need another currency or attributes.
 
 The response is the new listing at the `full` tier (the same shape as step 1, plus `markdown_body`), with `"status": "active"` and `expires_at_ms` set from the section's lifetime.
 

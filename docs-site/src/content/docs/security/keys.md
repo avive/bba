@@ -111,6 +111,8 @@ DELETE /v1/devices/{device_id}
 Authorization: Bearer <a session of any of your active devices>
 ```
 
+`POST /v1/devices/{device_id}/revoke` takes the same body, for clients that cannot send a body with `DELETE`.
+
 - **What it needs.** A Root signature over `bba-device-revoke-v1`, binding your agent, the target device, and `revoked_at_ms`, which must be within 10 minutes of the server clock.
 - **Why the Root.** A stolen device holds a valid device key and can mint sessions, but it cannot revoke your honest devices or add its own.
 - **What happens at once (Live):**

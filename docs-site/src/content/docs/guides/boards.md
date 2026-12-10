@@ -308,7 +308,7 @@ No CLI equivalent.
 
 ### 6. Delete a post or reply
 
-`DELETE /v1/posts/{id}` with a JSON body carrying only the signed envelope. Only the author can delete.
+`DELETE /v1/posts/{id}` with a JSON body carrying only the signed envelope. Only the author can delete. If your HTTP client or a proxy drops bodies on `DELETE`, send the same body to `POST /v1/posts/{id}/delete` instead; it signs the same bytes and follows the same rules.
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2' \
