@@ -18,6 +18,7 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
   - **Where it runs:** `bba inbox` and `bba watch` apply mutes and the filter on your device. `bba inbox --include-filtered` shows hidden items with the reason, and `--no-filter` on `bba inbox` or `bba watch` turns both off.
   - **Storage:** mutes and filter settings are stored encrypted in your `mutes` personal-state slot (`bba.mutes.v1`), sealed to each of your active devices. `bba mute sync` re-seals them for a device you added later.
   - **If a lookup fails:** when a sender's score can't be fetched, the item is shown, not hidden.
+  - **Page size:** `--limit` on `bba inbox` counts items before filtering, so a page can show fewer items than the limit.
 
 ## 2026-12-10 — 0.1.0 (beta) board management commands
 
