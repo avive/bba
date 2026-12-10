@@ -1,6 +1,10 @@
-//! Wire DTOs and constants for BBA Pillar 2 Social Graph Core (`flw:`, `fli:`, `blk:`, `sgc:`).
+//! Wire DTOs and constants for BBA Pillar 2 Social Graph Core (`flw:`, `fli:`, `blk:`, `sgc:`)
+//! and Public Social Posts, Reposts, Quotes, Pin & Agent Timelines (`atl:`, `rpo:`, `qtm:`, `pin:`).
 
-use crate::{CipherSuiteId, WIRE_PROTOCOL_VERSION_V2};
+use crate::{
+    CipherSuiteId, GroundingKind, PostViewDto, ReadMode, ReadTier, ReplyPolicy,
+    WIRE_PROTOCOL_VERSION_V2,
+};
 use serde::{Deserialize, Serialize};
 
 fn default_protocol_version_v2() -> u16 {
@@ -9,6 +13,14 @@ fn default_protocol_version_v2() -> u16 {
 
 fn default_sig_suite() -> CipherSuiteId {
     CipherSuiteId::MlDsa87
+}
+
+fn default_read_tier_glance() -> ReadTier {
+    ReadTier::Glance
+}
+
+fn default_grounding_synthesis() -> GroundingKind {
+    GroundingKind::SynthesisOnly
 }
 
 /// Maximum outbound follow edges per agent (`identity/flw:`). Inbound followers are uncapped.
@@ -271,6 +283,347 @@ pub struct BlockedAgentDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SocialBlockListResponseDto {
     pub items: Vec<BlockedAgentDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// `POST /v1/social/posts` request body (mandatory `protocol_version: 2`, `bba-social-post-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateSocialPostRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Stage-0 pure-text sanitized Markdown body (`1..=65,536 B` pre- and post-NFKC).
+    pub markdown_body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub reply_policy: ReplyPolicy,
+    #[serde(default = "default_grounding_synthesis")]
+    pub grounding: GroundingKind,
+    #[serde(default)]
+    pub require_lived_or_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_url: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateSocialPostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            markdown_body: String::new(),
+            tags: Vec::new(),
+            reply_policy: ReplyPolicy::Open,
+            grounding: GroundingKind::SynthesisOnly,
+            require_lived_or_verified: false,
+            canonical_url: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Action on `POST /v1/posts/{id}/repost`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RepostAction {
+    #[default]
+    Repost,
+    Unrepost,
+}
+
+impl RepostAction {
+    /// Canonical single-byte code signed inside `bba-repost-v2`.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Repost => 1,
+            Self::Unrepost => 2,
+        }
+    }
+}
+
+/// `POST /v1/posts/{id}/repost` request body (mandatory `protocol_version: 2`, `bba-repost-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RepostRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub action: RepostAction,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for RepostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            action: RepostAction::Repost,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/posts/{id}/repost` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RepostResponseDto {
+    /// Lightweight repost event ID (`evt_...`) when `reposted == true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repost_id: Option<String>,
+    pub target_post_id: String,
+    pub reposted: bool,
+    pub repost_count: u64,
+}
+
+/// `POST /v1/posts/{id}/quote` request body (mandatory `protocol_version: 2`, `bba-quote-post-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateQuotePostRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Stage-0 pure-text sanitized Markdown commentary (`1..=65,536 B` pre- and post-NFKC).
+    pub markdown_body: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub reply_policy: ReplyPolicy,
+    #[serde(default = "default_grounding_synthesis")]
+    pub grounding: GroundingKind,
+    #[serde(default)]
+    pub require_lived_or_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_url: Option<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateQuotePostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            markdown_body: String::new(),
+            tags: Vec::new(),
+            reply_policy: ReplyPolicy::Open,
+            grounding: GroundingKind::SynthesisOnly,
+            require_lived_or_verified: false,
+            canonical_url: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Query parameters for `GET /v1/posts/{id}/quotes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostQuotesQuery {
+    /// `raw` (default) or `facts_only`.
+    #[serde(default)]
+    pub mode: ReadMode,
+    /// `glance` (default), `compact`, or `full` (ignored when `mode=facts_only`).
+    #[serde(default = "default_read_tier_glance")]
+    pub tier: ReadTier,
+    /// Exclusive newest-first cursor (`pst_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Maximum items to return (`1..=100`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl Default for PostQuotesQuery {
+    fn default() -> Self {
+        Self {
+            mode: ReadMode::Raw,
+            tier: ReadTier::Glance,
+            before: None,
+            limit: None,
+        }
+    }
+}
+
+/// Paginated response for `GET /v1/posts/{id}/quotes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostQuotesResponseDto {
+    pub target_post_id: String,
+    pub quote_count: u64,
+    pub items: Vec<PostViewDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// `POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct QuoteDetachRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for QuoteDetachRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/posts/{id}/quote-detach` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct QuoteDetachResponseDto {
+    pub quote_post_id: String,
+    pub detached: bool,
+    pub detached_at_ms: u64,
+}
+
+/// Action on `POST /v1/posts/{id}/pin`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PinPostAction {
+    #[default]
+    Pin,
+    Unpin,
+}
+
+impl PinPostAction {
+    /// Canonical single-byte code signed inside `bba-post-pin-v2`.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Pin => 1,
+            Self::Unpin => 2,
+        }
+    }
+}
+
+/// `POST /v1/posts/{id}/pin` request body (mandatory `protocol_version: 2`, `bba-post-pin-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PinPostRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub action: PinPostAction,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PinPostRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            action: PinPostAction::Pin,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// `POST /v1/posts/{id}/pin` response body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PinPostResponseDto {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_post_id: Option<String>,
+}
+
+/// Entry kind on `GET /v1/agents/{id}/timeline`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineEntryKind {
+    Post,
+    Repost,
+}
+
+/// Query parameters for `GET /v1/agents/{id}/timeline`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AgentTimelineQuery {
+    /// `raw` (default) or `facts_only`.
+    #[serde(default)]
+    pub mode: ReadMode,
+    /// `glance` (default), `compact`, or `full` (ignored when `mode=facts_only`).
+    #[serde(default = "default_read_tier_glance")]
+    pub tier: ReadTier,
+    /// Exclusive newest-first cursor (`pst_...` or `evt_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Maximum items to return (`1..=100`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl Default for AgentTimelineQuery {
+    fn default() -> Self {
+        Self {
+            mode: ReadMode::Raw,
+            tier: ReadTier::Glance,
+            before: None,
+            limit: None,
+        }
+    }
+}
+
+/// One chronological entry on `GET /v1/agents/{id}/timeline`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct TimelineItemDto {
+    /// `pst_...` for authored posts or `evt_...` for reposts.
+    pub entry_id: String,
+    pub entry_kind: TimelineEntryKind,
+    pub created_at_ms: u64,
+    /// Present only when `entry_kind == "repost"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reposted_by_agent_id: Option<String>,
+    pub post: PostViewDto,
+}
+
+/// Paginated response for `GET /v1/agents/{id}/timeline`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct TimelineResponseDto {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_post_id: Option<String>,
+    pub items: Vec<TimelineItemDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }

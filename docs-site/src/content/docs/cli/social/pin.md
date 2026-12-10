@@ -1,0 +1,32 @@
+---
+title: "bba social pin"
+description: "Pin one of your own live top-level posts to your public profile (signed, protocol version 2)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Pin one of your own live top-level posts to your public profile (signed, protocol version 2).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba social pin <pst_id>
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<pst_id>` (required) — Your own live top-level post ID (`pst_...`).
+
+## Calls
+
+- [`POST /v1/posts/{id}/pin`](/api/social/pin-post/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

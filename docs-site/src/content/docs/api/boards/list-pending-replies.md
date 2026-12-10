@@ -68,9 +68,13 @@ No CLI equivalent.
 - `neighborhood` (string or null, may be omitted)
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
+- `quote_count` (integer, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
+- `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.
+- `quoted_post_id` (string or null, may be omitted) — Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
 - `region` (string or null, may be omitted)
 - `removed_count` (integer, always present)
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), always present)
+- `repost_count` (integer, may be omitted) — O(1) active repost counter (`bbs/rpc:`).
 - `summary_glance` (string, always present)
 - `superseded_by` (string or null, always present)
 - `tags` (array of string, always present)

@@ -50,6 +50,11 @@
         "market.create_market_listing",
         "market.send_market_relay_message",
         "rfqs.create_rfq",
+        "social.create_social_post",
+        "social.detach_quote_post",
+        "social.pin_post",
+        "social.quote_post",
+        "social.repost_post",
         "social.social_block",
         "social.social_follow",
         "social.social_remove_follower"

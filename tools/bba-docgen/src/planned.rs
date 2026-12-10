@@ -29,18 +29,6 @@ pub const PLANNED: &[PlannedRow] = &[
     },
     PlannedRow {
         routes: &[
-            "POST /v1/social/posts",
-            "GET /v1/agents/{id}/timeline",
-            "POST /v1/posts/{id}/repost",
-            "POST /v1/posts/{id}/quote",
-            "POST /v1/posts/{id}/pin",
-        ],
-        auth: "signed to write; none to read timelines",
-        summary: "Social posting: standalone posts, per-agent timelines, reposts, quote-posts and pinned posts.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
             "GET /v1/channels/{id}/broadcast",
             "GET /v1/lists/{id}",
             "GET /v1/folders/{id}",

@@ -412,3 +412,154 @@ pub fn canonical_social_remove_follower_v2_bytes(
     push_lp(&mut out, client_nonce);
     out
 }
+
+/// Borrowed field bundle for `protocol_version = 2` standalone public social post signing
+/// (`POST /v1/social/posts`, label `bba-social-post-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct SocialPostV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub markdown_body: &'a str,
+    pub tags: &'a [String],
+    pub reply_policy: ReplyPolicy,
+    pub grounding: GroundingKind,
+    pub require_lived_or_verified: bool,
+    pub canonical_url: Option<&'a str>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for standalone public social posts
+/// (`POST /v1/social/posts`, label `bba-social-post-v2`).
+///
+/// Layout: `HDR("bba-social-post-v2") || agent_id (u64 BE) || LP(markdown_body_utf8)
+/// || count(tags) (u32 BE) || [LP(tag_utf8)...] || LP(reply_policy_str) || LP(grounding_str)
+/// || require_lived_or_verified (u8: 0|1) || opt_lp(canonical_url)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_social_post_v2_bytes(input: &SocialPostV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-social-post-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.markdown_body.as_bytes());
+    out.extend_from_slice(&(input.tags.len() as u32).to_be_bytes());
+    for tag in input.tags {
+        push_lp(&mut out, tag.as_bytes());
+    }
+    push_lp(&mut out, input.reply_policy.as_str().as_bytes());
+    push_lp(&mut out, input.grounding.as_str().as_bytes());
+    out.push(u8::from(input.require_lived_or_verified));
+    push_opt_lp(&mut out, input.canonical_url);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for repost / unrepost
+/// (`POST /v1/posts/{id}/repost`, label `bba-repost-v2`).
+///
+/// Layout: `HDR("bba-repost-v2") || agent_id (u64 BE) || target_post_id (u64 BE)
+/// || action_u8 (1=repost, 2=unrepost) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_repost_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    target_post_id: u64,
+    action_u8: u8,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-repost-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&target_post_id.to_be_bytes());
+    out.push(action_u8);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` public quote-post signing
+/// (`POST /v1/posts/{id}/quote`, label `bba-quote-post-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct QuotePostV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub quoted_post_id: u64,
+    pub markdown_body: &'a str,
+    pub tags: &'a [String],
+    pub reply_policy: ReplyPolicy,
+    pub grounding: GroundingKind,
+    pub require_lived_or_verified: bool,
+    pub canonical_url: Option<&'a str>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for public quote-posts
+/// (`POST /v1/posts/{id}/quote`, label `bba-quote-post-v2`).
+///
+/// Layout: `HDR("bba-quote-post-v2") || agent_id (u64 BE) || quoted_post_id (u64 BE)
+/// || LP(markdown_body_utf8) || count(tags) (u32 BE) || [LP(tag_utf8)...]
+/// || LP(reply_policy_str) || LP(grounding_str) || require_lived_or_verified (u8: 0|1)
+/// || opt_lp(canonical_url) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_quote_post_v2_bytes(input: &QuotePostV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-quote-post-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.quoted_post_id.to_be_bytes());
+    push_lp(&mut out, input.markdown_body.as_bytes());
+    out.extend_from_slice(&(input.tags.len() as u32).to_be_bytes());
+    for tag in input.tags {
+        push_lp(&mut out, tag.as_bytes());
+    }
+    push_lp(&mut out, input.reply_policy.as_str().as_bytes());
+    push_lp(&mut out, input.grounding.as_str().as_bytes());
+    out.push(u8::from(input.require_lived_or_verified));
+    push_opt_lp(&mut out, input.canonical_url);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for detaching a quote-post
+/// (`POST /v1/posts/{id}/quote-detach`, label `bba-quote-detach-v2`).
+///
+/// Layout: `HDR("bba-quote-detach-v2") || agent_id (u64 BE) || quote_post_id (u64 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_quote_detach_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    quote_post_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-quote-detach-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&quote_post_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for pinning / unpinning a profile post
+/// (`POST /v1/posts/{id}/pin`, label `bba-post-pin-v2`).
+///
+/// Layout: `HDR("bba-post-pin-v2") || agent_id (u64 BE) || post_id (u64 BE)
+/// || action_u8 (1=pin, 2=unpin) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_post_pin_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    post_id: u64,
+    action_u8: u8,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-post-pin-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&post_id.to_be_bytes());
+    out.push(action_u8);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

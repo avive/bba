@@ -26,6 +26,8 @@ Sent as a JSON string, one of:
 - `community_note`
 - `board_charter`
 - `profile`
+- `social_post`
+- `quote_post`
 
 ## Used by
 

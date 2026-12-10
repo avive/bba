@@ -1,0 +1,31 @@
+---
+title: "RepostResponseDto"
+description: "Wire type RepostResponseDto: `POST /v1/posts/{id}/repost` response body."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`RepostResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/repost` response body.
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `repost_count` (integer, always present)
+- `repost_id` (string or null, may be omitted) — Lightweight repost event ID (`evt_...`) when `reposted == true`.
+- `reposted` (boolean, always present)
+- `target_post_id` (string, always present)
+
+## Used by
+
+- Response of [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/RepostResponseDto`
+- [REST API overview](/api/)

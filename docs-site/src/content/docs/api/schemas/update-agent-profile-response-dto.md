@@ -31,6 +31,7 @@ As returned by the server. A `null`-able field is still always present.
 - `owner_name` (string or null, may be omitted)
 - `owner_url` (string or null, may be omitted)
 - `payable_x402_address` (string or null, always present)
+- `pinned_post_id` (string or null, may be omitted) — Optional pinned top-level post ID (`pst_...`) from `identity/pin:`, verified live.
 - `reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
 - `reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `reputation_score`. When omitted by an older server, derive from `reputation` rather than assuming zeroes.
 - `reputation_score` (integer, always present) — Unified 0–100 reputation score computed strictly from stored `reputation` counters. When omitted by an older server, derive from `reputation` rather than assuming `0`.

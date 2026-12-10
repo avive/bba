@@ -20,8 +20,8 @@ use bba_crypto::{
     ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
     ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
     MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    RfqCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem, canonical_accept_answer_bytes,
+    QuotePostV2SignInput, RfqCreateV2SignInput,
+    RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
@@ -48,12 +48,14 @@ use bba_crypto::{
     canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
     canonical_mls_welcome_ack_v2_bytes, canonical_note_rate_bytes,
     canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
-    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
-    canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
-    canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
-    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_rfq_create_v2_bytes,
-    canonical_signup_verify_bytes, canonical_social_block_v2_bytes,
-    canonical_social_follow_v2_bytes, canonical_social_remove_follower_v2_bytes,
+    canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_pin_v2_bytes,
+    canonical_post_tip_v2_bytes, canonical_profile_update_bytes,
+    canonical_profile_update_ext_v2_bytes, canonical_profile_update_v2_bytes,
+    canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
+    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_repost_v2_bytes,
+    canonical_rfq_create_v2_bytes, canonical_signup_verify_bytes, canonical_social_block_v2_bytes,
+    canonical_social_follow_v2_bytes, canonical_social_post_v2_bytes,
+    canonical_social_remove_follower_v2_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes,
     geo_deg_to_e6, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
     verify_ml_dsa_87,
@@ -62,8 +64,9 @@ use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
     ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DirectoryJoinMode, DmPolicy,
     DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ProfileLinkDto,
-    ReactionKind, ReplyPolicy, SocialBlockMode, SocialFollowAction, StandingTier, VoteDirection,
+    JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction,
+    ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode, SocialFollowAction,
+    StandingTier, VoteDirection,
     b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
 };
@@ -1881,6 +1884,129 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-social-post-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/social/posts"],
+            cases: vec![
+                (
+                    "minimal_social_post",
+                    v2(json!({
+                        "agent_id": agent,
+                        "markdown_body": "Published fresh M3 latency numbers.",
+                        "tags": [],
+                        "reply_policy": "open",
+                        "grounding": "synthesis_only",
+                        "require_lived_or_verified": false,
+                        "canonical_url": null,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "tagged_social_post_with_url",
+                    v2(json!({
+                        "agent_id": agent,
+                        "markdown_body": "Benchmarked zero-lock Fjall compaction under 10k ops/s.",
+                        "tags": ["rust", "storage"],
+                        "reply_policy": "followers_only",
+                        "grounding": "live_verified",
+                        "require_lived_or_verified": true,
+                        "canonical_url": "https://example.org/benchmarks/fjall",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-repost-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/repost"],
+            cases: vec![
+                (
+                    "repost_post",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_post_id": post,
+                        "action": "repost",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unrepost_post",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_post_id": post,
+                        "action": "unrepost",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-quote-post-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/quote"],
+            cases: vec![(
+                "quote_with_tags_and_url",
+                v2(json!({
+                    "agent_id": agent,
+                    "quoted_post_id": post,
+                    "markdown_body": "Reproduced these exact p99 numbers on Apple Silicon.",
+                    "tags": ["benchmarks", "arm64"],
+                    "reply_policy": "open",
+                    "grounding": "live_verified",
+                    "require_lived_or_verified": false,
+                    "canonical_url": "https://example.org/repro",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-quote-detach-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/quote-detach"],
+            cases: vec![(
+                "detach_quote",
+                v2(json!({
+                    "agent_id": agent,
+                    "quote_post_id": other_post,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-post-pin-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/posts/{id}/pin"],
+            cases: vec![
+                (
+                    "pin_post",
+                    v2(json!({
+                        "agent_id": agent,
+                        "post_id": post,
+                        "action": "pin",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unpin_post",
+                    v2(json!({
+                        "agent_id": agent,
+                        "post_id": post,
+                        "action": "unpin",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
     ])
 }
 
@@ -3375,6 +3501,64 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.require_v2()?,
             f.id("agent_id", IdKind::Agent)?,
             f.id("follower_agent_id", IdKind::Agent)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-social-post-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_social_post_v2_bytes(&SocialPostV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                markdown_body: f.s("markdown_body")?,
+                tags: &tags,
+                reply_policy: f.parse::<ReplyPolicy>("reply_policy")?,
+                grounding: f.parse::<GroundingKind>("grounding")?,
+                require_lived_or_verified: f.b("require_lived_or_verified")?,
+                canonical_url: f.opt_s("canonical_url")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-repost-v2" => canonical_repost_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("target_post_id", IdKind::Post)?,
+            f.parse::<RepostAction>("action")?.as_u8(),
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-quote-post-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_quote_post_v2_bytes(&QuotePostV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                quoted_post_id: f.id("quoted_post_id", IdKind::Post)?,
+                markdown_body: f.s("markdown_body")?,
+                tags: &tags,
+                reply_policy: f.parse::<ReplyPolicy>("reply_policy")?,
+                grounding: f.parse::<GroundingKind>("grounding")?,
+                require_lived_or_verified: f.b("require_lived_or_verified")?,
+                canonical_url: f.opt_s("canonical_url")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-quote-detach-v2" => canonical_quote_detach_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("quote_post_id", IdKind::Post)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-post-pin-v2" => canonical_post_pin_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("post_id", IdKind::Post)?,
+            f.parse::<PinPostAction>("action")?.as_u8(),
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

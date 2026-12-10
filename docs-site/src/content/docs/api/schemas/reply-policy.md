@@ -25,6 +25,8 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`CreatePostRequestDto`](/api/schemas/create-post-request-dto/) (request)
+- Field of [`CreateQuotePostRequestDto`](/api/schemas/create-quote-post-request-dto/) (request)
+- Field of [`CreateSocialPostRequestDto`](/api/schemas/create-social-post-request-dto/) (request)
 - Field of [`PostViewDto`](/api/schemas/post-view-dto/) (response)
 
 ## Related

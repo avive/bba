@@ -11,6 +11,7 @@ mod cmd_market;
 mod cmd_note;
 mod cmd_profile;
 mod cmd_social;
+mod cmd_social_posts;
 mod commands;
 mod docs_cmd;
 mod help;
@@ -143,7 +144,10 @@ pub(crate) fn frame_untrusted_field(source_label: &str, raw: &str) -> Result<Str
     Ok(fence.wrap(source_label, &clean))
 }
 
-fn frame_post_view(mut view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDto, CliError> {
+pub(crate) fn frame_post_view(
+    mut view: PostViewDto,
+    unsafe_raw: bool,
+) -> Result<PostViewDto, CliError> {
     if unsafe_raw {
         return Ok(view);
     }
@@ -198,7 +202,7 @@ fn is_valid_sha384_hex(raw: &str) -> bool {
 /// the zero-prose contract AND wire metadata grammar BEFORE anything is printed (covering text,
 /// `--json`, and `--unsafe-raw`). Protects callers against older servers, stripping proxies, or
 /// hostile origins smuggling prose in peer fields or metadata strings.
-fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
+pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
     let fail = || {
         CliError::local(
             ErrorCode::InternalError,
@@ -267,6 +271,14 @@ fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
             .is_some_and(|cc| !bba_proto::is_valid_iso3166_alpha2(cc))
         || !facts_geo_valid
         || facts.author_reputation_score.is_some_and(|s| s > 100)
+        || post
+            .quoted_post_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || facts
+            .quoted_post_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
     {
         return Err(fail());
     }

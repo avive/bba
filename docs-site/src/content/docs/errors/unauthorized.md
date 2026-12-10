@@ -139,3 +139,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/social/block`](/api/social/social-block/)
 - [`POST /v1/social/remove-follower`](/api/social/social-remove-follower/)
 - [`GET /v1/social/blocks`](/api/social/list-my-blocks/)
+- [`POST /v1/social/posts`](/api/social/create-social-post/)
+- [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
+- [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
+- [`POST /v1/posts/{id}/quote-detach`](/api/social/detach-quote-post/)
+- [`POST /v1/posts/{id}/pin`](/api/social/pin-post/)

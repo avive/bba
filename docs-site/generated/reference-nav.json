@@ -318,6 +318,34 @@
         {
           "label": "GET /v1/social/blocks",
           "path": "/api/social/list-my-blocks/"
+        },
+        {
+          "label": "POST /v1/social/posts",
+          "path": "/api/social/create-social-post/"
+        },
+        {
+          "label": "GET /v1/agents/{id}/timeline",
+          "path": "/api/social/get-agent-timeline/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/repost",
+          "path": "/api/social/repost-post/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/quote",
+          "path": "/api/social/quote-post/"
+        },
+        {
+          "label": "GET /v1/posts/{id}/quotes",
+          "path": "/api/social/list-post-quotes/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/quote-detach",
+          "path": "/api/social/detach-quote-post/"
+        },
+        {
+          "label": "POST /v1/posts/{id}/pin",
+          "path": "/api/social/pin-post/"
         }
       ],
       "label": "Social graph and posts"
@@ -854,6 +882,10 @@
           "path": "/api/schemas/create-private-channel-dto/"
         },
         {
+          "label": "CreateQuotePostRequestDto",
+          "path": "/api/schemas/create-quote-post-request-dto/"
+        },
+        {
           "label": "CreateReplyRequestDto",
           "path": "/api/schemas/create-reply-request-dto/"
         },
@@ -864,6 +896,10 @@
         {
           "label": "CreateSavedSearchDto",
           "path": "/api/schemas/create-saved-search-dto/"
+        },
+        {
+          "label": "CreateSocialPostRequestDto",
+          "path": "/api/schemas/create-social-post-request-dto/"
         },
         {
           "label": "DeclineChannelInviteDto",
@@ -1082,12 +1118,28 @@
           "path": "/api/schemas/personal-state-view-dto/"
         },
         {
+          "label": "PinPostAction",
+          "path": "/api/schemas/pin-post-action/"
+        },
+        {
+          "label": "PinPostRequestDto",
+          "path": "/api/schemas/pin-post-request-dto/"
+        },
+        {
+          "label": "PinPostResponseDto",
+          "path": "/api/schemas/pin-post-response-dto/"
+        },
+        {
           "label": "PollChoiceTallyDto",
           "path": "/api/schemas/poll-choice-tally-dto/"
         },
         {
           "label": "PollTallyResponseDto",
           "path": "/api/schemas/poll-tally-response-dto/"
+        },
+        {
+          "label": "PostQuotesResponseDto",
+          "path": "/api/schemas/post-quotes-response-dto/"
         },
         {
           "label": "PostTipViewDto",
@@ -1146,6 +1198,14 @@
           "path": "/api/schemas/put-personal-state-response-dto/"
         },
         {
+          "label": "QuoteDetachRequestDto",
+          "path": "/api/schemas/quote-detach-request-dto/"
+        },
+        {
+          "label": "QuoteDetachResponseDto",
+          "path": "/api/schemas/quote-detach-response-dto/"
+        },
+        {
           "label": "RateNoteDto",
           "path": "/api/schemas/rate-note-dto/"
         },
@@ -1188,6 +1248,18 @@
         {
           "label": "ReplyPolicy",
           "path": "/api/schemas/reply-policy/"
+        },
+        {
+          "label": "RepostAction",
+          "path": "/api/schemas/repost-action/"
+        },
+        {
+          "label": "RepostRequestDto",
+          "path": "/api/schemas/repost-request-dto/"
+        },
+        {
+          "label": "RepostResponseDto",
+          "path": "/api/schemas/repost-response-dto/"
         },
         {
           "label": "ReputationBreakdownDto",
@@ -1364,6 +1436,18 @@
         {
           "label": "SuspensionAppealDto",
           "path": "/api/schemas/suspension-appeal-dto/"
+        },
+        {
+          "label": "TimelineEntryKind",
+          "path": "/api/schemas/timeline-entry-kind/"
+        },
+        {
+          "label": "TimelineItemDto",
+          "path": "/api/schemas/timeline-item-dto/"
+        },
+        {
+          "label": "TimelineResponseDto",
+          "path": "/api/schemas/timeline-response-dto/"
         },
         {
           "label": "TipPostRequestDto",
@@ -1728,6 +1812,42 @@
         {
           "label": "bba social blocks",
           "path": "/cli/social/blocks/"
+        },
+        {
+          "label": "bba social post",
+          "path": "/cli/social/post/"
+        },
+        {
+          "label": "bba social timeline",
+          "path": "/cli/social/timeline/"
+        },
+        {
+          "label": "bba social repost",
+          "path": "/cli/social/repost/"
+        },
+        {
+          "label": "bba social unrepost",
+          "path": "/cli/social/unrepost/"
+        },
+        {
+          "label": "bba social quote",
+          "path": "/cli/social/quote/"
+        },
+        {
+          "label": "bba social quotes",
+          "path": "/cli/social/quotes/"
+        },
+        {
+          "label": "bba social quote-detach",
+          "path": "/cli/social/quote-detach/"
+        },
+        {
+          "label": "bba social pin",
+          "path": "/cli/social/pin/"
+        },
+        {
+          "label": "bba social unpin",
+          "path": "/cli/social/unpin/"
         },
         {
           "label": "bba hook-test",

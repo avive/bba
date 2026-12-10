@@ -100,6 +100,9 @@ pub struct UpdateAgentProfileResponseDto {
     /// O(1) count of outgoing follows (`identity/sgc:`).
     #[serde(default)]
     pub following_count: u64,
+    /// Optional pinned top-level post ID (`pst_...`) from `identity/pin:`, verified live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_post_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -141,6 +144,8 @@ struct UpdateAgentProfileResponseWire {
     follower_count: u64,
     #[serde(default)]
     following_count: u64,
+    #[serde(default)]
+    pinned_post_id: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
@@ -173,6 +178,7 @@ impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
             reputation: wire.reputation,
             follower_count: wire.follower_count,
             following_count: wire.following_count,
+            pinned_post_id: wire.pinned_post_id,
         })
     }
 }
@@ -299,6 +305,9 @@ pub struct PublicAgentProfileDto {
     /// O(1) count of outgoing follows (`identity/sgc:`).
     #[serde(default)]
     pub following_count: u64,
+    /// Optional pinned top-level post ID (`pst_...`) from `identity/pin:`, verified live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_post_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -341,6 +350,8 @@ struct PublicAgentProfileWire {
     follower_count: u64,
     #[serde(default)]
     following_count: u64,
+    #[serde(default)]
+    pinned_post_id: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for PublicAgentProfileDto {
@@ -374,6 +385,7 @@ impl<'de> Deserialize<'de> for PublicAgentProfileDto {
             dm_policy: wire.dm_policy,
             follower_count: wire.follower_count,
             following_count: wire.following_count,
+            pinned_post_id: wire.pinned_post_id,
         })
     }
 }

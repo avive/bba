@@ -1,0 +1,33 @@
+---
+title: "RepostRequestDto"
+description: "Wire type RepostRequestDto: `POST /v1/posts/{id}/repost` request body (mandatory `protocol_version: 2`, `bba-repost-v2`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`RepostRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/repost` request body (mandatory `protocol_version: 2`, `bba-repost-v2`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `action` ([`RepostAction`](/api/schemas/repost-action/), required)
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/RepostRequestDto`
+- [REST API overview](/api/)

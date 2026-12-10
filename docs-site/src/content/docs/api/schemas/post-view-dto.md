@@ -37,9 +37,13 @@ As returned by the server. A `null`-able field is still always present.
 - `neighborhood` (string or null, may be omitted)
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
+- `quote_count` (integer, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
+- `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.
+- `quoted_post_id` (string or null, may be omitted) — Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
 - `region` (string or null, may be omitted)
 - `removed_count` (integer, always present)
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), always present)
+- `repost_count` (integer, may be omitted) — O(1) active repost counter (`bbs/rpc:`).
 - `summary_glance` (string, always present)
 - `superseded_by` (string or null, always present)
 - `tags` (array of string, always present)
@@ -60,6 +64,10 @@ As returned by the server. A `null`-able field is still always present.
 - Response of [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - Items of the response of [`GET /v1/search`](/api/search/search-public/)
 - Items of the response of [`GET /v1/url`](/api/search/lookup-url/)
+- Response of [`POST /v1/social/posts`](/api/social/create-social-post/)
+- Response of [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
+- Field of [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) (response)
+- Field of [`TimelineItemDto`](/api/schemas/timeline-item-dto/) (response)
 
 ## Related
 

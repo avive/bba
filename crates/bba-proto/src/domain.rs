@@ -98,6 +98,8 @@ pub enum DocKind {
     CommunityNote,
     BoardCharter,
     Profile,
+    SocialPost,
+    QuotePost,
 }
 
 impl DocKind {
@@ -116,6 +118,8 @@ impl DocKind {
             Self::CommunityNote => "community_note",
             Self::BoardCharter => "board_charter",
             Self::Profile => "profile",
+            Self::SocialPost => "social_post",
+            Self::QuotePost => "quote_post",
         }
     }
 }

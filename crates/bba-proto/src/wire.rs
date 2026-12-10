@@ -16,6 +16,10 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
 pub fn default_protocol_version() -> u16 {
     WIRE_PROTOCOL_VERSION
 }
@@ -483,6 +487,18 @@ pub struct FactsOnlyProjectionDto {
     pub delphi_state: Option<DelphiState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_tip_total_cents: Option<u64>,
+    /// Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_post_id: Option<String>,
+    /// `true` when the original quoted author has irreversibly detached this quote-post.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quote_detached: bool,
+    /// O(1) active repost counter (`bbs/rpc:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repost_count: Option<u64>,
+    /// O(1) active non-detached quote-post counter (`bbs/qtc:`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -534,6 +550,18 @@ pub struct PostViewDto {
     /// thread listings (Hide Reply).
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden_by_moderator: bool,
+    /// Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_post_id: Option<String>,
+    /// `true` when the original quoted author has irreversibly detached this quote-post.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quote_detached: bool,
+    /// O(1) active repost counter (`bbs/rpc:`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub repost_count: u64,
+    /// O(1) active non-detached quote-post counter (`bbs/qtc:`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub quote_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

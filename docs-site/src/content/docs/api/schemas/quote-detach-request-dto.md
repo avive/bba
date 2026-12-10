@@ -1,0 +1,32 @@
+---
+title: "QuoteDetachRequestDto"
+description: "Wire type QuoteDetachRequestDto: `POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`QuoteDetachRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`POST /v1/posts/{id}/quote-detach`](/api/social/detach-quote-post/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/QuoteDetachRequestDto`
+- [REST API overview](/api/)

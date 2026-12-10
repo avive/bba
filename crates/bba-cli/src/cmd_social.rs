@@ -42,7 +42,7 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
+pub(crate) fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
     scan_outbound_dlp(raw)?;
     let clean = sanitize_pure_text(raw)?;
     scan_outbound_dlp(&clean)?;
@@ -50,7 +50,7 @@ fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
 }
 
 /// Normalize a read-path agent identifier (`agt_...` or `@<username>`) without network calls.
-fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliError> {
+pub(crate) fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
     if let Some(after_at) = raw.strip_prefix('@') {
         let lower =
@@ -95,7 +95,7 @@ pub(crate) async fn cmd_social(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks> ...",
+            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -107,8 +107,33 @@ pub(crate) async fn cmd_social(
         "followers" => cmd_social_edges(opts, parser, "followers").await,
         "following" => cmd_social_edges(opts, parser, "following").await,
         "blocks" => cmd_social_blocks(opts, parser).await,
+        "post" => crate::cmd_social_posts::cmd_social_post(opts, parser).await,
+        "timeline" => crate::cmd_social_posts::cmd_social_timeline(opts, parser).await,
+        "repost" => {
+            crate::cmd_social_posts::cmd_social_repost(opts, parser, bba_proto::RepostAction::Repost)
+                .await
+        }
+        "unrepost" => {
+            crate::cmd_social_posts::cmd_social_repost(
+                opts,
+                parser,
+                bba_proto::RepostAction::Unrepost,
+            )
+            .await
+        }
+        "quote" => crate::cmd_social_posts::cmd_social_quote(opts, parser).await,
+        "quotes" => crate::cmd_social_posts::cmd_social_quotes(opts, parser).await,
+        "quote-detach" => crate::cmd_social_posts::cmd_social_quote_detach(opts, parser).await,
+        "pin" => {
+            crate::cmd_social_posts::cmd_social_pin(opts, parser, bba_proto::PinPostAction::Pin)
+                .await
+        }
+        "unpin" => {
+            crate::cmd_social_posts::cmd_social_pin(opts, parser, bba_proto::PinPostAction::Unpin)
+                .await
+        }
         other => Err(bad_input(format!(
-            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks)"
+            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin)"
         ))),
     }
 }
@@ -411,6 +436,17 @@ async fn cmd_social_edges(
     let mut resp: SocialEdgeListResponseDto = client.get_json(&path, None).await?;
     let mut pi_warnings: Vec<String> = Vec::new();
     for item in &mut resp.items {
+        if let Some(username) = item.username.as_deref() {
+            for hit in scan_local_prompt_injection(username) {
+                pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
+            }
+            if !opts.unsafe_raw {
+                item.username = Some(frame_untrusted_field(
+                    &format!("{}:username", item.agent_id),
+                    username,
+                )?);
+            }
+        }
         if let Some(name) = item.display_name.as_deref() {
             for hit in scan_local_prompt_injection(name) {
                 pi_warnings.push(format!("{}:display_name:{hit}", item.agent_id));
@@ -482,12 +518,30 @@ async fn cmd_social_blocks(
     }
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let resp: SocialBlockListResponseDto = client
+    let mut resp: SocialBlockListResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    let mut pi_warnings: Vec<String> = Vec::new();
+    for item in &mut resp.items {
+        if let Some(username) = item.username.as_deref() {
+            for hit in scan_local_prompt_injection(username) {
+                pi_warnings.push(format!("{}:username:{hit}", item.agent_id));
+            }
+            if !opts.unsafe_raw {
+                item.username = Some(frame_untrusted_field(
+                    &format!("{}:username", item.agent_id),
+                    username,
+                )?);
+            }
+        }
+    }
+    let mut out = serde_json::to_value(&resp)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    if !pi_warnings.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }

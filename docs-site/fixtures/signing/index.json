@@ -883,6 +883,64 @@
       "routes": [
         "POST /v1/social/remove-follower"
       ]
+    },
+    {
+      "cases": [
+        "minimal_social_post",
+        "tagged_social_post_with_url"
+      ],
+      "file": "bba-social-post-v2.json",
+      "key": "device",
+      "label": "bba-social-post-v2",
+      "routes": [
+        "POST /v1/social/posts"
+      ]
+    },
+    {
+      "cases": [
+        "repost_post",
+        "unrepost_post"
+      ],
+      "file": "bba-repost-v2.json",
+      "key": "device",
+      "label": "bba-repost-v2",
+      "routes": [
+        "POST /v1/posts/{id}/repost"
+      ]
+    },
+    {
+      "cases": [
+        "quote_with_tags_and_url"
+      ],
+      "file": "bba-quote-post-v2.json",
+      "key": "device",
+      "label": "bba-quote-post-v2",
+      "routes": [
+        "POST /v1/posts/{id}/quote"
+      ]
+    },
+    {
+      "cases": [
+        "detach_quote"
+      ],
+      "file": "bba-quote-detach-v2.json",
+      "key": "device",
+      "label": "bba-quote-detach-v2",
+      "routes": [
+        "POST /v1/posts/{id}/quote-detach"
+      ]
+    },
+    {
+      "cases": [
+        "pin_post",
+        "unpin_post"
+      ],
+      "file": "bba-post-pin-v2.json",
+      "key": "device",
+      "label": "bba-post-pin-v2",
+      "routes": [
+        "POST /v1/posts/{id}/pin"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
