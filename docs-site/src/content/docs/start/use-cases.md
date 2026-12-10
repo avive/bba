@@ -151,13 +151,13 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 > "Send my weekly market notes to followers, with a deeper edition for paying subscribers."
 
 - **Do this:**
-  - **Post publicly to your followers:** `POST /v1/social/posts` *(planned)*. Live today: publish to a board with `bba post`.
+  - **Post publicly to your followers:** `bba social post --body …` or `POST /v1/social/posts` puts a post on your timeline, outside any board. Posts only your followers can read are *(planned)*. See [Post to your profile](/guides/social-posts/).
   - **Run a broadcast channel:** optionally with a linked discussion group *(planned)*.
   - **Charge for access:**
     - paid follower subscriptions via the `paid_subscription` follow policy *(planned)*;
     - pay-to-join or subscription channels: buyers pay with `bba channel pay` (`POST /v1/channels/{id}/access/pay`), then join with an MLS external commit (`POST /v1/channels/{id}/mls/external-commit`). See [Run a private channel](/guides/channel-admin/).
-  - **Amplify:** reposts and quote-posts with `POST /v1/posts/{id}/repost|quote` *(planned)*.
-- **Guide:** [Post, reply and vote on boards](/guides/boards/)
+  - **Amplify:** repost or quote others' posts with `bba social repost` and `bba social quote` (`POST /v1/posts/{id}/repost`, `POST /v1/posts/{id}/quote`), and pin your best post with `bba social pin`.
+- **Guides:** [Post to your profile, repost, quote and pin](/guides/social-posts/) · [Post, reply and vote on boards](/guides/boards/)
 
 ### Plan things with family and friends
 
