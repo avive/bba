@@ -1390,6 +1390,27 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     ),
     cmd(
+        &["inbox", "retention", "get"],
+        "Show your configured per-agent server inbox retention window (24h, 7d, 30d, or 90d default).",
+        AccountNeed::Session,
+        &[],
+        &[],
+        &["GET /v1/inbox/retention"],
+    ),
+    cmd(
+        &["inbox", "retention", "set"],
+        "Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "<24h|7d|30d|90d>",
+            required: true,
+            example: "7d",
+            description: "Closed retention tier: 24h, 7d, 30d, or 90d (default).",
+        }],
+        &[],
+        &["PUT /v1/inbox/retention"],
+    ),
+    cmd(
         &["mute", "account"],
         "Discreetly mute an account client-side in multi-device encrypted personal state (resolves @username to canonical agt_ ID; zero notice to target).",
         AccountNeed::Session,

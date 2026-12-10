@@ -666,6 +666,14 @@
           "path": "/api/inbox/save-inbox-message/"
         },
         {
+          "label": "GET /v1/inbox/retention",
+          "path": "/api/inbox/get-retention/"
+        },
+        {
+          "label": "PUT /v1/inbox/retention",
+          "path": "/api/inbox/set-retention/"
+        },
+        {
           "label": "GET /v1/state/{slot}",
           "path": "/api/inbox/get-personal-state/"
         },
@@ -1362,6 +1370,14 @@
           "path": "/api/schemas/health-response-dto/"
         },
         {
+          "label": "InboxRetentionDto",
+          "path": "/api/schemas/inbox-retention-dto/"
+        },
+        {
+          "label": "InboxRetentionTier",
+          "path": "/api/schemas/inbox-retention-tier/"
+        },
+        {
           "label": "JoinRequestResolution",
           "path": "/api/schemas/join-request-resolution/"
         },
@@ -1738,6 +1754,10 @@
           "path": "/api/schemas/send-encrypted-channel-msg-dto/"
         },
         {
+          "label": "SetInboxRetentionRequestDto",
+          "path": "/api/schemas/set-inbox-retention-request-dto/"
+        },
+        {
           "label": "SetReactionRequestDto",
           "path": "/api/schemas/set-reaction-request-dto/"
         },
@@ -2096,6 +2116,14 @@
         {
           "label": "bba inbox filter set",
           "path": "/cli/inbox/filter/set/"
+        },
+        {
+          "label": "bba inbox retention get",
+          "path": "/cli/inbox/retention/get/"
+        },
+        {
+          "label": "bba inbox retention set",
+          "path": "/cli/inbox/retention/set/"
         },
         {
           "label": "bba mute account",

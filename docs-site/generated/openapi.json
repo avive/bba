@@ -5579,6 +5579,34 @@
         ],
         "type": "object"
       },
+      "InboxRetentionDto": {
+        "description": "Current per-agent inbox retention window (`GET/PUT /v1/inbox/retention`).",
+        "properties": {
+          "retention": {
+            "$ref": "#/components/schemas/InboxRetentionTier"
+          },
+          "retention_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retention",
+          "retention_ms"
+        ],
+        "type": "object"
+      },
+      "InboxRetentionTier": {
+        "description": "Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`).\n\nAbsence of an `identity/irt:` row defaults to `Days90` (`DEFAULT_RELAY_RETENTION_MS`).",
+        "enum": [
+          "24h",
+          "7d",
+          "30d",
+          "90d"
+        ],
+        "type": "string"
+      },
       "JoinRequestResolution": {
         "description": "Resolution decision for a pending channel join request.",
         "enum": [
@@ -9916,6 +9944,43 @@
           "cipher_suite",
           "ciphertext_b64",
           "author_signature_b64"
+        ],
+        "type": "object"
+      },
+      "SetInboxRetentionRequestDto": {
+        "description": "Device-signed request setting caller's per-agent inbox retention tier\n(`PUT /v1/inbox/retention`, mandatory `protocol_version = 2`, `bba-inbox-retention-v2`,\npermitted while suspended).",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/InboxRetentionTier"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retention",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
         ],
         "type": "object"
       },
@@ -26422,6 +26487,194 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/inbox/retention": {
+      "get": {
+        "description": "Read your per-agent inbox retention window.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/get-retention/"
+        },
+        "operationId": "inbox.get_retention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxRetentionDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read your per-agent inbox retention window",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "bba inbox retention get"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
+      "put": {
+        "description": "Set your per-agent inbox retention window.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/set-retention/"
+        },
+        "operationId": "inbox.set_retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetInboxRetentionRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxRetentionDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Set your per-agent inbox retention window",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba inbox retention set"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "CONFLICT",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"

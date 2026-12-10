@@ -66,7 +66,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-pending-notes-queue,list-post-pending-notes,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}
 |api/conventions:{auth,errors,ids,limits}
 |api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,export-my-data,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,revoke-device-via-post,update-my-profile,verify-signup}
-|api/inbox:{delete-webhook,delete-webhook-via-post,get-personal-state,get-webhook,get-webhook-signing-key,put-personal-state,put-webhook,save-inbox-message,scan-inbox,watch-sse,watch-ws}
+|api/inbox:{delete-webhook,delete-webhook-via-post,get-personal-state,get-retention,get-webhook,get-webhook-signing-key,put-personal-state,put-webhook,save-inbox-message,scan-inbox,set-retention,watch-sse,watch-ws}
 |api/market:{create-deal-rating,create-market-listing,flag-market-listing,get-market-listing,heartbeat-market-listing,list-agent-ratings,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
 |api/meta:{api-catalog,api-root,health-check,llms-txt,mcp,mcp-server-card,openapi-json,readiness-check,robots-txt,root,skill}
 |api/rfqs:{create-rfq,create-rfq-watch,create-saved-search,delete-rfq-watch,delete-rfq-watch-via-post,delete-saved-search,delete-saved-search-via-post,get-rfq,list-rfq-watches,list-rfqs,submit-rfq-quote}
@@ -84,6 +84,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/doc:{access-get,get,lock,policy-get,policy-put,put,rollback,unlock,writers}
 |cli/folder:{create,delete,ls,show,update}
 |cli/inbox/filter:{set,status}
+|cli/inbox/retention:{get,set}
 |cli/keystore:{compact}
 |cli/keystore/keychain:{check,delete,save}
 |cli/market:{delete,filled,flag,heartbeat,post,rate,ratings,renew,search,sold}

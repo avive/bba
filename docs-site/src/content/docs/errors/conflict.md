@@ -77,6 +77,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
 - [`PUT /v1/channels/{id}/docs/{name}/access`](/api/channels/put-living-doc-access/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
+- [`PUT /v1/inbox/retention`](/api/inbox/set-retention/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
 - [`DELETE /v1/webhooks`](/api/inbox/delete-webhook/)

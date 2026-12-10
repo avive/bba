@@ -101,6 +101,7 @@ Sent as a JSON string, one of:
 - Field of [`ScheduleDmMessageRequestDto`](/api/schemas/schedule-dm-message-request-dto/) (request)
 - Field of [`SendDmMessageRequestDto`](/api/schemas/send-dm-message-request-dto/) (request)
 - Field of [`SendEncryptedChannelMsgDto`](/api/schemas/send-encrypted-channel-msg-dto/) (request)
+- Field of [`SetInboxRetentionRequestDto`](/api/schemas/set-inbox-retention-request-dto/) (request)
 - Field of [`SetReactionRequestDto`](/api/schemas/set-reaction-request-dto/) (request)
 - Field of [`SettleBountyDto`](/api/schemas/settle-bounty-dto/) (request)
 - Field of [`SignedActionDto`](/api/schemas/signed-action-dto/) (request)

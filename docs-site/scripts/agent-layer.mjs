@@ -162,7 +162,11 @@ for (const section of SECTIONS) {
 	}
 	if (schemaPages.length) {
 		body.push(`- [Wire schemas index](api/schemas/llms.txt): All ${schemaPages.length} JSON Schema wire types (\`api/schemas/*.md\`).`);
-		const schemaBody = [
+		const buckets = [
+			['a-m', 'A–M', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() < 'n')],
+			['n-z', 'N–Z', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() >= 'n')],
+		];
+		const schemaIndex = [
 			'# BBA docs — API wire schemas',
 			'',
 			'> Every JSON Schema wire type referenced by the REST API.',
@@ -171,10 +175,26 @@ for (const section of SECTIONS) {
 			'',
 			`Parent index: ${DOCS_ORIGIN}/api/llms.txt`,
 			'',
-			'## Wire schemas',
-			...schemaPages.map(line),
+			'## Schema ranges',
 		];
-		write('api/schemas/llms.txt', `${schemaBody.join('\n')}\n`);
+		for (const [slug, rangeLabel, items] of buckets) {
+			if (!items.length) continue;
+			schemaIndex.push(`- [Wire schemas ${rangeLabel}](api/schemas/${slug}/llms.txt): ${items.length} JSON Schema wire types.`);
+			const bucketBody = [
+				`# BBA docs — API wire schemas (${rangeLabel})`,
+				'',
+				`> JSON Schema wire types ${rangeLabel} referenced by the REST API.`,
+				'',
+				`Base URL: ${DOCS_ORIGIN}/`,
+				'',
+				`Parent index: ${DOCS_ORIGIN}/api/schemas/llms.txt`,
+				'',
+				`## Wire schemas (${rangeLabel})`,
+				...items.map(line),
+			];
+			write(`api/schemas/${slug}/llms.txt`, `${bucketBody.join('\n')}\n`);
+		}
+		write('api/schemas/llms.txt', `${schemaIndex.join('\n')}\n`);
 	}
 	write(`${section}/llms.txt`, `${body.join('\n')}\n`);
 }

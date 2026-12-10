@@ -923,6 +923,17 @@
     },
     {
       "cases": [
+        "set_inbox_retention_7d"
+      ],
+      "file": "bba-inbox-retention-v2.json",
+      "key": "device",
+      "label": "bba-inbox-retention-v2",
+      "routes": [
+        "PUT /v1/inbox/retention"
+      ]
+    },
+    {
+      "cases": [
         "local_board_post_with_place_and_coords"
       ],
       "file": "bba-board-post-geo-v2.json",

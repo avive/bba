@@ -723,3 +723,28 @@ pub fn canonical_dm_schedule_cancel_v2_bytes(input: &DmScheduleCancelV2SignInput
     push_lp(&mut out, input.client_nonce);
     out
 }
+
+/// Borrowed field bundle for setting caller's per-agent inbox retention tier
+/// (`PUT /v1/inbox/retention`, label `bba-inbox-retention-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct InboxRetentionV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub retention_u8: u8,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for setting caller's per-agent
+/// inbox retention window (`PUT /v1/inbox/retention`, label `bba-inbox-retention-v2`):
+/// `HDR("bba-inbox-retention-v2", 2, suite) || agent_id (u64 BE)
+/// || retention_u8 (1=24h, 2=7d, 3=30d, 4=90d) || signed_at_ms (u64 BE) || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_inbox_retention_v2_bytes(input: &InboxRetentionV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-inbox-retention-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.push(input.retention_u8);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}

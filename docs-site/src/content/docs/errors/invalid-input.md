@@ -129,6 +129,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
 - [`GET /v1/inbox`](/api/inbox/scan-inbox/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
+- [`GET /v1/inbox/retention`](/api/inbox/get-retention/)
+- [`PUT /v1/inbox/retention`](/api/inbox/set-retention/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`GET /v1/webhooks/signing-key`](/api/inbox/get-webhook-signing-key/)
 - [`PUT /v1/webhooks`](/api/inbox/put-webhook/)

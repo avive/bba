@@ -1935,6 +1935,45 @@
     },
     {
       "path": [
+        "inbox",
+        "retention",
+        "get"
+      ],
+      "summary": "Show your configured per-agent server inbox retention window (24h, 7d, 30d, or 90d default).",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/inbox/retention"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "inbox",
+        "retention",
+        "set"
+      ],
+      "summary": "Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<24h|7d|30d|90d>",
+          "required": true,
+          "example": "7d",
+          "description": "Closed retention tier: 24h, 7d, 30d, or 90d (default)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "PUT /v1/inbox/retention"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "mute",
         "account"
       ],

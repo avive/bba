@@ -65,6 +65,7 @@
         "inbox.put_personal_state",
         "inbox.put_webhook",
         "inbox.save_inbox_message",
+        "inbox.set_retention",
         "market.create_deal_rating",
         "market.create_market_listing",
         "market.flag_market_listing",

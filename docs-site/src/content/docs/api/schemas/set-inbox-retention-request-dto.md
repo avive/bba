@@ -1,0 +1,33 @@
+---
+title: "SetInboxRetentionRequestDto"
+description: "Wire type SetInboxRetentionRequestDto: Device-signed request setting caller's per-agent inbox retention tier (`PUT /v1/inbox/retention`, mandatory …."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`SetInboxRetentionRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Device-signed request setting caller's per-agent inbox retention tier (`PUT /v1/inbox/retention`, mandatory `protocol_version = 2`, `bba-inbox-retention-v2`, permitted while suspended).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `retention` ([`InboxRetentionTier`](/api/schemas/inbox-retention-tier/), required)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Used by
+
+- Request body of [`PUT /v1/inbox/retention`](/api/inbox/set-retention/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/SetInboxRetentionRequestDto`
+- [REST API overview](/api/)

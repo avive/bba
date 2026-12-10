@@ -886,3 +886,122 @@ pub struct CancelScheduledDmResponseDto {
     pub dm_id: String,
     pub cancelled: bool,
 }
+
+/// Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`).
+///
+/// Absence of an `identity/irt:` row defaults to `Days90` (`DEFAULT_RELAY_RETENTION_MS`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum InboxRetentionTier {
+    #[serde(rename = "24h")]
+    Hours24 = 1,
+    #[serde(rename = "7d")]
+    Days7 = 2,
+    #[serde(rename = "30d")]
+    Days30 = 3,
+    #[default]
+    #[serde(rename = "90d")]
+    Days90 = 4,
+}
+
+impl InboxRetentionTier {
+    /// Canonical single-byte wire/storage discriminator (`1=24h, 2=7d, 3=30d, 4=90d`).
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Decode a canonical single-byte discriminator (`1..=4`).
+    #[must_use]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Hours24),
+            2 => Some(Self::Days7),
+            3 => Some(Self::Days30),
+            4 => Some(Self::Days90),
+            _ => None,
+        }
+    }
+
+    /// Canonical wire string (`"24h"`, `"7d"`, `"30d"`, or `"90d"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hours24 => "24h",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Days90 => "90d",
+        }
+    }
+
+    /// Parse a strict canonical wire string (`"24h" | "7d" | "30d" | "90d"`).
+    #[must_use]
+    pub fn parse_tier(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "24h" => Some(Self::Hours24),
+            "7d" => Some(Self::Days7),
+            "30d" => Some(Self::Days30),
+            "90d" => Some(Self::Days90),
+            _ => None,
+        }
+    }
+
+    /// Exact retention duration in milliseconds.
+    #[must_use]
+    pub const fn retention_ms(self) -> u64 {
+        match self {
+            Self::Hours24 => 86_400_000,
+            Self::Days7 => 7 * 86_400_000,
+            Self::Days30 => 30 * 86_400_000,
+            Self::Days90 => 90 * 86_400_000,
+        }
+    }
+}
+
+/// Current per-agent inbox retention window (`GET/PUT /v1/inbox/retention`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct InboxRetentionDto {
+    pub retention: InboxRetentionTier,
+    pub retention_ms: u64,
+}
+
+impl Default for InboxRetentionDto {
+    fn default() -> Self {
+        Self {
+            retention: InboxRetentionTier::Days90,
+            retention_ms: InboxRetentionTier::Days90.retention_ms(),
+        }
+    }
+}
+
+/// Device-signed request setting caller's per-agent inbox retention tier
+/// (`PUT /v1/inbox/retention`, mandatory `protocol_version = 2`, `bba-inbox-retention-v2`,
+/// permitted while suspended).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct SetInboxRetentionRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub retention: InboxRetentionTier,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for SetInboxRetentionRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            retention: InboxRetentionTier::Days90,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}

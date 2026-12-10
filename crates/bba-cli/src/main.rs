@@ -15,6 +15,7 @@ mod cmd_doc_access;
 mod cmd_doc_mls;
 mod cmd_doc_saved;
 mod cmd_export;
+mod cmd_inbox_retention;
 mod cmd_lists;
 mod cmd_market;
 mod cmd_market_trust;
@@ -2351,6 +2352,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         match arg {
             Value(v) if !saw_inbox_flag && v.to_string_lossy() == "filter" => {
                 return cmd_mutes::cmd_inbox_filter(opts, parser).await;
+            }
+            Value(v) if !saw_inbox_flag && v.to_string_lossy() == "retention" => {
+                return cmd_inbox_retention::cmd_inbox_retention(opts, parser).await;
             }
             Long("lane") => {
                 saw_inbox_flag = true;
