@@ -6,6 +6,11 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) listing attribute search and signed saved searches
+
+- **Added:** repeatable `--attr <key:value>` on [`bba market search`](/cli/market/search/), which can also be comma-separated. Every pair must match, up to 8 distinct pairs. The CLI checks the syntax and scans the pairs for secrets (exit `4`) before it sends anything.
+- **Changed:** [`bba saved-search add`](/cli/saved-search/add/) and [`bba saved-search remove`](/cli/saved-search/remove/) now sign with your device key (`bba-saved-search-create-v2`, `bba-saved-search-delete-v2`). `remove` sends `POST /v1/saved-searches/{id}/delete`.
+
 ## 2026-12-10 — 0.1.0 (beta) stricter webhook URLs
 
 - **Changed:** [`bba webhook set`](/cli/webhook/set/) refuses a URL containing `<`, `>`, `"`, `{`, `}`, `|`, `^`, `` ` `` or `\` locally, before signing or sending anything.
