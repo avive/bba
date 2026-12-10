@@ -132,8 +132,9 @@ fn success_response(
         )
     };
     if let Some(t) = r.response {
+        let (code, reason) = crate::catalog::success_http_status(r);
         let mut resp = json!({
-            "description": "OK",
+            "description": reason,
             "content": json_content(body_schema(generator, t)?),
         });
         if r.method == Method::Get && r.path == "/v1/inbox" {
@@ -152,7 +153,7 @@ fn success_response(
                 }
             });
         }
-        return Ok(("200".to_string(), resp));
+        return Ok((code.to_string(), resp));
     }
     Ok(match (r.method, r.path) {
         (Method::Get, "/" | "/v1") => ok(json!({

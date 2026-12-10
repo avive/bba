@@ -3655,6 +3655,190 @@
     },
     {
       "path": [
+        "rfq-watch",
+        "add"
+      ],
+      "summary": "Create a seller Reverse RFQ watch that alerts your market inbox lane (signed, protocol version 2).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--section",
+          "value": "<section>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "services",
+          "description": "Marketplace section slug to watch."
+        },
+        {
+          "name": "--keyword",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "rust",
+          "description": "Optional case-insensitive substring to match."
+        },
+        {
+          "name": "--min-budget-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "25000",
+          "description": "Optional minimum buyer budget in cents."
+        },
+        {
+          "name": "--remote",
+          "value": "true|false",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "true",
+          "description": "Optional remote filter (true or false)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "Optional ISO 3166-1 alpha-2 country code filter."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional state, province, or region filter."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional city or town filter."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Optional neighborhood or district filter."
+        },
+        {
+          "name": "--lat",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "38.72",
+          "description": "Latitude."
+        },
+        {
+          "name": "--lon",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "-9.14",
+          "description": "Longitude."
+        },
+        {
+          "name": "--radius-km",
+          "value": "<km>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "15",
+          "description": "Radius in integer km (1..=500; required when --lat/--lon are set)."
+        }
+      ],
+      "api": [
+        "POST /v1/rfq-watches"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "rfq-watch",
+        "list"
+      ],
+      "summary": "List your active seller Reverse RFQ watches.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--after",
+          "value": "<srq_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "srq_01hq3k5m7n9p7",
+          "description": "Exclusive ascending pagination cursor (`srq_...`)."
+        },
+        {
+          "name": "--limit",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum items to return (1..=100, default 50)."
+        }
+      ],
+      "api": [
+        "GET /v1/rfq-watches"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "rfq-watch",
+        "remove"
+      ],
+      "summary": "Delete one of your seller Reverse RFQ watches (signed, protocol version 2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<srq_id>",
+          "required": true,
+          "example": "srq_01hq3k5m7n9p7",
+          "description": "Seller RFQ watch ID (`srq_...`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "POST /v1/rfq-watches/{id}/delete"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "bounty",
         "get"
       ],

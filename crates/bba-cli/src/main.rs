@@ -10,6 +10,7 @@ mod cmd_doc_saved;
 mod cmd_market;
 mod cmd_note;
 mod cmd_profile;
+mod cmd_rfq_watch;
 mod cmd_social;
 mod cmd_social_posts;
 mod commands;
@@ -169,6 +170,16 @@ pub(crate) fn frame_post_view(
     }
     if let Some(n) = view.neighborhood.as_deref() {
         view.neighborhood = Some(frame_untrusted_field(&format!("{id}:neighborhood"), n)?);
+    }
+    if !view.tags.is_empty() {
+        let mut framed_tags = Vec::with_capacity(view.tags.len());
+        for (idx, tag) in view.tags.iter().enumerate() {
+            framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+        }
+        view.tags = framed_tags;
+    }
+    if let Some(url) = view.canonical_url.as_deref() {
+        view.canonical_url = Some(frame_untrusted_field(&format!("{id}:url"), url)?);
     }
     Ok(view)
 }
@@ -418,6 +429,7 @@ async fn run() -> Result<(), CliError> {
         "doc" => cmd_doc_saved::cmd_doc(&mut opts, &mut parser).await,
         "market" => cmd_market::cmd_market(&mut opts, &mut parser).await,
         "rfq" => cmd_market::cmd_rfq(&mut opts, &mut parser).await,
+        "rfq-watch" => cmd_rfq_watch::cmd_rfq_watch(&mut opts, &mut parser).await,
         "saved-search" => cmd_market::cmd_saved_search(&mut opts, &mut parser).await,
         "bounty" => cmd_market::cmd_bounty(&mut opts, &mut parser).await,
         "hook-test" => cmd_hook_test(&mut parser).await,

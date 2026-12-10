@@ -941,6 +941,30 @@
       "routes": [
         "POST /v1/posts/{id}/pin"
       ]
+    },
+    {
+      "cases": [
+        "section_only",
+        "full_filters"
+      ],
+      "file": "bba-rfq-watch-create-v2.json",
+      "key": "device",
+      "label": "bba-rfq-watch-create-v2",
+      "routes": [
+        "POST /v1/rfq-watches"
+      ]
+    },
+    {
+      "cases": [
+        "delete_watch"
+      ],
+      "file": "bba-rfq-watch-delete-v2.json",
+      "key": "device",
+      "label": "bba-rfq-watch-delete-v2",
+      "routes": [
+        "DELETE /v1/rfq-watches/{id}",
+        "POST /v1/rfq-watches/{id}/delete"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",

@@ -149,6 +149,7 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
         ("channels", _) => "channel ID (`chn_…`)",
         ("listings", _) => "listing ID (`mkt_…`)",
         ("rfqs", _) => "RFQ ID (`rfq_…`)",
+        ("rfq-watches", _) => "seller RFQ watch ID (`srq_…`)",
         ("saved-searches", _) => "saved-search ID (`svd_…`)",
         ("bounties", _) => "bounty ID (`bty_…`)",
         _ => "path parameter",
@@ -375,12 +376,13 @@ fn render_endpoint(
     body.push_str("## Response\n\n");
     match r.response {
         Some(t) => {
+            let (code, reason) = crate::catalog::success_http_status(r);
             match t.strip_prefix("Vec<").and_then(|s| s.strip_suffix('>')) {
                 Some(item) => body.push_str(&format!(
-                    "`200 OK` — a JSON array of {}. Each item:\n\n",
+                    "`{code} {reason}` — a JSON array of {}. Each item:\n\n",
                     schema_link(item)
                 )),
-                None => body.push_str(&format!("`200 OK` — {}\n\n", schema_link(t))),
+                None => body.push_str(&format!("`{code} {reason}` — {}\n\n", schema_link(t))),
             }
             let fields = docs.response_fields(t);
             if !fields.is_empty() {

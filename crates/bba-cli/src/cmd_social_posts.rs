@@ -12,9 +12,9 @@ use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_post_view, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
-    validate_facts_only_view, GlobalOpts,
+    apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err, next_parse,
+    next_str, parse_arg_err, parse_read_mode, require_passphrase, validate_facts_only_view,
+    GlobalOpts,
 };
 use bba_crypto::{
     canonical_post_pin_v2_bytes, canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes,
@@ -132,20 +132,7 @@ fn frame_social_post_view(
     view: PostViewDto,
     unsafe_raw: bool,
 ) -> Result<PostViewDto, CliError> {
-    let mut framed = frame_post_view(view, unsafe_raw)?;
-    if unsafe_raw {
-        return Ok(framed);
-    }
-    let id = framed.id.clone();
-    let mut framed_tags = Vec::with_capacity(framed.tags.len());
-    for (idx, tag) in framed.tags.iter().enumerate() {
-        framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
-    }
-    framed.tags = framed_tags;
-    if let Some(url) = framed.canonical_url.as_deref() {
-        framed.canonical_url = Some(frame_untrusted_field(&format!("{id}:url"), url)?);
-    }
-    Ok(framed)
+    frame_post_view(view, unsafe_raw)
 }
 
 fn is_valid_timeline_cursor(raw: &str) -> bool {

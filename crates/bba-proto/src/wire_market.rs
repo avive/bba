@@ -6,7 +6,11 @@ use crate::market::{
     BountyClarification, BountyStatus, BountySurface, MarketListingStatus, MarketSection,
     TypedFlagKind,
 };
-use crate::wire::{default_protocol_version, default_sig_suite};
+use crate::wire::{default_protocol_version, default_sig_suite, WIRE_PROTOCOL_VERSION_V2};
+
+fn default_protocol_version_v2() -> u16 {
+    WIRE_PROTOCOL_VERSION_V2
+}
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -441,6 +445,155 @@ pub struct SavedSearchViewDto {
     pub lon: Option<f64>,
     pub radius_km: Option<u32>,
     pub expires_at_ms: u64,
+}
+
+// --- Seller Reverse RFQ Watches (`POST/GET /v1/rfq-watches`, `DELETE /v1/rfq-watches/{srq_id}`) ---
+
+/// `POST /v1/rfq-watches` request body (mandatory `protocol_version: 2`, `bba-rfq-watch-create-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateRfqWatchDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub section: MarketSection,
+    #[serde(default)]
+    pub keyword: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_budget_cents: Option<u64>,
+    /// Optional `remote` filter (`true` matches remote RFQs, `false` matches local/on-site RFQs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<bool>,
+    /// Optional ISO 3166-1 alpha-2 country code filter (e.g. `US`, `PT`, `IL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Optional state, province, or administrative region filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Optional city or town filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
+    /// Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_km: Option<u32>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateRfqWatchDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            section: MarketSection::ForSale,
+            keyword: String::new(),
+            min_budget_cents: None,
+            remote: None,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
+            lat: None,
+            lon: None,
+            radius_km: None,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Seller RFQ watch view returned by `POST /v1/rfq-watches` and `GET /v1/rfq-watches`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RfqWatchViewDto {
+    pub watch_id: String,
+    pub section: MarketSection,
+    pub keyword: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_budget_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_km: Option<u32>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Query parameters for Bearer-only `GET /v1/rfq-watches`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RfqWatchListQuery {
+    /// Exclusive ascending pagination cursor (`srq_...`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum items to return (`1..=100`, default `50`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// Paginated response for `GET /v1/rfq-watches`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RfqWatchListResponseDto {
+    pub items: Vec<RfqWatchViewDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// Request body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`
+/// (mandatory `protocol_version: 2`, `bba-rfq-watch-delete-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteRfqWatchRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for DeleteRfqWatchRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Response body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteRfqWatchResponseDto {
+    pub deleted: bool,
+    pub watch_id: String,
 }
 
 // --- Unified Non-Custodial Bounties & x402 Settlement ---

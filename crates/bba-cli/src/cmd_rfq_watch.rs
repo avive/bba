@@ -1,0 +1,348 @@
+//! Open-source `bba` CLI subcommands for Pillar 3 Seller Reverse RFQ Watches:
+//! `bba rfq-watch add|list|remove`.
+//!
+//! Enforces local Stage-0 pure-text validation and raw+NFKC outbound DLP screening across all
+//! user-supplied fields before signing or touching the network, and signs mandatory v2 ML-DSA-87
+//! envelopes (`bba-rfq-watch-create-v2`, `bba-rfq-watch-delete-v2`).
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::cmd_social::screen_outbound_arg;
+use crate::keystore::load_keystore;
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
+    parse_arg_err, require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    canonical_rfq_watch_create_v2_bytes, canonical_rfq_watch_delete_v2_bytes, geo_deg_to_e6,
+    random_bytes, RfqWatchCreateV2SignInput,
+};
+use bba_proto::{
+    b64_encode, parse_typed_id, CipherSuiteId, CreateRfqWatchDto, DeleteRfqWatchRequestDto,
+    DeleteRfqWatchResponseDto, ErrorCode, IdKind, MarketSection, RfqWatchListResponseDto,
+    RfqWatchViewDto, WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::sanitize_pure_text;
+use lexopt::prelude::*;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn parse_bool_flag(raw: &str, flag: &str) -> Result<bool, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Ok(true),
+        "false" | "0" | "no" => Ok(false),
+        other => Err(bad_input(format!(
+            "invalid {flag} value `{other}` (expected true or false)"
+        ))),
+    }
+}
+
+fn screen_opt_place(raw: Option<String>, field: &str) -> Result<Option<String>, CliError> {
+    match raw {
+        None => Ok(None),
+        Some(v) => {
+            screen_outbound_arg(&v)?;
+            let clean = sanitize_pure_text(&v)?;
+            if clean.trim().is_empty() {
+                return Err(bad_input(format!("{field} cannot be empty")));
+            }
+            Ok(Some(clean))
+        }
+    }
+}
+
+pub async fn cmd_rfq_watch(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba rfq-watch <add|list|remove> ..."));
+    };
+
+    match action.to_string_lossy().as_ref() {
+        "add" => cmd_rfq_watch_add(opts, parser).await,
+        "list" => cmd_rfq_watch_list(opts, parser).await,
+        "remove" => cmd_rfq_watch_remove(opts, parser).await,
+        other => Err(bad_input(format!("unknown rfq-watch action `{other}`"))),
+    }
+}
+
+async fn cmd_rfq_watch_add(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut section: Option<MarketSection> = None;
+    let mut keyword = String::new();
+    let mut min_budget_cents: Option<u64> = None;
+    let mut remote: Option<bool> = None;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
+    let mut lat: Option<f64> = None;
+    let mut lon: Option<f64> = None;
+    let mut radius_km: Option<u32> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("section") => {
+                let raw = next_str(parser)?;
+                section = Some(
+                    MarketSection::from_slug(&raw)
+                        .ok_or_else(|| bad_input("unknown --section slug"))?,
+                );
+            }
+            Long("keyword") => keyword = next_str(parser)?,
+            Long("min-budget-cents") => min_budget_cents = Some(next_parse(parser)?),
+            Long("remote") => remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("radius-km") => radius_km = Some(next_parse(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to rfq-watch add: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let section = section.ok_or_else(|| bad_input("--section <slug> required"))?;
+    screen_outbound_arg(&keyword)?;
+    let clean_keyword = sanitize_pure_text(&keyword)?;
+    let clean_country = screen_opt_place(country, "--country")?;
+    let clean_region = screen_opt_place(region, "--region")?;
+    let clean_city = screen_opt_place(city, "--city")?;
+    let clean_neighborhood = screen_opt_place(neighborhood, "--neighborhood")?;
+
+    let (lat_e6, lon_e6) = match (lat, lon, radius_km) {
+        (None, None, None) => (None, None),
+        (Some(la), Some(lo), Some(rad)) => {
+            if !la.is_finite()
+                || !lo.is_finite()
+                || !(-90.0..=90.0).contains(&la)
+                || !(-180.0..=180.0).contains(&lo)
+            {
+                return Err(bad_input("lat/lon must be valid finite WGS-84 coordinates"));
+            }
+            if !(1..=500).contains(&rad) {
+                return Err(bad_input("--radius-km must be between 1 and 500"));
+            }
+            (Some(geo_deg_to_e6(la)), Some(geo_deg_to_e6(lo)))
+        }
+        _ => {
+            return Err(bad_input(
+                "--lat, --lon, and --radius-km must all be provided together",
+            ));
+        }
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "keystore is not signed up"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_rfq_watch_create_v2_bytes(&RfqWatchCreateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        section,
+        keyword: &clean_keyword,
+        min_budget_cents,
+        remote,
+        country: clean_country.as_deref(),
+        region: clean_region.as_deref(),
+        city: clean_city.as_deref(),
+        neighborhood: clean_neighborhood.as_deref(),
+        lat_e6,
+        lon_e6,
+        radius_km,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let body = CreateRfqWatchDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        section,
+        keyword: clean_keyword,
+        min_budget_cents,
+        remote,
+        country: clean_country,
+        region: clean_region,
+        city: clean_city,
+        neighborhood: clean_neighborhood,
+        lat,
+        lon,
+        radius_km,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let view: RfqWatchViewDto = client
+        .authed_post_json("/v1/rfq-watches", &body, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&view).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_rfq_watch_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to rfq-watch list: {other:?}"
+                )));
+            }
+        }
+    }
+
+    if let Some(ref cur) = after {
+        screen_outbound_arg(cur)?;
+        parse_typed_id(IdKind::SellerRfqWatch, cur)
+            .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected srq_... cursor"))?;
+    }
+    if let Some(lim) = limit
+        && !(1..=100).contains(&lim)
+    {
+        return Err(bad_input("--limit must be between 1 and 100"));
+    }
+
+    let mut query = Vec::new();
+    if let Some(ref cur) = after {
+        query.push(format!("after={}", percent_encode(cur)));
+    }
+    if let Some(lim) = limit {
+        query.push(format!("limit={lim}"));
+    }
+    let path = if query.is_empty() {
+        "/v1/rfq-watches".to_string()
+    } else {
+        format!("/v1/rfq-watches?{}", query.join("&"))
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: RfqWatchListResponseDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_rfq_watch_remove(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut watch_id: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if watch_id.is_none() => watch_id = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to rfq-watch remove: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let watch_id = watch_id.ok_or_else(|| bad_input("usage: bba rfq-watch remove <srq_id>"))?;
+    screen_outbound_arg(&watch_id)?;
+    let watch_raw = parse_typed_id(IdKind::SellerRfqWatch, &watch_id)
+        .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected srq_... watch ID"))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "keystore is not signed up"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_rfq_watch_delete_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        agent_raw,
+        watch_raw,
+        ts,
+        &nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let body = DeleteRfqWatchRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: DeleteRfqWatchResponseDto = client
+        .authed_post_json(
+            &format!("/v1/rfq-watches/{}/delete", percent_encode(&watch_id)),
+            &body,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}

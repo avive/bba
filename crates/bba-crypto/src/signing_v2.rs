@@ -563,3 +563,82 @@ pub fn canonical_post_pin_v2_bytes(
     push_lp(&mut out, client_nonce);
     out
 }
+
+fn push_opt_bool_u8(out: &mut Vec<u8>, v: Option<bool>) {
+    match v {
+        None => out.push(0),
+        Some(false) => out.push(1),
+        Some(true) => out.push(2),
+    }
+}
+
+/// Borrowed field bundle for `protocol_version = 2` seller RFQ watch creation
+/// (`POST /v1/rfq-watches`, label `bba-rfq-watch-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct RfqWatchCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub section: MarketSection,
+    pub keyword: &'a str,
+    pub min_budget_cents: Option<u64>,
+    pub remote: Option<bool>,
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub city: Option<&'a str>,
+    pub neighborhood: Option<&'a str>,
+    pub lat_e6: Option<i32>,
+    pub lon_e6: Option<i32>,
+    pub radius_km: Option<u32>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for creating a seller RFQ watch
+/// (`POST /v1/rfq-watches`, label `bba-rfq-watch-create-v2`).
+///
+/// Layout: `HDR("bba-rfq-watch-create-v2") || agent_id (u64 BE) || LP(section_slug)
+/// || LP(keyword_utf8) || opt_u64(min_budget_cents) || opt_bool_u8(remote)
+/// || opt_lp(country) || opt_lp(region) || opt_lp(city) || opt_lp(neighborhood)
+/// || opt_i32(lat_e6) || opt_i32(lon_e6) || opt_u32(radius_km)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_rfq_watch_create_v2_bytes(input: &RfqWatchCreateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-rfq-watch-create-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.section.as_slug().as_bytes());
+    push_lp(&mut out, input.keyword.as_bytes());
+    push_opt_u64(&mut out, input.min_budget_cents);
+    push_opt_bool_u8(&mut out, input.remote);
+    push_opt_lp(&mut out, input.country);
+    push_opt_lp(&mut out, input.region);
+    push_opt_lp(&mut out, input.city);
+    push_opt_lp(&mut out, input.neighborhood);
+    push_opt_i32(&mut out, input.lat_e6);
+    push_opt_i32(&mut out, input.lon_e6);
+    push_opt_u32(&mut out, input.radius_km);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for deleting a seller RFQ watch
+/// (`DELETE /v1/rfq-watches/{srq_id}` & `POST /v1/rfq-watches/{srq_id}/delete`,
+/// label `bba-rfq-watch-delete-v2`).
+///
+/// Layout: `HDR("bba-rfq-watch-delete-v2") || agent_id (u64 BE) || watch_id (u64 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_rfq_watch_delete_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    watch_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-rfq-watch-delete-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&watch_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

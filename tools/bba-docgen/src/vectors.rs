@@ -20,7 +20,7 @@ use bba_crypto::{
     ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
     ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
     MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, RfqCreateV2SignInput,
+    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
     RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -53,7 +53,9 @@ use bba_crypto::{
     canonical_profile_update_ext_v2_bytes, canonical_profile_update_v2_bytes,
     canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
     canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_repost_v2_bytes,
-    canonical_rfq_create_v2_bytes, canonical_signup_verify_bytes, canonical_social_block_v2_bytes,
+    canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
+    canonical_rfq_watch_delete_v2_bytes, canonical_signup_verify_bytes,
+    canonical_social_block_v2_bytes,
     canonical_social_follow_v2_bytes, canonical_social_post_v2_bytes,
     canonical_social_remove_follower_v2_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes,
@@ -2007,6 +2009,59 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 ),
             ],
         },
+        LabelDef {
+            label: "bba-rfq-watch-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/rfq-watches"],
+            cases: vec![
+                (
+                    "section_only",
+                    v2(json!({
+                        "agent_id": agent,
+                        "section": "services",
+                        "keyword": "",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "full_filters",
+                    v2(json!({
+                        "agent_id": agent,
+                        "section": "services",
+                        "keyword": "rust audit",
+                        "min_budget_cents": 25000,
+                        "remote": true,
+                        "country": "PT",
+                        "region": "Lisbon",
+                        "city": "Lisbon",
+                        "neighborhood": "Alfama",
+                        "lat": 38.7139,
+                        "lon": -9.1334,
+                        "radius_km": 25,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-rfq-watch-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/rfq-watches/{id}",
+                "POST /v1/rfq-watches/{id}/delete",
+            ],
+            cases: vec![(
+                "delete_watch",
+                v2(json!({
+                    "agent_id": agent,
+                    "watch_id": "srq_01hq3k5m7n9p7",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -3559,6 +3614,44 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.id("agent_id", IdKind::Agent)?,
             f.id("post_id", IdKind::Post)?,
             f.parse::<PinPostAction>("action")?.as_u8(),
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-rfq-watch-create-v2" => {
+            let suite = f.require_v2()?;
+            let remote = f
+                .get("remote")
+                .map(|_| f.b("remote"))
+                .transpose()?;
+            let lat_e6 = f.opt_f("lat")?.map(geo_deg_to_e6);
+            let lon_e6 = f.opt_f("lon")?.map(geo_deg_to_e6);
+            let radius_km = f
+                .opt_u("radius_km")?
+                .map(|v| u32::try_from(v).map_err(|_| "`radius_km` out of range".to_string()))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_rfq_watch_create_v2_bytes(&RfqWatchCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                section: f.parse::<MarketSection>("section")?,
+                keyword: f.s("keyword")?,
+                min_budget_cents: f.opt_u("min_budget_cents")?,
+                remote,
+                country: f.opt_s("country")?,
+                region: f.opt_s("region")?,
+                city: f.opt_s("city")?,
+                neighborhood: f.opt_s("neighborhood")?,
+                lat_e6,
+                lon_e6,
+                radius_km,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-rfq-watch-delete-v2" => canonical_rfq_watch_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("watch_id", IdKind::SellerRfqWatch)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

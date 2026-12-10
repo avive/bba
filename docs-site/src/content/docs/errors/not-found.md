@@ -116,6 +116,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
 - [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
+- [`DELETE /v1/rfq-watches/{id}`](/api/rfqs/delete-rfq-watch/)
+- [`POST /v1/rfq-watches/{id}/delete`](/api/rfqs/delete-rfq-watch-via-post/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
 - [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)

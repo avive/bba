@@ -55,6 +55,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
 - [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
+- [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)
 - [`PATCH /v1/bounties/{id}`](/api/bounties/edit-bounty/)
 - [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/)

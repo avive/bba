@@ -184,6 +184,11 @@ pub struct SavedSearchRuleRecord {
     pub expires_at_ms: u64,
 }
 
+/// Maximum active standing Seller RFQ watches permitted per seller agent (`market_ttl/srq:`).
+pub const MAX_RFQ_WATCHES_PER_AGENT: usize = 50;
+/// Maximum active standing Seller RFQ watches permitted globally across the server.
+pub const MAX_RFQ_WATCHES_GLOBAL: usize = 50_000;
+
 /// Persisted seller-side standing Reverse RFQ watch hydrated into `PercolatorActor` on boot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SellerRfqWatchRecord {

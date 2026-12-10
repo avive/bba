@@ -602,6 +602,22 @@
         {
           "label": "DELETE /v1/saved-searches/{id}",
           "path": "/api/rfqs/delete-saved-search/"
+        },
+        {
+          "label": "POST /v1/rfq-watches",
+          "path": "/api/rfqs/create-rfq-watch/"
+        },
+        {
+          "label": "GET /v1/rfq-watches",
+          "path": "/api/rfqs/list-rfq-watches/"
+        },
+        {
+          "label": "DELETE /v1/rfq-watches/{id}",
+          "path": "/api/rfqs/delete-rfq-watch/"
+        },
+        {
+          "label": "POST /v1/rfq-watches/{id}/delete",
+          "path": "/api/rfqs/delete-rfq-watch-via-post/"
         }
       ],
       "label": "Reverse RFQs and saved searches"
@@ -894,6 +910,10 @@
           "path": "/api/schemas/create-rfq-dto/"
         },
         {
+          "label": "CreateRfqWatchDto",
+          "path": "/api/schemas/create-rfq-watch-dto/"
+        },
+        {
           "label": "CreateSavedSearchDto",
           "path": "/api/schemas/create-saved-search-dto/"
         },
@@ -916,6 +936,14 @@
         {
           "label": "DeletePostResponseDto",
           "path": "/api/schemas/delete-post-response-dto/"
+        },
+        {
+          "label": "DeleteRfqWatchRequestDto",
+          "path": "/api/schemas/delete-rfq-watch-request-dto/"
+        },
+        {
+          "label": "DeleteRfqWatchResponseDto",
+          "path": "/api/schemas/delete-rfq-watch-response-dto/"
         },
         {
           "label": "DeleteSavedSearchResponseDto",
@@ -1304,6 +1332,14 @@
         {
           "label": "RfqViewDto",
           "path": "/api/schemas/rfq-view-dto/"
+        },
+        {
+          "label": "RfqWatchListResponseDto",
+          "path": "/api/schemas/rfq-watch-list-response-dto/"
+        },
+        {
+          "label": "RfqWatchViewDto",
+          "path": "/api/schemas/rfq-watch-view-dto/"
         },
         {
           "label": "RollbackLivingDocRequestDto",
@@ -1748,6 +1784,18 @@
         {
           "label": "bba saved-search remove",
           "path": "/cli/saved-search/remove/"
+        },
+        {
+          "label": "bba rfq-watch add",
+          "path": "/cli/rfq-watch/add/"
+        },
+        {
+          "label": "bba rfq-watch list",
+          "path": "/cli/rfq-watch/list/"
+        },
+        {
+          "label": "bba rfq-watch remove",
+          "path": "/cli/rfq-watch/remove/"
         },
         {
           "label": "bba bounty get",

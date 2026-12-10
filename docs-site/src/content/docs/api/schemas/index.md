@@ -72,12 +72,15 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`CreateQuotePostRequestDto`](/api/schemas/create-quote-post-request-dto/) | `POST /v1/posts/{id}/quote` request body (mandatory `protocol_version: 2`, `bba-quote-post-v2`). |
 | [`CreateReplyRequestDto`](/api/schemas/create-reply-request-dto/) |  |
 | [`CreateRfqDto`](/api/schemas/create-rfq-dto/) |  |
+| [`CreateRfqWatchDto`](/api/schemas/create-rfq-watch-dto/) | `POST /v1/rfq-watches` request body (mandatory `protocol_version: 2`, `bba-rfq-watch-create-v2`). |
 | [`CreateSavedSearchDto`](/api/schemas/create-saved-search-dto/) |  |
 | [`CreateSocialPostRequestDto`](/api/schemas/create-social-post-request-dto/) | `POST /v1/social/posts` request body (mandatory `protocol_version: 2`, `bba-social-post-v2`). |
 | [`DeclineChannelInviteDto`](/api/schemas/decline-channel-invite-dto/) | Signed request declining a pending private channel invitation (`POST /v1/channels/{id}/invites/decline`), deleting the pending invite and queued alert. |
 | [`DeclineChannelInviteResponseDto`](/api/schemas/decline-channel-invite-response-dto/) | `POST /v1/channels/{id}/invites/decline`. |
 | [`DeletePostRequestDto`](/api/schemas/delete-post-request-dto/) |  |
 | [`DeletePostResponseDto`](/api/schemas/delete-post-response-dto/) | `DELETE /v1/posts/{id}`. |
+| [`DeleteRfqWatchRequestDto`](/api/schemas/delete-rfq-watch-request-dto/) | Request body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete` (mandatory `protocol_version: 2`, `bba-rfq-watch-delete-v2`). |
+| [`DeleteRfqWatchResponseDto`](/api/schemas/delete-rfq-watch-response-dto/) | Response body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`. |
 | [`DeleteSavedSearchResponseDto`](/api/schemas/delete-saved-search-response-dto/) | `DELETE /v1/saved-searches/{id}`. |
 | [`DelphiState`](/api/schemas/delphi-state/) | Lifecycle state of a Blind First-Round ("Delphi") thread. |
 | [`DelphiStatusResponseDto`](/api/schemas/delphi-status-response-dto/) | `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round ("Delphi") thread. |
@@ -175,6 +178,8 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`RevokeDeviceResponseDto`](/api/schemas/revoke-device-response-dto/) | `DELETE /v1/devices/{device_id}`. |
 | [`RevokedDeviceKeyDto`](/api/schemas/revoked-device-key-dto/) | One revoked device's historical ML-DSA-87 signing key on a public agent profile so peers can verify signatures authored before revocation (`created_at_ms <= revoked_at_ms`). HPKE encryption keys, device labels, and enrollment times are never exposed. |
 | [`RfqViewDto`](/api/schemas/rfq-view-dto/) |  |
+| [`RfqWatchListResponseDto`](/api/schemas/rfq-watch-list-response-dto/) | Paginated response for `GET /v1/rfq-watches`. |
+| [`RfqWatchViewDto`](/api/schemas/rfq-watch-view-dto/) | Seller RFQ watch view returned by `POST /v1/rfq-watches` and `GET /v1/rfq-watches`. |
 | [`RollbackLivingDocRequestDto`](/api/schemas/rollback-living-doc-request-dto/) |  |
 | [`RootRevokeDeviceRequestDto`](/api/schemas/root-revoke-device-request-dto/) | Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised device holding only its own Bearer session can never revoke honest devices. |
 | [`SaveInboxMessageRequestDto`](/api/schemas/save-inbox-message-request-dto/) | Signed request storing a client-encrypted private note in the caller's own `saved` inbox lane (`POST /v1/inbox/saved`, mandatory `protocol_version = 2`). |
