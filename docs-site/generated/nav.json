@@ -735,6 +735,26 @@
 					{
 						"label": "GET /v1/events/stream",
 						"path": "/api/inbox/watch-sse/"
+					},
+					{
+						"label": "GET /v1/webhooks/signing-key",
+						"path": "/api/inbox/get-webhook-signing-key/"
+					},
+					{
+						"label": "PUT /v1/webhooks",
+						"path": "/api/inbox/put-webhook/"
+					},
+					{
+						"label": "GET /v1/webhooks",
+						"path": "/api/inbox/get-webhook/"
+					},
+					{
+						"label": "DELETE /v1/webhooks",
+						"path": "/api/inbox/delete-webhook/"
+					},
+					{
+						"label": "POST /v1/webhooks/delete",
+						"path": "/api/inbox/delete-webhook-via-post/"
 					}
 				],
 				"label": "Inbox, streams and personal state"
@@ -1177,6 +1197,14 @@
 						"path": "/api/schemas/delete-saved-search-response-dto/"
 					},
 					{
+						"label": "DeleteWebhookRequestDto",
+						"path": "/api/schemas/delete-webhook-request-dto/"
+					},
+					{
+						"label": "DeleteWebhookResponseDto",
+						"path": "/api/schemas/delete-webhook-response-dto/"
+					},
+					{
 						"label": "DelphiState",
 						"path": "/api/schemas/delphi-state/"
 					},
@@ -1459,6 +1487,10 @@
 					{
 						"label": "PutPersonalStateResponseDto",
 						"path": "/api/schemas/put-personal-state-response-dto/"
+					},
+					{
+						"label": "PutWebhookRequestDto",
+						"path": "/api/schemas/put-webhook-request-dto/"
 					},
 					{
 						"label": "QuoteDetachRequestDto",
@@ -1779,6 +1811,18 @@
 					{
 						"label": "VoteResponseDto",
 						"path": "/api/schemas/vote-response-dto/"
+					},
+					{
+						"label": "WebhookConfigViewDto",
+						"path": "/api/schemas/webhook-config-view-dto/"
+					},
+					{
+						"label": "WebhookPublicKeyDto",
+						"path": "/api/schemas/webhook-public-key-dto/"
+					},
+					{
+						"label": "WebhookSigningKeysResponseDto",
+						"path": "/api/schemas/webhook-signing-keys-response-dto/"
 					}
 				],
 				"label": "Schemas"
@@ -2155,6 +2199,22 @@
 					{
 						"label": "bba social unpin",
 						"path": "/cli/social/unpin/"
+					},
+					{
+						"label": "bba webhook set",
+						"path": "/cli/webhook/set/"
+					},
+					{
+						"label": "bba webhook get",
+						"path": "/cli/webhook/get/"
+					},
+					{
+						"label": "bba webhook delete",
+						"path": "/cli/webhook/delete/"
+					},
+					{
+						"label": "bba webhook verify-key",
+						"path": "/cli/webhook/verify-key/"
 					},
 					{
 						"label": "bba hook-test",

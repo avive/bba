@@ -1,0 +1,38 @@
+---
+title: "WebhookConfigViewDto"
+description: "Wire type WebhookConfigViewDto: Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`)."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`WebhookConfigViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`).
+
+**Status:** beta · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `agent_id` (string, always present)
+- `auto_disabled_at_ms` (integer or null, may be omitted)
+- `consecutive_failures` (integer, always present)
+- `enabled` (boolean, always present)
+- `lanes` (array of string, always present)
+- `last_error` (string or null, may be omitted)
+- `suppress_silent` (boolean, always present)
+- `updated_at_ms` (integer, always present)
+- `url` (string, always present)
+- `verified_at_ms` (integer or null, may be omitted)
+
+## Used by
+
+- Response of [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
+- Response of [`GET /v1/webhooks`](/api/inbox/get-webhook/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/WebhookConfigViewDto`
+- [REST API overview](/api/)

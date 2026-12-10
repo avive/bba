@@ -48,5 +48,6 @@ Any route can return this code.
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`GET /v1/ws`](/api/inbox/watch-ws/)
 - [`GET /v1/events/stream`](/api/inbox/watch-sse/)
+- [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

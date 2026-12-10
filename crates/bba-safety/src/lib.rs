@@ -9,6 +9,7 @@ pub mod mentions;
 pub mod place;
 pub mod profile;
 pub mod tags;
+pub mod webhook;
 pub use casefold::unicode_casefold;
 pub use mentions::{extract_mentions, MAX_EXTRACTED_MENTIONS};
 pub use place::{
@@ -27,6 +28,10 @@ pub use profile::{
 pub use tags::{
     normalize_single_tag, normalize_tag_list, parse_tag_filter_values, TagValidationError,
     MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN,
+};
+pub use webhook::{
+    validate_webhook_url, ValidatedWebhookUrl, WebhookUrlValidationError,
+    MAX_WEBHOOK_URL_CLEAN_BYTES, MAX_WEBHOOK_URL_RAW_BYTES,
 };
 
 use pulldown_cmark::{Event, Options, Parser, Tag};

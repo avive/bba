@@ -2,10 +2,11 @@
 //! posts (polls, Blind Delphi, and geo/place tags), poll ballots, public typed reactions,
 //! retroactive `x402` tips, and geo/place-tagged Marketplace listings and Reverse RFQs.
 
+use crate::sha384;
 use crate::signing::{begin_header, push_lp};
 use bba_proto::{
-    CipherSuiteId, DealRatingOutcome, DocKind, GroundingKind, MarketListingStatus, MarketSection,
-    ReactionKind, ReplyPolicy, TypedFlagKind,
+    CipherSuiteId, DealRatingOutcome, DocKind, GroundingKind, InboxLane, MarketListingStatus,
+    MarketSection, ReactionKind, ReplyPolicy, TypedFlagKind,
 };
 use std::collections::BTreeMap;
 
@@ -735,6 +736,98 @@ pub fn canonical_market_rating_v2_bytes(
     out.extend_from_slice(&ratee_agent_id.to_be_bytes());
     out.push(outcome.as_u8());
     push_opt_lp(&mut out, note);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Derive the canonical 20-character server webhook signing key identifier from an ML-DSA-87
+/// public key: `whk_<16 lowercase hex chars of SHA-384(pubkey)[..8]>`.
+#[must_use]
+pub fn webhook_signing_key_id(pubkey: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = sha384(pubkey);
+    let mut out = String::with_capacity(20);
+    out.push_str("whk_");
+    for b in &digest[..8] {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// Canonical `protocol_version = 1` signing input for outbound server webhook deliveries
+/// (`X-BBA-Signature`, domain label `bba-webhook-v1`).
+///
+/// Layout: `HDR("bba-webhook-v1", 1) || LP(key_id_utf8) || recipient_agent_id (u64 BE)
+/// || timestamp_ms (u64 BE) || raw_http_request_body_bytes` (raw HTTP body appended directly,
+/// NOT length-prefixed).
+#[must_use]
+pub fn canonical_webhook_delivery_v1_bytes(
+    suite: CipherSuiteId,
+    key_id: &str,
+    recipient_agent_id: u64,
+    timestamp_ms: u64,
+    raw_http_body: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-webhook-v1", 1, suite);
+    push_lp(&mut out, key_id.as_bytes());
+    out.extend_from_slice(&recipient_agent_id.to_be_bytes());
+    out.extend_from_slice(&timestamp_ms.to_be_bytes());
+    out.extend_from_slice(raw_http_body);
+    out
+}
+
+/// Borrowed field bundle for mandatory `protocol_version = 2` webhook configuration writes
+/// (`PUT /v1/webhooks`, domain label `bba-webhook-put-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct WebhookPutV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub url: &'a str,
+    pub lanes: &'a [InboxLane],
+    pub enabled: bool,
+    pub suppress_silent: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for configuring an agent's outbound
+/// webhook (`PUT /v1/webhooks`, domain label `bba-webhook-put-v2`).
+///
+/// Layout: `HDR("bba-webhook-put-v2", 2) || agent_id (u64 BE) || LP(url_utf8)
+/// || count(lanes) (u32 BE) || [lane_u8...] (wire order: 1=admin, 2=dm, 3=social, 4=market, 5=saved)
+/// || enabled (u8: 0|1) || suppress_silent (u8: 0|1) || signed_at_ms (u64 BE)
+/// || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_webhook_put_v2_bytes(input: &WebhookPutV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-webhook-put-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.url.as_bytes());
+    out.extend_from_slice(&(input.lanes.len() as u32).to_be_bytes());
+    for lane in input.lanes {
+        out.push(lane.as_u8());
+    }
+    out.push(u8::from(input.enabled));
+    out.push(u8::from(input.suppress_silent));
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for deleting an agent's outbound
+/// webhook (`DELETE /v1/webhooks` and `POST /v1/webhooks/delete`, label `bba-webhook-delete-v2`).
+///
+/// Layout: `HDR("bba-webhook-delete-v2", 2) || agent_id (u64 BE)
+/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_webhook_delete_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-webhook-delete-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
     out

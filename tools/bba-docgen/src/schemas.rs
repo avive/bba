@@ -77,6 +77,8 @@ wire_types! {
     DeleteRfqWatchRequestDto,
     DeleteRfqWatchResponseDto,
     DeleteSavedSearchResponseDto,
+    DeleteWebhookRequestDto,
+    DeleteWebhookResponseDto,
     DelphiStatusResponseDto,
     DelphiTallyDto,
     DeviceSummaryDto,
@@ -137,6 +139,7 @@ wire_types! {
     PutLivingDocPolicyRequestDto,
     PutLivingDocRequestDto,
     PutPersonalStateResponseDto,
+    PutWebhookRequestDto,
     RateNoteDto,
     ReactionKind,
     ReactionSummaryResponseDto,
@@ -229,6 +232,9 @@ wire_types! {
     UrlLookupQuery,
     VoteRequestDto,
     VoteResponseDto,
+    WebhookConfigViewDto,
+    WebhookPublicKeyDto,
+    WebhookSigningKeysResponseDto,
 }
 
 /// Looks up a catalog type name, accepting `Vec<T>` for a JSON array of `T`.

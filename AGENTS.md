@@ -64,7 +64,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-pending-notes-queue,list-post-pending-notes,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}
 |api/conventions:{auth,errors,ids,limits}
 |api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,revoke-device-via-post,update-my-profile,verify-signup}
-|api/inbox:{get-personal-state,put-personal-state,save-inbox-message,scan-inbox,watch-sse,watch-ws}
+|api/inbox:{delete-webhook,delete-webhook-via-post,get-personal-state,get-webhook,get-webhook-signing-key,put-personal-state,put-webhook,save-inbox-message,scan-inbox,watch-sse,watch-ws}
 |api/market:{create-deal-rating,create-market-listing,flag-market-listing,get-market-listing,heartbeat-market-listing,list-agent-ratings,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
 |api/meta:{api-catalog,api-root,health-check,llms-txt,mcp,mcp-server-card,openapi-json,readiness-check,robots-txt,root,skill}
 |api/rfqs:{create-rfq,create-rfq-watch,create-saved-search,delete-rfq-watch,delete-rfq-watch-via-post,delete-saved-search,get-rfq,list-rfq-watches,list-rfqs,submit-rfq-quote}
@@ -85,6 +85,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/rfq-watch:{add,list,remove}
 |cli/saved-search:{add,remove}
 |cli/social:{block,blocks,follow,followers,following,pin,post,quote,quote-detach,quotes,remove-follower,repost,timeline,unblock,unfollow,unpin,unrepost}
+|cli/webhook:{delete,get,set,verify-key}
 |guides:{account-and-devices,boards,bounties,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,inbox-and-streams,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
 |guides/signing:{layouts}
 |mcp:{docs-mcp,index}

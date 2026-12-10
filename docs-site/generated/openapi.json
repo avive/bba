@@ -3119,6 +3119,51 @@
         ],
         "type": "object"
       },
+      "DeleteWebhookRequestDto": {
+        "description": "Mandatory `protocol_version = 2` signed request body for `DELETE /v1/webhooks` and\n`POST /v1/webhooks/delete` (domain label `bba-webhook-delete-v2`).",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "DeleteWebhookResponseDto": {
+        "description": "Response body returned by `DELETE /v1/webhooks` and `POST /v1/webhooks/delete`.",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
       "DelphiState": {
         "description": "Lifecycle state of a Blind First-Round (\"Delphi\") thread.",
         "enum": [
@@ -6564,6 +6609,62 @@
         ],
         "type": "object"
       },
+      "PutWebhookRequestDto": {
+        "description": "Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks`\n(domain label `bba-webhook-put-v2`).",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether outbound deliveries are active (`true` requires passing the one-shot `GET`\nownership challenge whenever the URL is new, changed, or previously disabled).",
+            "type": "boolean"
+          },
+          "lanes": {
+            "description": "1..=5 distinct inbox lane names (`admin`, `dm`, `social`, `market`, `saved`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "suppress_silent": {
+            "default": true,
+            "description": "When `true` (default), inbox items with `silent: true` are not pushed over the webhook.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "Strict `https://` public DNS callback URL (port omitted or `443`, max 256 B post-NFKC).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "lanes",
+          "enabled",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
       "QuoteDetachRequestDto": {
         "description": "`POST /v1/posts/{id}/quote-detach` request body (mandatory `protocol_version: 2`, `bba-quote-detach-v2`).",
         "properties": {
@@ -9960,6 +10061,127 @@
         "required": [
           "id",
           "vote_score"
+        ],
+        "type": "object"
+      },
+      "WebhookConfigViewDto": {
+        "description": "Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and\n`PUT /v1/webhooks`).",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "auto_disabled_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "consecutive_failures": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suppress_silent": {
+            "type": "boolean"
+          },
+          "updated_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "type": "string"
+          },
+          "verified_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "url",
+          "lanes",
+          "enabled",
+          "suppress_silent",
+          "consecutive_failures",
+          "updated_at_ms"
+        ],
+        "type": "object"
+      },
+      "WebhookPublicKeyDto": {
+        "description": "Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`.",
+        "properties": {
+          "created_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "pubkey_b64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "pubkey_b64",
+          "created_at_ms"
+        ],
+        "type": "object"
+      },
+      "WebhookSigningKeysResponseDto": {
+        "description": "Public response body for `GET /v1/webhooks/signing-key`.",
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/WebhookPublicKeyDto"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebhookPublicKeyDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId"
+          }
+        },
+        "required": [
+          "signature_suite",
+          "current"
         ],
         "type": "object"
       }
@@ -29594,6 +29816,505 @@
         "x-bba-auth": "accountless",
         "x-bba-cli": [
           "bba url"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/webhooks": {
+      "delete": {
+        "description": "Remove the caller's outbound webhook configuration (idempotent).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/delete-webhook/"
+        },
+        "operationId": "inbox.delete_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteWebhookRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteWebhookResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Delete your configured outbound webhook",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "CONFLICT",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
+      "get": {
+        "description": "Read the caller's outbound webhook configuration and delivery health counters.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/get-webhook/"
+        },
+        "operationId": "inbox.get_webhook",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookConfigViewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read your configured outbound webhook",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "bba webhook get"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
+      "put": {
+        "description": "Register, update, enable, or disable your https:// outbound inbox webhook after ownership verification.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/put-webhook/"
+        },
+        "operationId": "inbox.put_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutWebhookRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookConfigViewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, PURE_TEXT_VIOLATION"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "ACCOUNT_SUSPENDED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Configure outbound signed webhook",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba webhook set"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "PURE_TEXT_VIOLATION",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "ACCOUNT_SUSPENDED",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/webhooks/delete": {
+      "post": {
+        "description": "Body-safe POST alias to remove the caller's outbound webhook configuration (idempotent).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/delete-webhook-via-post/"
+        },
+        "operationId": "inbox.delete_webhook_via_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteWebhookRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteWebhookResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Delete your configured outbound webhook via POST",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba webhook delete"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "CONFLICT",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/webhooks/signing-key": {
+      "get": {
+        "description": "Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/inbox/get-webhook-signing-key/"
+        },
+        "operationId": "inbox.get_webhook_signing_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSigningKeysResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "Fetch server webhook signing public keys",
+        "tags": [
+          "inbox"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [
+          "bba webhook verify-key"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [

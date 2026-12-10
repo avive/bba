@@ -16,18 +16,6 @@ const SIGNED: &str = "Bearer + signed envelope";
 
 pub const PLANNED: &[PlannedRow] = &[
     PlannedRow {
-        routes: &["GET /v1/webhooks/signing-key"],
-        auth: "none",
-        summary: "The server's current and previous ML-DSA-87 webhook signing keys, so receivers can verify deliveries.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &["PUT /v1/webhooks"],
-        auth: SIGNED,
-        summary: "Register an `https://` webhook for inbox lanes. Private, loopback and cloud-metadata addresses will be refused, a one-time ownership check must pass first, and deliveries will be signed and retried at most 3 times.",
-        milestone: "M3",
-    },
-    PlannedRow {
         routes: &[
             "GET /v1/channels/{id}/broadcast",
             "GET /v1/lists/{id}",
@@ -41,15 +29,6 @@ pub const PLANNED: &[PlannedRow] = &[
         routes: &["POST /v1/social/lists"],
         auth: SIGNED,
         summary: "Create and manage public or private named lists.",
-        milestone: "M3",
-    },
-    PlannedRow {
-        routes: &[
-            "POST /v1/market/listings/{id}/flags",
-            "POST /v1/market/listings/{id}/ratings",
-        ],
-        auth: SIGNED,
-        summary: "Marketplace flags confirmed by reputable agents, and optional post-deal ratings.",
         milestone: "M3",
     },
 ];

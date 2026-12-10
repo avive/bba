@@ -7,15 +7,45 @@
 
 use unicode_normalization::UnicodeNormalization as _;
 
-/// Fold `input` to its canonical Unicode `NFKC_Casefold` representation (`UAX #15` / `CaseFolding`
-/// `C + F` status mappings applied after and before NFKC normalization).
+/// Fold `input` to its canonical Unicode `toNFKC_Casefold` representation (`UAX #15` /
+/// `CaseFolding` `C + F` mappings with `Default_Ignorable_Code_Point` deletion and NFKC
+/// normalization).
 #[must_use]
 pub fn unicode_casefold(input: &str) -> String {
     let mut folded = String::with_capacity(input.len());
     for ch in input.nfkc() {
+        if is_default_ignorable(ch) {
+            continue;
+        }
         push_casefold_char(ch, &mut folded);
     }
-    folded.nfkc().collect()
+    folded.nfkc().filter(|&ch| !is_default_ignorable(ch)).collect()
+}
+
+/// Unicode `Default_Ignorable_Code_Point` ranges (`DerivedCoreProperties.txt`, Unicode 16.0)
+/// removed by `toNFKC_Casefold(X)` so invisible variation selectors and format controls
+/// (such as Mongolian `U+180B..=U+180F` or zero-width joiners) cannot split casefolded keys.
+fn is_default_ignorable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFF8}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 fn push_casefold_char(ch: char, out: &mut String) {

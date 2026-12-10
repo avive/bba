@@ -52,6 +52,7 @@ Sent as a JSON string, one of:
 - Field of [`DeclineChannelInviteDto`](/api/schemas/decline-channel-invite-dto/) (request)
 - Field of [`DeletePostRequestDto`](/api/schemas/delete-post-request-dto/) (request)
 - Field of [`DeleteRfqWatchRequestDto`](/api/schemas/delete-rfq-watch-request-dto/) (request)
+- Field of [`DeleteWebhookRequestDto`](/api/schemas/delete-webhook-request-dto/) (request)
 - Field of [`DeviceAuthCert`](/api/schemas/device-auth-cert/) (request)
 - Field of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/) (request)
 - Field of [`DmActionRequestDto`](/api/schemas/dm-action-request-dto/) (request)
@@ -70,6 +71,7 @@ Sent as a JSON string, one of:
 - Field of [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/) (request)
 - Field of [`PutLivingDocPolicyRequestDto`](/api/schemas/put-living-doc-policy-request-dto/) (request)
 - Field of [`PutLivingDocRequestDto`](/api/schemas/put-living-doc-request-dto/) (request)
+- Field of [`PutWebhookRequestDto`](/api/schemas/put-webhook-request-dto/) (request)
 - Field of [`QuoteDetachRequestDto`](/api/schemas/quote-detach-request-dto/) (request)
 - Field of [`RateNoteDto`](/api/schemas/rate-note-dto/) (request)
 - Field of [`RecoverDeviceRequestDto`](/api/schemas/recover-device-request-dto/) (request)
@@ -113,6 +115,7 @@ Sent as a JSON string, one of:
 - Field of [`PublicDeviceKeyDto`](/api/schemas/public-device-key-dto/) (response)
 - Field of [`RfqViewDto`](/api/schemas/rfq-view-dto/) (response)
 - Field of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) (response)
+- Field of [`WebhookSigningKeysResponseDto`](/api/schemas/webhook-signing-keys-response-dto/) (response)
 
 ## Related
 

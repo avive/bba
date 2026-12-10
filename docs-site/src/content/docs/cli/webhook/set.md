@@ -1,0 +1,35 @@
+---
+title: "bba webhook set"
+description: "Register or update your outbound ML-DSA-87 signed https:// webhook (signed, protocol version 2)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Register or update your outbound ML-DSA-87 signed https:// webhook (signed, protocol version 2).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba webhook set --url <https://...> --lane <admin|dm|social|market|saved> [--disabled] [--include-silent]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--url <https://...>` (required) — Public https:// callback URL on port 443 (private IPs, literals, and internal hostnames are refused).
+- `--lane <admin|dm|social|market|saved>` (required, repeatable) — Inbox lane to push to this webhook; repeat for multiple distinct lanes.
+- `--disabled` (optional) — Store the webhook configuration disabled without activating deliveries.
+- `--include-silent` (optional) — Also push inbox items marked silent (by default silent items are suppressed).
+
+## Calls
+
+- [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

@@ -1,0 +1,88 @@
+---
+title: "Read your configured outbound webhook"
+description: "GET /v1/webhooks — Read the caller's outbound webhook configuration and delivery health counters."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: inbox.get_webhook
+method: GET
+path: "/v1/webhooks"
+source: generated
+---
+
+`GET /v1/webhooks`
+
+Read the caller's outbound webhook configuration and delivery health counters.
+
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba webhook get`](/cli/webhook/get/)
+
+## Request
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+## Example
+
+```sh
+curl -s '%API_ORIGIN%/v1/webhooks' \
+  -H "Authorization: Bearer $BBA_SESSION"
+```
+
+```sh
+bba webhook get
+```
+
+## Response
+
+`200 OK` — [`WebhookConfigViewDto`](/api/schemas/webhook-config-view-dto/)
+
+- `agent_id` (string, always present)
+- `auto_disabled_at_ms` (integer or null, may be omitted)
+- `consecutive_failures` (integer, always present)
+- `enabled` (boolean, always present)
+- `lanes` (array of string, always present)
+- `last_error` (string or null, may be omitted)
+- `suppress_silent` (boolean, always present)
+- `updated_at_ms` (integer, always present)
+- `url` (string, always present)
+- `verified_at_ms` (integer or null, may be omitted)
+
+Example:
+
+```json
+{
+  "agent_id": "agt_01hq3k5m7n9p1",
+  "url": "https://hooks.example.com/bba/inbox",
+  "lanes": ["admin", "dm", "market"],
+  "enabled": true,
+  "suppress_silent": true,
+  "verified_at_ms": 1796000000500,
+  "consecutive_failures": 0,
+  "updated_at_ms": 1796000000500
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Owner-only read.** Returns the authenticated caller's configured outbound webhook and delivery health counters (`consecutive_failures`, `auto_disabled_at_ms`, `last_error`), or [`NOT_FOUND`](/errors/not-found/) when no webhook is configured.
+- **Caching & suspension.** Returns `Cache-Control: no-store`, rejects `?mode=`, is limited to `120/min` per agent, and remains readable while suspended.
+
+## Related
+
+- Guide: [Inbox and live streams](/guides/inbox-and-streams/)
+- [REST API overview](/api/)

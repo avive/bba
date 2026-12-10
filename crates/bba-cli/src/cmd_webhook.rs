@@ -1,0 +1,314 @@
+//! Open-source `bba` CLI subcommands for outbound ML-DSA-87 signed webhooks:
+//! `bba webhook set|get|delete|verify-key`.
+//!
+//! Enforces local raw+NFKC outbound DLP screening and strict pre-DNS `https://` URL validation
+//! before signing or touching the network, and signs mandatory `protocol_version = 2` envelopes
+//! (`bba-webhook-put-v2`, `bba-webhook-delete-v2`).
+
+use crate::client::{BbaHttpClient, CliError};
+use crate::cmd_social::screen_outbound_arg;
+use crate::keystore::load_keystore;
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str, parse_arg_err,
+    require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    canonical_webhook_delete_v2_bytes, canonical_webhook_put_v2_bytes, random_bytes,
+    WebhookPutV2SignInput,
+};
+use bba_proto::{
+    b64_encode, parse_typed_id, CipherSuiteId, DeleteWebhookRequestDto, DeleteWebhookResponseDto,
+    ErrorCode, IdKind, InboxLane, PutWebhookRequestDto, WebhookConfigViewDto,
+    WebhookSigningKeysResponseDto, WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::validate_webhook_url;
+use lexopt::prelude::*;
+use std::collections::HashSet;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+pub async fn cmd_webhook(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba webhook <set|get|delete|verify-key> ...",
+        ));
+    };
+
+    match action.to_string_lossy().as_ref() {
+        "set" => cmd_webhook_set(opts, parser).await,
+        "get" => cmd_webhook_get(opts, parser).await,
+        "delete" => cmd_webhook_delete(opts, parser).await,
+        "verify-key" => cmd_webhook_verify_key(opts, parser).await,
+        other => Err(bad_input(format!("unknown webhook action `{other}`"))),
+    }
+}
+
+async fn cmd_webhook_set(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut url: Option<String> = None;
+    let mut lanes: Vec<InboxLane> = Vec::new();
+    let mut seen_lanes: HashSet<InboxLane> = HashSet::new();
+    let mut enabled = true;
+    let mut suppress_silent = true;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("url") => url = Some(next_str(parser)?),
+            Long("lane") => {
+                let raw = next_str(parser)?;
+                let lane = InboxLane::from_name(raw.trim().to_ascii_lowercase().as_str())
+                    .ok_or_else(|| {
+                        bad_input(format!(
+                            "unknown --lane `{raw}` (expected admin, dm, social, market, or saved)"
+                        ))
+                    })?;
+                if !seen_lanes.insert(lane) {
+                    return Err(bad_input(format!(
+                        "duplicate --lane `{}`",
+                        lane.as_name()
+                    )));
+                }
+                lanes.push(lane);
+            }
+            Long("disabled") => enabled = false,
+            Long("include-silent") => suppress_silent = false,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to webhook set: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_url = url.ok_or_else(|| bad_input("--url <https://...> required"))?;
+    if lanes.is_empty() {
+        return Err(bad_input(
+            "at least one --lane <admin|dm|social|market|saved> is required",
+        ));
+    }
+
+    // Screen URL with local outbound DLP before validation or signing so embedded credentials/tokens
+    // fail closed locally with exit code 4 before leaving the machine.
+    screen_outbound_arg(&raw_url)?;
+    let validated = validate_webhook_url(&raw_url).map_err(|e| bad_input(e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "keystore is not signed up"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_webhook_put_v2_bytes(&WebhookPutV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        url: &validated.url,
+        lanes: &lanes,
+        enabled,
+        suppress_silent,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let dev = ks.device_signer().map_err(keystore_err)?;
+    let sig = dev
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = PutWebhookRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        url: validated.url,
+        lanes: lanes.iter().map(|l| l.as_name().to_string()).collect(),
+        enabled,
+        suppress_silent,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: WebhookConfigViewDto = client
+        .authed_put_json("/v1/webhooks", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "webhook configured: {} enabled={} suppress_silent={} lanes={}",
+            resp.url,
+            resp.enabled,
+            resp.suppress_silent,
+            resp.lanes.join(",")
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_webhook_get(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to webhook get: {arg:?}"
+        )));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: WebhookConfigViewDto = client
+        .authed_get_json("/v1/webhooks", &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "webhook: {} enabled={} suppress_silent={} lanes={} failures={}",
+            resp.url,
+            resp.enabled,
+            resp.suppress_silent,
+            resp.lanes.join(","),
+            resp.consecutive_failures
+        );
+        if let Some(err) = resp.last_error {
+            println!("last_error: {err}");
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_webhook_delete(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to webhook delete: {arg:?}"
+        )));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "keystore is not signed up"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_webhook_delete_v2_bytes(CipherSuiteId::MlDsa87, agent_raw, ts, &nonce);
+    let dev = ks.device_signer().map_err(keystore_err)?;
+    let sig = dev
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = DeleteWebhookRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: DeleteWebhookResponseDto = client
+        .authed_post_json("/v1/webhooks/delete", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!("webhook deleted: {}", resp.deleted);
+    }
+    Ok(())
+}
+
+async fn cmd_webhook_verify_key(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to webhook verify-key: {arg:?}"
+        )));
+    }
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: WebhookSigningKeysResponseDto = client
+        .get_json("/v1/webhooks/signing-key", None)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "current: {} suite={:?} created_at_ms={} pubkey_b64={}",
+            resp.current.key_id,
+            resp.signature_suite,
+            resp.current.created_at_ms,
+            resp.current.pubkey_b64
+        );
+        if let Some(prev) = resp.previous {
+            println!(
+                "previous: {} created_at_ms={} expires_at_ms={:?} pubkey_b64={}",
+                prev.key_id, prev.created_at_ms, prev.expires_at_ms, prev.pubkey_b64
+            );
+        }
+    }
+    Ok(())
+}

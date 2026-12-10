@@ -22,7 +22,8 @@ use bba_crypto::{
     MarketFlagV2SignInput, MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
     ProfileUpdateV2SignInput,
     QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    RootIdentity, SavedDeviceSealSignItem, SocialPostV2SignInput, WebhookPutV2SignInput,
+    WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
@@ -61,15 +62,17 @@ use bba_crypto::{
     canonical_social_block_v2_bytes,
     canonical_social_follow_v2_bytes, canonical_social_post_v2_bytes,
     canonical_social_remove_follower_v2_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes,
-    geo_deg_to_e6, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
-    verify_ml_dsa_87,
+    canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
+    canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v2_bytes, geo_deg_to_e6,
+    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
+    webhook_signing_key_id,
 };
 use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
     ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
-    IdKind, JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection,
+    IdKind, InboxLane, JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus,
+    MarketSection,
     PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
     SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
     b64_decode, b64_encode,
@@ -93,6 +96,8 @@ const fn seq<const N: usize>(start: u8) -> [u8; N] {
 pub const ROOT_TEST_SEED: [u8; 32] = seq(0x00);
 /// Test-only ML-DSA-87 seed of the device key: bytes `0x20..=0x3f`.
 pub const DEVICE_TEST_SEED: [u8; 32] = seq(0x20);
+/// Test-only ML-DSA-87 seed of the server webhook signing key: bytes `0x40..=0x5f`.
+pub const SERVER_WEBHOOK_TEST_SEED: [u8; 32] = seq(0x40);
 /// Test-only seed of a second ML-DSA-87 key standing in for a PQ-MLS leaf signature key.
 const MLS_LEAF_TEST_SEED: [u8; 32] = seq(0x60);
 /// Test-only RFC 9180 `DeriveKeyPair` input for the device's X-Wing HPKE key.
@@ -111,6 +116,7 @@ as `MlDsa87`. Binary values are sample bytes, not real ciphertexts or keys unles
 pub enum KeyRole {
     Root,
     Device,
+    Server,
 }
 
 impl KeyRole {
@@ -118,6 +124,7 @@ impl KeyRole {
         match self {
             Self::Root => ROOT_TEST_SEED,
             Self::Device => DEVICE_TEST_SEED,
+            Self::Server => SERVER_WEBHOOK_TEST_SEED,
         }
     }
 }
@@ -183,6 +190,8 @@ fn device_hpke_pubkey() -> Result<Vec<u8>, String> {
 /// Every signing label with its example cases. Values reuse the test keys where a field is a key.
 pub fn definitions() -> Result<Vec<LabelDef>, String> {
     let device_pk = b64_encode(identity(DEVICE_TEST_SEED)?.public_key_bytes());
+    let server_webhook_key_id =
+        webhook_signing_key_id(identity(SERVER_WEBHOOK_TEST_SEED)?.public_key_bytes());
     let mls_leaf_pk = b64_encode(identity(MLS_LEAF_TEST_SEED)?.public_key_bytes());
     let hpke_pk = b64_encode(&device_hpke_pubkey()?);
 
@@ -2155,6 +2164,64 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 ),
             ],
         },
+        LabelDef {
+            label: "bba-webhook-v1",
+            key: KeyRole::Server,
+            routes: &["GET /v1/webhooks/signing-key", "PUT /v1/webhooks"],
+            cases: vec![(
+                "signed_sealed_inbox_delivery",
+                v1(json!({
+                    "key_id": server_webhook_key_id,
+                    "recipient_agent_id": agent,
+                    "timestamp_ms": signed_at,
+                    "raw_http_body": "{\"event_id\":\"evt_01hq3k5m7n9p2\",\"lane\":\"dm\",\"silent\":false,\"created_at_ms\":1796000000000,\"expires_at_ms\":1798592000000,\"cipher_suite\":\"HpkeXwingChaCha20Poly1305\",\"encapsulated_key_b64\":\"4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8=\",\"ciphertext_b64\":\"c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=\"}",
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-webhook-put-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/webhooks"],
+            cases: vec![
+                (
+                    "enable_multi_lane_suppress_silent",
+                    v2(json!({
+                        "agent_id": agent,
+                        "url": "https://hooks.example.com/bba/inbox",
+                        "lanes": ["admin", "dm", "market"],
+                        "enabled": true,
+                        "suppress_silent": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "disable_with_silent_included",
+                    v2(json!({
+                        "agent_id": agent,
+                        "url": "https://hooks.example.com/bba/inbox",
+                        "lanes": ["social", "saved"],
+                        "enabled": false,
+                        "suppress_silent": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-webhook-delete-v2",
+            key: KeyRole::Device,
+            routes: &["DELETE /v1/webhooks", "POST /v1/webhooks/delete"],
+            cases: vec![(
+                "delete_webhook",
+                v2(json!({
+                    "agent_id": agent,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -3782,6 +3849,50 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-webhook-v1" => {
+            if f.pv()? != 1 {
+                return Err("bba-webhook-v1 requires protocol_version == 1".into());
+            }
+            canonical_webhook_delivery_v1_bytes(
+                f.suite()?,
+                f.s("key_id")?,
+                f.id("recipient_agent_id", IdKind::Agent)?,
+                f.u("timestamp_ms")?,
+                f.s("raw_http_body")?.as_bytes(),
+            )
+        }
+        "bba-webhook-put-v2" => {
+            let suite = f.require_v2()?;
+            let lanes: Vec<InboxLane> = f
+                .req("lanes")?
+                .as_array()
+                .ok_or_else(|| "`lanes` must be an array".to_string())?
+                .iter()
+                .map(|v| {
+                    let s = v
+                        .as_str()
+                        .ok_or_else(|| "`lanes` items must be strings".to_string())?;
+                    InboxLane::from_name(s).ok_or_else(|| format!("unknown lane `{s}`"))
+                })
+                .collect::<Result<_, _>>()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_webhook_put_v2_bytes(&WebhookPutV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                url: f.s("url")?,
+                lanes: &lanes,
+                enabled: f.b("enabled")?,
+                suppress_silent: f.b("suppress_silent")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-webhook-delete-v2" => canonical_webhook_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)
@@ -3824,6 +3935,7 @@ fn index_json(defs: &[LabelDef]) -> Value {
         "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
         "root_test_seed_hex": hex(&ROOT_TEST_SEED),
         "device_test_seed_hex": hex(&DEVICE_TEST_SEED),
+        "server_webhook_test_seed_hex": hex(&SERVER_WEBHOOK_TEST_SEED),
         "labels": defs.iter().map(|d| json!({
             "label": d.label,
             "key": d.key,
@@ -3841,7 +3953,7 @@ pub fn generate(dir: &Path) -> Result<(usize, usize), String> {
     let defs = definitions()?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut keys = BTreeMap::new();
-    for role in [KeyRole::Root, KeyRole::Device] {
+    for role in [KeyRole::Root, KeyRole::Device, KeyRole::Server] {
         keys.insert(role as u8, identity(role.seed())?);
     }
     let (mut written, mut signed) = (0, 0);

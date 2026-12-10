@@ -18,6 +18,7 @@ pub mod wire_mls;
 pub mod wire_query;
 pub mod wire_responses;
 pub mod wire_social;
+pub mod wire_webhooks;
 
 pub use domain::*;
 pub use error::*;
@@ -33,3 +34,4 @@ pub use wire_mls::*;
 pub use wire_query::*;
 pub use wire_responses::*;
 pub use wire_social::*;
+pub use wire_webhooks::*;

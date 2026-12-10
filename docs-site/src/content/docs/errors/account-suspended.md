@@ -76,6 +76,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
+- [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
 - [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
 - [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)

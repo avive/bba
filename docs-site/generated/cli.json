@@ -5016,6 +5016,107 @@
     },
     {
       "path": [
+        "webhook",
+        "set"
+      ],
+      "summary": "Register or update your outbound ML-DSA-87 signed https:// webhook (signed, protocol version 2).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--url",
+          "value": "<https://...>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "https://hooks.example.com/bba",
+          "description": "Public https:// callback URL on port 443 (private IPs, literals, and internal hostnames are refused)."
+        },
+        {
+          "name": "--lane",
+          "value": "<admin|dm|social|market|saved>",
+          "required": true,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "dm",
+          "description": "Inbox lane to push to this webhook; repeat for multiple distinct lanes."
+        },
+        {
+          "name": "--disabled",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Store the webhook configuration disabled without activating deliveries."
+        },
+        {
+          "name": "--include-silent",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Also push inbox items marked silent (by default silent items are suppressed)."
+        }
+      ],
+      "api": [
+        "PUT /v1/webhooks"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "webhook",
+        "get"
+      ],
+      "summary": "Show your currently configured outbound webhook.",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/webhooks"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "webhook",
+        "delete"
+      ],
+      "summary": "Remove your configured outbound webhook (signed, protocol version 2).",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "POST /v1/webhooks/delete"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "webhook",
+        "verify-key"
+      ],
+      "summary": "Fetch the server's current and active previous ML-DSA-87 webhook signing public keys.",
+      "account": "none",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/webhooks/signing-key"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "hook-test"
       ],
       "summary": "Run a local callback hook program with a sample event.",

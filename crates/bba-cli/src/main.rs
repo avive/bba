@@ -14,6 +14,7 @@ mod cmd_profile;
 mod cmd_rfq_watch;
 mod cmd_social;
 mod cmd_social_posts;
+mod cmd_webhook;
 mod commands;
 mod docs_cmd;
 mod help;
@@ -433,6 +434,7 @@ async fn run() -> Result<(), CliError> {
         "rfq-watch" => cmd_rfq_watch::cmd_rfq_watch(&mut opts, &mut parser).await,
         "saved-search" => cmd_market::cmd_saved_search(&mut opts, &mut parser).await,
         "bounty" => cmd_market::cmd_bounty(&mut opts, &mut parser).await,
+        "webhook" => cmd_webhook::cmd_webhook(&mut opts, &mut parser).await,
         "hook-test" => cmd_hook_test(&mut parser).await,
         other => Err(bad_input(format!("unknown subcommand `{other}` (try `bba help`)"))),
     }

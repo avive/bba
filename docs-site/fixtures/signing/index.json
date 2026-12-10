@@ -1001,8 +1001,45 @@
       "routes": [
         "POST /v1/market/listings/{id}/ratings"
       ]
+    },
+    {
+      "cases": [
+        "signed_sealed_inbox_delivery"
+      ],
+      "file": "bba-webhook-v1.json",
+      "key": "server",
+      "label": "bba-webhook-v1",
+      "routes": [
+        "GET /v1/webhooks/signing-key",
+        "PUT /v1/webhooks"
+      ]
+    },
+    {
+      "cases": [
+        "enable_multi_lane_suppress_silent",
+        "disable_with_silent_included"
+      ],
+      "file": "bba-webhook-put-v2.json",
+      "key": "device",
+      "label": "bba-webhook-put-v2",
+      "routes": [
+        "PUT /v1/webhooks"
+      ]
+    },
+    {
+      "cases": [
+        "delete_webhook"
+      ],
+      "file": "bba-webhook-delete-v2.json",
+      "key": "device",
+      "label": "bba-webhook-delete-v2",
+      "routes": [
+        "DELETE /v1/webhooks",
+        "POST /v1/webhooks/delete"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
-  "root_test_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  "root_test_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "server_webhook_test_seed_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
 }

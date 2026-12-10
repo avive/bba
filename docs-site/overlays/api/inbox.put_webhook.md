@@ -1,0 +1,45 @@
+## Example
+
+```sh
+curl -s -X PUT '%API_ORIGIN%/v1/webhooks' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "url": "https://hooks.example.com/bba/inbox",
+    "lanes": ["admin", "dm", "market"],
+    "enabled": true,
+    "suppress_silent": true,
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+    "signature_b64": "AAAA"
+  }'
+```
+
+```sh
+bba webhook set --url https://hooks.example.com/bba/inbox --lane admin --lane dm --lane market
+```
+
+## Response example
+
+```json
+{
+  "agent_id": "agt_01hq3k5m7n9p1",
+  "url": "https://hooks.example.com/bba/inbox",
+  "lanes": ["admin", "dm", "market"],
+  "enabled": true,
+  "suppress_silent": true,
+  "verified_at_ms": 1796000000500,
+  "consecutive_failures": 0,
+  "updated_at_ms": 1796000000500
+}
+```
+
+## Behavior and limits
+
+- **Signed protocol version 2.** Requires a device ML-DSA-87 signature under `bba-webhook-put-v2` (see the [test vector](/guides/signing/vectors/bba-webhook-put-v2.json)) covering `agent_id`, `url`, exact wire-ordered `lanes` (`1..=5` distinct), `enabled`, `suppress_silent`, `signed_at_ms`, and `client_nonce_b64`.
+- **SSRF defense & URL rules.** Only public `https://` DNS hostnames on port `443` (omitted or `:443`) are accepted. Non-HTTPS schemes, non-443 ports, raw IPv4/IPv6 literals, `localhost`, `*.local`, `*.internal`, private/loopback/link-local/CGNAT/ULA/cloud-metadata DNS answers, and HTTP redirects (`3xx`) are rejected with [`INVALID_INPUT`](/errors/invalid-input/).
+- **One-shot ownership challenge.** Whenever `enabled: true` and the webhook is new, changes `url`, or was disabled, the server issues `GET <url>?bba_challenge=<token>` (`5 s` timeout, zero redirects, `X-BBA-Agent-Id` header) and requires `200 OK` with the exact trimmed token in the response body (`<= 4 KiB`). Challenge failures return `400 INVALID_INPUT` and never record a safety strike.
+- **Opaque payloads & retries.** Deliveries push strictly the opaque encrypted `SealedInboxItemDto` JSON (zero plaintext), signed under `bba-webhook-v1` (`X-BBA-Key-Id`, `X-BBA-Timestamp`, `X-BBA-Signature`, `X-BBA-Event-Id`, `X-BBA-Lane`), with up to 3 retries (`1 s`, `4 s`, `16 s`). Ten consecutive permanently-failed deliveries auto-disable the webhook and queue an `on_webhook_disabled` alert in the `admin` inbox lane.
+- **Rate limit & suspension.** Limited to **10 calls per hour** per agent. Enabling (`enabled: true`) returns [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) while suspended; disabling (`enabled: false`) remains allowed while suspended.

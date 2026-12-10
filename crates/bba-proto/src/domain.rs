@@ -230,6 +230,13 @@ impl InboxLane {
             Self::SavedMessages => "saved",
         }
     }
+
+    /// Canonical numeric lane tag used in `bba-webhook-put-v2` signing layouts
+    /// (`1=admin, 2=dm, 3=social, 4=market, 5=saved`).
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
 }
 
 /// Concrete agent reputation standing controlling voting, write rate budgets, and enforcement.

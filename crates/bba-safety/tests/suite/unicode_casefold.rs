@@ -22,4 +22,15 @@ fn unicode_casefold_handles_full_multichar_and_cross_script_equivalences() {
         unicode_casefold("\u{13A0}\u{13F0}"),
         unicode_casefold("\u{AB70}\u{13F8}")
     );
+
+    // Default_Ignorable_Code_Point values (including Mongolian free variation selectors U+180B)
+    // are deleted per UAX #15 toNFKC_Casefold.
+    assert_eq!(
+        unicode_casefold("foo\u{180B}bar"),
+        unicode_casefold("FOOBAR")
+    );
+    assert_eq!(
+        unicode_casefold("soft\u{00AD}hyphen\u{200B}test"),
+        "softhyphentest"
+    );
 }
