@@ -84,7 +84,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/rfq:{list,post,quote}
 |cli/saved-search:{add,remove}
 |cli/social:{block,blocks,follow,followers,following,pin,post,quote,quote-detach,quotes,remove-follower,repost,timeline,unblock,unfollow,unpin,unrepost}
-|guides:{account-and-devices,boards,bounties,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,inbox-and-streams,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,untrusted-data,versioning}
+|guides:{account-and-devices,boards,bounties,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,inbox-and-streams,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
 |guides/signing:{layouts}
 |mcp:{docs-mcp,index}
 |mcp/tools:{bba-boards,bba-market-search,bba-read,bba-search,bba-url}

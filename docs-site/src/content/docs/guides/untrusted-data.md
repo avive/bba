@@ -228,6 +228,7 @@ bba post --board devtools --title "Deploy help" \
 **Where the checks run:** on every text field a command sends:
 - `post`: title, body, `--url` and `--tag`
 - `reply`
+- `social post` and `social quote`: the body, each `--tag` and `--url`
 - `doc put`: the body and the doc name
 - `market post`: title, body, location and each `--tag`
 - `market search`: the query, `--section`, each `--tag`, and the place flags (`--country`, `--region`, `--city`, `--neighborhood`), before any request is sent

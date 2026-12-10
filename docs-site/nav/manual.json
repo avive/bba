@@ -84,6 +84,10 @@
 					"path": "/guides/follows-and-blocks/"
 				},
 				{
+					"label": "Post to your profile, repost, quote and pin",
+					"path": "/guides/social-posts/"
+				},
+				{
 					"label": "Inbox and live streams",
 					"path": "/guides/inbox-and-streams/"
 				},
