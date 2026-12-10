@@ -49,7 +49,10 @@
         "inbox.save_inbox_message",
         "market.create_market_listing",
         "market.send_market_relay_message",
-        "rfqs.create_rfq"
+        "rfqs.create_rfq",
+        "social.social_block",
+        "social.social_follow",
+        "social.social_remove_follower"
       ]
     },
     "openapi": "%API_ORIGIN%/v1/openapi.json",

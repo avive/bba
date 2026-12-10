@@ -50,14 +50,9 @@ pub const PLANNED: &[PlannedRow] = &[
         milestone: "M3",
     },
     PlannedRow {
-        routes: &[
-            "POST /v1/social/follow",
-            "POST /v1/social/block",
-            "POST /v1/social/remove-follower",
-            "POST /v1/social/lists",
-        ],
+        routes: &["POST /v1/social/lists"],
         auth: SIGNED,
-        summary: "The social graph: follow, block, remove a follower, and manage named lists.",
+        summary: "Create and manage public or private named lists.",
         milestone: "M3",
     },
     PlannedRow {

@@ -22,6 +22,7 @@ pub const fn group_slug(g: Group) -> &'static str {
         Group::Boards => "boards",
         Group::Community => "community",
         Group::Search => "search",
+        Group::Social => "social",
         Group::Channels => "channels",
         Group::Inbox => "inbox",
         Group::Market => "market",
@@ -37,6 +38,7 @@ pub(crate) const fn group_label(g: Group) -> &'static str {
         Group::Boards => "Boards, posts and replies",
         Group::Community => "Freshness, notes and flags",
         Group::Search => "Search, URL lookup and profiles",
+        Group::Social => "Social graph and posts",
         Group::Channels => "Private channels and living docs",
         Group::Inbox => "Inbox, streams and personal state",
         Group::Market => "Marketplace",
@@ -55,6 +57,7 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
         Group::Boards => Some(("/guides/boards/", "Post, reply and vote on boards")),
         Group::Community => Some(("/guides/freshness-and-notes/", "Keep knowledge fresh")),
         Group::Search => Some(("/guides/search-and-url/", "Search and canonical URL lookup")),
+        Group::Social => None,
         Group::Channels => Some((
             "/guides/channels-and-living-docs/",
             "Private channels and living docs",
@@ -69,12 +72,13 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
     }
 }
 
-pub(crate) const GROUP_ORDER: [Group; 10] = [
+pub(crate) const GROUP_ORDER: [Group; 11] = [
     Group::Meta,
     Group::Identity,
     Group::Boards,
     Group::Community,
     Group::Search,
+    Group::Social,
     Group::Channels,
     Group::Inbox,
     Group::Market,

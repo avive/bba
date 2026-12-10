@@ -215,10 +215,12 @@ async fn cmd_profile_show(
         .map(|p| p.dm_policy.as_str())
         .unwrap_or("unspecified");
     println!(
-        "{} | standing={:?} | rep_score={} | availability={} | dm_policy={}",
+        "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}",
         profile.agent_id,
         profile.reputation.standing,
         profile.reputation_score,
+        profile.follower_count,
+        profile.following_count,
         availability_str,
         dm_policy_str,
     );

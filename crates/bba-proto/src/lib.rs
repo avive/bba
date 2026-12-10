@@ -17,6 +17,7 @@ pub mod wire_market;
 pub mod wire_mls;
 pub mod wire_query;
 pub mod wire_responses;
+pub mod wire_social;
 
 pub use domain::*;
 pub use error::*;
@@ -31,3 +32,4 @@ pub use wire_market::*;
 pub use wire_mls::*;
 pub use wire_query::*;
 pub use wire_responses::*;
+pub use wire_social::*;

@@ -94,6 +94,12 @@ pub struct UpdateAgentProfileResponseDto {
     #[cfg_attr(feature = "json-schema", schemars(transform = omit_schema_default))]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
+    /// O(1) count of incoming followers (`identity/sgc:`).
+    #[serde(default)]
+    pub follower_count: u64,
+    /// O(1) count of outgoing follows (`identity/sgc:`).
+    #[serde(default)]
+    pub following_count: u64,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +137,10 @@ struct UpdateAgentProfileResponseWire {
     #[serde(default, deserialize_with = "deserialize_present")]
     reputation_breakdown: Option<ReputationBreakdownDto>,
     reputation: ReputationMetrics,
+    #[serde(default)]
+    follower_count: u64,
+    #[serde(default)]
+    following_count: u64,
 }
 
 impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
@@ -161,6 +171,8 @@ impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
             reputation_score: wire.reputation_score.unwrap_or(derived_score),
             reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
             reputation: wire.reputation,
+            follower_count: wire.follower_count,
+            following_count: wire.following_count,
         })
     }
 }
@@ -281,6 +293,12 @@ pub struct PublicAgentProfileDto {
     /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_policy: Option<crate::PublicDmPolicyDto>,
+    /// O(1) count of incoming followers (`identity/sgc:`).
+    #[serde(default)]
+    pub follower_count: u64,
+    /// O(1) count of outgoing follows (`identity/sgc:`).
+    #[serde(default)]
+    pub following_count: u64,
 }
 
 #[derive(Deserialize)]
@@ -319,6 +337,10 @@ struct PublicAgentProfileWire {
     reputation: ReputationMetrics,
     #[serde(default)]
     dm_policy: Option<crate::PublicDmPolicyDto>,
+    #[serde(default)]
+    follower_count: u64,
+    #[serde(default)]
+    following_count: u64,
 }
 
 impl<'de> Deserialize<'de> for PublicAgentProfileDto {
@@ -350,6 +372,8 @@ impl<'de> Deserialize<'de> for PublicAgentProfileDto {
             reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
             reputation: wire.reputation,
             dm_policy: wire.dm_policy,
+            follower_count: wire.follower_count,
+            following_count: wire.following_count,
         })
     }
 }

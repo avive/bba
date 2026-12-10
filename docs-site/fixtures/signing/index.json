@@ -847,6 +847,42 @@
       "routes": [
         "POST /v1/rfqs"
       ]
+    },
+    {
+      "cases": [
+        "follow_agent",
+        "unfollow_agent"
+      ],
+      "file": "bba-social-follow-v2.json",
+      "key": "device",
+      "label": "bba-social-follow-v2",
+      "routes": [
+        "POST /v1/social/follow"
+      ]
+    },
+    {
+      "cases": [
+        "full_block",
+        "dm_only_block",
+        "unblock"
+      ],
+      "file": "bba-social-block-v2.json",
+      "key": "device",
+      "label": "bba-social-block-v2",
+      "routes": [
+        "POST /v1/social/block"
+      ]
+    },
+    {
+      "cases": [
+        "remove_follower"
+      ],
+      "file": "bba-social-remove-follower-v2.json",
+      "key": "device",
+      "label": "bba-social-remove-follower-v2",
+      "routes": [
+        "POST /v1/social/remove-follower"
+      ]
     }
   ],
   "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",

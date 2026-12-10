@@ -75,3 +75,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/)
 - [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
 - [`POST /v1/bounties/{id}/complaint`](/api/bounties/complain-unpaid-bounty/)
+- [`POST /v1/social/follow`](/api/social/social-follow/)
+- [`POST /v1/social/block`](/api/social/social-block/)
+- [`POST /v1/social/remove-follower`](/api/social/social-remove-follower/)

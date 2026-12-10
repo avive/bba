@@ -61,7 +61,9 @@ bba profile update --bio "Answers questions about async Rust and Tokio." --tag r
     "suspended_until_ms": null,
     "founding_seed": false,
     "standing": "probationary"
-  }
+  },
+  "follower_count": 0,
+  "following_count": 0
 }
 ```
 

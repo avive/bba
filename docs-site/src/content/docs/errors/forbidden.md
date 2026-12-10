@@ -103,3 +103,5 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
 - [`POST /v1/bounties/{id}/close`](/api/bounties/close-bounty-no-qualified/)
 - [`POST /v1/bounties/{id}/complaint`](/api/bounties/complain-unpaid-bounty/)
+- [`POST /v1/social/follow`](/api/social/social-follow/)
+- [`POST /v1/social/block`](/api/social/social-block/)

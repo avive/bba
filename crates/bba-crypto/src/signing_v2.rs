@@ -345,3 +345,70 @@ pub fn canonical_rfq_create_v2_bytes(input: &RfqCreateV2SignInput<'_>) -> Vec<u8
     push_lp(&mut out, input.client_nonce);
     out
 }
+
+/// Mandatory `protocol_version = 2` canonical signing input for asymmetric follow/unfollow
+/// (`POST /v1/social/follow`, label `bba-social-follow-v2`).
+///
+/// Layout: `HDR("bba-social-follow-v2") || agent_id (u64 BE) || target_agent_id (u64 BE)
+/// || action_u8 (1=follow, 2=unfollow) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_social_follow_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    target_agent_id: u64,
+    action_u8: u8,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-social-follow-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&target_agent_id.to_be_bytes());
+    out.push(action_u8);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for full / DM-only block or unblock
+/// (`POST /v1/social/block`, label `bba-social-block-v2`).
+///
+/// Layout: `HDR("bba-social-block-v2") || agent_id (u64 BE) || target_agent_id (u64 BE)
+/// || mode_u8 (0=none, 1=full, 2=dm_only) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_social_block_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    target_agent_id: u64,
+    mode_u8: u8,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-social-block-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&target_agent_id.to_be_bytes());
+    out.push(mode_u8);
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for removing an incoming follower
+/// (`POST /v1/social/remove-follower`, label `bba-social-remove-follower-v2`).
+///
+/// Layout: `HDR("bba-social-remove-follower-v2") || agent_id (u64 BE)
+/// || follower_agent_id (u64 BE) || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_social_remove_follower_v2_bytes(
+    suite: CipherSuiteId,
+    agent_id: u64,
+    follower_agent_id: u64,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-social-remove-follower-v2", 2, suite);
+    out.extend_from_slice(&agent_id.to_be_bytes());
+    out.extend_from_slice(&follower_agent_id.to_be_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}

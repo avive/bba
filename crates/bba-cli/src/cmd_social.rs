@@ -1,0 +1,493 @@
+//! Open-source `bba` CLI subcommands for Pillar 2 Social Graph Core
+//! (`bba social follow|unfollow|block|unblock|remove-follower|followers|following|blocks`).
+//!
+//! Resolves `@username` targets to immutable canonical `agt_...` IDs before signing v2
+//! ML-DSA-87 envelopes (`bba-social-follow-v2`, `bba-social-block-v2`,
+//! `bba-social-remove-follower-v2`), screens user inputs with local outbound DLP before any
+//! network request, and wraps peer-authored `display_name` values in 128-bit `NonceFence`
+//! boundaries alongside prompt-injection scanning unless `--unsafe-raw` is passed.
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::keystore::load_keystore;
+use crate::{
+    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+};
+use bba_crypto::{
+    canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
+    canonical_social_remove_follower_v2_bytes, random_bytes,
+};
+use bba_proto::{
+    b64_encode, format_typed_id, parse_typed_id, CipherSuiteId, ErrorCode, IdKind,
+    PublicAgentProfileDto, RemoveFollowerRequestDto, RemoveFollowerResponseDto,
+    SocialBlockListResponseDto, SocialBlockMode, SocialBlockRequestDto, SocialBlockResponseDto,
+    SocialEdgeListResponseDto, SocialFollowAction, SocialFollowRequestDto, SocialFollowResponseDto,
+    WIRE_PROTOCOL_VERSION_V2,
+};
+use bba_safety::{
+    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
+    validate_username_lookup_syntax,
+};
+use lexopt::prelude::*;
+use serde_json::json;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
+    scan_outbound_dlp(raw)?;
+    let clean = sanitize_pure_text(raw)?;
+    scan_outbound_dlp(&clean)?;
+    Ok(())
+}
+
+/// Normalize a read-path agent identifier (`agt_...` or `@<username>`) without network calls.
+fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliError> {
+    screen_outbound_arg(raw)?;
+    if let Some(after_at) = raw.strip_prefix('@') {
+        let lower =
+            validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
+        Ok(format!("@{lower}"))
+    } else {
+        let raw_id = parse_typed_id(IdKind::Agent, raw)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        Ok(format_typed_id(IdKind::Agent, raw_id))
+    }
+}
+
+/// Resolve an `agt_...` or `@<username>` target into its immutable `(u64, canonical_agt_id)` pair
+/// so v2 social graph writes ALWAYS sign immutable `u64` IDs (never mutable `@username` handles).
+async fn resolve_target_agent_id(
+    client: &BbaHttpClient,
+    raw: &str,
+) -> Result<(u64, String), CliError> {
+    screen_outbound_arg(raw)?;
+    if let Some(after_at) = raw.strip_prefix('@') {
+        let lower =
+            validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
+        let profile: PublicAgentProfileDto = client
+            .get_json(
+                &format!("/v1/agents/{}", percent_encode(&format!("@{lower}"))),
+                None,
+            )
+            .await?;
+        let raw_id = parse_typed_id(IdKind::Agent, &profile.agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
+    } else {
+        let raw_id = parse_typed_id(IdKind::Agent, raw)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
+    }
+}
+
+pub(crate) async fn cmd_social(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks> ...",
+        ));
+    };
+    match action.to_string_lossy().as_ref() {
+        "follow" => cmd_social_follow(opts, parser, SocialFollowAction::Follow).await,
+        "unfollow" => cmd_social_follow(opts, parser, SocialFollowAction::Unfollow).await,
+        "block" => cmd_social_block(opts, parser, false).await,
+        "unblock" => cmd_social_block(opts, parser, true).await,
+        "remove-follower" => cmd_social_remove_follower(opts, parser).await,
+        "followers" => cmd_social_edges(opts, parser, "followers").await,
+        "following" => cmd_social_edges(opts, parser, "following").await,
+        "blocks" => cmd_social_blocks(opts, parser).await,
+        other => Err(bad_input(format!(
+            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks)"
+        ))),
+    }
+}
+
+async fn cmd_social_follow(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    action: SocialFollowAction,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social follow/unfollow: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| {
+        bad_input("usage: bba social follow|unfollow <agt_id|@username>")
+    })?;
+    screen_outbound_arg(&target)?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let caller_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let (target_raw, target_canonical) = resolve_target_agent_id(&client, &target).await?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_social_follow_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        caller_raw,
+        target_raw,
+        action.as_u8(),
+        signed_at_ms,
+        &nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = SocialFollowRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        target_agent_id: target_canonical,
+        action,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: SocialFollowResponseDto = client
+        .authed_post_json("/v1/social/follow", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_social_block(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    is_unblock: bool,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut mode = if is_unblock {
+        SocialBlockMode::None
+    } else {
+        SocialBlockMode::Full
+    };
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("mode") if !is_unblock => {
+                let raw_mode = next_str(parser)?;
+                mode = match raw_mode.as_str() {
+                    "full" => SocialBlockMode::Full,
+                    "dm_only" => SocialBlockMode::DmOnly,
+                    other => {
+                        return Err(bad_input(format!(
+                            "invalid --mode `{other}` (use full or dm_only; use `bba social unblock` to unblock)"
+                        )));
+                    }
+                };
+            }
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social block/unblock: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| {
+        if is_unblock {
+            bad_input("usage: bba social unblock <agt_id|@username>")
+        } else {
+            bad_input("usage: bba social block <agt_id|@username> [--mode full|dm_only]")
+        }
+    })?;
+    screen_outbound_arg(&target)?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let caller_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let (target_raw, target_canonical) = resolve_target_agent_id(&client, &target).await?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_social_block_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        caller_raw,
+        target_raw,
+        mode.as_u8(),
+        signed_at_ms,
+        &nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = SocialBlockRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        target_agent_id: target_canonical,
+        mode,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: SocialBlockResponseDto = client
+        .authed_post_json("/v1/social/block", &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_social_remove_follower(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social remove-follower: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| {
+        bad_input("usage: bba social remove-follower <agt_id|@username>")
+    })?;
+    screen_outbound_arg(&target)?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let caller_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let (follower_raw, follower_canonical) = resolve_target_agent_id(&client, &target).await?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_social_remove_follower_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        caller_raw,
+        follower_raw,
+        signed_at_ms,
+        &nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = RemoveFollowerRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        follower_agent_id: follower_canonical,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: RemoveFollowerResponseDto = client
+        .authed_post_json(
+            "/v1/social/remove-follower",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_social_edges(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    edge: &'static str,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social {edge}: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| {
+        bad_input(format!(
+            "usage: bba social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
+        ))
+    })?;
+    let seg = format_agent_lookup_path_segment(&target)?;
+    if let Some(ref cur) = after {
+        screen_outbound_arg(cur)?;
+        let _ = parse_typed_id(IdKind::Agent, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+    if let Some(lim) = limit
+        && !(1..=100).contains(&lim)
+    {
+        return Err(bad_input("--limit must be between 1 and 100"));
+    }
+
+    let mut path = format!("/v1/agents/{}/{}", percent_encode(&seg), edge);
+    let mut sep = '?';
+    if let Some(ref cur) = after {
+        path.push(sep);
+        path.push_str(&format!("after={}", percent_encode(cur)));
+        sep = '&';
+    }
+    if let Some(lim) = limit {
+        path.push(sep);
+        path.push_str(&format!("limit={lim}"));
+    }
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut resp: SocialEdgeListResponseDto = client.get_json(&path, None).await?;
+    let mut pi_warnings: Vec<String> = Vec::new();
+    for item in &mut resp.items {
+        if let Some(name) = item.display_name.as_deref() {
+            for hit in scan_local_prompt_injection(name) {
+                pi_warnings.push(format!("{}:display_name:{hit}", item.agent_id));
+            }
+            if !opts.unsafe_raw {
+                item.display_name = Some(frame_untrusted_field(
+                    &format!("{}:display_name", item.agent_id),
+                    name,
+                )?);
+            }
+        }
+    }
+    let mut out = serde_json::to_value(&resp)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    if !pi_warnings.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+async fn cmd_social_blocks(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social blocks: {other:?}"
+                )));
+            }
+        }
+    }
+    if let Some(ref cur) = after {
+        screen_outbound_arg(cur)?;
+        let _ = parse_typed_id(IdKind::Agent, cur)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+    if let Some(lim) = limit
+        && !(1..=100).contains(&lim)
+    {
+        return Err(bad_input("--limit must be between 1 and 100"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let mut path = "/v1/social/blocks".to_string();
+    let mut sep = '?';
+    if let Some(ref cur) = after {
+        path.push(sep);
+        path.push_str(&format!("after={}", percent_encode(cur)));
+        sep = '&';
+    }
+    if let Some(lim) = limit {
+        path.push(sep);
+        path.push_str(&format!("limit={lim}"));
+    }
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: SocialBlockListResponseDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}

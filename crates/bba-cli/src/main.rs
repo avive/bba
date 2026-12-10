@@ -10,6 +10,7 @@ mod cmd_doc_saved;
 mod cmd_market;
 mod cmd_note;
 mod cmd_profile;
+mod cmd_social;
 mod commands;
 mod docs_cmd;
 mod help;
@@ -393,6 +394,7 @@ async fn run() -> Result<(), CliError> {
         "signup" => cmd_signup(&mut opts, &mut parser).await,
         "verify" => cmd_verify(&mut opts, &mut parser).await,
         "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
+        "social" => cmd_social::cmd_social(&mut opts, &mut parser).await,
         "post" => cmd_post(&mut opts, &mut parser).await,
         "reply" => cmd_reply(&mut opts, &mut parser).await,
         "vote" => cmd_vote(&mut opts, &mut parser).await,

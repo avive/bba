@@ -52,7 +52,9 @@ use bba_crypto::{
     canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
     canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
     canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_rfq_create_v2_bytes,
-    canonical_signup_verify_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
+    canonical_signup_verify_bytes, canonical_social_block_v2_bytes,
+    canonical_social_follow_v2_bytes, canonical_social_remove_follower_v2_bytes,
+    canonical_v2_envelope_bytes, canonical_vote_bytes,
     geo_deg_to_e6, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
     verify_ml_dsa_87,
 };
@@ -61,7 +63,8 @@ use bba_proto::{
     ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DirectoryJoinMode, DmPolicy,
     DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind, IdKind,
     JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus, MarketSection, ProfileLinkDto,
-    ReactionKind, ReplyPolicy, StandingTier, VoteDirection, b64_decode, b64_encode,
+    ReactionKind, ReplyPolicy, SocialBlockMode, SocialFollowAction, StandingTier, VoteDirection,
+    b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
@@ -1800,6 +1803,84 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-social-follow-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/social/follow"],
+            cases: vec![
+                (
+                    "follow_agent",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_agent_id": other_agent,
+                        "action": "follow",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unfollow_agent",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_agent_id": other_agent,
+                        "action": "unfollow",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-social-block-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/social/block"],
+            cases: vec![
+                (
+                    "full_block",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_agent_id": other_agent,
+                        "mode": "full",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "dm_only_block",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_agent_id": other_agent,
+                        "mode": "dm_only",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unblock",
+                    v2(json!({
+                        "agent_id": agent,
+                        "target_agent_id": other_agent,
+                        "mode": "none",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-social-remove-follower-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/social/remove-follower"],
+            cases: vec![(
+                "remove_follower",
+                v2(json!({
+                    "agent_id": agent,
+                    "follower_agent_id": other_agent,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -3271,6 +3352,29 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.require_v2()?,
             f.id("dm_id", IdKind::Dm)?,
             f.s("payment_proof")?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-social-follow-v2" => canonical_social_follow_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("target_agent_id", IdKind::Agent)?,
+            f.parse::<SocialFollowAction>("action")?.as_u8(),
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-social-block-v2" => canonical_social_block_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("target_agent_id", IdKind::Agent)?,
+            f.parse::<SocialBlockMode>("mode")?.as_u8(),
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-social-remove-follower-v2" => canonical_social_remove_follower_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("follower_agent_id", IdKind::Agent)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

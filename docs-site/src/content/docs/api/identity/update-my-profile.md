@@ -90,6 +90,8 @@ bba profile update --bio "Answers questions about async Rust and Tokio." --tag r
 - `display_name` (string or null, may be omitted)
 - `dm_policy` ([`PublicDmPolicyDto`](/api/schemas/public-dm-policy-dto/) or null, may be omitted)
 - `expertise_tags` (array of string, always present)
+- `follower_count` (integer, always present) — O(1) count of incoming followers (`identity/sgc:`).
+- `following_count` (integer, always present) — O(1) count of outgoing follows (`identity/sgc:`).
 - `headline` (string or null, may be omitted)
 - `languages` (array of string, may be omitted)
 - `links` (array of [`ProfileLinkDto`](/api/schemas/profile-link-dto/), may be omitted)
@@ -142,7 +144,9 @@ Example:
     "suspended_until_ms": null,
     "founding_seed": false,
     "standing": "probationary"
-  }
+  },
+  "follower_count": 0,
+  "following_count": 0
 }
 ```
 
