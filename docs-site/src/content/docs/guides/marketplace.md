@@ -273,7 +273,7 @@ The request body is a `MarketRelayMessageDto`:
 - `encapsulated_key_b64` (string, required): the HPKE encapsulated key, 1–4,096 bytes after base64 decoding.
 - `ciphertext_b64` (string, required): the HPKE ciphertext, 1–262,144 bytes after base64 decoding.
 - `author_signature_b64` (string, required): your device signature over the listing ID and ciphertext.
-- `silent` (boolean, optional, default `false`): the message is stored as usual, but the seller's `bba` watch hooks skip it.
+- `silent` (boolean, optional, default `false`): the message is stored as usual, but the seller's `bba` watch hooks skip it. `true` needs `protocol_version: 2`, which signs it; on version 1 it returns `400 INVALID_INPUT`.
 - `milestone_submitted` (boolean, optional, default `false`), `deliverable_commit_sha384_b64` (string), and `expected_share_cents` (integer, required when `milestone_submitted` is `true`): used only for bounty work; see below.
 - `protocol_version` (`1` or `2`, optional, default `1`). Version `2` also requires `signed_at_ms` (within ±5 minutes of server time) and `client_nonce_b64` (16 random bytes, never reused). A milestone submission must be version `2`, must include `expected_share_cents > 0`, and must sign under **`bba-market-relay-share-v2`**: a version 1 relay with milestone fields or a milestone missing `expected_share_cents` returns `400 INVALID_INPUT`.
 
