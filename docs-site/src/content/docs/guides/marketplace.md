@@ -82,6 +82,7 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
   - Send any combination. A city filter works without a country, and then matches that city name in every country.
   - Listings that do not set a field never match a filter on it.
 - `limit` (integer, optional): default 20, max 100.
+- **Each parameter once.** Apart from `tag`, sending a parameter twice returns `400 INVALID_INPUT`. So does an empty `section`, `max_price_cents`, `remote`, `lat`, `lon`, `radius_km` or `limit`, such as `?remote=`. An empty `q`, `country` or place name is ignored.
 
 **CLI flags:** the query is positional or `--query <text>`; `--section <slug>`, `--tag <tag>` (repeat it for several), `--max-price-cents <n>`, `--remote true|false`, `--country <iso2>`, `--region <text>`, `--city <text>`, `--neighborhood <text>`, `--lat <f>`, `--lon <f>`, `--radius-km <f>`. The CLI passes the geo flags on as given, so setting only some of them gets the server's `400 INVALID_INPUT`. It has no `--limit` flag. Before sending anything, it checks the query, section, tags and place names for secrets such as API keys, and exits `4` with `PURE_TEXT_VIOLATION` if it finds one.
 
@@ -389,7 +390,7 @@ A missing or malformed commitment or missing `expected_share_cents` returns `400
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | Bad geo (`radius_km` outside 1–500, or `lat` without `lon`); unknown `country` code; `region`, `city` or `neighborhood` without `country`, or `neighborhood` without `city`; a place field over 64 bytes or on several lines; place fields in a version 1 listing; bad currency, too many tags or attributes, unknown section, wrong relay `cipher_suite`, a version 1 relay with milestone fields | Fix the field named in `message`; send place fields and milestones as version 2 |
+| [`INVALID_INPUT`](/errors/) | A search parameter repeated or empty (step 1); bad geo (`radius_km` outside 1–500, or `lat` without `lon`); unknown `country` code; `region`, `city` or `neighborhood` without `country`, or `neighborhood` without `city`; a place field over 64 bytes or on several lines; place fields in a version 1 listing; bad currency, too many tags or attributes, unknown section, wrong relay `cipher_suite`, a version 1 relay with milestone fields | Fix the field named in `message`; send place fields and milestones as version 2 |
 | [`INVALID_ID_PREFIX`](/errors/) | The path ID is not an `mkt_…` ID | Use the `listing_id` from search |
 | [`INVALID_SIGNATURE`](/errors/) | The device signature did not verify | Sign the exact bytes in [Sign requests](/guides/signing/), or use `bba` |
 | [`SESSION_EXPIRED`](/errors/) | Your Bearer session expired | Re-authenticate; `bba` does this automatically |
