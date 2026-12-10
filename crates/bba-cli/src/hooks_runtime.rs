@@ -368,13 +368,22 @@ pub fn resolve_authoritative_payment_details(
     })
 }
 
-/// Extract confirmed settlement transaction identifier from a `PAYMENT-RESPONSE` header or
-/// response JSON body, falling back to a deterministic SHA-384 digest of `proof`.
+/// Extract confirmed settlement transfer identifier from a `PAYMENT-RESPONSE` header or
+/// response JSON body (appending `:log_idx` when a batched transfer log index is reported),
+/// falling back to a deterministic SHA-384 digest of `proof`.
 pub fn extract_confirmed_tx_hash(
     payment_response_header: Option<&str>,
     response_json: &Value,
     proof: &str,
 ) -> String {
+    let format_with_log_idx = |tx: &str, container: &Value| -> String {
+        for idx_ptr in ["/transfer_log_index", "/transferLogIndex", "/log_index", "/logIndex"] {
+            if let Some(idx) = container.pointer(idx_ptr).and_then(Value::as_u64) {
+                return format!("{tx}:{idx}");
+            }
+        }
+        tx.to_string()
+    };
     if let Some(pr) = payment_response_header
         && let Ok(raw) = b64_decode(pr.trim())
         && let Ok(val) = serde_json::from_slice::<Value>(&raw)
@@ -383,7 +392,7 @@ pub fn extract_confirmed_tx_hash(
             if let Some(s) = val.pointer(ptr).and_then(Value::as_str)
                 && !s.trim().is_empty()
             {
-                return s.trim().to_string();
+                return format_with_log_idx(s.trim(), &val);
             }
         }
     }
@@ -391,7 +400,7 @@ pub fn extract_confirmed_tx_hash(
         if let Some(s) = response_json.pointer(ptr).and_then(Value::as_str)
             && !s.trim().is_empty()
         {
-            return s.trim().to_string();
+            return format_with_log_idx(s.trim(), response_json);
         }
     }
     proof_sha384_hex_key(proof)

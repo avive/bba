@@ -10,7 +10,7 @@ use crate::client::CliError;
 use bba_crypto::random_bytes;
 use bba_proto::ErrorCode;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -333,11 +333,17 @@ struct PendingSpendReservation {
     command: String,
     target: String,
     created_at_ms: u64,
-    /// Unique identifier of the CLI invocation that created this pending reservation. Only the
-    /// owning attempt may release it on local pre-dispatch errors or fresh `4xx` rejections;
-    /// subsequent retries reusing an uncertain hold can only promote it on `200 OK`.
+    /// Active CLI attempt IDs currently holding this pending reservation. An attempt failing
+    /// pre-dispatch or receiving a definite non-timeout `4xx` removes ONLY its own ID; the hold
+    /// is released ONLY when `active_attempts` becomes empty AND `uncertain_dispatched` is false,
+    /// preventing overlapping same-auth attempts from freeing a sibling attempt's budget hold.
     #[serde(default)]
-    owner_attempt_id: String,
+    active_attempts: BTreeSet<String>,
+    /// Latched `true` once any attempt for this authorization hits an uncertain outcome (`5xx`,
+    /// `408`, timeout, transport drop, or a legacy pending record without `active_attempts`).
+    /// Once latched, the pending hold remains counted until promoted by `200 OK`.
+    #[serde(default)]
+    uncertain_dispatched: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -468,15 +474,17 @@ pub fn reserve_monthly_spend_locked(
             .get(month_key)
             .is_some_and(|m| m.contains_key(auth_key));
         let attempt_id = generate_dlq_entry_id();
-        let mut created_reservation = false;
         if !already_settled {
-            let existing_pending = ledger.pending.get(month_key).and_then(|m| m.get(auth_key));
-            if let Some(existing) = existing_pending
-                && existing.amount_cents != amount_cents
+            let existing_amount = ledger
+                .pending
+                .get(month_key)
+                .and_then(|m| m.get(auth_key))
+                .map(|r| r.amount_cents);
+            if let Some(prev_amt) = existing_amount
+                && prev_amt != amount_cents
             {
                 return Err(format!(
-                    "payment authorization already has a pending reservation for {}c (attempted {}c)",
-                    existing.amount_cents, amount_cents
+                    "payment authorization already has a pending reservation for {prev_amt}c (attempted {amount_cents}c)"
                 ));
             }
             let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
@@ -487,19 +495,31 @@ pub fn reserve_monthly_spend_locked(
                     "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {month_key}"
                 ));
             }
-            if amount_cents > 0 && existing_pending.is_none() {
-                ledger.pending.entry(month_key.to_string()).or_default().insert(
-                    auth_key.to_string(),
-                    PendingSpendReservation {
-                        amount_cents,
-                        command: command.to_string(),
-                        target: target.to_string(),
-                        created_at_ms: now_ms,
-                        owner_attempt_id: attempt_id.clone(),
-                    },
-                );
+            if amount_cents > 0 {
+                let month_pending = ledger.pending.entry(month_key.to_string()).or_default();
+                if let Some(existing) = month_pending.get_mut(auth_key) {
+                    // Legacy pending records or prior uncertain holds with no active attempts stay
+                    // permanently latched as uncertain until promoted by `200 OK`.
+                    if existing.active_attempts.is_empty() {
+                        existing.uncertain_dispatched = true;
+                    }
+                    existing.active_attempts.insert(attempt_id.clone());
+                } else {
+                    let mut active_attempts = BTreeSet::new();
+                    active_attempts.insert(attempt_id.clone());
+                    month_pending.insert(
+                        auth_key.to_string(),
+                        PendingSpendReservation {
+                            amount_cents,
+                            command: command.to_string(),
+                            target: target.to_string(),
+                            created_at_ms: now_ms,
+                            active_attempts,
+                            uncertain_dispatched: false,
+                        },
+                    );
+                }
                 save_spend_ledger_unlocked(ledger_path, &ledger)?;
-                created_reservation = true;
             }
         }
         Ok(PrePayLedgerReceipt {
@@ -508,16 +528,15 @@ pub fn reserve_monthly_spend_locked(
             auth_key: auth_key.to_string(),
             amount_cents,
             attempt_id,
-            created_reservation,
         })
     });
     res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
 }
 
 /// Handle returned by `check_pre_pay_guardrail` representing an interprocess-locked monthly budget
-/// reservation that is promoted to `entries` on `200 OK`, released ONLY by its owning fresh
-/// attempt on local pre-dispatch errors or definite non-timeout `4xx` rejections, and retained
-/// across uncertain outcomes (`5xx` / `408` / timeout / transport drop) and subsequent retries.
+/// reservation that tracks every overlapping attempt for the same authorization, promotes settled
+/// transfers to `entries` on `200 OK`, releases ONLY when no sibling attempt remains active and no
+/// uncertain dispatch occurred, and retains holds across uncertain outcomes (`5xx`/`408`/timeout).
 #[derive(Debug, Clone)]
 pub struct PrePayLedgerReceipt {
     ledger_path: PathBuf,
@@ -525,14 +544,19 @@ pub struct PrePayLedgerReceipt {
     auth_key: String,
     amount_cents: u64,
     attempt_id: String,
-    created_reservation: bool,
 }
 
 impl PrePayLedgerReceipt {
     /// Atomically move this authorization's pending reservation into the confirmed UTC `YYYY-MM`
-    /// bucket under the interprocess file lock (idempotent on retries sharing `tx_hash`).
+    /// bucket under the interprocess file lock.
+    ///
+    /// Signed EIP-3009 authorizations are keyed by their canonical `(network, asset, payer, nonce)`
+    /// `auth_key` so distinct authorizations batched inside ONE on-chain `tx_hash` are each
+    /// counted in full while replaying the identical authorization stays idempotent. Opaque
+    /// non-EIP-3009 proofs likewise deduplicate by `settled_auth_keys` while distinguishing
+    /// distinct proofs that share a batched `tx_hash`.
     pub fn record_confirmed_tx(&self, tx_hash: &str) -> Result<(), CliError> {
-        let key = tx_hash.trim();
+        let tx_key = tx_hash.trim();
         with_private_file_lock(&self.ledger_path, || {
             let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
             if let Some(pend_map) = ledger.pending.get_mut(&self.month_key) {
@@ -541,65 +565,56 @@ impl PrePayLedgerReceipt {
                     ledger.pending.remove(&self.month_key);
                 }
             }
-            if !key.is_empty() && self.amount_cents > 0 {
-                let month_map = ledger.entries.entry(self.month_key.clone()).or_default();
-                month_map.entry(key.to_string()).or_insert(self.amount_cents);
-                ledger
+            if self.amount_cents > 0 {
+                let already_settled = ledger
                     .settled_auth_keys
-                    .entry(self.month_key.clone())
-                    .or_default()
-                    .insert(self.auth_key.clone(), key.to_string());
+                    .get(&self.month_key)
+                    .is_some_and(|m| m.contains_key(&self.auth_key));
+                if !already_settled {
+                    let entry_key = if self.auth_key.starts_with("eip3009:") {
+                        self.auth_key.clone()
+                    } else if !tx_key.is_empty() {
+                        let tx_used_by_other = ledger
+                            .entries
+                            .get(&self.month_key)
+                            .is_some_and(|m| m.contains_key(tx_key));
+                        if tx_used_by_other && !self.auth_key.is_empty() {
+                            format!("{tx_key}#{}", self.auth_key)
+                        } else {
+                            tx_key.to_string()
+                        }
+                    } else {
+                        self.auth_key.clone()
+                    };
+                    if !entry_key.is_empty() {
+                        let month_map = ledger.entries.entry(self.month_key.clone()).or_default();
+                        month_map.entry(entry_key.clone()).or_insert(self.amount_cents);
+                        ledger
+                            .settled_auth_keys
+                            .entry(self.month_key.clone())
+                            .or_default()
+                            .insert(self.auth_key.clone(), entry_key);
+                    }
+                }
             }
             save_spend_ledger_unlocked(&self.ledger_path, &ledger)
         })
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))
     }
 
-    /// Release this reservation ONLY when this invocation created it AND a local error occurred
-    /// strictly BEFORE transmitting any HTTP payment request. Retries reusing a pre-existing
-    /// uncertain hold NEVER drop the original owner's reservation.
+    /// Release THIS attempt's hold because a local error occurred strictly BEFORE transmitting any
+    /// HTTP payment request. If any sibling attempt is still active for the same `auth_key` or an
+    /// earlier attempt already latched `uncertain_dispatched`, the pending hold stays pinned.
     pub fn release_pre_dispatch(&self) {
-        if !self.created_reservation {
-            return;
-        }
-        let _ = with_private_file_lock(&self.ledger_path, || {
-            let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
-            let is_owner = ledger
-                .pending
-                .get(&self.month_key)
-                .and_then(|m| m.get(&self.auth_key))
-                .is_some_and(|r| !r.owner_attempt_id.is_empty() && r.owner_attempt_id == self.attempt_id);
-            if !is_owner {
-                return Ok(());
-            }
-            let removed = ledger
-                .pending
-                .get_mut(&self.month_key)
-                .and_then(|m| m.remove(&self.auth_key))
-                .is_some();
-            if ledger
-                .pending
-                .get(&self.month_key)
-                .is_some_and(BTreeMap::is_empty)
-            {
-                ledger.pending.remove(&self.month_key);
-            }
-            if removed {
-                save_spend_ledger_unlocked(&self.ledger_path, &ledger)?;
-            }
-            Ok(())
-        });
+        self.finish_attempt_outcome(false);
     }
 
-    /// Release this reservation ONLY when this invocation created it AND the server returned a
-    /// definite non-timeout HTTP `4xx` pre-settlement rejection (`400..500`, excluding `408`);
-    /// retain pending reservations across `5xx` (`503` uncertain settlement), `408`, timeouts,
-    /// transport drops, AND all retry attempts reusing an earlier uncertain hold until a `200 OK`
-    /// settlement promotes it.
+    /// Release THIS attempt's hold ONLY when the server returned a definite non-timeout HTTP `4xx`
+    /// pre-settlement rejection (`400..500`, excluding `408`) AND no sibling attempt remains
+    /// active AND no prior attempt latched `uncertain_dispatched`. On uncertain outcomes (`5xx`,
+    /// `408`, timeout, transport error), latches `uncertain_dispatched = true` so the hold stays
+    /// counted against `max_monthly_usdc_cents` until promoted by `200 OK`.
     pub fn release_if_definite_rejection(&self, err: &CliError) {
-        if !self.created_reservation {
-            return;
-        }
         let definite_4xx = err
             .server_http_status
             .is_some_and(|st| (400..500).contains(&st) && st != 408)
@@ -609,9 +624,42 @@ impl PrePayLedgerReceipt {
                     | ErrorCode::InternalError
                     | ErrorCode::ClassifierUnavailable
             );
-        if definite_4xx {
-            self.release_pre_dispatch();
-        }
+        self.finish_attempt_outcome(!definite_4xx);
+    }
+
+    fn finish_attempt_outcome(&self, mark_uncertain: bool) {
+        let _ = with_private_file_lock(&self.ledger_path, || {
+            let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
+            let mut mutated = false;
+            let mut remove_entry = false;
+            if let Some(pend_map) = ledger.pending.get_mut(&self.month_key)
+                && let Some(res) = pend_map.get_mut(&self.auth_key)
+            {
+                if res.active_attempts.remove(&self.attempt_id) {
+                    mutated = true;
+                }
+                if mark_uncertain && !res.uncertain_dispatched {
+                    res.uncertain_dispatched = true;
+                    mutated = true;
+                }
+                if res.active_attempts.is_empty() && !res.uncertain_dispatched {
+                    remove_entry = true;
+                    mutated = true;
+                }
+            }
+            if remove_entry
+                && let Some(pend_map) = ledger.pending.get_mut(&self.month_key)
+            {
+                pend_map.remove(&self.auth_key);
+                if pend_map.is_empty() {
+                    ledger.pending.remove(&self.month_key);
+                }
+            }
+            if mutated {
+                save_spend_ledger_unlocked(&self.ledger_path, &ledger)?;
+            }
+            Ok(())
+        });
     }
 }
 

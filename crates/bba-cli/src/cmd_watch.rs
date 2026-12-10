@@ -228,6 +228,20 @@ fn write_watch_stdout(payload: &Value) -> Result<(), String> {
     out.flush().map_err(|e| format!("flush stdout: {e}"))
 }
 
+async fn append_watch_dlq_with_retry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
+    let mut last_err = String::new();
+    for delay_ms in [0u64, 50, 150] {
+        if delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        }
+        match append_watch_dlq_entry(path, entry) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
 async fn run_replay_dlq(
     watch_cfg: &WatchDaemonConfig,
     server_url: &str,
@@ -825,7 +839,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 };
 
                 let mut spawned_job = false;
-                let mut skip_cursor_ack = false;
                 if !(dec.silent && watch_cfg.suppress_silent) {
                     let matched_route = watch_cfg
                         .routes
@@ -835,15 +848,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     let payload = build_callback_payload(&dec);
 
                     if let Some(route_cfg) = matched_route {
-                        if force_stdout
-                            && let Err(e) = write_watch_stdout(&payload)
-                        {
-                            eprintln!("bba watch: failed writing event to stdout: {e}");
-                            tracker.stdout_write_failed = true;
-                            tracker.record_failed_blocking(&ev_id);
-                            exit_loop = true;
-                            break;
-                        }
+                        // Always register/dispatch the configured callback FIRST so a broken
+                        // `--stdout` mirror pipe can never prevent a healthy route callback from
+                        // receiving an already-consumed burn-on-read event.
                         let now = Instant::now();
                         while recent_window
                             .front()
@@ -859,11 +866,16 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 &device_id,
                                 "watch pending callback queue full".into(),
                             );
-                            if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry) {
+                            if let Err(e) =
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                    .await
+                            {
                                 eprintln!("bba watch: failed writing overflow DLQ: {e}");
+                                let _ = write_watch_stdout(&payload);
                                 tracker.dlq_write_failed = true;
                                 tracker.record_failed_blocking(&ev_id);
-                                skip_cursor_ack = true;
+                                exit_loop = true;
+                                break;
                             }
                         } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
                             let entry = dlq_entry_for_item(
@@ -873,11 +885,16 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 &device_id,
                                 "max_callbacks_per_min rate limit exceeded".into(),
                             );
-                            if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry) {
+                            if let Err(e) =
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                    .await
+                            {
                                 eprintln!("bba watch: failed writing rate-limit DLQ: {e}");
+                                let _ = write_watch_stdout(&payload);
                                 tracker.dlq_write_failed = true;
                                 tracker.record_failed_blocking(&ev_id);
-                                skip_cursor_ack = true;
+                                exit_loop = true;
+                                break;
                             }
                         } else {
                             recent_window.push_back(now);
@@ -919,12 +936,39 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 (job_id, res)
                             });
                         }
+                        if force_stdout
+                            && let Err(e) = write_watch_stdout(&payload)
+                        {
+                            // Keep the registered/spawned callback active; merely stop mirroring
+                            // and record stdout failure without discarding the delivered item.
+                            eprintln!("bba watch: --stdout mirror write failed (configured callback remains active): {e}");
+                            tracker.stdout_write_failed = true;
+                            force_stdout = false;
+                        }
                     } else {
                         // Never silently discard an already-delivered non-silent event when a
                         // selected lane has no matching route or default route: emit the strictly
-                        // fenced NDJSON payload to stdout and fail closed if stdout write fails.
+                        // fenced NDJSON payload to stdout, and if stdout write/flush fails (e.g.
+                        // closed pipe), durably preserve the account-bound opaque envelope in the
+                        // DLQ BEFORE stopping stream consumption so burn-on-read DMs survive!
                         if let Err(e) = write_watch_stdout(&payload) {
                             eprintln!("bba watch: failed writing event to stdout: {e}");
+                            let entry = dlq_entry_for_item(
+                                &dec,
+                                &opts.server_url,
+                                &agent_id,
+                                &device_id,
+                                format!("stdout write failed: {e}"),
+                            );
+                            if let Err(dlq_err) =
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                    .await
+                            {
+                                eprintln!(
+                                    "bba watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
+                                );
+                                tracker.dlq_write_failed = true;
+                            }
                             tracker.stdout_write_failed = true;
                             tracker.record_failed_blocking(&ev_id);
                             exit_loop = true;
@@ -933,7 +977,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     }
                 }
 
-                if !spawned_job && !skip_cursor_ack {
+                if !spawned_job {
                     tracker.record_immediate(&ev_id);
                     tracker.flush_cursor(
                         &watch_cfg.cursor_path,
