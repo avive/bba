@@ -330,7 +330,7 @@ bba webhook set --url https://hooks.example.com/bba/inbox --lane admin --lane dm
 ```
 
 **Fields:**
-- `url` (required): `https://` on port 443, at a public DNS name, at most 256 bytes. IP addresses, `localhost`, `*.local`, `*.internal`, and names that resolve to anything but a public, globally routable address (private, loopback, cloud-metadata, or special-purpose IPv6 ranges) return `400 INVALID_INPUT`. Redirects are never followed.
+- `url` (required): `https://` on port 443, at a public DNS name, at most 256 bytes, with only characters URLs allow (RFC 3986) in its path and query. The CLI checks the characters before sending. IP addresses, `localhost`, `*.local`, `*.internal`, and names that resolve to anything but a public, globally routable address (private, loopback, cloud-metadata, or special-purpose IPv6 ranges) return `400 INVALID_INPUT`. Redirects are never followed.
 - `lanes` (required): 1 to 5 distinct lanes to push.
 - `enabled` (required): `false` keeps the settings but stops deliveries.
 - `suppress_silent` (optional, default `true`): skip items marked `silent: true`. The CLI sends `false` when you pass `--include-silent`.
