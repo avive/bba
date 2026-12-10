@@ -728,21 +728,39 @@ async fn cmd_list_update(
             match current.visibility {
                 ListVisibility::Public => (title, description, clear_description, None, None),
                 ListVisibility::Private => {
-                    let prev = try_decrypt_private_meta(&current, &ks).ok();
-                    let next_title = match title {
-                        Some(t) => t,
-                        None => prev.as_ref().map(|p| p.title.clone()).ok_or_else(|| {
+                    let needs_existing_title = title.is_none();
+                    let needs_existing_desc = description.is_none() && !clear_description;
+                    let (next_title, next_desc) = if needs_existing_title || needs_existing_desc {
+                        let prev = try_decrypt_private_meta(&current, &ks).map_err(|_| {
+                            if needs_existing_title {
+                                bad_input(
+                                    "cannot preserve existing private list title (decrypt failed); pass --title explicitly",
+                                )
+                            } else {
+                                bad_input(
+                                    "cannot preserve existing private list description (decrypt failed); pass --description or --clear-description explicitly",
+                                )
+                            }
+                        })?;
+                        let next_title = title.unwrap_or(prev.title);
+                        let next_desc = if clear_description {
+                            None
+                        } else if description.is_some() {
+                            description
+                        } else {
+                            prev.description
+                        };
+                        (next_title, next_desc)
+                    } else {
+                        // Caller explicitly supplied both title and description (or --clear-description),
+                        // so no existing private metadata field needs to be preserved.
+                        let next_title = title.ok_or_else(|| {
                             bad_input(
                                 "cannot preserve existing private list title (decrypt failed); pass --title explicitly",
                             )
-                        })?,
-                    };
-                    let next_desc = if clear_description {
-                        None
-                    } else if description.is_some() {
-                        description
-                    } else {
-                        prev.and_then(|p| p.description)
+                        })?;
+                        let next_desc = if clear_description { None } else { description };
+                        (next_title, next_desc)
                     };
                     let (dto, encap, ct) = seal_private_meta_for_device(
                         &caller_id_str,
