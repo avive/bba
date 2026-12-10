@@ -15,6 +15,7 @@
 pub mod mls_inspect;
 pub mod mls_wire;
 pub mod signing;
+pub mod signing_broadcast;
 pub mod signing_dms;
 pub mod signing_lists;
 pub mod signing_mls;
@@ -23,6 +24,7 @@ pub mod tls;
 pub use mls_inspect::*;
 pub use mls_wire::*;
 pub use signing::*;
+pub use signing_broadcast::*;
 pub use signing_dms::*;
 pub use signing_lists::*;
 pub use signing_mls::*;

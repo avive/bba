@@ -28,6 +28,7 @@ Sent as a JSON string, one of:
 - `profile`
 - `social_post`
 - `quote_post`
+- `broadcast_post`
 
 ## Used by
 

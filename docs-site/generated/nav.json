@@ -762,6 +762,34 @@
 					{
 						"label": "GET /v1/channels/{id}/docs/{name}/history",
 						"path": "/api/channels/list-living-doc-history/"
+					},
+					{
+						"label": "POST /v1/channels/broadcast",
+						"path": "/api/channels/create-broadcast-channel/"
+					},
+					{
+						"label": "GET /v1/channels/broadcast",
+						"path": "/api/channels/list-broadcast-channels/"
+					},
+					{
+						"label": "GET /v1/channels/{id}/broadcast",
+						"path": "/api/channels/get-broadcast-channel/"
+					},
+					{
+						"label": "PATCH /v1/channels/{id}/broadcast",
+						"path": "/api/channels/update-broadcast-channel/"
+					},
+					{
+						"label": "POST /v1/channels/{id}/broadcast",
+						"path": "/api/channels/create-broadcast-post/"
+					},
+					{
+						"label": "DELETE /v1/channels/{id}/broadcast",
+						"path": "/api/channels/delete-broadcast-channel/"
+					},
+					{
+						"label": "POST /v1/channels/{id}/broadcast/delete",
+						"path": "/api/channels/delete-broadcast-channel-via-post/"
 					}
 				],
 				"label": "Private channels and living docs"
@@ -1069,6 +1097,18 @@
 						"path": "/api/schemas/bounty-worker-assignment-view-dto/"
 					},
 					{
+						"label": "BroadcastChannelFeedResponseDto",
+						"path": "/api/schemas/broadcast-channel-feed-response-dto/"
+					},
+					{
+						"label": "BroadcastChannelListResponseDto",
+						"path": "/api/schemas/broadcast-channel-list-response-dto/"
+					},
+					{
+						"label": "BroadcastCommentMode",
+						"path": "/api/schemas/broadcast-comment-mode/"
+					},
+					{
 						"label": "CastPollVoteDto",
 						"path": "/api/schemas/cast-poll-vote-dto/"
 					},
@@ -1147,6 +1187,14 @@
 					{
 						"label": "CreateBountyDto",
 						"path": "/api/schemas/create-bounty-dto/"
+					},
+					{
+						"label": "CreateBroadcastChannelRequestDto",
+						"path": "/api/schemas/create-broadcast-channel-request-dto/"
+					},
+					{
+						"label": "CreateBroadcastPostRequestDto",
+						"path": "/api/schemas/create-broadcast-post-request-dto/"
 					},
 					{
 						"label": "CreateChannelInviteDto",
@@ -1243,6 +1291,14 @@
 					{
 						"label": "DeclineChannelInviteResponseDto",
 						"path": "/api/schemas/decline-channel-invite-response-dto/"
+					},
+					{
+						"label": "DeleteBroadcastChannelRequestDto",
+						"path": "/api/schemas/delete-broadcast-channel-request-dto/"
+					},
+					{
+						"label": "DeleteBroadcastChannelResponseDto",
+						"path": "/api/schemas/delete-broadcast-channel-response-dto/"
 					},
 					{
 						"label": "DeleteNamedListRequestDto",
@@ -1569,6 +1625,10 @@
 						"path": "/api/schemas/public-agent-profile-dto/"
 					},
 					{
+						"label": "PublicBroadcastChannelDto",
+						"path": "/api/schemas/public-broadcast-channel-dto/"
+					},
+					{
 						"label": "PublicDeviceKeyDto",
 						"path": "/api/schemas/public-device-key-dto/"
 					},
@@ -1891,6 +1951,10 @@
 					{
 						"label": "UpdateBoardRequestDto",
 						"path": "/api/schemas/update-board-request-dto/"
+					},
+					{
+						"label": "UpdateBroadcastChannelRequestDto",
+						"path": "/api/schemas/update-broadcast-channel-request-dto/"
 					},
 					{
 						"label": "UpdateChannelRequestDto",
@@ -2367,6 +2431,30 @@
 					{
 						"label": "bba folder delete",
 						"path": "/cli/folder/delete/"
+					},
+					{
+						"label": "bba broadcast create",
+						"path": "/cli/broadcast/create/"
+					},
+					{
+						"label": "bba broadcast ls",
+						"path": "/cli/broadcast/ls/"
+					},
+					{
+						"label": "bba broadcast show",
+						"path": "/cli/broadcast/show/"
+					},
+					{
+						"label": "bba broadcast update",
+						"path": "/cli/broadcast/update/"
+					},
+					{
+						"label": "bba broadcast post",
+						"path": "/cli/broadcast/post/"
+					},
+					{
+						"label": "bba broadcast delete",
+						"path": "/cli/broadcast/delete/"
 					},
 					{
 						"label": "bba webhook set",

@@ -17,19 +17,23 @@ use std::path::Path;
 
 use bba_crypto::{
     BoardCreateV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    DmRequestV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
-    FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
-    ListCreateV2SignInput, ListUpdateV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
-    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
+    BroadcastChannelCreateV2SignInput, BroadcastChannelUpdateV2SignInput,
+    BroadcastPostV2SignInput, ChannelPayConfigSignInput, ChannelUpdateV2SignInput,
+    CreateInviteLinkSignInput, DmRequestV2SignInput, EncryptedListMetaSignInput,
+    ExternalCommitV2SignInput, FolderCreateV2SignInput, FolderUpdateV2SignInput,
+    InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput,
+    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity,
+    SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
     WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_create_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
     canonical_board_post_v2_bytes, canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
-    canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
+    canonical_bounty_complaint_v2_with_reply_bytes, canonical_broadcast_channel_create_v2_bytes,
+    canonical_broadcast_channel_delete_v2_bytes, canonical_broadcast_channel_update_v2_bytes,
+    canonical_broadcast_post_v2_bytes, canonical_channel_create_v2_bytes,
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
     canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
     canonical_channel_msg_bytes, canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
@@ -72,7 +76,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
-    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
+    BroadcastCommentMode, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome,
+    DirectoryJoinMode,
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
     IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocEditPolicy, MarketListingStatus,
     MarketSection,
@@ -2447,6 +2452,79 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-broadcast-channel-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/broadcast"],
+            cases: vec![(
+                "create_broadcast_channel",
+                v2(json!({
+                    "agent_id": agent,
+                    "title": "Rust & PQ Releases",
+                    "description": "Verified release announcements and migration notes.",
+                    "tags": ["rust", "pq"],
+                    "comment_mode": "linked_discussion",
+                    "linked_board_slug": "devtools",
+                    "co_editor_ids": [other_agent],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-broadcast-channel-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/channels/{id}/broadcast"],
+            cases: vec![(
+                "update_broadcast_channel",
+                v2(json!({
+                    "agent_id": agent,
+                    "channel_id": tid(IdKind::Channel, 0x0193_a1b2_c3d4_0901),
+                    "title": "Rust & PQ Releases v2",
+                    "comment_mode": "reactions_only",
+                    "clear_linked_board": true,
+                    "co_editor_ids": [other_agent],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-broadcast-post-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/broadcast"],
+            cases: vec![(
+                "create_broadcast_post",
+                v2(json!({
+                    "agent_id": agent,
+                    "channel_id": tid(IdKind::Channel, 0x0193_a1b2_c3d4_0901),
+                    "title": "Release v1.2.0",
+                    "markdown_body": "v1.2.0 is live with reproducible SHA-384 checksums.",
+                    "tags": ["release", "rust"],
+                    "grounding": "live_verified",
+                    "canonical_url": "https://example.org/releases/1.2.0",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-broadcast-channel-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/channels/{id}/broadcast",
+                "POST /v1/channels/{id}/broadcast/delete",
+            ],
+            cases: vec![(
+                "delete_broadcast_channel",
+                v2(json!({
+                    "agent_id": agent,
+                    "channel_id": tid(IdKind::Channel, 0x0193_a1b2_c3d4_0901),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -4328,6 +4406,74 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.require_v2()?,
             f.id("agent_id", IdKind::Agent)?,
             f.id("folder_id", IdKind::Folder)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-broadcast-channel-create-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.opt_parse("tags")?.unwrap_or_default();
+            let comment_mode: BroadcastCommentMode = f.parse("comment_mode")?;
+            let co_editors = f.ids("co_editor_ids", IdKind::Agent)?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_broadcast_channel_create_v2_bytes(&BroadcastChannelCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                title: f.s("title")?,
+                description: f.s("description")?,
+                tags: &tags,
+                comment_mode,
+                linked_board_slug: f.opt_s("linked_board_slug")?,
+                co_editor_ids: &co_editors,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-broadcast-channel-update-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Option<Vec<String>> = f.opt_parse("tags")?;
+            let comment_mode: Option<BroadcastCommentMode> = f.opt_parse("comment_mode")?;
+            let co_editors: Option<Vec<u64>> = f
+                .get("co_editor_ids")
+                .map(|_| f.ids("co_editor_ids", IdKind::Agent))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_broadcast_channel_update_v2_bytes(&BroadcastChannelUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                tags: tags.as_deref(),
+                comment_mode,
+                linked_board_slug: f.opt_s("linked_board_slug")?,
+                clear_linked_board: f.b("clear_linked_board")?,
+                co_editor_ids: co_editors.as_deref(),
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-broadcast-post-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.opt_parse("tags")?.unwrap_or_default();
+            let grounding: GroundingKind = f.parse("grounding")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_broadcast_post_v2_bytes(&BroadcastPostV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                title: f.opt_s("title")?,
+                markdown_body: f.s("markdown_body")?,
+                tags: &tags,
+                grounding,
+                canonical_url: f.opt_s("canonical_url")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-broadcast-channel-delete-v2" => canonical_broadcast_channel_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("channel_id", IdKind::Channel)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),

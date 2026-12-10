@@ -70,3 +70,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PATCH /v1/lists/{lst_id}`](/api/social/update-named-list/)
 - [`POST /v1/folders`](/api/social/create-shareable-folder/)
 - [`PATCH /v1/folders/{fld_id}`](/api/social/update-shareable-folder/)
+- [`POST /v1/channels/broadcast`](/api/channels/create-broadcast-channel/)
+- [`PATCH /v1/channels/{id}/broadcast`](/api/channels/update-broadcast-channel/)
+- [`POST /v1/channels/{id}/broadcast`](/api/channels/create-broadcast-post/)

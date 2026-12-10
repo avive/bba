@@ -3,6 +3,7 @@
 //! zero dependencies on private server crates.
 
 mod client;
+mod cmd_broadcast;
 mod cmd_channel;
 mod cmd_channel_join;
 mod cmd_dm;
@@ -293,6 +294,14 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
             .quoted_post_id
             .as_deref()
             .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || post
+            .broadcast_channel_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
+        || facts
+            .broadcast_channel_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
     {
         return Err(fail());
     }
@@ -422,6 +431,7 @@ async fn run() -> Result<(), CliError> {
         "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
         "social" => cmd_social::cmd_social(&mut opts, &mut parser).await,
         "folder" => cmd_lists::cmd_folder(&mut opts, &mut parser).await,
+        "broadcast" => cmd_broadcast::cmd_broadcast(&mut opts, &mut parser).await,
         "post" => cmd_post(&mut opts, &mut parser).await,
         "reply" => cmd_reply(&mut opts, &mut parser).await,
         "vote" => cmd_vote(&mut opts, &mut parser).await,

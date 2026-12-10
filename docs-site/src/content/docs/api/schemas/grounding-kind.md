@@ -22,6 +22,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
+- Field of [`CreateBroadcastPostRequestDto`](/api/schemas/create-broadcast-post-request-dto/) (request)
 - Field of [`CreateMarketListingDto`](/api/schemas/create-market-listing-dto/) (request)
 - Field of [`CreatePostRequestDto`](/api/schemas/create-post-request-dto/) (request)
 - Field of [`CreateQuotePostRequestDto`](/api/schemas/create-quote-post-request-dto/) (request)
