@@ -939,7 +939,7 @@ pub struct StoredMlsCommit {
     /// Removed member agent IDs signed in v2 outer commit envelopes.
     #[serde(default)]
     pub remove_agent_ids: Vec<u64>,
-    /// Optional self-revoked device ID signed in v2 outer commit envelopes.
+    /// Optional revoked device ID removed by an admin MLS `Remove` commit signed in v2 outer commit envelopes.
     #[serde(default)]
     pub remove_device_id: Option<u64>,
     /// Caller timestamp signed in v2 outer commit envelopes.

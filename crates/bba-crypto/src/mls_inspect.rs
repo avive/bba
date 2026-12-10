@@ -7,10 +7,11 @@ use crate::{
     sha384, verify_bound_mls_credential, CryptoError, ExpectedMlsDeviceIdentity,
     MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
 };
-use openmls::messages::{group_info::GroupInfo, ConfirmationTag};
-use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
+use openmls::messages::{group_info::GroupInfo, proposals::Proposal, ConfirmationTag};
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _, VLBytes};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
+use openmls_traits::crypto::OpenMlsCrypto;
 use std::collections::HashSet;
 
 /// Hard upper bound on active non-blank device leaves accepted in any RFC 9420 `RatchetTree`.
@@ -807,6 +808,40 @@ pub struct MlsExternalCommitVerified {
     pub removed_self_leaf: bool,
 }
 
+/// Validate that `pk_bytes` is a cryptographically usable RFC 9180 HPKE public key for `suite`
+/// using the OpenMLS crypto provider directly (OpenMLS represents `HpkePublicKey` as opaque
+/// `VLBytes`, so wire presence alone does not prove KEM encapsulation / External Commit joinability).
+fn validate_hpke_public_key(
+    crypto: &impl OpenMlsCrypto,
+    suite: Ciphersuite,
+    pk_bytes: &[u8],
+    label: &str,
+) -> Result<(), CryptoError> {
+    crypto
+        .hpke_setup_sender_and_export(
+            suite.hpke_config(),
+            pk_bytes,
+            b"",
+            b"MLS 1.0 external init secret",
+            suite.hash_length(),
+        )
+        .map_err(|e| {
+            CryptoError::Mls(format!(
+                "{label} is not a valid HPKE public key for ciphersuite {suite:?}: {e:?}"
+            ))
+        })?;
+    Ok(())
+}
+
+/// Extract the leading TLS `opaque<V>` field from a TLS-serialized OpenMLS struct whose first
+/// RFC 9420 wire field is `HPKEPublicKey` (`EncryptionKey` or `ParentNode`).
+fn extract_leading_hpke_key_bytes(tls_encoded: &[u8], label: &str) -> Result<Vec<u8>, CryptoError> {
+    let mut cursor = tls_encoded;
+    let raw = VLBytes::tls_deserialize(&mut cursor)
+        .map_err(|e| CryptoError::Mls(format!("failed to decode {label} HPKE key bytes: {e:?}")))?;
+    Ok(raw.as_slice().to_vec())
+}
+
 fn inspect_mls_key_package_with_provider(
     provider: &LibcruxMlsProvider,
     raw: &[u8],
@@ -863,6 +898,24 @@ fn inspect_mls_key_package_with_provider(
             "unsupported MLS KeyPackage ciphersuite 0x{suite_raw:04x}"
         )));
     }
+    validate_hpke_public_key(
+        provider.crypto(),
+        kp.ciphersuite(),
+        kp.hpke_init_key().as_slice(),
+        "KeyPackage hpke_init_key",
+    )?;
+    let leaf_enc_tls = kp
+        .leaf_node()
+        .encryption_key()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize KeyPackage leaf encryption_key failed: {e:?}")))?;
+    let leaf_enc_pk = extract_leading_hpke_key_bytes(&leaf_enc_tls, "KeyPackage leaf encryption_key")?;
+    validate_hpke_public_key(
+        provider.crypto(),
+        kp.ciphersuite(),
+        &leaf_enc_pk,
+        "KeyPackage leaf encryption_key",
+    )?;
     if let Some(owner) = expected_owner {
         let leaf = kp.leaf_node();
         verify_bound_mls_credential(
@@ -1010,10 +1063,51 @@ fn load_verified_public_group(
             "GroupInfo / RatchetTree cryptographic verification failed: {e:?}"
         ))
     })?;
-    if group_info.extensions().external_pub().is_none() {
-        return Err(CryptoError::Mls(
-            "GroupInfo is missing required RFC 9420 external_pub extension".into(),
-        ));
+    let external_pub = group_info
+        .extensions()
+        .external_pub()
+        .ok_or_else(|| {
+            CryptoError::Mls(
+                "GroupInfo is missing required RFC 9420 external_pub extension".into(),
+            )
+        })?
+        .external_pub();
+    let suite = public_group.ciphersuite();
+    validate_hpke_public_key(
+        provider.crypto(),
+        suite,
+        external_pub.as_slice(),
+        "GroupInfo external_pub",
+    )?;
+    // Prove the entire RatchetTree is External-Commit-joinable: every non-blank leaf and parent
+    // HPKE encryption key a resyncing member might encapsulate an UpdatePath path_secret to must
+    // be a valid public key for the pinned ciphersuite.
+    let exported_tree = public_group.export_ratchet_tree();
+    for leaf in exported_tree.leaves() {
+        let leaf_enc_tls = leaf.encryption_key().tls_serialize_detached().map_err(|e| {
+            CryptoError::Mls(format!("serialize RatchetTree leaf encryption_key failed: {e:?}"))
+        })?;
+        let leaf_enc_pk =
+            extract_leading_hpke_key_bytes(&leaf_enc_tls, "RatchetTree leaf encryption_key")?;
+        validate_hpke_public_key(
+            provider.crypto(),
+            suite,
+            &leaf_enc_pk,
+            "RatchetTree leaf encryption_key",
+        )?;
+    }
+    for parent in exported_tree.parents() {
+        let parent_tls = parent.tls_serialize_detached().map_err(|e| {
+            CryptoError::Mls(format!("serialize RatchetTree parent node failed: {e:?}"))
+        })?;
+        let parent_enc_pk =
+            extract_leading_hpke_key_bytes(&parent_tls, "RatchetTree parent encryption_key")?;
+        validate_hpke_public_key(
+            provider.crypto(),
+            suite,
+            &parent_enc_pk,
+            "RatchetTree parent encryption_key",
+        )?;
     }
     Ok((public_group, group_info, has_inline))
 }
@@ -1402,14 +1496,20 @@ pub fn inspect_and_verify_external_commit(
             )));
         }
     };
-    if staged.add_proposals().next().is_some()
-        || staged.update_proposals().next().is_some()
-        || staged.psk_proposals().next().is_some()
-        || staged.reinit_proposal().is_some()
-    {
-        return Err(CryptoError::Mls(
-            "External Commit may not contain Add, Update, PSK, or ReInit proposals".into(),
-        ));
+    // Strict proposal allowlist: an External Commit may carry ONLY `ExternalInit` and
+    // self-resync `Remove` proposals. Any `Add`, `Update`, `PreSharedKey`, `ReInit`,
+    // `GroupContextExtensions` (e.g. `required_capabilities` tampering), `SelfRemove`, or custom
+    // proposal is rejected unconditionally.
+    for queued in staged.queued_proposals() {
+        match queued.proposal() {
+            Proposal::ExternalInit(_) | Proposal::Remove(_) => {}
+            other => {
+                return Err(CryptoError::Mls(format!(
+                    "External Commit contains disallowed proposal type: {:?}",
+                    other.proposal_type()
+                )));
+            }
+        }
     }
     let mut removed_self_leaf = false;
     for rem in staged.remove_proposals() {

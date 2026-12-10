@@ -1806,4 +1806,346 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
                 .contains("exceeds maximum size")
         );
     }
+
+    // (l) Provably External-Commit-joinable GroupInfo / RatchetTree / KeyPackage HPKE validation
+    //     and exhaustive External Commit proposal allowlist:
+    //     l1. Validly signed GroupInfo whose `external_pub` extension holds malformed or
+    //         out-of-modulus ML-KEM-1024 bytes fails HPKE key validation.
+    //     l2. Validly signed GroupInfo + 1-leaf RatchetTree whose leaf `encryption_key` holds
+    //         out-of-modulus ML-KEM-1024 bytes (with matching `tree_hash` and valid LeafNode +
+    //         GroupInfo signatures) fails HPKE key validation.
+    //     l3. Validly signed KeyPackage whose `hpke_init_key` holds malformed ML-KEM-1024 bytes
+    //         fails HPKE key validation.
+    //     l4. Real RFC 9420 External Commit carrying a `GroupContextExtensions` proposal fails
+    //         the strict External Commit proposal allowlist.
+    {
+        use openmls::messages::group_info::{GroupInfo, VerifiableGroupInfo};
+        use openmls::messages::proposals::{GroupContextExtensionProposal, Proposal};
+        use openmls::prelude::tls_codec::VLBytes;
+        use openmls::prelude::{
+            Extension, Extensions, ExternalPubExtension, HpkePublicKey, MlsGroup,
+            MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
+            OpenMlsProvider as _, ProposalStore, PublicGroup, Signature,
+        };
+        use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
+
+        let sign_mls_label = |signer: &dyn openmls_traits::signatures::Signer,
+                              label: &str,
+                              content: &[u8]|
+         -> Vec<u8> {
+            let full_label = format!("MLS 1.0 {label}");
+            let mut sc = Vec::new();
+            VLBytes::from(full_label.as_bytes())
+                .tls_serialize(&mut sc)
+                .unwrap();
+            VLBytes::from(content).tls_serialize(&mut sc).unwrap();
+            signer.sign(&sc).unwrap()
+        };
+
+        let solo_group = erin.2.create_group_for_ds().unwrap();
+        let (solo_gi, solo_tree) = erin.2.export_group_info_and_tree_bytes(&solo_group).unwrap();
+        let solo_prov = LibcruxMlsProvider::new().unwrap();
+        let solo_signer = erin.2.sig_keys.signer(solo_prov.crypto());
+        let erin_expected = ExpectedMlsDeviceIdentity {
+            agent_id: erin.0,
+            device_id: erin.1,
+            device_signing_pubkey: resolve3(erin.0, erin.1).unwrap(),
+        };
+
+        let solo_vgi = match MlsMessageIn::tls_deserialize_exact(&solo_gi)
+            .unwrap()
+            .extract()
+        {
+            MlsMessageBodyIn::GroupInfo(gi) => gi,
+            other => panic!("expected GroupInfo, got {other:?}"),
+        };
+        let solo_tree_in = RatchetTreeIn::tls_deserialize_exact(&solo_tree).unwrap();
+        let (solo_pg, solo_verified_gi) = PublicGroup::from_external(
+            solo_prov.crypto(),
+            solo_prov.storage(),
+            solo_tree_in,
+            solo_vgi,
+            ProposalStore::default(),
+        )
+        .unwrap();
+
+        let resign_gi = |group_context_bytes: &[u8],
+                         exts: &Extensions<GroupInfo>,
+                         conf_tag: &openmls::messages::ConfirmationTag,
+                         signer_idx: openmls::prelude::LeafNodeIndex|
+         -> Vec<u8> {
+            let mut tbs = Vec::new();
+            tbs.extend_from_slice(group_context_bytes);
+            exts.tls_serialize(&mut tbs).unwrap();
+            conf_tag.tls_serialize(&mut tbs).unwrap();
+            signer_idx.tls_serialize(&mut tbs).unwrap();
+            let sig = sign_mls_label(&solo_signer, "GroupInfoTBS", &tbs);
+            let gc = openmls::prelude::GroupContext::tls_deserialize_exact(group_context_bytes)
+                .unwrap();
+            let vgi = VerifiableGroupInfo::new(
+                gc,
+                exts.clone(),
+                conf_tag.clone(),
+                signer_idx,
+                Signature::from(sig),
+            );
+            let mut msg_out = Vec::new();
+            msg_out.extend_from_slice(&0x0001u16.to_be_bytes()); // ProtocolVersion::Mls10
+            msg_out.extend_from_slice(&0x0004u16.to_be_bytes()); // WireFormat::MlsGroupInfo
+            vgi.tls_serialize(&mut msg_out).unwrap();
+            msg_out
+        };
+
+        // l1. Malformed `external_pub` (both truncated 32 B and 1568 B out-of-modulus 0xFF).
+        let solo_gc_bytes = solo_pg.group_context().tls_serialize_detached().unwrap();
+        for bad_ext_pub in [vec![0x42u8; 32], vec![0xFFu8; 1568]] {
+            let bad_exts: Extensions<GroupInfo> = Extensions::single(Extension::ExternalPub(
+                ExternalPubExtension::new(HpkePublicKey::from(bad_ext_pub)),
+            ))
+            .unwrap();
+            let forged_gi = resign_gi(
+                &solo_gc_bytes,
+                &bad_exts,
+                solo_pg.confirmation_tag(),
+                solo_verified_gi.signer(),
+            );
+            let err = inspect_mls_group_info_with_tree(
+                &forged_gi,
+                Some(&solo_tree),
+                Some(&erin_expected),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains("GroupInfo external_pub is not a valid HPKE public key"),
+                "malformed external_pub must fail HPKE validation (not signature check): {err}"
+            );
+        }
+
+        // l2. Validly signed 1-leaf RatchetTree carrying an out-of-modulus leaf `encryption_key`
+        //     paired with matching `GroupContext.tree_hash` and valid `GroupInfo` signature.
+        {
+            let exported = solo_pg.export_ratchet_tree();
+            let orig_leaf = exported.leaves().next().unwrap();
+            let orig_leaf_bytes = orig_leaf.tls_serialize_detached().unwrap();
+            // Layout of LeafNode: encryption_key<V> || rest_of_tbs || signature<V>.
+            let mut cur = orig_leaf_bytes.as_slice();
+            let orig_enc = VLBytes::tls_deserialize(&mut cur).unwrap();
+            let enc_wire_len = orig_enc.tls_serialized_len();
+            let orig_sig_wire_len = orig_leaf.signature().tls_serialized_len();
+            let middle_tbs =
+                &orig_leaf_bytes[enc_wire_len..orig_leaf_bytes.len() - orig_sig_wire_len];
+            let mut forged_leaf_tbs = Vec::new();
+            VLBytes::from(vec![0xFFu8; 1568])
+                .tls_serialize(&mut forged_leaf_tbs)
+                .unwrap();
+            forged_leaf_tbs.extend_from_slice(middle_tbs);
+            let forged_leaf_sig = sign_mls_label(&solo_signer, "LeafNodeTBS", &forged_leaf_tbs);
+            let mut forged_leaf_bytes = forged_leaf_tbs;
+            VLBytes::from(forged_leaf_sig)
+                .tls_serialize(&mut forged_leaf_bytes)
+                .unwrap();
+            // Encode 1-element RatchetTree: outer VLBytes([NodeType::leaf (1), present (1), ...]).
+            // RFC 9420 §12.4.3.3: `optional<Node> ratchet_tree<V>`, where present=1, NodeType::leaf=1.
+            let mut tree_body = Vec::new();
+            tree_body.push(1u8); // optional<Node> present
+            tree_body.push(1u8); // NodeType::leaf
+            tree_body.extend_from_slice(&forged_leaf_bytes);
+            let mut forged_tree_bytes = Vec::new();
+            VLBytes::from(tree_body)
+                .tls_serialize(&mut forged_tree_bytes)
+                .unwrap();
+            // RFC 9420 §7.8 LeafNodeHashInput for leaf_index = 0, present = 1.
+            let mut lnh = Vec::new();
+            lnh.push(1u8); // NodeType::leaf
+            lnh.extend_from_slice(&0u32.to_be_bytes());
+            lnh.push(1u8); // optional<LeafNode> present
+            lnh.extend_from_slice(&forged_leaf_bytes);
+            let forged_tree_hash = bba_crypto::sha384(&lnh);
+            // Patch `tree_hash` inside `solo_gc_bytes`:
+            // version(2) + suite(2) + group_id<V> + epoch(8) + tree_hash<V>(1 + 48).
+            let orig_th = solo_pg.group_context().tree_hash();
+            let th_pos = solo_gc_bytes
+                .windows(orig_th.len())
+                .position(|w| w == orig_th)
+                .expect("locate tree_hash in serialized GroupContext");
+            let mut forged_gc_bytes = solo_gc_bytes.clone();
+            forged_gc_bytes[th_pos..th_pos + 48].copy_from_slice(&forged_tree_hash);
+            let forged_gi = resign_gi(
+                &forged_gc_bytes,
+                solo_verified_gi.extensions(),
+                solo_pg.confirmation_tag(),
+                solo_verified_gi.signer(),
+            );
+            let err = inspect_mls_group_info_with_tree(
+                &forged_gi,
+                Some(&forged_tree_bytes),
+                Some(&erin_expected),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains("RatchetTree leaf encryption_key is not a valid HPKE public key"),
+                "malformed leaf encryption_key must fail HPKE validation: {err}"
+            );
+        }
+
+        // l3. Validly signed KeyPackage with malformed `hpke_init_key` fails HPKE validation.
+        {
+            let kp_raw = erin.2.create_key_package_bytes(false).unwrap();
+            let kp_in = match MlsMessageIn::tls_deserialize_exact(&kp_raw)
+                .unwrap()
+                .extract()
+            {
+                MlsMessageBodyIn::KeyPackage(kp) => kp,
+                other => panic!("expected KeyPackage, got {other:?}"),
+            };
+            let kp_valid = kp_in
+                .validate(solo_prov.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+                .unwrap();
+            let orig_init = kp_valid.hpke_init_key().as_slice();
+            let mut tbs = Vec::new();
+            openmls::prelude::ProtocolVersion::Mls10
+                .tls_serialize(&mut tbs)
+                .unwrap();
+            kp_valid.ciphersuite().tls_serialize(&mut tbs).unwrap();
+            VLBytes::from(vec![0xFFu8; 1568])
+                .tls_serialize(&mut tbs)
+                .unwrap();
+            kp_valid.leaf_node().tls_serialize(&mut tbs).unwrap();
+            kp_valid.extensions().tls_serialize(&mut tbs).unwrap();
+            assert_eq!(orig_init.len(), 1568);
+            let sig = sign_mls_label(&solo_signer, "KeyPackageTBS", &tbs);
+            let mut forged_kp = Vec::new();
+            forged_kp.extend_from_slice(&0x0001u16.to_be_bytes()); // ProtocolVersion::Mls10
+            forged_kp.extend_from_slice(&0x0005u16.to_be_bytes()); // WireFormat::MlsKeyPackage
+            forged_kp.extend_from_slice(&tbs);
+            VLBytes::from(sig).tls_serialize(&mut forged_kp).unwrap();
+            let err = inspect_mls_key_package(&forged_kp).unwrap_err().to_string();
+            assert!(
+                err.contains("KeyPackage hpke_init_key is not a valid HPKE public key"),
+                "malformed KeyPackage init_key must fail HPKE validation: {err}"
+            );
+        }
+
+        // l4. External Commit proposal allowlist:
+        //     - `GroupContextExtensions` is refused at External Commit construction (RFC 9420
+        //       disallows inline `GroupContextExtensions` in External Commits) AND refused by
+        //       `inspect_and_verify_external_commit` (both OpenMLS `process_message` and the
+        //       exhaustive server-side proposal allowlist).
+        //     - An RFC 9420-valid External Commit carrying a `PreSharedKey` proposal (which
+        //       OpenMLS permits in External Commits) is rejected by the server-side exhaustive
+        //       proposal allowlist.
+        {
+            let joiner_signer = RootIdentity::generate().unwrap();
+            let joiner_client = MlsAgentClient::new_bound(99_001, 99_101, &joiner_signer).unwrap();
+            let joiner_expected = ExpectedMlsDeviceIdentity {
+                agent_id: 99_001,
+                device_id: 99_101,
+                device_signing_pubkey: joiner_signer.public_key_bytes().to_vec(),
+            };
+            let empty_gc_exts = serde_json::to_value(
+                Extensions::<openmls::prelude::GroupContext>::empty(),
+            )
+            .unwrap();
+            let gce_inner: GroupContextExtensionProposal =
+                serde_json::from_value(serde_json::json!({ "extensions": empty_gc_exts })).unwrap();
+            let gce_proposal = Proposal::GroupContextExtensions(Box::new(gce_inner));
+            let prov_j = LibcruxMlsProvider::new().unwrap();
+            joiner_client.sig_keys.store(prov_j.storage()).unwrap();
+            let signer_j = joiner_client.sig_keys.signer(prov_j.crypto());
+            let vgi_j = match MlsMessageIn::tls_deserialize_exact(&solo_gi)
+                .unwrap()
+                .extract()
+            {
+                MlsMessageBodyIn::GroupInfo(gi) => gi,
+                other => panic!("expected GroupInfo, got {other:?}"),
+            };
+            let rt_j = RatchetTreeIn::tls_deserialize_exact(&solo_tree).unwrap();
+            let gce_build_err = MlsGroup::external_commit_builder()
+                .with_config(
+                    MlsGroupJoinConfig::builder()
+                        .use_ratchet_tree_extension(false)
+                        .build(),
+                )
+                .with_ratchet_tree(rt_j)
+                .build_group(&prov_j, vgi_j, joiner_client.credential_with_key.clone())
+                .unwrap()
+                .add_proposal(gce_proposal)
+                .load_psks(prov_j.storage())
+                .unwrap()
+                .create_group_info(true)
+                .use_ratchet_tree_extension(false)
+                .build(prov_j.rand(), prov_j.crypto(), &signer_j, |_| true)
+                .unwrap_err();
+            assert!(
+                format!("{gce_build_err:?}").contains("InvalidInlineProposals"),
+                "OpenMLS must reject inline GroupContextExtensions in External Commits: {gce_build_err:?}"
+            );
+
+            // Now build a real RFC 9420-valid External Commit carrying an inline PSK proposal
+            // and prove `inspect_and_verify_external_commit` rejects it via the strict allowlist!
+            use openmls::prelude::{ExternalPsk, PreSharedKeyId, PreSharedKeyProposal, Psk};
+            let prov_p = LibcruxMlsProvider::new().unwrap();
+            joiner_client.sig_keys.store(prov_p.storage()).unwrap();
+            let signer_p = joiner_client.sig_keys.signer(prov_p.crypto());
+            let psk_id = PreSharedKeyId::new(
+                bba_crypto::BBA_PQ_MLS_CIPHERSUITE,
+                prov_p.rand(),
+                Psk::External(ExternalPsk::new(b"disallowed-ext-psk".to_vec())),
+            )
+            .unwrap();
+            psk_id.store(&prov_p, &[0xA5u8; 48]).unwrap();
+            let vgi_p = match MlsMessageIn::tls_deserialize_exact(&solo_gi)
+                .unwrap()
+                .extract()
+            {
+                MlsMessageBodyIn::GroupInfo(gi) => gi,
+                other => panic!("expected GroupInfo, got {other:?}"),
+            };
+            let rt_p = RatchetTreeIn::tls_deserialize_exact(&solo_tree).unwrap();
+            let (grp_p, bundle_p) = MlsGroup::external_commit_builder()
+                .with_config(
+                    MlsGroupJoinConfig::builder()
+                        .use_ratchet_tree_extension(false)
+                        .build(),
+                )
+                .with_ratchet_tree(rt_p)
+                .build_group(&prov_p, vgi_p, joiner_client.credential_with_key.clone())
+                .unwrap()
+                .add_psk_proposal(PreSharedKeyProposal::new(psk_id))
+                .load_psks(prov_p.storage())
+                .unwrap()
+                .create_group_info(true)
+                .use_ratchet_tree_extension(false)
+                .build(prov_p.rand(), prov_p.crypto(), &signer_p, |_| true)
+                .unwrap()
+                .finalize(&prov_p)
+                .unwrap();
+            let ext_commit_raw = bundle_p.commit().tls_serialize_detached().unwrap();
+            let new_gi_raw = grp_p
+                .export_group_info(prov_p.crypto(), &signer_p, false)
+                .unwrap()
+                .tls_serialize_detached()
+                .unwrap();
+            let new_rt_raw = grp_p
+                .export_ratchet_tree()
+                .tls_serialize_detached()
+                .unwrap();
+            let err = inspect_and_verify_external_commit(
+                &solo_gi,
+                Some(&solo_tree),
+                &ext_commit_raw,
+                &new_gi_raw,
+                Some(&new_rt_raw),
+                &joiner_expected,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains("External Commit contains disallowed proposal type: PreSharedKey"),
+                "External Commit smuggling PreSharedKey must be rejected by allowlist: {err}"
+            );
+        }
+    }
 }

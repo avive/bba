@@ -4145,7 +4145,7 @@
           },
           "remove_device_id": {
             "default": null,
-            "description": "Optional target `dev_...` owned by caller for non-admin self-device revocation commit.",
+            "description": "Optional target `dev_...` for an admin MLS `Remove` commit evicting a revoked device leaf.",
             "type": [
               "string",
               "null"

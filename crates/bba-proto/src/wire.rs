@@ -513,7 +513,7 @@ pub struct MlsCommitRequestDto {
     pub new_active_device_leaves: u32,
     pub add_agent_ids: Vec<String>,
     pub remove_agent_ids: Vec<String>,
-    /// Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
+    /// Optional target `dev_...` for an admin MLS `Remove` commit evicting a revoked device leaf.
     #[serde(default)]
     pub remove_device_id: Option<String>,
     pub commit_ciphertext_b64: String,

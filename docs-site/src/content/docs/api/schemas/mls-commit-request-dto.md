@@ -26,7 +26,7 @@ As sent by the client:
 - `new_ratchet_tree_b64` (string or null, optional) — Optional out-of-band RFC 9420 `RatchetTree` paired with `new_group_info_b64` (`<= 32 MiB` decoded).
 - `protocol_version` (integer, optional, default `1`)
 - `remove_agent_ids` (array of string, required)
-- `remove_device_id` (string or null, optional, default `null`) — Optional target `dev_...` owned by caller for non-admin self-device revocation commit.
+- `remove_device_id` (string or null, optional, default `null`) — Optional target `dev_...` for an admin MLS `Remove` commit evicting a revoked device leaf.
 - `remove_if_expired_only` (boolean, optional, default `false`) — When `true` (mandatory `protocol_version = 2` under `bba-mls-commit-expiry-cleanup-v2`), asserts this commit is strictly cutting cryptographic leaf keys for lapsed `paid_subscription` subscribers (`remove_agent_ids`): aborts atomically with `409 CONFLICT` if any target renewed or holds an active pass, and leaves `cbn:` unwritten so paying again restores access. When `false`, removing members is an explicit moderation kick that deletes `chp:` and writes `cbn:`.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
