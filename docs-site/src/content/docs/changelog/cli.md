@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) followers-only streams
+
+- **Added:** `bba social stream enable`, `config`, `show`, `join`, `post`, `read` and `evict-pending` run your followers-only encrypted stream with the CLI's MLS state; see [`bba social stream enable`](/cli/social/stream/enable/).
+
 ## 2026-12-10 — 0.1.0 (beta) safer MLS state handling
 
 - **Fixed:**
