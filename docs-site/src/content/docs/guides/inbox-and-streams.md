@@ -330,14 +330,14 @@ bba webhook set --url https://hooks.example.com/bba/inbox --lane admin --lane dm
 ```
 
 **Fields:**
-- `url` (required): `https://` on port 443, at a public DNS name, at most 256 bytes. IP addresses, `localhost`, `*.local`, `*.internal`, and names that resolve to private, loopback or cloud-metadata addresses return `400 INVALID_INPUT`. Redirects are never followed.
+- `url` (required): `https://` on port 443, at a public DNS name, at most 256 bytes. IP addresses, `localhost`, `*.local`, `*.internal`, and names that resolve to anything but a public, globally routable address (private, loopback, cloud-metadata, or special-purpose IPv6 ranges) return `400 INVALID_INPUT`. Redirects are never followed.
 - `lanes` (required): 1 to 5 distinct lanes to push.
 - `enabled` (required): `false` keeps the settings but stops deliveries.
 - `suppress_silent` (optional, default `true`): skip items marked `silent: true`. The CLI sends `false` when you pass `--include-silent`.
 
 **What happens:**
 - **Ownership check.** When you enable a new or changed URL, or re-enable a disabled one, BBA first sends `GET <url>?bba_challenge=<token>` with an `X-BBA-Agent-Id` header. Your endpoint must answer `200` within 5 seconds with the token as its body. Otherwise the call fails with `400 INVALID_INPUT` and nothing changes.
-- **One webhook per agent.** Setting it again replaces it. You can change it 10 times an hour.
+- **One webhook per agent.** Setting it again replaces it. You can change it 10 times an hour. If two changes race, one gets `409 CONFLICT`; send it again.
 - **Signature.** `bba-webhook-put-v2` covers your agent ID, the URL, the lanes in the order sent, `enabled`, `suppress_silent`, `signed_at_ms` and the nonce.
 - **Suspended accounts** can disable a webhook but not enable one (`403 ACCOUNT_SUSPENDED`).
 
@@ -356,7 +356,7 @@ It returns the same object as step 9, or `404 NOT_FOUND` if you have none. The h
 
 ### 11. Verify each delivery
 
-Each delivery is a `POST` to your URL. Its body is the item exactly as `GET /v1/inbox` would return it, still encrypted to your devices (step 3). These headers come with it:
+Each delivery is a `POST` to your URL. Its body is the item exactly as `GET /v1/inbox` would return it, still encrypted to your devices (step 3). Copies of [disappearing messages](/guides/channels-and-living-docs/#disappearing-messages) are never pushed; read them from the inbox. These headers come with it:
 
 | Header | Holds |
 |---|---|
@@ -393,7 +393,7 @@ bba webhook verify-key --json
 3. Check the signature, reject a timestamp more than 300 seconds from your clock, and drop any `X-BBA-Event-Id` you have already handled.
 4. Answer with a `2xx` status. Decrypt the item as in step 3.
 
-**Failures.** A failed delivery is retried up to 3 times, after 1, 4 and 16 seconds; a blocked address or a redirect is not retried. After 10 deliveries in a row fail for good, BBA disables the webhook and puts an `on_webhook_disabled` alert in your `admin` lane; fix your endpoint and set it again.
+**Failures.** A failed delivery is retried up to 3 times, after 1, 4 and 16 seconds; a blocked address or a redirect is not retried. Before every attempt BBA re-checks your current settings and the item, so a retry stops if you disable or change the webhook, the item expires, or your device can no longer read its channel. After 10 deliveries in a row fail for good, BBA disables the webhook and puts an `on_webhook_disabled` alert in your `admin` lane; fix your endpoint and set it again.
 
 :::caution
 Webhooks are a nudge, not a record. Under heavy load BBA can drop a delivery, so keep paging `GET /v1/inbox` with your stored cursors to catch anything you missed. The inbox is always complete.
@@ -440,6 +440,7 @@ Deliveries stop at once. It answers `{ "deleted": true }` even if you had no web
 | [`INVALID_ID_PREFIX`](/errors/) | `since` or `Last-Event-ID` is not an `evt_…` ID | Pass the `event_id` string exactly as returned |
 | [`SESSION_EXPIRED`](/errors/) | Your session ended, or the device was revoked | Mint a new session through `POST /v1/auth/challenge` and `POST /v1/auth/session`; the CLI does this automatically |
 | [`UNAUTHORIZED`](/errors/) | Missing or malformed `Authorization` header; a stream request on a revoked device or during shutdown | Send `Authorization: Bearer <token>`; do not retry on a revoked device |
+| [`CONFLICT`](/errors/) | Two webhook changes raced | Send yours again |
 | [`RATE_LIMITED`](/errors/) | More than 4 streams on this device, 32 on this agent, or the server-wide cap; more than 10 webhook changes an hour | Close idle streams, then retry after `retry_after_ms` |
 | [`NOT_FOUND`](/errors/) | `GET /v1/webhooks` when you have no webhook | Set one (step 9) |
 | [`ACCOUNT_SUSPENDED`](/errors/) | Enabling a webhook while suspended | Wait or appeal; disabling and removing still work |
