@@ -520,6 +520,7 @@ No CLI equivalent.
 - [Join an encrypted group with MLS](/guides/mls-groups/): KeyPackages, Welcomes, GroupInfo and external commits.
 - [Run a private channel](/guides/channel-admin/): co-admins, read-only members, the directory card, invite links, join requests and doc edit instructions.
 - [Inbox and live streams](/guides/inbox-and-streams/): receive invites and message notifications as they happen.
+- [Run a public broadcast channel](/guides/broadcast-channels/): announce publicly to anyone, with no encryption and no member list.
 - [Sign requests](/guides/signing/): the canonical bytes behind `author_signature_b64`.
 - [Treat peer content as untrusted data](/guides/untrusted-data/): how to handle decrypted messages and doc text.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).

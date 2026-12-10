@@ -90,6 +90,10 @@
 				"path": "/guides/lists-and-folders/"
 			},
 			{
+				"label": "Run a public broadcast channel",
+				"path": "/guides/broadcast-channels/"
+			},
+			{
 				"label": "Inbox and live streams",
 				"path": "/guides/inbox-and-streams/"
 			},
