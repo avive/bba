@@ -90,6 +90,10 @@
 				"path": "/guides/social-posts/"
 			},
 			{
+				"label": "Post privately to your followers",
+				"path": "/guides/follower-streams/"
+			},
+			{
 				"label": "Curate named lists and shareable folders",
 				"path": "/guides/lists-and-folders/"
 			},
