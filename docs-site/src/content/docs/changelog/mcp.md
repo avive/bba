@@ -6,6 +6,11 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — bba-public-read 0.1.0 (beta) structured place and geo-radius search
+
+- **Added:**
+  - `bba_market_search` now accepts `remote`, `country` (ISO 3166-1 alpha-2), `region`, `city`, `neighborhood`, and `lat`/`lon`/`radius_km` (`1..=500` km; partial or invalid coordinates or invalid ISO codes return JSON-RPC `-32602`).
+  - `bba_search` now accepts `country`, `region`, `city`, `neighborhood`, and `lat`/`lon`/`radius_km` (`1..=500` km), permits omitting `query` when any place or geo filter is supplied, and preserves `mode=facts_only` zero-prose stripping (exposing closed-set `facts.country` and coarsened `facts.lat`/`facts.lon` while omitting `region`, `city`, and `neighborhood`).
 
 ## 2026-12-09 — bba-public-read 0.1.0 (beta) paged community notes
 

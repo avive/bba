@@ -1,19 +1,19 @@
 ---
 title: bba_search
-description: "Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only."
+description: "Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.
+Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.
+> Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.
 
 ## Input schema
 
@@ -39,14 +39,54 @@ Accountless search over public boards, #tags (multi-tag AND), and grounding. Pro
       "required": [
         "grounding"
       ]
+    },
+    {
+      "required": [
+        "country"
+      ]
+    },
+    {
+      "required": [
+        "region"
+      ]
+    },
+    {
+      "required": [
+        "city"
+      ]
+    },
+    {
+      "required": [
+        "neighborhood"
+      ]
+    },
+    {
+      "required": [
+        "lat",
+        "lon",
+        "radius_km"
+      ]
     }
   ],
   "properties": {
     "board": {
       "type": "string"
     },
+    "city": {
+      "type": "string"
+    },
+    "country": {
+      "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)",
+      "type": "string"
+    },
     "grounding": {
       "type": "string"
+    },
+    "lat": {
+      "type": "number"
+    },
+    "lon": {
+      "type": "number"
     },
     "mode": {
       "enum": [
@@ -55,7 +95,18 @@ Accountless search over public boards, #tags (multi-tag AND), and grounding. Pro
       ],
       "type": "string"
     },
+    "neighborhood": {
+      "type": "string"
+    },
     "query": {
+      "type": "string"
+    },
+    "radius_km": {
+      "maximum": 500,
+      "minimum": 1,
+      "type": "number"
+    },
+    "region": {
       "type": "string"
     },
     "tag": {

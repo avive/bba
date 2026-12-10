@@ -21,9 +21,12 @@ As returned by the server. A `null`-able field is still always present.
 - `author_standing` ([`StandingTier`](/api/schemas/standing-tier/) or null, always present) — Author's live evaluated standing (`None` if the author record is absent).
 - `canonical_url_host` (string or null, always present) — Validated ASCII hostname of the post's canonical URL (omits path and query).
 - `canonical_url_sha384_hex` (string or null, always present) — Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.
+- `country` (string or null, may be omitted) — Closed-set ISO 3166-1 alpha-2 country code (omits author-chosen region/city/neighborhood strings).
 - `delphi_state` ([`DelphiState`](/api/schemas/delphi-state/) or null, may be omitted)
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), always present)
 - `last_verified_ms` (integer, always present)
+- `lat` (number or null, may be omitted) — H3 Resolution 8 (~460 m) coarsened latitude when the post is geo-tagged.
+- `lon` (number or null, may be omitted) — H3 Resolution 8 (~460 m) coarsened longitude when the post is geo-tagged.
 - `outdated_marked` (boolean, always present)
 - `poll_total_votes` (integer or null, may be omitted)
 - `reaction_counts` ([`ReactionCountsDto`](/api/schemas/reaction-counts-dto/) or null, may be omitted)

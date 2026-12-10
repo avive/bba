@@ -18,14 +18,16 @@ use crate::{
 };
 use bba_crypto::{
     canonical_bounty_action_bytes, canonical_inner_market_payload_bytes,
-    canonical_market_action_bytes, id_hash32, PqHpkeBox, PROTOCOL_VERSION,
+    canonical_market_action_bytes, canonical_market_create_v2_bytes,
+    canonical_rfq_create_v2_bytes, geo_deg_to_e6, id_hash32, random_bytes, MarketCreateV2SignInput,
+    PqHpkeBox, RfqCreateV2SignInput, PROTOCOL_VERSION,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, BountySurface, BountyViewDto,
     CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto,
     CreateSavedSearchDto, ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto,
     MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
-    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
+    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -46,6 +48,15 @@ fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Resul
     if let Some(loc) = view.location_label.as_deref() {
         view.location_label = Some(frame_untrusted_field(&format!("{src}:location"), loc)?);
     }
+    if let Some(r) = view.region.as_deref() {
+        view.region = Some(frame_untrusted_field(&format!("{src}:region"), r)?);
+    }
+    if let Some(c) = view.city.as_deref() {
+        view.city = Some(frame_untrusted_field(&format!("{src}:city"), c)?);
+    }
+    if let Some(n) = view.neighborhood.as_deref() {
+        view.neighborhood = Some(frame_untrusted_field(&format!("{src}:neighborhood"), n)?);
+    }
     let mut framed_attrs = BTreeMap::new();
     for (k, v) in view.attributes {
         let fk = frame_untrusted_field(&format!("{src}:attr_key"), &k)?;
@@ -63,7 +74,37 @@ fn frame_rfq_view(mut view: RfqViewDto, unsafe_raw: bool) -> Result<RfqViewDto, 
     let src = view.rfq_id.clone();
     view.title = frame_untrusted_field(&format!("{src}:title"), &view.title)?;
     view.markdown_body = frame_untrusted_field(&format!("{src}:body"), &view.markdown_body)?;
+    if let Some(r) = view.region.as_deref() {
+        view.region = Some(frame_untrusted_field(&format!("{src}:region"), r)?);
+    }
+    if let Some(c) = view.city.as_deref() {
+        view.city = Some(frame_untrusted_field(&format!("{src}:city"), c)?);
+    }
+    if let Some(n) = view.neighborhood.as_deref() {
+        view.neighborhood = Some(frame_untrusted_field(&format!("{src}:neighborhood"), n)?);
+    }
     Ok(view)
+}
+
+fn parse_bool_flag(raw: &str, flag_name: &str) -> Result<bool, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(bad_input(format!(
+            "invalid {flag_name} value `{other}` (expected true or false)"
+        ))),
+    }
+}
+
+fn sanitize_and_dlp_opt_place(raw: Option<String>) -> Result<Option<String>, CliError> {
+    match raw {
+        Some(v) => {
+            let clean = sanitize_pure_text(&v)?;
+            scan_outbound_dlp(&clean)?;
+            Ok(Some(clean))
+        }
+        None => Ok(None),
+    }
 }
 
 fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<BountyViewDto, CliError> {
@@ -117,6 +158,10 @@ async fn cmd_market_post(
     let mut lon: Option<f64> = None;
     let mut remote = false;
     let mut location_label: Option<String> = None;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -136,6 +181,10 @@ async fn cmd_market_post(
             Long("lat") => lat = Some(next_parse(parser)?),
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("location") => location_label = Some(next_str(parser)?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
             Long("remote") => remote = true,
             other => {
                 return Err(bad_input(format!(
@@ -150,46 +199,98 @@ async fn cmd_market_post(
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_title)?;
     scan_outbound_dlp(&clean_body)?;
-    let clean_location = match location_label {
-        Some(raw) => {
-            let clean = sanitize_pure_text(&raw)?;
-            scan_outbound_dlp(&clean)?;
-            Some(clean)
-        }
-        None => None,
-    };
+    let clean_location = sanitize_and_dlp_opt_place(location_label)?;
+    let clean_country = sanitize_and_dlp_opt_place(country)?;
+    let clean_region = sanitize_and_dlp_opt_place(region)?;
+    let clean_city = sanitize_and_dlp_opt_place(city)?;
+    let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let sign_payload = format!("{}\n{}\n{}", section.as_slug(), clean_title, clean_body);
-    let sign_bytes = canonical_market_action_bytes(
-        PROTOCOL_VERSION,
-        CipherSuiteId::MlDsa87,
-        "create_listing",
-        0,
-        sign_payload.as_bytes(),
-    );
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let has_place = clean_country.is_some()
+        || clean_region.is_some()
+        || clean_city.is_some()
+        || clean_neighborhood.is_some();
+    let currency = "USD".to_string();
+    let tags = Vec::new();
+    let attributes = BTreeMap::new();
+    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if has_place {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let client_nonce = random_bytes::<16>()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let sign_bytes = canonical_market_create_v2_bytes(&MarketCreateV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            section,
+            title: &clean_title,
+            markdown_body: &clean_body,
+            price_cents,
+            currency: &currency,
+            remote,
+            location_label: clean_location.as_deref(),
+            country: clean_country.as_deref(),
+            region: clean_region.as_deref(),
+            city: clean_city.as_deref(),
+            neighborhood: clean_neighborhood.as_deref(),
+            lat_e6: lat.map(geo_deg_to_e6),
+            lon_e6: lon.map(geo_deg_to_e6),
+            tags: &tags,
+            attributes: &attributes,
+            grounding: None,
+            signed_at_ms: ts,
+            client_nonce: &client_nonce,
+        });
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (
+            WIRE_PROTOCOL_VERSION_V2,
+            Some(ts),
+            Some(b64_encode(&client_nonce)),
+            sig,
+        )
+    } else {
+        let sign_payload = format!("{}\n{}\n{}", section.as_slug(), clean_title, clean_body);
+        let sign_bytes = canonical_market_action_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            "create_listing",
+            0,
+            sign_payload.as_bytes(),
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (PROTOCOL_VERSION, None, None, sig)
+    };
 
     let req = CreateMarketListingDto {
-        protocol_version: PROTOCOL_VERSION,
+        protocol_version,
         signature_suite: CipherSuiteId::MlDsa87,
         section,
         title: clean_title,
         markdown_body: clean_body,
         price_cents,
-        currency: "USD".into(),
+        currency,
         remote,
         location_label: clean_location,
+        country: clean_country,
+        region: clean_region,
+        city: clean_city,
+        neighborhood: clean_neighborhood,
         lat,
         lon,
-        tags: Vec::new(),
-        attributes: BTreeMap::new(),
+        tags,
+        attributes,
         grounding: None,
+        signed_at_ms,
+        client_nonce_b64,
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::new(&opts.server_url);
@@ -213,6 +314,11 @@ async fn cmd_market_search(
     let mut q = String::new();
     let mut section: Option<String> = None;
     let mut max_price: Option<u64> = None;
+    let mut remote: Option<bool> = None;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
     let mut lat: Option<f64> = None;
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
@@ -227,6 +333,11 @@ async fn cmd_market_search(
             Long("query") => q = next_str(parser)?,
             Long("section") => section = Some(next_str(parser)?),
             Long("max-price-cents") => max_price = Some(next_parse(parser)?),
+            Long("remote") => remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
             Long("lat") => lat = Some(next_parse(parser)?),
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
@@ -245,8 +356,31 @@ async fn cmd_market_search(
     if let Some(p) = max_price {
         path.push_str(&format!("&max_price_cents={p}"));
     }
-    if let (Some(la), Some(lo), Some(r)) = (lat, lon, radius_km) {
-        path.push_str(&format!("&lat={la}&lon={lo}&radius_km={r}"));
+    if let Some(rem) = remote {
+        path.push_str(&format!("&remote={rem}"));
+    }
+    if let Some(cc) = country {
+        path.push_str(&format!("&country={}", percent_encode(&cc)));
+    }
+    if let Some(r) = region {
+        path.push_str(&format!("&region={}", percent_encode(&r)));
+    }
+    if let Some(c) = city {
+        path.push_str(&format!("&city={}", percent_encode(&c)));
+    }
+    if let Some(n) = neighborhood {
+        path.push_str(&format!("&neighborhood={}", percent_encode(&n)));
+    }
+    // Forward coordinate parameters individually so partial coords are rejected with
+    // `400 INVALID_INPUT` by the server instead of silently widening the search.
+    if let Some(la) = lat {
+        path.push_str(&format!("&lat={la}"));
+    }
+    if let Some(lo) = lon {
+        path.push_str(&format!("&lon={lo}"));
+    }
+    if let Some(r) = radius_km {
+        path.push_str(&format!("&radius_km={r}"));
     }
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
@@ -356,16 +490,85 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     };
     match action.to_string_lossy().as_ref() {
         "list" => {
+            let mut section: Option<String> = None;
+            let mut remote: Option<bool> = None;
+            let mut country: Option<String> = None;
+            let mut region: Option<String> = None;
+            let mut city: Option<String> = None;
+            let mut neighborhood: Option<String> = None;
+            let mut lat: Option<f64> = None;
+            let mut lon: Option<f64> = None;
+            let mut radius_km: Option<f64> = None;
+            let mut max_budget_cents: Option<u64> = None;
+            let mut limit: Option<usize> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
                     apply_global_flag(opts, gf, parser)?;
                     continue;
                 }
-                return Err(bad_input(format!("unexpected option to rfq list: {arg:?}")));
+                match arg {
+                    Long("section") => section = Some(next_str(parser)?),
+                    Long("remote") => {
+                        remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?);
+                    }
+                    Long("country") => country = Some(next_str(parser)?),
+                    Long("region") => region = Some(next_str(parser)?),
+                    Long("city") => city = Some(next_str(parser)?),
+                    Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+                    Long("lat") => lat = Some(next_parse(parser)?),
+                    Long("lon") => lon = Some(next_parse(parser)?),
+                    Long("radius-km") => radius_km = Some(next_parse(parser)?),
+                    Long("max-budget-cents") => max_budget_cents = Some(next_parse(parser)?),
+                    Long("limit") => limit = Some(next_parse(parser)?),
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to rfq list: {other:?}"
+                        )));
+                    }
+                }
             }
+            let mut params: Vec<String> = Vec::new();
+            if let Some(s) = section {
+                params.push(format!("section={}", percent_encode(&s)));
+            }
+            if let Some(rem) = remote {
+                params.push(format!("remote={rem}"));
+            }
+            if let Some(cc) = country {
+                params.push(format!("country={}", percent_encode(&cc)));
+            }
+            if let Some(r) = region {
+                params.push(format!("region={}", percent_encode(&r)));
+            }
+            if let Some(c) = city {
+                params.push(format!("city={}", percent_encode(&c)));
+            }
+            if let Some(n) = neighborhood {
+                params.push(format!("neighborhood={}", percent_encode(&n)));
+            }
+            if let Some(la) = lat {
+                params.push(format!("lat={la}"));
+            }
+            if let Some(lo) = lon {
+                params.push(format!("lon={lo}"));
+            }
+            if let Some(rad) = radius_km {
+                params.push(format!("radius_km={rad}"));
+            }
+            if let Some(b) = max_budget_cents {
+                params.push(format!("max_budget_cents={b}"));
+            }
+            if let Some(l) = limit {
+                params.push(format!("limit={l}"));
+            }
+            let path = if params.is_empty() {
+                "/v1/rfqs".to_string()
+            } else {
+                format!("/v1/rfqs?{}", params.join("&"))
+            };
             let client = BbaHttpClient::new(&opts.server_url);
-            let rfqs: Vec<RfqViewDto> = client.get_json("/v1/rfqs", None).await?;
+            let rfqs: Vec<RfqViewDto> = client.get_json(&path, None).await?;
             let mut framed = Vec::with_capacity(rfqs.len());
             for r in rfqs {
                 framed.push(frame_rfq_view(r, opts.unsafe_raw)?);
@@ -381,6 +584,14 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut title: Option<String> = None;
             let mut body: Option<String> = None;
             let mut max_budget: Option<u64> = None;
+            let mut remote = true;
+            let mut country: Option<String> = None;
+            let mut region: Option<String> = None;
+            let mut city: Option<String> = None;
+            let mut neighborhood: Option<String> = None;
+            let mut lat: Option<f64> = None;
+            let mut lon: Option<f64> = None;
+            let mut radius_km: Option<u32> = None;
             let mut max_quotes: u32 = 10;
             let mut suite_override: Option<CipherSuiteId> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -398,6 +609,16 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("title") => title = Some(next_str(parser)?),
                     Long("body") => body = Some(next_str(parser)?),
                     Long("max-budget-cents") => max_budget = Some(next_parse(parser)?),
+                    Long("remote") => {
+                        remote = parse_bool_flag(&next_str(parser)?, "--remote")?;
+                    }
+                    Long("country") => country = Some(next_str(parser)?),
+                    Long("region") => region = Some(next_str(parser)?),
+                    Long("city") => city = Some(next_str(parser)?),
+                    Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+                    Long("lat") => lat = Some(next_parse(parser)?),
+                    Long("lon") => lon = Some(next_parse(parser)?),
+                    Long("radius-km") => radius_km = Some(next_parse(parser)?),
                     Long("max-quotes") => max_quotes = next_parse(parser)?,
                     Long("suite") => {
                         let raw = next_str(parser)?;
@@ -414,6 +635,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let body = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
             scan_outbound_dlp(&title)?;
             scan_outbound_dlp(&body)?;
+            let clean_country = sanitize_and_dlp_opt_place(country)?;
+            let clean_region = sanitize_and_dlp_opt_place(region)?;
+            let clean_city = sanitize_and_dlp_opt_place(city)?;
+            let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let rfq_suite = suite_override.unwrap_or(ks.device.hpke_suite);
@@ -458,42 +683,91 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             }
             ks = updated_ks;
 
-            let sign_payload = format!(
-                "{}\n{}\n{}\n{}\n{}",
-                section.as_slug(),
-                title,
-                body,
-                rfq_suite as u16,
-                rfq_hpke_pubkey_b64
-            );
-            let sign_bytes = canonical_market_action_bytes(
-                PROTOCOL_VERSION,
-                CipherSuiteId::MlDsa87,
-                "create_rfq",
-                0,
-                sign_payload.as_bytes(),
-            );
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let has_place = clean_country.is_some()
+                || clean_region.is_some()
+                || clean_city.is_some()
+                || clean_neighborhood.is_some();
+            let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if has_place {
+                let client_nonce = random_bytes::<16>()
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                let sign_bytes = canonical_rfq_create_v2_bytes(&RfqCreateV2SignInput {
+                    suite: CipherSuiteId::MlDsa87,
+                    section,
+                    title: &title,
+                    markdown_body: &body,
+                    max_budget_cents: max_budget,
+                    remote,
+                    country: clean_country.as_deref(),
+                    region: clean_region.as_deref(),
+                    city: clean_city.as_deref(),
+                    neighborhood: clean_neighborhood.as_deref(),
+                    lat_e6: lat.map(geo_deg_to_e6),
+                    lon_e6: lon.map(geo_deg_to_e6),
+                    radius_km,
+                    min_seller_rep: 0,
+                    max_quotes,
+                    rfq_hpke_suite: rfq_suite,
+                    rfq_hpke_pubkey: ephem_pk.as_slice(),
+                    ttl_secs: None,
+                    signed_at_ms: now_ms,
+                    client_nonce: &client_nonce,
+                });
+                let sig = ks
+                    .device_signer()
+                    .map_err(keystore_err)?
+                    .sign_bytes(&sign_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                (
+                    WIRE_PROTOCOL_VERSION_V2,
+                    Some(now_ms),
+                    Some(b64_encode(&client_nonce)),
+                    sig,
+                )
+            } else {
+                let sign_payload = format!(
+                    "{}\n{}\n{}\n{}\n{}",
+                    section.as_slug(),
+                    title,
+                    body,
+                    rfq_suite as u16,
+                    rfq_hpke_pubkey_b64
+                );
+                let sign_bytes = canonical_market_action_bytes(
+                    PROTOCOL_VERSION,
+                    CipherSuiteId::MlDsa87,
+                    "create_rfq",
+                    0,
+                    sign_payload.as_bytes(),
+                );
+                let sig = ks
+                    .device_signer()
+                    .map_err(keystore_err)?
+                    .sign_bytes(&sign_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                (PROTOCOL_VERSION, None, None, sig)
+            };
             let req = CreateRfqDto {
-                protocol_version: PROTOCOL_VERSION,
+                protocol_version,
                 signature_suite: CipherSuiteId::MlDsa87,
                 section,
                 title,
                 markdown_body: body,
                 max_budget_cents: max_budget,
-                remote: true,
-                lat: None,
-                lon: None,
-                radius_km: None,
+                remote,
+                country: clean_country,
+                region: clean_region,
+                city: clean_city,
+                neighborhood: clean_neighborhood,
+                lat,
+                lon,
+                radius_km,
                 min_seller_rep: 0,
                 max_quotes,
                 rfq_hpke_suite: rfq_suite,
                 rfq_hpke_pubkey_b64,
                 ttl_secs: None,
+                signed_at_ms,
+                client_nonce_b64,
                 signature_b64: b64_encode(&sig),
             };
             let client = BbaHttpClient::new(&opts.server_url);
@@ -703,6 +977,11 @@ pub async fn cmd_saved_search(
             let mut section = MarketSection::ForSale;
             let mut keyword = String::new();
             let mut max_price_cents: Option<u64> = None;
+            let mut remote: Option<bool> = None;
+            let mut country: Option<String> = None;
+            let mut region: Option<String> = None;
+            let mut city: Option<String> = None;
+            let mut neighborhood: Option<String> = None;
             let mut lat: Option<f64> = None;
             let mut lon: Option<f64> = None;
             let mut radius_km: Option<u32> = None;
@@ -720,6 +999,13 @@ pub async fn cmd_saved_search(
                     }
                     Long("keyword") => keyword = next_str(parser)?,
                     Long("max-price-cents") => max_price_cents = Some(next_parse(parser)?),
+                    Long("remote") => {
+                        remote = Some(parse_bool_flag(&next_str(parser)?, "--remote")?);
+                    }
+                    Long("country") => country = Some(next_str(parser)?),
+                    Long("region") => region = Some(next_str(parser)?),
+                    Long("city") => city = Some(next_str(parser)?),
+                    Long("neighborhood") => neighborhood = Some(next_str(parser)?),
                     Long("lat") => lat = Some(next_parse(parser)?),
                     Long("lon") => lon = Some(next_parse(parser)?),
                     Long("radius-km") => radius_km = Some(next_parse(parser)?),
@@ -732,6 +1018,10 @@ pub async fn cmd_saved_search(
             }
             let clean_keyword = sanitize_pure_text(&keyword)?;
             scan_outbound_dlp(&clean_keyword)?;
+            let clean_country = sanitize_and_dlp_opt_place(country)?;
+            let clean_region = sanitize_and_dlp_opt_place(region)?;
+            let clean_city = sanitize_and_dlp_opt_place(city)?;
+            let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
@@ -742,6 +1032,11 @@ pub async fn cmd_saved_search(
                         section,
                         keyword: clean_keyword,
                         max_price_cents,
+                        remote,
+                        country: clean_country,
+                        region: clean_region,
+                        city: clean_city,
+                        neighborhood: clean_neighborhood,
                         lat,
                         lon,
                         radius_km,

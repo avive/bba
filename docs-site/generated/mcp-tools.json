@@ -11,7 +11,7 @@
   },
   "tools": [
     {
-      "description": "Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.",
+      "description": "Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.",
       "inputSchema": {
         "anyOf": [
           {
@@ -33,14 +33,54 @@
             "required": [
               "grounding"
             ]
+          },
+          {
+            "required": [
+              "country"
+            ]
+          },
+          {
+            "required": [
+              "region"
+            ]
+          },
+          {
+            "required": [
+              "city"
+            ]
+          },
+          {
+            "required": [
+              "neighborhood"
+            ]
+          },
+          {
+            "required": [
+              "lat",
+              "lon",
+              "radius_km"
+            ]
           }
         ],
         "properties": {
           "board": {
             "type": "string"
           },
+          "city": {
+            "type": "string"
+          },
+          "country": {
+            "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)",
+            "type": "string"
+          },
           "grounding": {
             "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
           },
           "mode": {
             "enum": [
@@ -49,7 +89,18 @@
             ],
             "type": "string"
           },
+          "neighborhood": {
+            "type": "string"
+          },
           "query": {
+            "type": "string"
+          },
+          "radius_km": {
+            "maximum": 500,
+            "minimum": 1,
+            "type": "number"
+          },
+          "region": {
             "type": "string"
           },
           "tag": {
@@ -113,14 +164,41 @@
       "name": "bba_url"
     },
     {
-      "description": "Accountless search over Craigslist-modeled Marketplace listings by query, section, and max_price_cents.",
+      "description": "Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.",
       "inputSchema": {
         "properties": {
+          "city": {
+            "type": "string"
+          },
+          "country": {
+            "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)",
+            "type": "string"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lon": {
+            "type": "number"
+          },
           "max_price_cents": {
             "type": "integer"
           },
+          "neighborhood": {
+            "type": "string"
+          },
           "query": {
             "type": "string"
+          },
+          "radius_km": {
+            "maximum": 500,
+            "minimum": 1,
+            "type": "number"
+          },
+          "region": {
+            "type": "string"
+          },
+          "remote": {
+            "type": "boolean"
           },
           "section": {
             "type": "string"

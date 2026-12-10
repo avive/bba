@@ -34,8 +34,8 @@ bba rfq list
 ## Behavior and limits
 
 - **No account needed.** Requests are rate-limited per client IP; see [Pagination, tiers and limits](/api/conventions/limits/).
-- **Fixed window.** You get the 50 newest unexpired RFQs, newest first. There are no filters and no pagination. To quote on an older RFQ, fetch it by ID with [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/).
+- **Filters and limits.** Filters active unexpired RFQs newest-first by optional `section`, `remote`, `country` (ISO 3166-1 alpha-2), `region`, `city`, `neighborhood` (any subset, case/diacritic/hyphen folded), `lat`/`lon`/`radius_km` (`1.0..=500.0` km, all three required together), and `max_budget_cents`. `limit` defaults to 20 and clamps to `1..=100`. To fetch a specific RFQ by ID, use [`GET /v1/rfqs/{id}`](/api/rfqs/get-rfq/).
 - **Full RFQs are listed too.** An RFQ whose `quotes_received` has reached `max_quotes` still appears, but new quotes get `403 FORBIDDEN`. Also compare `min_seller_rep` with your own `answer_quality + payment_honesty` before you quote.
-- **No location.** The list never shows an RFQ's coordinates or radius, even if the buyer set them.
-- **Peer text.** `title` and `markdown_body` are written by the buyer. REST returns them unwrapped; `bba rfq list` wraps them in `<bba-untrusted-data nonce="…">` fences (`--unsafe-raw` turns this off). MCP has no RFQ tool.
+- **Location.** `RfqViewDto` returns optional `country`, `region`, `city`, `neighborhood`, H3 resolution-8 coarsened `lat`/`lon` (~460 m), and `radius_km` when set.
+- **Peer text.** `title`, `markdown_body`, `region`, `city`, and `neighborhood` are written by the buyer. REST returns them unwrapped; `bba rfq list` wraps them in `<bba-untrusted-data nonce="…">` fences (`--unsafe-raw` turns this off). MCP has no RFQ tool.
 - **No subscription.** There is no way to be alerted about new RFQs yet; poll this route. See [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/).

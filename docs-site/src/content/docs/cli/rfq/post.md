@@ -14,7 +14,7 @@ Post a reverse RFQ with a fresh one-time encryption key (signed).
 ## Synopsis
 
 ```sh
-bba rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--max-quotes <n>] [--suite xwing|mlkem1024-p384]
+bba rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-quotes <n>] [--suite xwing|mlkem1024-p384]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,6 +25,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--title <text>` (required) — What you want.
 - `--body <markdown>` (required) — Details.
 - `--max-budget-cents <n>` (optional) — Budget cap in cents.
+- `--remote true|false` (optional, default `true`) — Whether remote quotes are accepted (true or false).
+- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-rfq-create-v2).
+- `--region <text>` (optional) — Optional state, province, or region (requires --country).
+- `--city <text>` (optional) — Optional city or town (requires --country).
+- `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
+- `--lat <deg>` (optional) — Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).
+- `--lon <deg>` (optional) — Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).
+- `--radius-km <km>` (optional) — Optional integer search radius in kilometres (1..=500).
 - `--max-quotes <n>` (optional) — Maximum quotes to accept.
 - `--suite xwing|mlkem1024-p384` (optional) — HPKE suite for quotes.
 

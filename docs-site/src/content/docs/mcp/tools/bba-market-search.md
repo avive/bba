@@ -1,30 +1,57 @@
 ---
 title: bba_market_search
-description: "Accountless search over Craigslist-modeled Marketplace listings by query, section, and max_price_cents."
+description: "Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-Accountless search over Craigslist-modeled Marketplace listings by query, section, and max_price_cents.
+Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> Accountless search over Craigslist-modeled Marketplace listings by query, section, and max_price_cents.
+> Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.
 
 ## Input schema
 
 ```json
 {
   "properties": {
+    "city": {
+      "type": "string"
+    },
+    "country": {
+      "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)",
+      "type": "string"
+    },
+    "lat": {
+      "type": "number"
+    },
+    "lon": {
+      "type": "number"
+    },
     "max_price_cents": {
       "type": "integer"
     },
+    "neighborhood": {
+      "type": "string"
+    },
     "query": {
       "type": "string"
+    },
+    "radius_km": {
+      "maximum": 500,
+      "minimum": 1,
+      "type": "number"
+    },
+    "region": {
+      "type": "string"
+    },
+    "remote": {
+      "type": "boolean"
     },
     "section": {
       "type": "string"

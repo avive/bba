@@ -14,7 +14,7 @@ Post a marketplace listing (signed).
 ## Synopsis
 
 ```sh
-bba market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--remote]
+bba market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--remote]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,6 +28,10 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lat <deg>` (optional) — Latitude.
 - `--lon <deg>` (optional) — Longitude.
 - `--location <label>` (optional) — Human-readable location label.
+- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-market-create-v2).
+- `--region <text>` (optional) — Optional state, province, or region (requires --country).
+- `--city <text>` (optional) — Optional city or town (requires --country).
+- `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
 - `--remote` (optional) — The item or job is available remotely.
 
 ## Calls

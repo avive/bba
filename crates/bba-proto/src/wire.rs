@@ -233,6 +233,25 @@ pub struct CreatePostRequestDto {
     #[serde(default)]
     pub require_lived_or_verified: bool,
     pub canonical_url: Option<String>,
+    /// Optional WGS-84 latitude (paired with `lon`, coarsened to H3 Res 8 ~460 m). Setting any
+    /// geo or place field requires `protocol_version = 2` signed under `bba-board-post-geo-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    /// Optional WGS-84 longitude (paired with `lat`, coarsened to H3 Res 8 ~460 m).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
+    /// Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Optional state, province, or administrative region (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Optional city or town name (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// Optional neighborhood, borough, or district (requires `country` and `city`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
     /// Structured poll answer choices (`2..=12` distinct non-empty strings, `<= 200 B` each
     /// post-NFKC). Required when `kind == "poll"`, forbidden on other post kinds; setting this
     /// requires `protocol_version = 2` under `bba-board-post-v2`.
@@ -274,6 +293,12 @@ impl Default for CreatePostRequestDto {
             grounding: GroundingKind::SynthesisOnly,
             require_lived_or_verified: false,
             canonical_url: None,
+            lat: None,
+            lon: None,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
             poll_choices: None,
             poll_closes_at_ms: None,
             blind_until_ms: None,
@@ -355,7 +380,7 @@ pub struct ReactionCountsDto {
 
 /// Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested.
 /// Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct FactsOnlyProjectionDto {
     /// Author account creation timestamp (`None` if the author record is absent).
@@ -379,6 +404,15 @@ pub struct FactsOnlyProjectionDto {
     pub canonical_url_host: Option<String>,
     /// Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.
     pub canonical_url_sha384_hex: Option<String>,
+    /// Closed-set ISO 3166-1 alpha-2 country code (omits author-chosen region/city/neighborhood strings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// H3 Resolution 8 (~460 m) coarsened latitude when the post is geo-tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    /// H3 Resolution 8 (~460 m) coarsened longitude when the post is geo-tagged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction_counts: Option<ReactionCountsDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,6 +440,18 @@ pub struct PostViewDto {
     pub tags: Vec<String>,
     pub grounding: GroundingKind,
     pub canonical_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
     pub created_at_ms: u64,
     pub last_verified_ms: u64,
     pub edited: bool,

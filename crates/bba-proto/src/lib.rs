@@ -6,6 +6,7 @@
 pub mod docs;
 pub mod domain;
 pub mod error;
+pub mod geo;
 pub mod id;
 pub mod market;
 pub mod mcp_catalog;
@@ -18,6 +19,7 @@ pub mod wire_responses;
 
 pub use domain::*;
 pub use error::*;
+pub use geo::*;
 pub use id::*;
 pub use market::*;
 pub use mcp_catalog::*;

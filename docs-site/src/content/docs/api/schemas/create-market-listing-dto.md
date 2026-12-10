@@ -16,18 +16,24 @@ source: generated
 As sent by the client:
 
 - `attributes` (object of string, optional, default `{}`)
+- `city` (string or null, optional) — Optional city or town name (requires `country`).
+- `client_nonce_b64` (string or null, optional)
+- `country` (string or null, optional) — Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured place field requires `protocol_version = 2` signed under `bba-market-create-v2`.
 - `currency` (string, optional, default `"USD"`)
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/) or null, optional)
 - `lat` (number or null, optional)
 - `location_label` (string or null, optional)
 - `lon` (number or null, optional)
 - `markdown_body` (string, required)
+- `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
 - `price_cents` (integer or null, optional)
 - `protocol_version` (integer, optional, default `1`)
+- `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)
 - `section` ([`MarketSection`](/api/schemas/market-section/), required)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer or null, optional)
 - `tags` (array of string, optional, default `[]`)
 - `title` (string, required)
 

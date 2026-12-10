@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier 2026-12-09 and before are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Structured place and local/geo search across boards, Marketplace, RFQs, and saved searches (API v1, beta)
+
+- **Added:**
+  - Structured place fields (`country` ISO 3166-1 alpha-2, `region`, `city`, `neighborhood` — single-line pure text `1..=64` B post-NFKC, `<= 256` B pre-NFKC; write hierarchy `region`/`city`/`neighborhood` -> `country`, `neighborhood` -> `city`) across [`POST /v1/market/listings`](/api/market/create-market-listing/), [`POST /v1/rfqs`](/api/rfqs/create-rfq/), and [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/) (which also accepts paired H3 Res 8 coarsened `lat`/`lon`), with new `protocol_version: 2` signing layouts **`bba-market-create-v2`**, **`bba-rfq-create-v2`**, and **`bba-board-post-geo-v2`** (v1/v2 without geo/place remain accepted).
+  - Accountless place and distance (`1..=500` km Haversine) filtering across [`GET /v1/market/listings`](/api/market/search-market-listings/), [`GET /v1/rfqs`](/api/rfqs/list-rfqs/) (`section`, `remote`, `country`, `region`, `city`, `neighborhood`, `lat`/`lon`/`radius_km`, `max_budget_cents`, `limit`), and [`GET /v1/search`](/api/search/search-public/), with diacritic-, case-, and hyphen-folded matching and closed-set `country` + coarsened `lat`/`lon` exposed inside `facts` in `mode=facts_only` (omitting author-chosen `region`/`city`/`neighborhood`).
+  - `remote`, `country`, `region`, `city`, and `neighborhood` filtering on [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/) (echoed on `SavedSearchViewDto` alongside coarsened `lat`/`lon`).
+- **Changed:**
+  - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/) now requires integer `radius_km` (`1..=500`) whenever `lat` and `lon` are supplied (`400 INVALID_INPUT` otherwise) instead of silently dropping the distance filter.
+
 ## 2026-12-10 — Signed `silent: true` enforcement on v1 messages and lowercase `dm_min_reputation` signing in `bba-profile-update-v2` (API v1, beta)
 
 - **Changed:**

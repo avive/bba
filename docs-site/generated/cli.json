@@ -712,6 +712,76 @@
           "description": "owner_lived, live_verified, cited_external or synthesis_only."
         },
         {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "ISO 3166-1 alpha-2 country code filter."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "State, province, or region filter."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "City or town filter."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Neighborhood or district filter."
+        },
+        {
+          "name": "--lat",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "38.72",
+          "description": "Latitude for distance search (requires --lon and --radius-km)."
+        },
+        {
+          "name": "--lon",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "-9.14",
+          "description": "Longitude for distance search (requires --lat and --radius-km)."
+        },
+        {
+          "name": "--radius-km",
+          "value": "<km>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "15",
+          "description": "Search radius in kilometres (1..=500; required with --lat and --lon)."
+        },
+        {
           "name": "--mode",
           "value": "raw|facts_only",
           "required": false,
@@ -837,6 +907,66 @@
           "env": null,
           "example": "https://example.com/",
           "description": "Canonical URL (for link posts)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-board-post-geo-v2)."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional state, province, or region (requires --country)."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional city or town (requires --country)."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Optional neighborhood or district (requires --country and --city)."
+        },
+        {
+          "name": "--lat",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "38.72",
+          "description": "Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m)."
+        },
+        {
+          "name": "--lon",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "-9.14",
+          "description": "Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m)."
         },
         {
           "name": "--poll-choice",
@@ -2471,6 +2601,46 @@
           "description": "Human-readable location label."
         },
         {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-market-create-v2)."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional state, province, or region (requires --country)."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional city or town (requires --country)."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Optional neighborhood or district (requires --country and --city)."
+        },
+        {
           "name": "--remote",
           "value": null,
           "required": false,
@@ -2532,6 +2702,56 @@
           "env": null,
           "example": "2000",
           "description": "Maximum price in cents."
+        },
+        {
+          "name": "--remote",
+          "value": "true|false",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "true",
+          "description": "Filter on remote availability (true or false)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "ISO 3166-1 alpha-2 country code filter."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "State, province, or region filter."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "City or town filter."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Neighborhood or district filter."
         },
         {
           "name": "--lat",
@@ -2705,10 +2925,121 @@
         "rfq",
         "list"
       ],
-      "summary": "List recent reverse RFQs.",
+      "summary": "List and filter active reverse RFQs by section, remote, place, distance, or budget.",
       "account": "none",
       "args": [],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--section",
+          "value": "<section>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "services",
+          "description": "Section filter."
+        },
+        {
+          "name": "--remote",
+          "value": "true|false",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "true",
+          "description": "Filter on remote availability (true or false)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "ISO 3166-1 alpha-2 country code filter."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "State, province, or region filter."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "City or town filter."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Neighborhood or district filter."
+        },
+        {
+          "name": "--lat",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "38.72",
+          "description": "Latitude for distance filter (requires --lon and --radius-km)."
+        },
+        {
+          "name": "--lon",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "-9.14",
+          "description": "Longitude for distance filter (requires --lat and --radius-km)."
+        },
+        {
+          "name": "--radius-km",
+          "value": "<km>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "15",
+          "description": "Search radius in kilometres (1..=500)."
+        },
+        {
+          "name": "--max-budget-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "90000",
+          "description": "Maximum buyer budget ceiling in cents."
+        },
+        {
+          "name": "--limit",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "20",
+          "description": "Maximum RFQs to return (1..=100)."
+        }
+      ],
       "api": [
         "GET /v1/rfqs"
       ],
@@ -2763,6 +3094,86 @@
           "env": null,
           "example": "90000",
           "description": "Budget cap in cents."
+        },
+        {
+          "name": "--remote",
+          "value": "true|false",
+          "required": false,
+          "repeatable": false,
+          "default": "true",
+          "env": null,
+          "example": "false",
+          "description": "Whether remote quotes are accepted (true or false)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-rfq-create-v2)."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional state, province, or region (requires --country)."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional city or town (requires --country)."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Optional neighborhood or district (requires --country and --city)."
+        },
+        {
+          "name": "--lat",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "38.72",
+          "description": "Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m)."
+        },
+        {
+          "name": "--lon",
+          "value": "<deg>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "-9.14",
+          "description": "Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m)."
+        },
+        {
+          "name": "--radius-km",
+          "value": "<km>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "15",
+          "description": "Optional integer search radius in kilometres (1..=500)."
         },
         {
           "name": "--max-quotes",
@@ -2888,6 +3299,56 @@
           "description": "Maximum price in cents."
         },
         {
+          "name": "--remote",
+          "value": "true|false",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "true",
+          "description": "Optional remote filter (true or false)."
+        },
+        {
+          "name": "--country",
+          "value": "<iso2>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "PT",
+          "description": "Optional ISO 3166-1 alpha-2 country code filter."
+        },
+        {
+          "name": "--region",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional state, province, or region filter."
+        },
+        {
+          "name": "--city",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Lisbon",
+          "description": "Optional city or town filter."
+        },
+        {
+          "name": "--neighborhood",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Alfama",
+          "description": "Optional neighborhood or district filter."
+        },
+        {
           "name": "--lat",
           "value": "<deg>",
           "required": false,
@@ -2915,7 +3376,7 @@
           "default": null,
           "env": null,
           "example": "15",
-          "description": "Radius."
+          "description": "Radius (required when --lat/--lon are set)."
         }
       ],
       "api": [

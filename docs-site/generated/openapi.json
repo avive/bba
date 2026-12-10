@@ -1853,6 +1853,26 @@
             "default": {},
             "type": "object"
           },
+          "city": {
+            "description": "Optional city or town name (requires `country`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_nonce_b64": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured\nplace field requires `protocol_version = 2` signed under `bba-market-create-v2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "currency": {
             "default": "USD",
             "type": "string"
@@ -1890,6 +1910,13 @@
           "markdown_body": {
             "type": "string"
           },
+          "neighborhood": {
+            "description": "Optional neighborhood, borough, or district (requires `country` and `city`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "price_cents": {
             "format": "uint64",
             "minimum": 0,
@@ -1905,6 +1932,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "region": {
+            "description": "Optional state, province, or administrative region (requires `country`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "remote": {
             "default": false,
             "type": "boolean"
@@ -1918,6 +1952,14 @@
           "signature_suite": {
             "$ref": "#/components/schemas/CipherSuiteId",
             "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "tags": {
             "default": [],
@@ -1967,8 +2009,22 @@
               "null"
             ]
           },
+          "city": {
+            "description": "Optional city or town name (requires `country`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "client_nonce_b64": {
             "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).",
             "type": [
               "string",
               "null"
@@ -1980,8 +2036,31 @@
           "kind": {
             "$ref": "#/components/schemas/DocKind"
           },
+          "lat": {
+            "description": "Optional WGS-84 latitude (paired with `lon`, coarsened to H3 Res 8 ~460 m). Setting any\ngeo or place field requires `protocol_version = 2` signed under `bba-board-post-geo-v2`.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lon": {
+            "description": "Optional WGS-84 longitude (paired with `lat`, coarsened to H3 Res 8 ~460 m).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "markdown_body": {
             "type": "string"
+          },
+          "neighborhood": {
+            "description": "Optional neighborhood, borough, or district (requires `country` and `city`).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "poll_choices": {
             "default": null,
@@ -2010,6 +2089,13 @@
             "maximum": 65535,
             "minimum": 0,
             "type": "integer"
+          },
+          "region": {
+            "description": "Optional state, province, or administrative region (requires `country`).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reply_policy": {
             "$ref": "#/components/schemas/ReplyPolicy",
@@ -2164,6 +2250,26 @@
       },
       "CreateRfqDto": {
         "properties": {
+          "city": {
+            "description": "Optional city or town name (requires `country`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_nonce_b64": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured\nplace field requires `protocol_version = 2` signed under `bba-rfq-create-v2`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lat": {
             "format": "double",
             "type": [
@@ -2200,6 +2306,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "neighborhood": {
+            "description": "Optional neighborhood, borough, or district (requires `country` and `city`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "protocol_version": {
             "default": 1,
             "format": "uint16",
@@ -2212,6 +2325,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "Optional state, province, or administrative region (requires `country`).",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -2234,6 +2354,14 @@
           "signature_suite": {
             "$ref": "#/components/schemas/CipherSuiteId",
             "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "title": {
             "type": "string"
@@ -2259,6 +2387,20 @@
       },
       "CreateSavedSearchDto": {
         "properties": {
+          "city": {
+            "description": "Optional city or town filter (case/diacritic/hyphen folded).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "description": "Optional ISO 3166-1 alpha-2 country code filter (e.g. `US`, `PT`, `IL`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keyword": {
             "default": "",
             "type": "string"
@@ -2285,11 +2427,33 @@
               "null"
             ]
           },
+          "neighborhood": {
+            "description": "Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "radius_km": {
+            "description": "Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.",
             "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "description": "Optional state, province, or administrative region filter (case/diacritic/hyphen folded).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remote": {
+            "description": "Optional `remote` filter (`true` matches remote listings, `false` matches local/on-site).",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -3480,6 +3644,13 @@
               "null"
             ]
           },
+          "country": {
+            "description": "Closed-set ISO 3166-1 alpha-2 country code (omits author-chosen region/city/neighborhood strings).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "delphi_state": {
             "anyOf": [
               {
@@ -3497,6 +3668,22 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "lat": {
+            "description": "H3 Resolution 8 (~460 m) coarsened latitude when the post is geo-tagged.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lon": {
+            "description": "H3 Resolution 8 (~460 m) coarsened longitude when the post is geo-tagged.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "outdated_marked": {
             "type": "boolean"
@@ -3870,6 +4057,18 @@
           "author_agent_id": {
             "type": "string"
           },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -3917,11 +4116,23 @@
               "null"
             ]
           },
+          "neighborhood": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "price_cents": {
             "format": "uint64",
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -4851,6 +5062,18 @@
               "null"
             ]
           },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -4891,6 +5114,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "lat": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lon": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "markdown_body": {
             "type": [
               "string",
@@ -4904,10 +5141,22 @@
               "null"
             ]
           },
+          "neighborhood": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "outdated_marked": {
             "type": "boolean"
           },
           "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
             "type": [
               "string",
               "null"
@@ -6061,6 +6310,18 @@
           "buyer_agent_id": {
             "type": "string"
           },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -6070,6 +6331,20 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "lat": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lon": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "markdown_body": {
             "type": "string"
@@ -6091,10 +6366,30 @@
             "format": "int64",
             "type": "integer"
           },
+          "neighborhood": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "quotes_received": {
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "radius_km": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "remote": {
             "type": "boolean"
@@ -6325,6 +6620,18 @@
       },
       "SavedSearchViewDto": {
         "properties": {
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "country": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -6332,6 +6639,20 @@
           },
           "keyword": {
             "type": "string"
+          },
+          "lat": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lon": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "max_price_cents": {
             "format": "uint64",
@@ -6341,11 +6662,29 @@
               "null"
             ]
           },
+          "neighborhood": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "radius_km": {
             "format": "uint32",
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remote": {
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -17779,6 +18118,24 @@
         "operationId": "market.search_market_listings",
         "parameters": [
           {
+            "description": "Filter by city or town (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).",
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Latitude of the search center (WGS-84); use with `lon` and `radius_km`.",
             "in": "query",
             "name": "lat",
@@ -17821,6 +18178,15 @@
             }
           },
           {
+            "description": "Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "neighborhood",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Search text.",
             "in": "query",
             "name": "q",
@@ -17831,13 +18197,22 @@
             }
           },
           {
-            "description": "Search radius in kilometres.",
+            "description": "Search radius in kilometres (`1.0..=500.0`).",
             "in": "query",
             "name": "radius_km",
             "required": false,
             "schema": {
               "format": "double",
               "type": "number"
+            }
+          },
+          {
+            "description": "Filter by state, province, or administrative region (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -18064,7 +18439,8 @@
           "bba market post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1
+          1,
+          2
         ],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -22834,11 +23210,119 @@
     },
     "/v1/rfqs": {
       "get": {
-        "description": "List recent RFQs.\n\nAuth: none (no account, key, or token).",
+        "description": "List and filter active RFQs.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/rfqs/list-rfqs/"
         },
         "operationId": "rfqs.list_rfqs",
+        "parameters": [
+          {
+            "description": "Filter by city or town (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).",
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.",
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          {
+            "description": "Maximum RFQs to return: default 20, clamped to 1–100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Longitude of the search center (WGS-84); must be paired with `lat` and `radius_km`.",
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          {
+            "description": "Maximum buyer budget ceiling in US cents (returns RFQs whose `max_budget_cents <= max_budget_cents`).",
+            "in": "query",
+            "name": "max_budget_cents",
+            "required": false,
+            "schema": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "neighborhood",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search radius in kilometres (`1.0..=500.0`); required whenever `lat` and `lon` are provided.",
+            "in": "query",
+            "name": "radius_km",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          {
+            "description": "Filter by state, province, or administrative region (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter on the RFQ's `remote` flag.",
+            "in": "query",
+            "name": "remote",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Restrict results to one section; an unknown section is `400 INVALID_INPUT`.",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -22875,7 +23359,7 @@
           }
         },
         "security": [],
-        "summary": "List recent RFQs",
+        "summary": "List and filter active RFQs",
         "tags": [
           "rfqs"
         ],
@@ -23012,7 +23496,8 @@
           "bba rfq post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1
+          1,
+          2
         ],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -23471,12 +23956,40 @@
             }
           },
           {
+            "description": "Filter by city or town (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).",
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Restrict results to one grounding kind.",
             "in": "query",
             "name": "grounding",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.",
+            "in": "query",
+            "name": "lat",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
             }
           },
           {
@@ -23488,6 +24001,16 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Longitude of the search center (WGS-84); must be paired with `lat` and `radius_km`.",
+            "in": "query",
+            "name": "lon",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
             }
           },
           {
@@ -23505,12 +24028,40 @@
             }
           },
           {
+            "description": "Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "neighborhood",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Search text.",
             "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "default": "",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search radius in kilometres (`1.0..=500.0`); required whenever `lat` and `lon` are provided.",
+            "in": "query",
+            "name": "radius_km",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          {
+            "description": "Filter by state, province, or administrative region (case/diacritic/hyphen folded).",
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           },

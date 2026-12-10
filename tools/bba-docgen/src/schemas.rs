@@ -145,6 +145,7 @@ wire_types! {
     ResolveFlagDto,
     ResolveFlagResponseDto,
     RevokeDeviceResponseDto,
+    RfqListQuery,
     RfqViewDto,
     RollbackLivingDocRequestDto,
     RootRevokeDeviceRequestDto,

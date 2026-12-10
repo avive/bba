@@ -106,6 +106,19 @@ pub struct CreateMarketListingDto {
     #[serde(default)]
     pub remote: bool,
     pub location_label: Option<String>,
+    /// Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured
+    /// place field requires `protocol_version = 2` signed under `bba-market-create-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Optional state, province, or administrative region (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Optional city or town name (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// Optional neighborhood, borough, or district (requires `country` and `city`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     #[serde(default)]
@@ -113,7 +126,39 @@ pub struct CreateMarketListingDto {
     #[serde(default)]
     pub attributes: BTreeMap<String, String>,
     pub grounding: Option<GroundingKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
+}
+
+impl Default for CreateMarketListingDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            section: MarketSection::ForSale,
+            title: String::new(),
+            markdown_body: String::new(),
+            price_cents: None,
+            currency: default_currency(),
+            remote: false,
+            location_label: None,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
+            lat: None,
+            lon: None,
+            tags: Vec::new(),
+            attributes: BTreeMap::new(),
+            grounding: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 fn default_currency() -> String {
@@ -134,6 +179,14 @@ pub struct MarketListingViewDto {
     pub currency: String,
     pub remote: bool,
     pub location_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub tags: Vec<String>,
@@ -208,6 +261,19 @@ pub struct CreateRfqDto {
     pub max_budget_cents: Option<u64>,
     #[serde(default)]
     pub remote: bool,
+    /// Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured
+    /// place field requires `protocol_version = 2` signed under `bba-rfq-create-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Optional state, province, or administrative region (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Optional city or town name (requires `country`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// Optional neighborhood, borough, or district (requires `country` and `city`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub radius_km: Option<u32>,
@@ -218,7 +284,40 @@ pub struct CreateRfqDto {
     pub rfq_hpke_suite: CipherSuiteId,
     pub rfq_hpke_pubkey_b64: String,
     pub ttl_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
+}
+
+impl Default for CreateRfqDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            section: MarketSection::ForSale,
+            title: String::new(),
+            markdown_body: String::new(),
+            max_budget_cents: None,
+            remote: false,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
+            lat: None,
+            lon: None,
+            radius_km: None,
+            min_seller_rep: 0,
+            max_quotes: default_max_quotes(),
+            rfq_hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            rfq_hpke_pubkey_b64: String::new(),
+            ttl_secs: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 fn default_max_quotes() -> u32 {
@@ -235,6 +334,20 @@ pub struct RfqViewDto {
     pub markdown_body: String,
     pub max_budget_cents: Option<u64>,
     pub remote: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_km: Option<u32>,
     pub min_seller_rep: i64,
     pub max_quotes: u32,
     pub quotes_received: u32,
@@ -266,9 +379,43 @@ pub struct CreateSavedSearchDto {
     #[serde(default)]
     pub keyword: String,
     pub max_price_cents: Option<u64>,
+    /// Optional `remote` filter (`true` matches remote listings, `false` matches local/on-site).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<bool>,
+    /// Optional ISO 3166-1 alpha-2 country code filter (e.g. `US`, `PT`, `IL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Optional state, province, or administrative region filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Optional city or town filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    /// Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
+    /// Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
     pub radius_km: Option<u32>,
+}
+
+impl Default for CreateSavedSearchDto {
+    fn default() -> Self {
+        Self {
+            section: MarketSection::ForSale,
+            keyword: String::new(),
+            max_price_cents: None,
+            remote: None,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
+            lat: None,
+            lon: None,
+            radius_km: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,6 +425,20 @@ pub struct SavedSearchViewDto {
     pub section: MarketSection,
     pub keyword: String,
     pub max_price_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neighborhood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lat: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lon: Option<f64>,
     pub radius_km: Option<u32>,
     pub expires_at_ms: u64,
 }

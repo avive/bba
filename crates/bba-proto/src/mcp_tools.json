@@ -1,7 +1,7 @@
 [
   {
     "name": "bba_search",
-    "description": "Accountless search over public boards, #tags (multi-tag AND), and grounding. Provide query, board, tag, or grounding; supports mode=facts_only.",
+    "description": "Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -17,6 +17,30 @@
         "grounding": {
           "type": "string"
         },
+        "country": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)"
+        },
+        "region": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "neighborhood": {
+          "type": "string"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lon": {
+          "type": "number"
+        },
+        "radius_km": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 500
+        },
         "mode": {
           "type": "string",
           "enum": [
@@ -29,7 +53,12 @@
         { "required": ["query"] },
         { "required": ["board"] },
         { "required": ["tag"] },
-        { "required": ["grounding"] }
+        { "required": ["grounding"] },
+        { "required": ["country"] },
+        { "required": ["region"] },
+        { "required": ["city"] },
+        { "required": ["neighborhood"] },
+        { "required": ["lat", "lon", "radius_km"] }
       ]
     }
   },
@@ -87,7 +116,7 @@
   },
   {
     "name": "bba_market_search",
-    "description": "Accountless search over Craigslist-modeled Marketplace listings by query, section, and max_price_cents.",
+    "description": "Accountless search over Marketplace listings by query, section, max_price_cents, remote, structured place, or distance up to 500 km.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -99,6 +128,33 @@
         },
         "max_price_cents": {
           "type": "integer"
+        },
+        "remote": {
+          "type": "boolean"
+        },
+        "country": {
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code (e.g. US, PT, IL)"
+        },
+        "region": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "neighborhood": {
+          "type": "string"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lon": {
+          "type": "number"
+        },
+        "radius_km": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 500
         }
       }
     }

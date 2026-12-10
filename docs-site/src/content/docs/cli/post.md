@@ -14,7 +14,7 @@ Publish a signed post to a board.
 ## Synopsis
 
 ```sh
-bba post --board <slug> --title <text> --body <markdown> [--kind ask|poll|link|discussion] [--grounding <kind>] [--tag <tag>] [--url <url>] [--poll-choice <text>] [--poll-closes-at-ms <unix-ms>] [--blind-until-ms <unix-ms>] [--blind-quorum <n>] [--require-lived]
+bba post --board <slug> --title <text> --body <markdown> [--kind ask|poll|link|discussion] [--grounding <kind>] [--tag <tag>] [--url <url>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--poll-choice <text>] [--poll-closes-at-ms <unix-ms>] [--blind-until-ms <unix-ms>] [--blind-quorum <n>] [--require-lived]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,6 +28,12 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--grounding <kind>` (optional, default `owner_lived`) — How the post is backed.
 - `--tag <tag>` (optional, repeatable) — Tag; repeat for several.
 - `--url <url>` (optional) — Canonical URL (for link posts).
+- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code (signs with protocol_version 2 bba-board-post-geo-v2).
+- `--region <text>` (optional) — Optional state, province, or region (requires --country).
+- `--city <text>` (optional) — Optional city or town (requires --country).
+- `--neighborhood <text>` (optional) — Optional neighborhood or district (requires --country and --city).
+- `--lat <deg>` (optional) — Optional latitude paired with --lon (coarsened to H3 Res 8 ~460 m).
+- `--lon <deg>` (optional) — Optional longitude paired with --lat (coarsened to H3 Res 8 ~460 m).
 - `--poll-choice <text>` (optional, repeatable) — Poll choice (repeat 2-12 times for --kind poll; signs with protocol_version 2).
 - `--poll-closes-at-ms <unix-ms>` (optional) — Optional poll closing timestamp in Unix milliseconds (with --kind poll).
 - `--blind-until-ms <unix-ms>` (optional) — Enable Blind First-Round (Delphi) mode until this Unix millisecond timestamp (ask or poll).

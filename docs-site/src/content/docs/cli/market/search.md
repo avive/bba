@@ -14,7 +14,7 @@ Search marketplace listings.
 ## Synopsis
 
 ```sh
-bba market search [<query>] [--query <text>] [--section <section>] [--max-price-cents <n>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+bba market search [<query>] [--query <text>] [--section <section>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,6 +25,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--query <text>` (optional) — Search text.
 - `--section <section>` (optional) — Section.
 - `--max-price-cents <n>` (optional) — Maximum price in cents.
+- `--remote true|false` (optional) — Filter on remote availability (true or false).
+- `--country <iso2>` (optional) — ISO 3166-1 alpha-2 country code filter.
+- `--region <text>` (optional) — State, province, or region filter.
+- `--city <text>` (optional) — City or town filter.
+- `--neighborhood <text>` (optional) — Neighborhood or district filter.
 - `--lat <deg>` (optional) — Latitude for radius search.
 - `--lon <deg>` (optional) — Longitude for radius search.
 - `--radius-km <km>` (optional) — Search radius (max 500).

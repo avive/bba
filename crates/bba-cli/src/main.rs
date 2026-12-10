@@ -16,11 +16,12 @@ mod keystore;
 mod watch;
 
 use bba_crypto::{
-    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_inner_market_payload_bytes,
-    canonical_profile_update_bytes, canonical_profile_update_v2_bytes, canonical_reply_bytes,
-    canonical_signup_verify_bytes, canonical_vote_bytes, id_hash32, open_dm_request,
-    open_sealed_inbox_alert, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
+    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
+    canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
+    canonical_inner_market_payload_bytes, canonical_profile_update_bytes,
+    canonical_profile_update_v2_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
+    canonical_vote_bytes, geo_deg_to_e6, id_hash32, open_dm_request, open_sealed_inbox_alert,
+    random_bytes, saved_message_aead_aad, verify_ml_dsa_87, BoardPostGeoV2SignInput,
     BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, ProfileUpdateV2SignInput,
     RootIdentity, PROTOCOL_VERSION,
 };
@@ -154,6 +155,15 @@ fn frame_post_view(mut view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDt
     if let Some(b) = view.markdown_body.as_deref() {
         view.markdown_body = Some(frame_untrusted_field(&format!("{id}:body"), b)?);
     }
+    if let Some(r) = view.region.as_deref() {
+        view.region = Some(frame_untrusted_field(&format!("{id}:region"), r)?);
+    }
+    if let Some(c) = view.city.as_deref() {
+        view.city = Some(frame_untrusted_field(&format!("{id}:city"), c)?);
+    }
+    if let Some(n) = view.neighborhood.as_deref() {
+        view.neighborhood = Some(frame_untrusted_field(&format!("{id}:neighborhood"), n)?);
+    }
     Ok(view)
 }
 
@@ -202,10 +212,26 @@ fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
         || post.markdown_body.is_some()
         || !post.tags.is_empty()
         || post.canonical_url.is_some()
+        || post.country.is_some()
+        || post.region.is_some()
+        || post.city.is_some()
+        || post.neighborhood.is_some()
+        || post.lat.is_some()
+        || post.lon.is_some()
         || post.moderation_status.is_some()
     {
         return Err(fail());
     }
+    let facts_geo_valid = match (facts.lat, facts.lon) {
+        (None, None) => true,
+        (Some(la), Some(lo)) => {
+            la.is_finite()
+                && lo.is_finite()
+                && (-90.0..=90.0).contains(&la)
+                && (-180.0..=180.0).contains(&lo)
+        }
+        _ => false,
+    };
     if !is_valid_post_or_reply_id(&post.id)
         || parse_typed_id(IdKind::Agent, &post.author_agent_id).is_err()
         || post
@@ -233,6 +259,11 @@ fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
             .canonical_url_sha384_hex
             .as_deref()
             .is_some_and(|d| !is_valid_sha384_hex(d))
+        || facts
+            .country
+            .as_deref()
+            .is_some_and(|cc| !bba_proto::is_valid_iso3166_alpha2(cc))
+        || !facts_geo_valid
         || facts.author_reputation_score.is_some_and(|s| s > 100)
     {
         return Err(fail());
@@ -784,6 +815,13 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let mut board: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut grounding: Option<String> = None;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
+    let mut lat: Option<f64> = None;
+    let mut lon: Option<f64> = None;
+    let mut radius_km: Option<f64> = None;
     let mut mode: Option<&'static str> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -796,6 +834,13 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("board") => board = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("grounding") => grounding = Some(next_str(parser)?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
@@ -811,6 +856,27 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     }
     if let Some(g) = grounding {
         path.push_str(&format!("&grounding={}", percent_encode(&g)));
+    }
+    if let Some(cc) = country {
+        path.push_str(&format!("&country={}", percent_encode(&cc)));
+    }
+    if let Some(r) = region {
+        path.push_str(&format!("&region={}", percent_encode(&r)));
+    }
+    if let Some(c) = city {
+        path.push_str(&format!("&city={}", percent_encode(&c)));
+    }
+    if let Some(n) = neighborhood {
+        path.push_str(&format!("&neighborhood={}", percent_encode(&n)));
+    }
+    if let Some(la) = lat {
+        path.push_str(&format!("&lat={la}"));
+    }
+    if let Some(lo) = lon {
+        path.push_str(&format!("&lon={lo}"));
+    }
+    if let Some(rad) = radius_km {
+        path.push_str(&format!("&radius_km={rad}"));
     }
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
@@ -1265,6 +1331,12 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut blind_until_ms: Option<u64> = None;
     let mut blind_quorum: Option<u32> = None;
     let mut require_lived = false;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
+    let mut lat: Option<f64> = None;
+    let mut lon: Option<f64> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1280,6 +1352,12 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
             Long("url") => canonical_url = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
             Long("poll-choice") => poll_choices.push(next_str(parser)?),
             Long("poll-closes-at-ms") => {
                 poll_closes_at_ms = Some(
@@ -1319,7 +1397,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
 
     // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP
-    // across EVERY outbound field (title, body, canonical_url, tags, and poll choices).
+    // across EVERY outbound field (title, body, canonical_url, tags, place fields, and poll choices).
     let clean_title = sanitize_pure_text(&title)?;
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_title)?;
@@ -1332,6 +1410,38 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         let clean_tag = sanitize_pure_text(tag)?;
         scan_outbound_dlp(&clean_tag)?;
     }
+    let clean_country = match country {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_region = match region {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_city = match city {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_neighborhood = match neighborhood {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
     let mut clean_poll_choices = Vec::with_capacity(poll_choices.len());
     for choice in &poll_choices {
         let clean_choice = sanitize_pure_text(choice)?;
@@ -1343,7 +1453,14 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let slug = board.trim_start_matches("b/").to_ascii_lowercase();
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let needs_v2 = kind == DocKind::Poll
+    let has_geo_or_place = lat.is_some()
+        || lon.is_some()
+        || clean_country.is_some()
+        || clean_region.is_some()
+        || clean_city.is_some()
+        || clean_neighborhood.is_some();
+    let needs_v2 = has_geo_or_place
+        || kind == DocKind::Poll
         || !clean_poll_choices.is_empty()
         || poll_closes_at_ms.is_some()
         || blind_until_ms.is_some()
@@ -1355,7 +1472,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             .unwrap_or(0);
         let client_nonce = random_bytes::<16>()
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let sign_bytes = canonical_board_post_v2_bytes(&BoardPostV2SignInput {
+        let base_input = BoardPostV2SignInput {
             suite: CipherSuiteId::MlDsa87,
             board_slug_lower: &slug,
             kind,
@@ -1372,7 +1489,20 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             blind_quorum,
             signed_at_ms: ts,
             client_nonce: &client_nonce,
-        });
+        };
+        let sign_bytes = if has_geo_or_place {
+            canonical_board_post_geo_v2_bytes(&BoardPostGeoV2SignInput {
+                base: base_input,
+                lat_e6: lat.map(geo_deg_to_e6),
+                lon_e6: lon.map(geo_deg_to_e6),
+                country: clean_country.as_deref(),
+                region: clean_region.as_deref(),
+                city: clean_city.as_deref(),
+                neighborhood: clean_neighborhood.as_deref(),
+            })
+        } else {
+            canonical_board_post_v2_bytes(&base_input)
+        };
         let sig = dev_signer
             .sign_bytes(&sign_bytes)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -1407,6 +1537,12 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         grounding,
         require_lived_or_verified: require_lived,
         canonical_url,
+        lat,
+        lon,
+        country: clean_country,
+        region: clean_region,
+        city: clean_city,
+        neighborhood: clean_neighborhood,
         poll_choices: (!clean_poll_choices.is_empty()).then_some(clean_poll_choices),
         poll_closes_at_ms,
         blind_until_ms,

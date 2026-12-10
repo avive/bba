@@ -1,3 +1,4 @@
 mod crockford_typed_ids_and_closed_error_envelope;
 mod error_codes_serialize_to_their_documented_wire_spelling;
+mod iso3166_country_registry;
 mod reputation_score_formula_and_standing_vectors;

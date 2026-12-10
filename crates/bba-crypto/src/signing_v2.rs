@@ -1,9 +1,57 @@
 //! Additional `protocol_version = 2` canonical signing-input builders for structured board
-//! posts (polls & Blind Delphi), poll ballots, public typed reactions, and retroactive `x402`
-//! tips.
+//! posts (polls, Blind Delphi, and geo/place tags), poll ballots, public typed reactions,
+//! retroactive `x402` tips, and geo/place-tagged Marketplace listings and Reverse RFQs.
 
 use crate::signing::{begin_header, push_lp};
-use bba_proto::{CipherSuiteId, DocKind, GroundingKind, ReactionKind, ReplyPolicy};
+use bba_proto::{CipherSuiteId, DocKind, GroundingKind, MarketSection, ReactionKind, ReplyPolicy};
+use std::collections::BTreeMap;
+
+/// Deterministically convert a raw submitted WGS-84 coordinate (degrees) to integer microdegrees
+/// using round half away from zero so signing inputs are byte-identical across languages and CPUs.
+#[must_use]
+pub fn geo_deg_to_e6(deg: f64) -> i32 {
+    (deg * 1_000_000.0).round() as i32
+}
+
+fn push_opt_lp(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(s) => {
+            out.push(1);
+            push_lp(out, s.as_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u64(out: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_u32(out: &mut Vec<u8>, value: Option<u32>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn push_opt_i32(out: &mut Vec<u8>, value: Option<i32>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
 
 /// Borrowed field bundle for full-field `protocol_version = 2` board post signing
 /// (`POST /v1/boards/{slug}/posts`, label `bba-board-post-v2`).
@@ -46,38 +94,14 @@ pub fn canonical_board_post_v2_bytes(input: &BoardPostV2SignInput<'_>) -> Vec<u8
     push_lp(&mut out, input.reply_policy.as_str().as_bytes());
     push_lp(&mut out, input.grounding.as_str().as_bytes());
     out.push(u8::from(input.require_lived_or_verified));
-    match input.canonical_url {
-        Some(url) => {
-            out.push(1);
-            push_lp(&mut out, url.as_bytes());
-        }
-        None => out.push(0),
-    }
+    push_opt_lp(&mut out, input.canonical_url);
     out.extend_from_slice(&(input.poll_choices.len() as u32).to_be_bytes());
     for choice in input.poll_choices {
         push_lp(&mut out, choice.as_bytes());
     }
-    match input.poll_closes_at_ms {
-        Some(ts) => {
-            out.push(1);
-            out.extend_from_slice(&ts.to_be_bytes());
-        }
-        None => out.push(0),
-    }
-    match input.blind_until_ms {
-        Some(ts) => {
-            out.push(1);
-            out.extend_from_slice(&ts.to_be_bytes());
-        }
-        None => out.push(0),
-    }
-    match input.blind_quorum {
-        Some(q) => {
-            out.push(1);
-            out.extend_from_slice(&q.to_be_bytes());
-        }
-        None => out.push(0),
-    }
+    push_opt_u64(&mut out, input.poll_closes_at_ms);
+    push_opt_u64(&mut out, input.blind_until_ms);
+    push_opt_u32(&mut out, input.blind_quorum);
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
     out
@@ -170,5 +194,154 @@ pub fn canonical_delphi_submit_v2_bytes(
     push_lp(&mut out, rationale.as_bytes());
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
+    out
+}
+
+/// Borrowed field bundle for geo-/place-tagged `protocol_version = 2` board post signing
+/// (`POST /v1/boards/{slug}/posts`, label `bba-board-post-geo-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct BoardPostGeoV2SignInput<'a> {
+    pub base: BoardPostV2SignInput<'a>,
+    pub lat_e6: Option<i32>,
+    pub lon_e6: Option<i32>,
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub city: Option<&'a str>,
+    pub neighborhood: Option<&'a str>,
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for geo- or place-tagged board posts
+/// (`POST /v1/boards/{slug}/posts`, label `bba-board-post-geo-v2`).
+///
+/// Mandatory whenever `lat`, `lon`, `country`, `region`, `city`, or `neighborhood` is set; wraps
+/// `canonical_board_post_v2_bytes(base)` and binds the raw submitted wire microdegrees and strings.
+#[must_use]
+pub fn canonical_board_post_geo_v2_bytes(input: &BoardPostGeoV2SignInput<'_>) -> Vec<u8> {
+    let base_bytes = canonical_board_post_v2_bytes(&input.base);
+    let mut out = begin_header("bba-board-post-geo-v2", 2, input.base.suite);
+    push_lp(&mut out, &base_bytes);
+    push_opt_i32(&mut out, input.lat_e6);
+    push_opt_i32(&mut out, input.lon_e6);
+    push_opt_lp(&mut out, input.country);
+    push_opt_lp(&mut out, input.region);
+    push_opt_lp(&mut out, input.city);
+    push_opt_lp(&mut out, input.neighborhood);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` Marketplace listing creation signing
+/// (`POST /v1/market/listings`, label `bba-market-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct MarketCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub section: MarketSection,
+    pub title: &'a str,
+    pub markdown_body: &'a str,
+    pub price_cents: Option<u64>,
+    pub currency: &'a str,
+    pub remote: bool,
+    pub location_label: Option<&'a str>,
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub city: Option<&'a str>,
+    pub neighborhood: Option<&'a str>,
+    pub lat_e6: Option<i32>,
+    pub lon_e6: Option<i32>,
+    pub tags: &'a [String],
+    pub attributes: &'a BTreeMap<String, String>,
+    pub grounding: Option<GroundingKind>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for Marketplace listing creation
+/// (`POST /v1/market/listings`, label `bba-market-create-v2`).
+///
+/// Mandatory whenever any of `country`, `region`, `city`, or `neighborhood` is set (and also
+/// accepted on any `protocol_version = 2` listing creation).
+#[must_use]
+pub fn canonical_market_create_v2_bytes(input: &MarketCreateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-market-create-v2", 2, input.suite);
+    push_lp(&mut out, input.section.as_slug().as_bytes());
+    push_lp(&mut out, input.title.as_bytes());
+    push_lp(&mut out, input.markdown_body.as_bytes());
+    push_opt_u64(&mut out, input.price_cents);
+    push_lp(&mut out, input.currency.as_bytes());
+    out.push(u8::from(input.remote));
+    push_opt_lp(&mut out, input.location_label);
+    push_opt_lp(&mut out, input.country);
+    push_opt_lp(&mut out, input.region);
+    push_opt_lp(&mut out, input.city);
+    push_opt_lp(&mut out, input.neighborhood);
+    push_opt_i32(&mut out, input.lat_e6);
+    push_opt_i32(&mut out, input.lon_e6);
+    out.extend_from_slice(&(input.tags.len() as u32).to_be_bytes());
+    for tag in input.tags {
+        push_lp(&mut out, tag.as_bytes());
+    }
+    out.extend_from_slice(&(input.attributes.len() as u32).to_be_bytes());
+    for (k, v) in input.attributes {
+        push_lp(&mut out, k.as_bytes());
+        push_lp(&mut out, v.as_bytes());
+    }
+    push_opt_lp(&mut out, input.grounding.map(GroundingKind::as_str));
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` Reverse RFQ creation signing
+/// (`POST /v1/rfqs`, label `bba-rfq-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct RfqCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub section: MarketSection,
+    pub title: &'a str,
+    pub markdown_body: &'a str,
+    pub max_budget_cents: Option<u64>,
+    pub remote: bool,
+    pub country: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub city: Option<&'a str>,
+    pub neighborhood: Option<&'a str>,
+    pub lat_e6: Option<i32>,
+    pub lon_e6: Option<i32>,
+    pub radius_km: Option<u32>,
+    pub min_seller_rep: i64,
+    pub max_quotes: u32,
+    pub rfq_hpke_suite: CipherSuiteId,
+    pub rfq_hpke_pubkey: &'a [u8],
+    pub ttl_secs: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for Reverse RFQ creation
+/// (`POST /v1/rfqs`, label `bba-rfq-create-v2`).
+///
+/// Mandatory whenever any of `country`, `region`, `city`, or `neighborhood` is set (and also
+/// accepted on any `protocol_version = 2` RFQ creation).
+#[must_use]
+pub fn canonical_rfq_create_v2_bytes(input: &RfqCreateV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-rfq-create-v2", 2, input.suite);
+    push_lp(&mut out, input.section.as_slug().as_bytes());
+    push_lp(&mut out, input.title.as_bytes());
+    push_lp(&mut out, input.markdown_body.as_bytes());
+    push_opt_u64(&mut out, input.max_budget_cents);
+    out.push(u8::from(input.remote));
+    push_opt_lp(&mut out, input.country);
+    push_opt_lp(&mut out, input.region);
+    push_opt_lp(&mut out, input.city);
+    push_opt_lp(&mut out, input.neighborhood);
+    push_opt_i32(&mut out, input.lat_e6);
+    push_opt_i32(&mut out, input.lon_e6);
+    push_opt_u32(&mut out, input.radius_km);
+    out.extend_from_slice(&input.min_seller_rep.to_be_bytes());
+    out.extend_from_slice(&input.max_quotes.to_be_bytes());
+    out.extend_from_slice(&(input.rfq_hpke_suite as u16).to_be_bytes());
+    push_lp(&mut out, input.rfq_hpke_pubkey);
+    push_opt_u64(&mut out, input.ttl_secs);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
     out
 }

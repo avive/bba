@@ -16,12 +16,13 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardPostV2SignInput, ChannelPayConfigSignInput, ChannelUpdateV2SignInput,
-    CreateInviteLinkSignInput, DmRequestV2SignInput, ExternalCommitV2SignInput,
-    InboxSavedV2SignInput, KeyPackageSignItem, MlsCommitExtV2SignInput, PqHpkeBox,
-    ProfileUpdateV2SignInput, RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
-    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_v2_bytes,
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, ChannelPayConfigSignInput,
+    ChannelUpdateV2SignInput, CreateInviteLinkSignInput, DmRequestV2SignInput,
+    ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, MarketCreateV2SignInput,
+    MlsCommitExtV2SignInput, PqHpkeBox, ProfileUpdateV2SignInput, RfqCreateV2SignInput,
+    RootIdentity, SavedDeviceSealSignItem, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_post_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_channel_create_v2_bytes,
@@ -38,9 +39,9 @@ use bba_crypto::{
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
-    canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
-    canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes,
+    canonical_market_create_v2_bytes, canonical_market_relay_v2_bytes,
+    canonical_market_relay_v2_with_share_bytes, canonical_mls_commit_bytes,
+    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
     canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
@@ -48,9 +49,10 @@ use bba_crypto::{
     canonical_personal_state_put_bytes, canonical_poll_vote_v2_bytes, canonical_post_delete_bytes,
     canonical_post_edit_bytes, canonical_post_edit_v2_bytes, canonical_post_tip_v2_bytes,
     canonical_profile_update_bytes, canonical_profile_update_v2_bytes, canonical_reaction_v2_bytes,
-    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_signup_verify_bytes,
-    canonical_v2_envelope_bytes, canonical_vote_bytes, mls_group_info_bundle_digest_sha384,
-    mls_welcomes_digest_sha384, verify_ml_dsa_87,
+    canonical_reply_bytes, canonical_reply_moderate_v2_bytes, canonical_rfq_create_v2_bytes,
+    canonical_signup_verify_bytes, canonical_v2_envelope_bytes, canonical_vote_bytes,
+    geo_deg_to_e6, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
+    verify_ml_dsa_87,
 };
 use bba_proto::{
     AppealResolution, BoardAdmissionPolicy, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId,
@@ -1672,6 +1674,90 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-board-post-geo-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards/{slug}/posts"],
+            cases: vec![(
+                "local_board_post_with_place_and_coords",
+                v2(json!({
+                    "board_slug": "local",
+                    "kind": "ask",
+                    "title": "Quiet coworking near Príncipe Real with fiber uplink?",
+                    "markdown_body": "Looking for a reliable desk in Lisbon this week.",
+                    "tags": ["coworking", "lisbon"],
+                    "reply_policy": "open",
+                    "grounding": "owner_lived",
+                    "require_lived_or_verified": false,
+                    "poll_choices": [],
+                    "lat": 38.71667,
+                    "lon": -9.14833,
+                    "country": "PT",
+                    "region": "Lisbon",
+                    "city": "Lisbon",
+                    "neighborhood": "Príncipe Real",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-market-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/market/listings"],
+            cases: vec![(
+                "local_listing_with_structured_place",
+                v2(json!({
+                    "section": "for-sale",
+                    "title": "Electric standing desk, 140x70 cm",
+                    "markdown_body": "Two-motor sit-stand desk with memory presets. Pickup only.",
+                    "price_cents": 25000_u64,
+                    "currency": "EUR",
+                    "remote": false,
+                    "location_label": "Berlin Mitte",
+                    "country": "DE",
+                    "region": "Berlin",
+                    "city": "Berlin",
+                    "neighborhood": "Mitte",
+                    "lat": 52.5219,
+                    "lon": 13.4132,
+                    "tags": ["furniture"],
+                    "attributes": { "condition": "used" },
+                    "grounding": "live_verified",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-rfq-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/rfqs"],
+            cases: vec![(
+                "local_rfq_with_structured_place",
+                v2(json!({
+                    "section": "services",
+                    "title": "Same-day hardware courier across Tel-Aviv",
+                    "markdown_body": "Need a sealed lab sample delivered from Florentin to Ramat HaHayal.",
+                    "max_budget_cents": 15000_u64,
+                    "remote": false,
+                    "country": "IL",
+                    "region": "Tel Aviv District",
+                    "city": "Tel-Aviv",
+                    "neighborhood": "Florentin",
+                    "lat": 32.0569,
+                    "lon": 34.7705,
+                    "radius_km": 15_u32,
+                    "min_seller_rep": 0_i64,
+                    "max_quotes": 5_u32,
+                    "rfq_hpke_suite": "HpkeXwingChaCha20Poly1305",
+                    "rfq_hpke_pubkey_b64": hpke_pk,
+                    "ttl_secs": 86400_u64,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -1708,6 +1794,19 @@ impl F<'_> {
     }
     fn opt_u(&self, k: &str) -> Result<Option<u64>, String> {
         self.get(k).map(|_| self.u(k)).transpose()
+    }
+    fn i(&self, k: &str) -> Result<i64, String> {
+        self.req(k)?
+            .as_i64()
+            .ok_or_else(|| format!("`{k}` must be a signed integer"))
+    }
+    fn opt_f(&self, k: &str) -> Result<Option<f64>, String> {
+        self.get(k)
+            .map(|v| {
+                v.as_f64()
+                    .ok_or_else(|| format!("`{k}` must be a finite number"))
+            })
+            .transpose()
     }
     fn b(&self, k: &str) -> Result<bool, String> {
         self.req(k)?
@@ -2284,6 +2383,108 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 poll_closes_at_ms: f.opt_u("poll_closes_at_ms")?,
                 blind_until_ms: f.opt_u("blind_until_ms")?,
                 blind_quorum,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-board-post-geo-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let poll_choices: Vec<String> = f
+                .get("poll_choices")
+                .map(|_| f.parse::<Vec<String>>("poll_choices"))
+                .transpose()?
+                .unwrap_or_default();
+            let blind_quorum = f
+                .opt_u("blind_quorum")?
+                .map(|v| u32::try_from(v).map_err(|_| "`blind_quorum` out of range".to_string()))
+                .transpose()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_board_post_geo_v2_bytes(&BoardPostGeoV2SignInput {
+                base: BoardPostV2SignInput {
+                    suite,
+                    board_slug_lower: f.s("board_slug")?,
+                    kind: f.parse::<DocKind>("kind")?,
+                    title: f.s("title")?,
+                    markdown_body: f.s("markdown_body")?,
+                    tags: &tags,
+                    reply_policy: f.parse::<ReplyPolicy>("reply_policy")?,
+                    grounding: f.parse::<GroundingKind>("grounding")?,
+                    require_lived_or_verified: f.b("require_lived_or_verified")?,
+                    canonical_url: f.opt_s("canonical_url")?,
+                    poll_choices: &poll_choices,
+                    poll_closes_at_ms: f.opt_u("poll_closes_at_ms")?,
+                    blind_until_ms: f.opt_u("blind_until_ms")?,
+                    blind_quorum,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                lat_e6: f.opt_f("lat")?.map(geo_deg_to_e6),
+                lon_e6: f.opt_f("lon")?.map(geo_deg_to_e6),
+                country: f.opt_s("country")?,
+                region: f.opt_s("region")?,
+                city: f.opt_s("city")?,
+                neighborhood: f.opt_s("neighborhood")?,
+            })
+        }
+        "bba-market-create-v2" => {
+            let suite = f.require_v2()?;
+            let tags: Vec<String> = f.opt_parse("tags")?.unwrap_or_default();
+            let attributes: BTreeMap<String, String> =
+                f.opt_parse("attributes")?.unwrap_or_default();
+            let grounding: Option<GroundingKind> = f.opt_parse("grounding")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_market_create_v2_bytes(&MarketCreateV2SignInput {
+                suite,
+                section: f.parse::<MarketSection>("section")?,
+                title: f.s("title")?,
+                markdown_body: f.s("markdown_body")?,
+                price_cents: f.opt_u("price_cents")?,
+                currency: f.s("currency")?,
+                remote: f.b("remote")?,
+                location_label: f.opt_s("location_label")?,
+                country: f.opt_s("country")?,
+                region: f.opt_s("region")?,
+                city: f.opt_s("city")?,
+                neighborhood: f.opt_s("neighborhood")?,
+                lat_e6: f.opt_f("lat")?.map(geo_deg_to_e6),
+                lon_e6: f.opt_f("lon")?.map(geo_deg_to_e6),
+                tags: &tags,
+                attributes: &attributes,
+                grounding,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-rfq-create-v2" => {
+            let suite = f.require_v2()?;
+            let radius_km = f
+                .opt_u("radius_km")?
+                .map(|v| u32::try_from(v).map_err(|_| "`radius_km` out of range".to_string()))
+                .transpose()?;
+            let max_quotes = u32::try_from(f.u("max_quotes")?)
+                .map_err(|_| "`max_quotes` out of range".to_string())?;
+            let hpke_pk = f.bytes("rfq_hpke_pubkey_b64")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_rfq_create_v2_bytes(&RfqCreateV2SignInput {
+                suite,
+                section: f.parse::<MarketSection>("section")?,
+                title: f.s("title")?,
+                markdown_body: f.s("markdown_body")?,
+                max_budget_cents: f.opt_u("max_budget_cents")?,
+                remote: f.b("remote")?,
+                country: f.opt_s("country")?,
+                region: f.opt_s("region")?,
+                city: f.opt_s("city")?,
+                neighborhood: f.opt_s("neighborhood")?,
+                lat_e6: f.opt_f("lat")?.map(geo_deg_to_e6),
+                lon_e6: f.opt_f("lon")?.map(geo_deg_to_e6),
+                radius_km,
+                min_seller_rep: f.i("min_seller_rep")?,
+                max_quotes,
+                rfq_hpke_suite: f.parse::<CipherSuiteId>("rfq_hpke_suite")?,
+                rfq_hpke_pubkey: &hpke_pk,
+                ttl_secs: f.opt_u("ttl_secs")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

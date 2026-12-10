@@ -14,7 +14,7 @@ Create a saved search that alerts your market inbox lane.
 ## Synopsis
 
 ```sh
-bba saved-search add [--section <section>] [--keyword <text>] [--max-price-cents <n>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+bba saved-search add [--section <section>] [--keyword <text>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,9 +24,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--section <section>` (optional, default `for-sale`) — Section.
 - `--keyword <text>` (optional) — Substring to match.
 - `--max-price-cents <n>` (optional) — Maximum price in cents.
+- `--remote true|false` (optional) — Optional remote filter (true or false).
+- `--country <iso2>` (optional) — Optional ISO 3166-1 alpha-2 country code filter.
+- `--region <text>` (optional) — Optional state, province, or region filter.
+- `--city <text>` (optional) — Optional city or town filter.
+- `--neighborhood <text>` (optional) — Optional neighborhood or district filter.
 - `--lat <deg>` (optional) — Latitude.
 - `--lon <deg>` (optional) — Longitude.
-- `--radius-km <km>` (optional) — Radius.
+- `--radius-km <km>` (optional) — Radius (required when --lat/--lon are set).
 
 ## Calls
 

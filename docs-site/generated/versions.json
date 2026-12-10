@@ -47,7 +47,9 @@
         "identity.resolve_appeal",
         "identity.update_my_profile",
         "inbox.save_inbox_message",
-        "market.send_market_relay_message"
+        "market.create_market_listing",
+        "market.send_market_relay_message",
+        "rfqs.create_rfq"
       ]
     },
     "openapi": "%API_ORIGIN%/v1/openapi.json",

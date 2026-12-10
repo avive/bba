@@ -1,2 +1,3 @@
 mod markdown_media_unicode_and_dlp_evasion_regressions;
+mod place_normalization_and_sanitization;
 mod pure_text_stego_strip_dlp_and_nonce_fence;

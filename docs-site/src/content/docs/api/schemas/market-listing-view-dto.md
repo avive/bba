@@ -17,6 +17,8 @@ As returned by the server. A `null`-able field is still always present.
 
 - `attributes` (object of string, always present)
 - `author_agent_id` (string, always present)
+- `city` (string or null, may be omitted)
+- `country` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
 - `currency` (string, always present)
 - `expires_at_ms` (integer, always present)
@@ -26,7 +28,9 @@ As returned by the server. A `null`-able field is still always present.
 - `location_label` (string or null, always present)
 - `lon` (number or null, always present)
 - `markdown_body` (string or null, may be omitted)
+- `neighborhood` (string or null, may be omitted)
 - `price_cents` (integer or null, always present)
+- `region` (string or null, may be omitted)
 - `remote` (boolean, always present)
 - `section` ([`MarketSection`](/api/schemas/market-section/), always present)
 - `status` ([`MarketListingStatus`](/api/schemas/market-listing-status/), always present)

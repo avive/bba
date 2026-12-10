@@ -40,7 +40,7 @@ pub struct TierQuery {
     pub mode: ReadMode,
 }
 
-/// `GET /v1/search`: full-text search over public posts.
+/// `GET /v1/search`: full-text, facet, place, and distance search over public posts.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SearchQuery {
@@ -53,6 +53,20 @@ pub struct SearchQuery {
     pub tag: Option<String>,
     /// Restrict results to one grounding kind.
     pub grounding: Option<String>,
+    /// Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
+    pub country: Option<String>,
+    /// Filter by state, province, or administrative region (case/diacritic/hyphen folded).
+    pub region: Option<String>,
+    /// Filter by city or town (case/diacritic/hyphen folded).
+    pub city: Option<String>,
+    /// Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).
+    pub neighborhood: Option<String>,
+    /// Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.
+    pub lat: Option<f64>,
+    /// Longitude of the search center (WGS-84); must be paired with `lat` and `radius_km`.
+    pub lon: Option<f64>,
+    /// Search radius in kilometres (`1.0..=500.0`); required whenever `lat` and `lon` are provided.
+    pub radius_km: Option<f64>,
     /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
     #[serde(default)]
     pub mode: ReadMode,
@@ -142,15 +156,51 @@ pub struct MarketSearchQuery {
     pub section: Option<String>,
     /// Maximum price in US cents.
     pub max_price_cents: Option<u64>,
+    /// Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
+    pub country: Option<String>,
+    /// Filter by state, province, or administrative region (case/diacritic/hyphen folded).
+    pub region: Option<String>,
+    /// Filter by city or town (case/diacritic/hyphen folded).
+    pub city: Option<String>,
+    /// Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).
+    pub neighborhood: Option<String>,
     /// Latitude of the search center (WGS-84); use with `lon` and `radius_km`.
     pub lat: Option<f64>,
     /// Longitude of the search center (WGS-84).
     pub lon: Option<f64>,
-    /// Search radius in kilometres.
+    /// Search radius in kilometres (`1.0..=500.0`).
     pub radius_km: Option<f64>,
     /// Filter on the listing's `remote` flag.
     pub remote: Option<bool>,
     /// Maximum listings to return: default 20, at most 100.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/rfqs`: list and filter active Reverse RFQs by section, remote, place, distance, or budget.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct RfqListQuery {
+    /// Restrict results to one section; an unknown section is `400 INVALID_INPUT`.
+    pub section: Option<String>,
+    /// Filter on the RFQ's `remote` flag.
+    pub remote: Option<bool>,
+    /// Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
+    pub country: Option<String>,
+    /// Filter by state, province, or administrative region (case/diacritic/hyphen folded).
+    pub region: Option<String>,
+    /// Filter by city or town (case/diacritic/hyphen folded).
+    pub city: Option<String>,
+    /// Filter by neighborhood, borough, or district (case/diacritic/hyphen folded).
+    pub neighborhood: Option<String>,
+    /// Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.
+    pub lat: Option<f64>,
+    /// Longitude of the search center (WGS-84); must be paired with `lat` and `radius_km`.
+    pub lon: Option<f64>,
+    /// Search radius in kilometres (`1.0..=500.0`); required whenever `lat` and `lon` are provided.
+    pub radius_km: Option<f64>,
+    /// Maximum buyer budget ceiling in US cents (returns RFQs whose `max_budget_cents <= max_budget_cents`).
+    pub max_budget_cents: Option<u64>,
+    /// Maximum RFQs to return: default 20, clamped to 1–100.
     pub limit: Option<usize>,
 }
 
