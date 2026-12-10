@@ -103,7 +103,7 @@ impl MlsSession {
                 suite: CipherSuiteId::MlDsa87,
                 channel_id: chn_raw,
                 expected_epoch,
-                add_agent_ids: &[],
+                add_agent_ids: &[self.self_agent_raw],
                 remove_agent_ids: &[],
                 remove_device_id: None,
                 commit_ciphertext: &staged.commit_bytes,
@@ -425,7 +425,7 @@ impl MlsSession {
                         Vec::new()
                     } else {
                         self.rewrap_channel_living_docs_to_current_epoch(
-                            client, ks, opts, passphrase, channel_id, &group,
+                            client, ks, opts, passphrase, channel_id, &group, false,
                         )
                         .await?
                     };
@@ -456,9 +456,14 @@ impl MlsSession {
         ))
     }
 
-    /// Automatically re-wrap cached Living Doc heads and `edit_instructions` policies for
-    /// `channel_id` into the newly advanced `group.epoch()` so newly admitted members immediately
-    /// read current Living Docs while remaining blind to pre-join epoch chat.
+    /// Automatically re-wrap cached Living Doc `edit_instructions` policies (and, when
+    /// `policies_only == false`, current Living Doc heads) for `channel_id` into the newly
+    /// advanced `group.epoch()` so newly admitted or remaining members immediately read active
+    /// Living Docs under the current epoch while remaining blind to pre-join epoch chat.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "re-wraps cached Living Doc policies and optional heads under the new MLS-Exporter epoch"
+    )]
     async fn rewrap_channel_living_docs_to_current_epoch(
         &mut self,
         client: &BbaHttpClient,
@@ -467,6 +472,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         group: &MlsGroup,
+        policies_only: bool,
     ) -> Result<Vec<String>, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -557,10 +563,11 @@ impl MlsSession {
                 }
             }
 
-            if let Some(doc_snap) = self
-                .state
-                .latest_doc_snapshot(channel_id, &doc_name)
-                .cloned()
+            if !policies_only
+                && let Some(doc_snap) = self
+                    .state
+                    .latest_doc_snapshot(channel_id, &doc_name)
+                    .cloned()
                 && doc_snap.mls_epoch < new_epoch
             {
                 let cur_doc: Result<LivingDocViewDto, CliError> = client
@@ -776,6 +783,14 @@ impl MlsSession {
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.save(passphrase)?;
+                    // Rotate cached `edit_instructions` policies into the post-kick epoch so
+                    // remaining members immediately read verified policies at `E+1` while leaving
+                    // doc heads untouched for any explicit admin `bba doc rollback`.
+                    let _ = self
+                        .rewrap_channel_living_docs_to_current_epoch(
+                            client, ks, opts, passphrase, channel_id, &group, true,
+                        )
+                        .await?;
                     return Ok(dto);
                 }
                 Err(err)

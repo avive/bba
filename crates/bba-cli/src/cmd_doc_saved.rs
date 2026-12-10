@@ -469,53 +469,67 @@ pub(crate) async fn cmd_doc(
                     policy_version: u64,
                     admin_agent_id: String,
                 },
+                HistoricalEpochUnreadable {
+                    policy_version: u64,
+                    mls_epoch: u64,
+                    admin_agent_id: String,
+                },
             }
 
             let policy_decoded = if let Some(ref pol) = view.policy {
-                match verify_and_decrypt_policy_envelope(
-                    &client,
-                    &resolved.key,
-                    channel_raw,
-                    &name,
-                    pol,
-                    &mut ks,
-                    opts,
-                )
-                .await?
-                {
-                    VerifiedPolicyEnvelope::Verified {
-                        text: pol_text,
-                        warnings: pol_warnings,
-                        signer_device_revoked,
-                    } => {
-                        let pol_src = format!("{channel}/{name}:policy:v{}", pol.policy_version);
-                        let pol_warn_refs: Vec<&str> =
-                            pol_warnings.iter().map(String::as_str).collect();
-                        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
-                            post_decrypt_cfg.as_ref(),
-                            &pol_src,
-                            "living_doc",
-                            &pol_src,
-                            &pol_text,
-                            &pol_warn_refs,
-                        )
-                        .await?;
-                        Some(RenderedPolicy::Verified {
-                            policy_version: pol.policy_version,
-                            admin_agent_id: pol.admin_agent_id.clone(),
-                            admin_device_id: pol.admin_device_id.clone(),
-                            signer_device_revoked,
+                if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
+                    Some(RenderedPolicy::HistoricalEpochUnreadable {
+                        policy_version: pol.policy_version,
+                        mls_epoch: pol.mls_epoch,
+                        admin_agent_id: pol.admin_agent_id.clone(),
+                    })
+                } else {
+                    match verify_and_decrypt_policy_envelope(
+                        &client,
+                        &resolved.key,
+                        channel_raw,
+                        &name,
+                        pol,
+                        &mut ks,
+                        opts,
+                    )
+                    .await?
+                    {
+                        VerifiedPolicyEnvelope::Verified {
                             text: pol_text,
-                            fenced: pol_pd.fenced_body,
-                            quarantined: pol_pd.quarantined,
                             warnings: pol_warnings,
-                        })
-                    }
-                    VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
-                        Some(RenderedPolicy::LegacyNeedsReattestation {
-                            policy_version: pol.policy_version,
-                            admin_agent_id: pol.admin_agent_id.clone(),
-                        })
+                            signer_device_revoked,
+                        } => {
+                            let pol_src =
+                                format!("{channel}/{name}:policy:v{}", pol.policy_version);
+                            let pol_warn_refs: Vec<&str> =
+                                pol_warnings.iter().map(String::as_str).collect();
+                            let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                                post_decrypt_cfg.as_ref(),
+                                &pol_src,
+                                "living_doc",
+                                &pol_src,
+                                &pol_text,
+                                &pol_warn_refs,
+                            )
+                            .await?;
+                            Some(RenderedPolicy::Verified {
+                                policy_version: pol.policy_version,
+                                admin_agent_id: pol.admin_agent_id.clone(),
+                                admin_device_id: pol.admin_device_id.clone(),
+                                signer_device_revoked,
+                                text: pol_text,
+                                fenced: pol_pd.fenced_body,
+                                quarantined: pol_pd.quarantined,
+                                warnings: pol_warnings,
+                            })
+                        }
+                        VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
+                            Some(RenderedPolicy::LegacyNeedsReattestation {
+                                policy_version: pol.policy_version,
+                                admin_agent_id: pol.admin_agent_id.clone(),
+                            })
+                        }
                     }
                 }
             } else {
@@ -618,6 +632,17 @@ pub(crate) async fn cmd_doc(
                             "signature_verified": false,
                             "status": "legacy_unverified_needs_reattestation",
                         }),
+                        RenderedPolicy::HistoricalEpochUnreadable {
+                            policy_version: pv,
+                            mls_epoch: pol_ep,
+                            admin_agent_id: admin_id,
+                        } => json!({
+                            "policy_version": pv,
+                            "mls_epoch": pol_ep,
+                            "admin_agent_id": admin_id,
+                            "signature_verified": false,
+                            "status": "historical_epoch_unreadable",
+                        }),
                     };
                     obj.insert("policy".to_string(), pol_obj);
                 }
@@ -659,6 +684,15 @@ pub(crate) async fn cmd_doc(
                             "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
                         );
                     }
+                    Some(RenderedPolicy::HistoricalEpochUnreadable {
+                        policy_version: pv,
+                        mls_epoch: pol_ep,
+                        ..
+                    }) => {
+                        println!(
+                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `bba doc policy-put` required] ---"
+                        );
+                    }
                     None => {}
                 }
                 if doc_quarantined {
@@ -686,6 +720,15 @@ pub(crate) async fn cmd_doc(
                     }) => {
                         println!(
                             "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
+                        );
+                    }
+                    Some(RenderedPolicy::HistoricalEpochUnreadable {
+                        policy_version: pv,
+                        mls_epoch: pol_ep,
+                        ..
+                    }) => {
+                        println!(
+                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `bba doc policy-put` required] ---"
                         );
                     }
                     None => {}
