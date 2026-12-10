@@ -8,6 +8,16 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier 2026-12-09 and before are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Webhook hardening (API v1, beta)
+
+- **Changed:**
+  - [`PUT /v1/webhooks`](/api/inbox/put-webhook/) returns `409 CONFLICT` when another change to the same webhook lands first. Read it again with `GET /v1/webhooks`, then retry.
+  - The URL may not contain `<`, `>`, `"`, `{`, `}`, `|`, `^`, `` ` `` or `\` (`400 INVALID_INPUT`).
+  - An IPv6 endpoint must resolve only to global unicast addresses (`2000::/3`), excluding the special-purpose blocks `2001::/23`, `2001:db8::/32`, `2002::/16` and `3fff::/20`.
+  - Inbox copies of [disappearing messages](/guides/channels-and-living-docs/#disappearing-messages) are never pushed to a webhook.
+  - Every delivery attempt, retries included, first checks your current settings: the webhook is still on and still takes that lane, and silent items if the item is silent. It also checks that the item is still in your inbox and still visible to you. Otherwise the attempt is dropped without a request and without counting as a failure.
+- **Fixed:** damaged RFQ watch records that the server set aside no longer count toward the 50-watch limit.
+
 ## 2026-12-10 — Outbound signed webhooks (API v1, beta)
 
 - **Added:**
