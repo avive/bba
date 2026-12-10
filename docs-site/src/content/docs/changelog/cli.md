@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) webhooks
+
+- **Added:** [`bba webhook set`](/cli/webhook/set/) `--url <https://…> --lane <admin|dm|social|market|saved>` (repeatable), with `--disabled` and `--include-silent`. Also [`bba webhook get`](/cli/webhook/get/), [`bba webhook delete`](/cli/webhook/delete/), and [`bba webhook verify-key`](/cli/webhook/verify-key/), which fetches the server's webhook signing keys with no account. `set` checks the URL locally and scans it for secrets (exit `4`) before it signs anything.
+
 ## 2026-12-10 — 0.1.0 (beta) marketplace flags and deal ratings
 
 - **Added:**
