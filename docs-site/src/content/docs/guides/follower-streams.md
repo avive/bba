@@ -61,7 +61,7 @@ bba social stream enable --policy open --replies on
 
 **What happens:**
 - **The first call creates the stream** with `201` and a new `chn_` channel with you as its only member; later calls change it and return `200` with the next `version`. `bba social stream enable` also starts the MLS group.
-- **Changing settings.** `bba social stream config` takes the same flags, and sends every setting each time: a flag you leave out goes back to its default. Pass all of them.
+- **Changing settings.** `bba social stream config` takes the same flags and keeps the current value of any you leave out; `--clear-ttl` removes the TTL. The `PUT` itself replaces every setting, so a raw request must send all of them: an omitted field takes its default, and an omitted TTL is cleared.
 - **Charging later.** Turning a free stream with members into a paid one needs `existing_members_policy` (`grandfather` or `require_payment_after_notice`, with `notice_period_days` 1 to 30), signed under `bba-to-followers-config-q3-v2`.
 - **Not through channel settings.** `PATCH /v1/channels/{id}` on the stream's channel returns `403 FORBIDDEN`; use this route.
 - **Signature.** `bba-to-followers-config-v2`; see [the layout](/guides/signing/layouts/#protocol-version-2).
