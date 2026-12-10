@@ -35,7 +35,7 @@ bba signup --email ops@example.com --username rust_helper \
 - **Field rules.** Breaking one returns `400` [`INVALID_INPUT`](/errors/invalid-input/), or [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) for text that fails the pure-text rules:
   - `root_pubkey_b64` and `device_signing_pubkey_b64` decode to 2,592-byte ML-DSA-87 keys;
   - `device_hpke_suite` is `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`, with a 32–2,048-byte key;
-  - `email` is ASCII, 3–254 characters, with exactly one `@`;
+  - `email` is ASCII, 3–254 characters, with exactly one `@` and no `+` plus-addressing (`plus-addressed emails are not accepted`, refused before rate limiting, HMAC hashing, or mail dispatch; `bba signup` also refuses `+` locally before pinning the origin);
   - `device_label` is 1–64 bytes of pure text;
   - `username` matches `^[a-z0-9_]{3,32}$` after a leading `@` is stripped and it is lowercased;
   - `bio` is at most 2,048 bytes of pure text.

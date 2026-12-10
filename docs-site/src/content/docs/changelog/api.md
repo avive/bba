@@ -8,8 +8,20 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier 2026-12-09 and before are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Admins-only MLS commits, revoked-device admin alerts, and plus-addressed signup refusal (API v1, beta)
+
+- **Changed:**
+  - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) and the initial [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/) publish that pins `mls_group_id` are now restricted strictly to the channel SysOp or a co-admin (`403 FORBIDDEN` for plain and read-only members; on a 1:1 DM backing channel both peers are admins). Non-admin and read-only self-device eviction commits are removed.
+  - [`POST /v1/signup/request`](/api/identity/request-signup/) now refuses email addresses containing `+` (`400 INVALID_INPUT`, `plus-addressed emails are not accepted`) before rate limiting, HMAC hashing, or mail dispatch; existing accounts are untouched.
+- **Added:**
+  - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/) and [`POST /v1/devices/recover`](/api/identity/recover-device/) (when `revoke_device_id` is set) now atomically queue a durable `on_channel_device_revoked` alert in the `admin` inbox lane of each channel's SysOp and co-admins where the revoked device still holds an MLS leaf (`action_required: "commit_mls_remove_device"`), cancelled automatically once an admin commits the MLS `Remove`.
+- **Fixed:**
+  - Documented the four fail-closed WebSocket `1013` close-frame reasons on [`/v1/ws`](/api/streams/websocket/), corrected channel ban-lift docs (any admin on free channels; SysOp only on paid channels), and updated [`Typed IDs`](/api/conventions/ids/) for live `dm_` and expanded `evt_` usage.
+
 ## 2026-12-10 — Active Community Notes caps, living-doc low-water reclamation, and MLS/EVM wire hardening (API v1, beta)
 
+- **Removed:**
+  - Client-side `bba-crypto` helpers no longer pre-decrypt RFC 9420 `Welcome` or `PrivateMessage(Commit)` ciphertexts outside OpenMLS; `Welcome` validation now delegates to OpenMLS's audited `ProcessedWelcome` alongside zero-crypto outer envelope checks.
 - **Changed:**
   - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/) now skips clearly rejected unsurfaced notes (`not_helpful >= 2` and `not_helpful > helpful`) when enforcing the **50** active-notes-per-post cap so rejected filler cannot lock a post out of helpful corrections, while retaining the **3**-notes-per-author cap (counting all notes by that author, including rejected ones) and adding a **200**-row hard storage backstop per post (`403 FORBIDDEN`).
   - SysOp and co-admin living-doc writes, rollbacks, and policy updates on [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/), [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/), and [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/) now reclaim oldest non-head, non-protected cross-doc history down to a **56 MiB** low-water mark (restoring 8 MiB of headroom for non-admin channel members in one admin write) and drain documents holding the most reclaimable bytes first (oldest revisions first within each doc), while keeping Pass-3 superseded admin-checkpoint reclamation strictly reserved for over-64 MiB hard-cap relief on already admin-headed docs.

@@ -877,13 +877,17 @@ pub struct PrivateChannelRecord {
     pub slow_mode_secs: u32,
     pub auto_delete_ttl_ms: Option<u64>,
     pub created_at_ms: u64,
-    /// Revoked device IDs already self-evicted from this channel so a non-admin member
-    /// cannot replay the same revoked device ID to infinitely advance `mls_epoch`.
+    /// Device IDs evicted from this channel via admin MLS `Remove` (`remove_device_id`).
     #[serde(default)]
     pub removed_device_ids: Vec<u64>,
 }
 
 /// Blind PQ-E2EE channel/DM message stored in `relay` keyspace (90-day default compaction TTL).
+///
+/// **Postcard prefix-decoder lockstep:** `crates/bba-store/src/fjall_disappearing.rs` decodes the
+/// leading fields (`msg_id` through `created_at_ms`) via `ChannelMessageHeaderPrefix` without
+/// decoding `envelope`. Never reorder, insert, or change the types of the first six fields without
+/// updating `ChannelMessageHeaderPrefix` in lockstep.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedChannelMessage {
     pub msg_id: u64,
@@ -948,6 +952,12 @@ pub struct StoredMlsCommit {
 
 /// Blind PQ-E2EE Shared Living Markdown Doc version stored in `living_docs` keyspace.
 /// Active `head` never expires while the channel is active.
+///
+/// **Postcard prefix coupling:** `crates/bba-store/src/fjall_private.rs::LivingDocHeaderPrefix`
+/// decodes the leading eight fields (`channel_id` through `created_at_ms`) directly from raw
+/// Postcard bytes during history reclamation without allocating `ciphertext`. Never reorder,
+/// remove, or insert fields before `created_at_ms` without updating `LivingDocHeaderPrefix` in
+/// lockstep.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredLivingDocVersion {
     pub channel_id: u64,

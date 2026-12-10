@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) plus-addressed signup email refusal
+
+- **Changed:** [`bba signup`](/cli/signup/) now refuses `--email` values containing `+` locally (exit `2`, `INVALID_INPUT`, `plus-addressed emails are not accepted`) before reading the keystore passphrase, pinning `trusted_origin`, or sending any HTTP request.
+
 ## 2026-12-10 — 0.1.0 (beta) free-to-paid channel conversion flags
 
 - **Added:** [`bba channel update`](/cli/channel/update/) now accepts `--existing-members-policy grandfather|require_payment_after_notice` and `--notice-period-days <1..=30>` (signing under `bba-channel-update-pay-q3-v2`) when converting a free channel with existing non-admin members to `pay_to_join` or `paid_subscription`.

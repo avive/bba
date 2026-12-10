@@ -150,6 +150,7 @@ JSON Schema for a frame:
 | `1008` | `session expired` | Your Bearer session reached its `expires_at_ms`. Sessions last 24 hours from minting, so a socket opened late in a session's life closes early | Mint a new session, reconnect, then backfill |
 | `1008` | `device revoked` | This device was revoked. Only sockets for that `dev_…` close, immediately, even if outbound frames are still queued | Stop. New sessions for this device are refused |
 | `1013` | `lagged; resync via GET /v1/inbox?since=` | Your queue overflowed, or the stream hub restarted. Items may have been dropped from *this connection* only; they are still in the inbox | Reconnect, then backfill every lane |
+| `1013` | `storage check failed; resync via GET /v1/inbox?since=`<br/>`storage sync failed; resync via GET /v1/inbox?since=`<br/>`disappearing delivery ack failed; resync via GET /v1/inbox?since=`<br/>`disappearing sync failed; resync via GET /v1/inbox?since=` | The server couldn't safely check or record a delivery, so it closes rather than send without recording it | Reconnect, then backfill every lane |
 | none | — | Network loss, send timeout, or an oversized inbound frame | Reconnect with backoff, then backfill |
 
 Tell the two `1008` cases apart by the reason text. To confirm, request a challenge: `POST /v1/auth/challenge` for a revoked device returns `401 UNAUTHORIZED`.

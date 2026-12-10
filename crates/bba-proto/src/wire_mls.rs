@@ -631,7 +631,8 @@ pub struct UpdateChannelRequestDto {
     #[serde(default)]
     pub revoke_invite_link_id: Option<String>,
     /// Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
-    /// Setting this field uses the `bba-channel-update-pay-v2` signing domain.
+    /// Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`
+    /// when `existing_members_policy` is set during a `free -> paid` conversion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_config: Option<crate::ChannelPayConfigDto>,
     pub signed_at_ms: u64,

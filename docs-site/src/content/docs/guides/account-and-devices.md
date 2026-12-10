@@ -155,7 +155,7 @@ If you used `--device-only`, add `--root-backup-file /media/offline/bba-root.hex
 - `503 SERVICE_UNAVAILABLE` means the server has no verification mailer configured. It answers this before it looks up the email.
 
 **Field rules.**
-- `email`: ASCII, 3–254 characters, exactly one `@`.
+- `email`: ASCII, 3–254 characters, exactly one `@`, and no `+` plus-addressing (refused before rate limiting or mail dispatch; `bba signup` also refuses `+` locally before pinning the origin).
 - `username` (optional): after the server strips a leading `@` and lowercases it, it must match `^[a-z0-9_]{3,32}$`.
 - `bio` (optional): pure text, at most 2,048 bytes.
 - `device_label`: 1–64 bytes of pure text.
@@ -465,7 +465,7 @@ No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`.
 
 **What revocation does.**
 - `revoked_at_ms` in the request must be within 10 minutes of the server's clock. The server records its own time.
-- The revoked device's sessions stop working immediately (`401 SESSION_EXPIRED`).
+- The revoked device's sessions stop working immediately (`401 SESSION_EXPIRED`), its live streams close, its MLS KeyPackages are purged, and the server queues a durable `on_channel_device_revoked` alert into the `admin` inbox of every channel's SysOp and co-admins where that device held a leaf so they can commit an MLS `Remove`.
 - Its live WebSocket and SSE streams close.
 - Future inbox items are no longer sealed to it.
 - Its signing key can never be re-enrolled.

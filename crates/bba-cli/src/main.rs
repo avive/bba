@@ -925,6 +925,9 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     }
     let email = email
         .ok_or_else(|| bad_input("usage: bba signup --email <email> [--username <handle>]"))?;
+    if email.contains('+') {
+        return Err(bad_input("plus-addressed emails are not accepted"));
+    }
     if let Some(ref u) = username {
         let clean = sanitize_pure_text(u)?;
         scan_outbound_dlp(&clean)?;

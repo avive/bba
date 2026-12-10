@@ -737,6 +737,59 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "disallowed http:// signup must leave trusted_origin unbound: {state_after_http}"
     );
 
+    // 11. `bba signup --email ...+...@...` MUST fail locally exit 2 (`INVALID_INPUT`) with zero
+    //     HTTP traffic and leave `trusted_origin` unbound.
+    let plus_signup = Command::new(bin)
+        .args([
+            "--server",
+            &canary_url,
+            "--keystore",
+            fresh_ks.to_str().unwrap(),
+            "--passphrase-file",
+            pass_file.to_str().unwrap(),
+            "--json",
+            "signup",
+            "--email",
+            "fresh+tag@example.org",
+        ])
+        .output()
+        .expect("run bba signup with plus-addressed email");
+    assert_eq!(
+        plus_signup.status.code(),
+        Some(2),
+        "plus-addressed signup must fail locally exit 2: {}",
+        String::from_utf8_lossy(&plus_signup.stderr)
+    );
+    let plus_err: serde_json::Value =
+        serde_json::from_slice(&plus_signup.stderr).expect("parse plus signup stderr json");
+    assert_eq!(plus_err["code"], "INVALID_INPUT");
+    assert!(
+        plus_err["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("plus-addressed emails are not accepted"),
+        "unexpected plus-email stderr: {plus_err}"
+    );
+    assert!(
+        matches!(
+            canary_listener.accept(),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+        ),
+        "plus-addressed signup must fail locally with zero HTTP traffic"
+    );
+    let sealed_after_plus: bba_crypto::SealedKeystore =
+        serde_json::from_slice(&fs::read(&fresh_ks).expect("read fresh_ks"))
+            .expect("parse fresh_ks");
+    let state_after_plus: serde_json::Value = serde_json::from_slice(
+        &bba_crypto::open_keystore(b"strong-cli-test-passphrase", &sealed_after_plus)
+            .expect("open fresh_ks"),
+    )
+    .expect("parse fresh state");
+    assert!(
+        state_after_plus["trusted_origin"].is_null(),
+        "plus-addressed signup must leave trusted_origin unbound: {state_after_plus}"
+    );
+
     let devonly_ks = dir.join("devonly_signup.json");
     let devonly_backup = dir.join("devonly_root.hex");
     let devonly_init = Command::new(bin)

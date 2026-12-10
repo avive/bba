@@ -1226,7 +1226,10 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-commit-ext-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/commit"],
+            routes: &[
+                "POST /v1/channels/{id}/mls/commit",
+                "POST /v1/channels/{id}/mls/external-commit",
+            ],
             cases: vec![
                 (
                     "commit_with_group_info_and_welcome",
@@ -1287,7 +1290,11 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-group-info-v2",
             key: KeyRole::Device,
-            routes: &["PUT /v1/channels/{id}/mls/group-info"],
+            routes: &[
+                "PUT /v1/channels/{id}/mls/group-info",
+                "POST /v1/channels/{id}/mls/commit",
+                "POST /v1/channels/{id}/mls/external-commit",
+            ],
             cases: vec![(
                 "publish_group_info",
                 v2(json!({
@@ -2682,6 +2689,29 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("directory_join_mode")
                 .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
                 .transpose()?;
+            let create_link_owned = if let Some(val) = f.get("create_invite_link") {
+                let sub = F(val);
+                let max_uses = sub
+                    .opt_u("max_uses")?
+                    .map(|v| u32::try_from(v).map_err(|_| "`max_uses` out of range".to_string()))
+                    .transpose()?;
+                Some((
+                    sub.s("label")?.to_string(),
+                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    max_uses,
+                    sub.opt_u("expires_at_ms")?,
+                ))
+            } else {
+                None
+            };
+            let create_link = create_link_owned
+                .as_ref()
+                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                    label,
+                    mode: *mode,
+                    max_uses: *max_uses,
+                    expires_at_ms: *expires_at_ms,
+                });
             let nonce = f.bytes("client_nonce_b64")?;
             let pc_val = f.req("pay_config")?;
             let pc = F(pc_val);
@@ -2701,7 +2731,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     public_directory_title: f.opt_s("public_directory_title")?,
                     public_directory_description: f.opt_s("public_directory_description")?,
                     directory_join_mode: join_mode,
-                    create_invite_link: None,
+                    create_invite_link: create_link,
                     revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
                     signed_at_ms: f.u("signed_at_ms")?,
                     client_nonce: &nonce,
@@ -2736,6 +2766,29 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("directory_join_mode")
                 .map(|_| f.parse::<DirectoryJoinMode>("directory_join_mode"))
                 .transpose()?;
+            let create_link_owned = if let Some(val) = f.get("create_invite_link") {
+                let sub = F(val);
+                let max_uses = sub
+                    .opt_u("max_uses")?
+                    .map(|v| u32::try_from(v).map_err(|_| "`max_uses` out of range".to_string()))
+                    .transpose()?;
+                Some((
+                    sub.s("label")?.to_string(),
+                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    max_uses,
+                    sub.opt_u("expires_at_ms")?,
+                ))
+            } else {
+                None
+            };
+            let create_link = create_link_owned
+                .as_ref()
+                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                    label,
+                    mode: *mode,
+                    max_uses: *max_uses,
+                    expires_at_ms: *expires_at_ms,
+                });
             let nonce = f.bytes("client_nonce_b64")?;
             let pc_val = f.req("pay_config")?;
             let pc = F(pc_val);
@@ -2763,7 +2816,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     public_directory_title: f.opt_s("public_directory_title")?,
                     public_directory_description: f.opt_s("public_directory_description")?,
                     directory_join_mode: join_mode,
-                    create_invite_link: None,
+                    create_invite_link: create_link,
                     revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
                     signed_at_ms: f.u("signed_at_ms")?,
                     client_nonce: &nonce,

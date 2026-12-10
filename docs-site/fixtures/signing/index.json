@@ -602,7 +602,8 @@
       "key": "device",
       "label": "bba-mls-commit-ext-v2",
       "routes": [
-        "POST /v1/channels/{id}/mls/commit"
+        "POST /v1/channels/{id}/mls/commit",
+        "POST /v1/channels/{id}/mls/external-commit"
       ]
     },
     {
@@ -624,7 +625,9 @@
       "key": "device",
       "label": "bba-mls-group-info-v2",
       "routes": [
-        "PUT /v1/channels/{id}/mls/group-info"
+        "PUT /v1/channels/{id}/mls/group-info",
+        "POST /v1/channels/{id}/mls/commit",
+        "POST /v1/channels/{id}/mls/external-commit"
       ]
     },
     {

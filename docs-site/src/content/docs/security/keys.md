@@ -123,7 +123,7 @@ Authorization: Bearer <a session of any of your active devices>
   - revoking it again changes nothing.
 - **What does not happen automatically.** Revocation is not retroactive, and some clean-up is your client's job:
   - **Already-delivered ciphertext.** Items already sealed to the device stay readable by whoever holds its HPKE private key.
-  - **MLS channels.** Commit a `Remove` for the device's leaf in every channel. The server lets your remaining device remove your own revoked device without the channel admin. The CLI does not run MLS.
+  - **MLS channels.** When a revoked device held a leaf in a channel, the server automatically queues a durable `on_channel_device_revoked` alert into the channel SysOp's and co-admins' `admin` inbox lane so an admin can commit an MLS `Remove` for `remove_device_id` (only the SysOp or a co-admin can commit MLS epochs; on a 1:1 DM both peers are admins). The CLI does not run MLS.
   - **Personal state.** Generate a new `K_sync`, re-encrypt, and wrap it only for your remaining devices. No BBA client does this yet; see [Sync personal state](/guides/personal-state/).
   - **Living-doc keys** the device held: switch to new keys.
 

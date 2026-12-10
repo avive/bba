@@ -7566,7 +7566,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses the `bba-channel-update-pay-v2` signing domain."
+            "description": "Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`\nwhen `existing_members_policy` is set during a `free -> paid` conversion)."
           },
           "protocol_version": {
             "default": 2,
