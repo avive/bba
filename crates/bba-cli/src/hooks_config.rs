@@ -257,6 +257,16 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
         .metadata()
         .map_err(|e| bad_input(format!("cannot stat opened hooks config {}: {e}", path.display())))?;
     validate_hooks_file_meta(&path, &fmeta, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(bad_input(format!(
+                "hooks config {} changed identity between stat and open",
+                path.display()
+            )));
+        }
+    }
 
     let mut raw = Vec::new();
     file.take(MAX_HOOKS_CONFIG_BYTES as u64 + 1)

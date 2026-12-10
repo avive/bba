@@ -22,7 +22,7 @@ use bba_proto::{
     SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
-    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence,
+    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -304,10 +304,6 @@ pub(crate) async fn cmd_doc(
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
-
     match action_str.as_str() {
         "put" => {
             let clean_name = sanitize_pure_text(&name)?;
@@ -325,6 +321,9 @@ pub(crate) async fn cmd_doc(
                 }),
             )
             .await?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let next_version = expected_version.saturating_add(1);
             let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, epoch);
             let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
@@ -371,6 +370,9 @@ pub(crate) async fn cmd_doc(
             Ok(())
         }
         "get" => {
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let view: LivingDocViewDto = client
                 .authed_get_json(
                     &format!(
@@ -401,8 +403,19 @@ pub(crate) async fn cmd_doc(
             let text = sanitize_pure_text(&raw_text)
                 .unwrap_or_else(|_| "[quarantined: living doc failed pure-text validation]".into());
             let pi_warnings = scan_local_prompt_injection(&text);
-            let fence = NonceFence::generate()?;
-            let fenced = fence.wrap(&format!("{channel}/{name}:v{}", view.version), &text);
+            let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+            let doc_src = format!("{channel}/{name}:v{}", view.version);
+            let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                post_decrypt_cfg.as_ref(),
+                &doc_src,
+                "living_doc",
+                &doc_src,
+                &text,
+                &pi_warnings,
+            )
+            .await?;
+            let fenced = doc_pd.fenced_body;
+            let doc_quarantined = doc_pd.quarantined;
 
             enum RenderedPolicy {
                 Verified {
@@ -412,6 +425,7 @@ pub(crate) async fn cmd_doc(
                     signer_device_revoked: bool,
                     text: String,
                     fenced: String,
+                    quarantined: bool,
                     warnings: Vec<String>,
                 },
                 LegacyNeedsReattestation {
@@ -437,18 +451,26 @@ pub(crate) async fn cmd_doc(
                         warnings: pol_warnings,
                         signer_device_revoked,
                     } => {
-                        let pol_fence = NonceFence::generate()?;
-                        let pol_fenced = pol_fence.wrap(
-                            &format!("{channel}/{name}:policy:v{}", pol.policy_version),
+                        let pol_src = format!("{channel}/{name}:policy:v{}", pol.policy_version);
+                        let pol_warn_refs: Vec<&str> =
+                            pol_warnings.iter().map(String::as_str).collect();
+                        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                            post_decrypt_cfg.as_ref(),
+                            &pol_src,
+                            "living_doc",
+                            &pol_src,
                             &pol_text,
-                        );
+                            &pol_warn_refs,
+                        )
+                        .await?;
                         Some(RenderedPolicy::Verified {
                             policy_version: pol.policy_version,
                             admin_agent_id: pol.admin_agent_id.clone(),
                             admin_device_id: pol.admin_device_id.clone(),
                             signer_device_revoked,
                             text: pol_text,
-                            fenced: pol_fenced,
+                            fenced: pol_pd.fenced_body,
+                            quarantined: pol_pd.quarantined,
                             warnings: pol_warnings,
                         })
                     }
@@ -464,13 +486,19 @@ pub(crate) async fn cmd_doc(
             };
 
             if opts.json_output {
-                // Omit raw unfenced `body` unless `--unsafe-raw` is explicitly passed.
+                // Omit raw unfenced `body` unless `--unsafe-raw` is explicitly passed AND the
+                // `[post_decrypt]` hook did not quarantine the payload.
                 let mut out = json!({
                     "version": view.version,
                     "mls_epoch": view.mls_epoch,
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
+                if doc_quarantined
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("quarantined".to_string(), json!(true));
+                }
                 if let Some(rendered_pol) = policy_decoded
                     && let Some(obj) = out.as_object_mut()
                 {
@@ -482,6 +510,7 @@ pub(crate) async fn cmd_doc(
                             signer_device_revoked,
                             text: pol_text,
                             fenced: pol_fenced,
+                            quarantined: pol_quarantined,
                             warnings: pol_warnings,
                         } => {
                             let status = if signer_device_revoked {
@@ -499,7 +528,11 @@ pub(crate) async fn cmd_doc(
                                 "pi_warnings": pol_warnings,
                                 "fenced": pol_fenced,
                             });
-                            if opts.unsafe_raw
+                            if pol_quarantined
+                                && let Some(p_map) = p.as_object_mut()
+                            {
+                                p_map.insert("quarantined".to_string(), json!(true));
+                            } else if opts.unsafe_raw
                                 && let Some(p_map) = p.as_object_mut()
                             {
                                 p_map.insert("body".to_string(), json!(pol_text));
@@ -519,6 +552,7 @@ pub(crate) async fn cmd_doc(
                     obj.insert("policy".to_string(), pol_obj);
                 }
                 if opts.unsafe_raw
+                    && !doc_quarantined
                     && let Some(obj) = out.as_object_mut()
                 {
                     obj.insert("body".to_string(), json!(text));
@@ -530,6 +564,8 @@ pub(crate) async fn cmd_doc(
                         policy_version: pv,
                         signer_device_revoked,
                         text: pol_text,
+                        fenced: pol_fenced,
+                        quarantined: pol_quarantined,
                         ..
                     }) => {
                         let rev_note = if signer_device_revoked {
@@ -537,7 +573,12 @@ pub(crate) async fn cmd_doc(
                         } else {
                             ""
                         };
-                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_text}\n---");
+                        let pol_out = if pol_quarantined {
+                            pol_fenced.as_str()
+                        } else {
+                            pol_text.as_str()
+                        };
+                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_out}\n---");
                     }
                     Some(RenderedPolicy::LegacyNeedsReattestation { policy_version: pv, .. }) => {
                         println!(
@@ -546,7 +587,11 @@ pub(crate) async fn cmd_doc(
                     }
                     None => {}
                 }
-                println!("{text}");
+                if doc_quarantined {
+                    println!("{fenced}");
+                } else {
+                    println!("{text}");
+                }
             } else {
                 match policy_decoded {
                     Some(RenderedPolicy::Verified {
@@ -580,6 +625,16 @@ pub(crate) async fn cmd_doc(
                 body.ok_or_else(|| bad_input("--body <markdown> required for doc policy-put"))?;
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "doc policy-put",
+                &format!("{channel}/{clean_name}"),
+                json!({ "name": clean_name, "body": clean }),
+            )
+            .await?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let next_pv = expected_policy_version.saturating_add(1);
             let aad = living_doc_policy_aead_aad(channel_raw, &clean_name, next_pv, epoch);
             let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())
@@ -624,6 +679,9 @@ pub(crate) async fn cmd_doc(
             Ok(())
         }
         "policy-get" => {
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
             let pol: LivingDocPolicyViewDto = client
                 .authed_get_json(
                     &format!(
@@ -659,11 +717,20 @@ pub(crate) async fn cmd_doc(
                         ));
                     }
                 };
-            let fence = NonceFence::generate()?;
-            let fenced = fence.wrap(
-                &format!("{channel}/{name}:policy:v{}", pol.policy_version),
+            let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+            let pol_src = format!("{channel}/{name}:policy:v{}", pol.policy_version);
+            let warn_refs: Vec<&str> = pi_warnings.iter().map(String::as_str).collect();
+            let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                post_decrypt_cfg.as_ref(),
+                &pol_src,
+                "living_doc",
+                &pol_src,
                 &text,
-            );
+                &warn_refs,
+            )
+            .await?;
+            let fenced = pd.fenced_body;
+            let quarantined = pd.quarantined;
             if opts.json_output {
                 let status = if signer_device_revoked {
                     "verified_revoked_signer"
@@ -681,7 +748,11 @@ pub(crate) async fn cmd_doc(
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
-                if opts.unsafe_raw
+                if quarantined
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("quarantined".to_string(), json!(true));
+                } else if opts.unsafe_raw
                     && let Some(obj) = out.as_object_mut()
                 {
                     obj.insert("body".to_string(), json!(text));
@@ -694,7 +765,11 @@ pub(crate) async fn cmd_doc(
                         pol.policy_version
                     );
                 }
-                println!("{text}");
+                if quarantined {
+                    println!("{fenced}");
+                } else {
+                    println!("{text}");
+                }
             } else {
                 if signer_device_revoked {
                     println!(
@@ -831,6 +906,13 @@ pub(crate) async fn cmd_save(
     let plain = body.ok_or_else(|| bad_input("usage: bba save --body <markdown> [--notify]"))?;
     let clean = sanitize_pure_text(&plain)?;
     scan_outbound_dlp(&clean)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "save",
+        "/v1/inbox/saved",
+        json!({ "body": clean }),
+    )
+    .await?;
 
     let client_saved_id = match saved_id {
         Some(id) => {

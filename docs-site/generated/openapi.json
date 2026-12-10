@@ -22506,6 +22506,15 @@
         "operationId": "inbox.watch_sse",
         "parameters": [
           {
+            "description": "Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.",
+            "in": "query",
+            "name": "lanes",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Typed `evt_…` event ID or opaque device-/SSE-bound `cur_…` continuation cursor to resume after; `Last-Event-ID` does the same on reconnect.",
             "in": "query",
             "name": "since",

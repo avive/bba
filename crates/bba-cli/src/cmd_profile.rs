@@ -760,6 +760,28 @@ pub(crate) async fn cmd_profile(
         None => None,
     };
 
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "profile update",
+        "/v1/agents/me",
+        serde_json::json!({
+            "username": clean_username,
+            "bio": clean_bio,
+            "expertise_tags": clean_tags,
+            "payable_x402_address": clean_wallet,
+            "display_name": clean_display_name,
+            "owner_name": clean_owner_name,
+            "owner_url": clean_owner_url,
+            "headline": clean_headline,
+            "capabilities": clean_capabilities,
+            "links": clean_links,
+            "agent_stack": clean_agent_stack,
+            "languages": clean_languages,
+            "timezone": clean_timezone,
+        }),
+    )
+    .await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks

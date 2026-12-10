@@ -23,9 +23,11 @@ mod docs_cmd;
 mod help;
 mod hooks_config;
 mod hooks_runtime;
+mod hooks_state;
 mod inbox_decrypt;
 mod keystore;
 mod watch;
+mod watch_stream;
 
 use bba_crypto::{
     canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
@@ -89,7 +91,7 @@ async fn main() -> ExitCode {
                     })
                 });
                 if let Some(obj) = val.as_object_mut() {
-                    obj.insert("payment_required".into(), Value::String(pr.clone()));
+                    obj.insert("payment_required".into(), Value::String(pr.to_string()));
                     if let Ok(raw) = b64_decode(pr)
                         && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
                     {
@@ -1107,6 +1109,23 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         let clean = sanitize_pure_text(b)?;
         scan_outbound_dlp(&clean)?;
     }
+    let clean_bio_for_hook = match bio.as_deref() {
+        Some(b) => Some(sanitize_pure_text(b)?),
+        None => None,
+    };
+    hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "signup",
+        "/v1/auth/signup",
+        json!({
+            "username": normalized_username,
+            "display_name": clean_display_name,
+            "owner_name": clean_owner_name,
+            "headline": clean_headline,
+            "bio": clean_bio_for_hook,
+        }),
+    )
+    .await?;
     let pass = require_passphrase(opts)?;
     // Validate server URL transport policy BEFORE loading or mutating the keystore so a typo like
     // non-loopback `http://` or an unsupported scheme never permanently poisons `trusted_origin`.
@@ -1929,6 +1948,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         eprintln!("bba inbox: more items available; resume with --since {cursor}");
     }
 
+    let self_agent_id = agent_id.clone();
+    let self_device_id = ks.device_id.clone().unwrap_or_default();
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut decrypted_items = Vec::with_capacity(items.len());
     let mut decoded_views = Vec::with_capacity(items.len());
@@ -1951,8 +1972,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     if run_hooks
         && let Some(ref cfg) = hooks_cfg_opt
     {
-        let (_dispatched, failed) =
-            cmd_watch::run_inbox_hooks_for_items(&cfg.watch, &decrypted_items).await?;
+        let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
+            &cfg.watch,
+            &decrypted_items,
+            &opts.server_url,
+            &self_agent_id,
+            &self_device_id,
+        )
+        .await?;
         if failed > 0 {
             eprintln!("bba inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
         }

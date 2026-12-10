@@ -981,6 +981,13 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
             let plain = sanitize_pure_text(&body.ok_or_else(|| bad_input("--body required"))?)?;
             scan_outbound_dlp(&plain)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "rfq quote",
+                &canonical_rfq_id,
+                json!({ "body": plain }),
+            )
+            .await?;
 
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -1160,6 +1167,19 @@ pub async fn cmd_saved_search(
             let clean_region = sanitize_and_dlp_opt_place(region)?;
             let clean_city = sanitize_and_dlp_opt_place(city)?;
             let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "saved-search add",
+                "/v1/market/saved-searches",
+                json!({
+                    "keyword": clean_keyword,
+                    "country": clean_country,
+                    "region": clean_region,
+                    "city": clean_city,
+                    "neighborhood": clean_neighborhood,
+                }),
+            )
+            .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let agent_id_str = ks
@@ -1576,36 +1596,52 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-            let (_proof_cents, proof_asset, proof_pay_to) =
-                crate::hooks_runtime::extract_x402_proof_details(&payment_proof);
+            let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+                &payment_proof,
+                Some(amount_cents),
+                true,
+            )?;
             let pre_pay_receipt = crate::hooks_runtime::check_pre_pay_guardrail(
                 opts,
                 "bounty settle",
                 &bid,
-                Some(amount_cents),
-                proof_asset.as_deref().unwrap_or("USDC-BASE"),
-                proof_pay_to.as_deref().unwrap_or(&rec),
+                resolved_pay.amount_cents,
+                resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+                resolved_pay.pay_to.as_deref().unwrap_or(&rec),
+                &resolved_pay.auth_key,
                 yes_confirm_pay,
             )
             .await?;
 
-            let pass = require_passphrase(opts)?;
-            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], String), CliError> = (|| {
+                let pass = require_passphrase(opts)?;
+                let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+                let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
+                let sign_bytes = canonical_bounty_action_bytes(
+                    PROTOCOL_VERSION,
+                    CipherSuiteId::MlDsa87,
+                    "settle",
+                    bid_raw,
+                    payload.as_bytes(),
+                );
+                let sig = ks
+                    .device_signer()
+                    .map_err(keystore_err)?
+                    .sign_bytes(&sign_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                Ok((ks, pass, b64_encode(&sig)))
+            })();
+            let (mut ks, pass, sig_b64) = match prep_res {
+                Ok(v) => v,
+                Err(e) => {
+                    if let Some(ref receipt) = pre_pay_receipt {
+                        receipt.release_pre_dispatch();
+                    }
+                    return Err(e);
+                }
+            };
             let client = BbaHttpClient::new(&opts.server_url);
-            let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
-            let sign_bytes = canonical_bounty_action_bytes(
-                PROTOCOL_VERSION,
-                CipherSuiteId::MlDsa87,
-                "settle",
-                bid_raw,
-                payload.as_bytes(),
-            );
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let (view, resp_headers): (BountyViewDto, _) = client
+            let (view, resp_headers): (BountyViewDto, _) = match client
                 .authed_post_json_with_headers_and_response(
                     &format!("/v1/bounties/{}/settle", percent_encode(&bid)),
                     &SettleBountyDto {
@@ -1615,14 +1651,23 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         amount_cents,
                         asset: "USDC-BASE".into(),
                         payment_proof: payment_proof.clone(),
-                        signature_b64: b64_encode(&sig),
+                        signature_b64: sig_b64,
                     },
                     &[],
                     &mut ks,
                     &opts.keystore_path,
                     pass,
                 )
-                .await?;
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    if let Some(ref receipt) = pre_pay_receipt {
+                        receipt.release_if_definite_rejection(&e);
+                    }
+                    return Err(e);
+                }
+            };
             let mut out = serde_json::to_value(&view).unwrap_or_else(|_| json!({}));
             let pr_hdr = resp_headers
                 .get("payment-response")

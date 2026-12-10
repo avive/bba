@@ -1,0 +1,740 @@
+//! Interprocess-locked atomic private (`0o600`) state persistence for `[pre_pay]` monthly spend
+//! reservations (`spend-ledger.json`) and origin/agent/device-bound `bba watch` dead-letter
+//! queues (`watch-dlq.jsonl`).
+//!
+//! Uses Rust stdlib OS advisory file locking (`File::lock`), non-symlink / `(dev, ino)` /
+//! `mode & 0o022 == 0` verification on Unix, and atomic temp-file + `sync_all` + `rename` writes
+//! with zero external crate dependencies.
+
+use crate::client::CliError;
+use bba_crypto::random_bytes;
+use bba_proto::ErrorCode;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+
+const MAX_SPEND_LEDGER_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_WATCH_DLQ_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_WATCH_DLQ_LINES: usize = 4_096;
+
+/// Canonical origin key used to bind local cursor and DLQ state files to one server origin.
+pub fn normalize_origin_key(server_url: &str) -> String {
+    server_url.trim().trim_end_matches('/').to_string()
+}
+
+/// Generate a fresh 128-bit lowercase hex entry identifier for durable DLQ merge-by-ID replay.
+pub fn generate_dlq_entry_id() -> String {
+    let bytes = random_bytes::<16>().unwrap_or([0u8; 16]);
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn ensure_not_symlink_if_exists(path: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("refusing symlink path {}", path.display()));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!("path {} must be a regular file", path.display()));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = meta.permissions().mode() & 0o777;
+                if (mode & 0o022) != 0 {
+                    return Err(format!(
+                        "refusing group/world-writable state file {} (mode {:04o}; expected 0600)",
+                        path.display(),
+                        mode
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("stat {}: {e}", path.display())),
+    }
+}
+
+/// Read an optional private regular file while refusing symlinks, symlink-swap TOCTOU races
+/// (`(dev, ino)` mismatch on Unix), group/world-writable permissions (`mode & 0o022 != 0`), and
+/// files exceeding `max_bytes`.
+pub fn read_private_regular_file(
+    path: &Path,
+    label: &str,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let lmeta = match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("refusing symlink {label} {}", path.display()));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!("{label} {} must be a regular file", path.display()));
+            }
+            if meta.len() > max_bytes as u64 {
+                return Err(format!(
+                    "{label} {} exceeds max size ({max_bytes} bytes)",
+                    path.display()
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = meta.permissions().mode() & 0o777;
+                if (mode & 0o022) != 0 {
+                    return Err(format!(
+                        "refusing group/world-writable {label} {} (mode {:04o}; expected 0600)",
+                        path.display(),
+                        mode
+                    ));
+                }
+            }
+            meta
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("stat {label} {}: {e}", path.display())),
+    };
+
+    let file = File::open(path).map_err(|e| format!("open {label} {}: {e}", path.display()))?;
+    let fmeta = file
+        .metadata()
+        .map_err(|e| format!("stat opened {label} {}: {e}", path.display()))?;
+    if !fmeta.file_type().is_file() {
+        return Err(format!("{label} {} must be a regular file", path.display()));
+    }
+    if fmeta.len() > max_bytes as u64 {
+        return Err(format!(
+            "{label} {} exceeds max size ({max_bytes} bytes)",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(format!(
+                "{label} {} changed identity between stat and open",
+                path.display()
+            ));
+        }
+        let mode = fmeta.permissions().mode() & 0o777;
+        if (mode & 0o022) != 0 {
+            return Err(format!(
+                "refusing group/world-writable {label} {} (mode {:04o}; expected 0600)",
+                path.display(),
+                mode
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = lmeta;
+
+    let mut raw = Vec::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read {label} {}: {e}", path.display()))?;
+    if raw.len() > max_bytes {
+        return Err(format!(
+            "{label} {} exceeds max size ({max_bytes} bytes)",
+            path.display()
+        ));
+    }
+    Ok(Some(raw))
+}
+
+/// Atomically write a private (`0o600` on Unix) file via unique temp file + `sync_all` + `rename`,
+/// refusing symlinks and group/world-writable files on the target path.
+pub fn write_atomic_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    ensure_not_symlink_if_exists(path)?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let rand = random_bytes::<8>().map_err(|e| format!("rng failed: {e}"))?;
+    let mut suffix = String::with_capacity(16);
+    for b in rand {
+        use std::fmt::Write as _;
+        let _ = write!(&mut suffix, "{b:02x}");
+    }
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("bba-state");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{suffix}"));
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut f = opts
+        .open(&tmp_path)
+        .map_err(|e| format!("create temp file {}: {e}", tmp_path.display()))?;
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("write temp file {}: {e}", tmp_path.display()));
+    }
+    drop(f);
+    ensure_not_symlink_if_exists(path)?;
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("rename into {}: {e}", path.display()));
+    }
+    Ok(())
+}
+
+/// Acquire an exclusive OS interprocess advisory lock on a companion `.<name>.lock` file beside
+/// `target_path`, execute `f`, and release the lock automatically on scope exit.
+pub fn with_private_file_lock<T>(
+    target_path: &Path,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if let Some(parent) = target_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let file_name = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("bba-state");
+    let lock_path = target_path.with_file_name(format!(".{file_name}.lock"));
+
+    let pre_meta = match fs::symlink_metadata(&lock_path) {
+        Ok(m) => {
+            if m.file_type().is_symlink() {
+                return Err(format!("refusing symlink lock file {}", lock_path.display()));
+            }
+            if !m.file_type().is_file() {
+                return Err(format!(
+                    "lock file {} must be a regular file",
+                    lock_path.display()
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = m.permissions().mode() & 0o777;
+                if (mode & 0o022) != 0 {
+                    return Err(format!(
+                        "refusing group/world-writable lock file {} (mode {:04o})",
+                        lock_path.display(),
+                        mode
+                    ));
+                }
+            }
+            Some(m)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("stat lock file {}: {e}", lock_path.display())),
+    };
+
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let lock_file = opts
+        .open(&lock_path)
+        .map_err(|e| format!("open lock file {}: {e}", lock_path.display()))?;
+    let fmeta = lock_file
+        .metadata()
+        .map_err(|e| format!("stat lock file {}: {e}", lock_path.display()))?;
+    if !fmeta.file_type().is_file() {
+        return Err(format!(
+            "lock file {} must be a regular file",
+            lock_path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if let Some(ref lm) = pre_meta
+            && (lm.dev(), lm.ino()) != (fmeta.dev(), fmeta.ino())
+        {
+            return Err(format!(
+                "lock file {} changed identity between stat and open",
+                lock_path.display()
+            ));
+        }
+        let mode = fmeta.permissions().mode() & 0o777;
+        if (mode & 0o022) != 0 {
+            return Err(format!(
+                "refusing group/world-writable lock file {} (mode {:04o})",
+                lock_path.display(),
+                mode
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pre_meta;
+
+    lock_file
+        .lock()
+        .map_err(|e| format!("acquire file lock {}: {e}", lock_path.display()))?;
+    let res = f();
+    let _ = lock_file.unlock();
+    drop(lock_file);
+    res
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PendingSpendReservation {
+    amount_cents: u64,
+    command: String,
+    target: String,
+    created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SpendLedgerFile {
+    /// Confirmed settled transactions per UTC `YYYY-MM`: `tx_hash -> amount_cents`.
+    #[serde(default)]
+    entries: BTreeMap<String, BTreeMap<String, u64>>,
+    /// In-flight or uncertain payment reservations per UTC `YYYY-MM`: `auth_key -> reservation`.
+    /// Counted toward the monthly budget until confirmed or definitively rejected pre-settlement.
+    #[serde(default)]
+    pending: BTreeMap<String, BTreeMap<String, PendingSpendReservation>>,
+    /// Maps settled `auth_key -> tx_hash` per UTC `YYYY-MM` so idempotent retries of an already
+    /// settled authorization do not reserve a second budget slot.
+    #[serde(default)]
+    settled_auth_keys: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+fn load_spend_ledger_unlocked(path: &Path) -> Result<SpendLedgerFile, String> {
+    let Some(raw) = read_private_regular_file(path, "spend ledger", MAX_SPEND_LEDGER_BYTES)? else {
+        return Ok(SpendLedgerFile::default());
+    };
+    serde_json::from_slice(&raw)
+        .map_err(|e| format!("parse spend ledger {}: {e}", path.display()))
+}
+
+fn save_spend_ledger_unlocked(path: &Path, ledger: &SpendLedgerFile) -> Result<(), String> {
+    let encoded = serde_json::to_vec_pretty(ledger).map_err(|e| format!("encode ledger: {e}"))?;
+    write_atomic_private_file(path, &encoded)
+}
+
+fn effective_monthly_spent_cents(
+    ledger: &SpendLedgerFile,
+    month_key: &str,
+    exclude_pending_auth_key: Option<&str>,
+) -> u64 {
+    let confirmed: u64 = ledger
+        .entries
+        .get(month_key)
+        .map(|m| m.values().copied().fold(0u64, u64::saturating_add))
+        .unwrap_or(0);
+    let reserved: u64 = ledger
+        .pending
+        .get(month_key)
+        .map(|m| {
+            m.iter()
+                .filter(|(k, _)| exclude_pending_auth_key != Some(k.as_str()))
+                .map(|(_, v)| v.amount_cents)
+                .fold(0u64, u64::saturating_add)
+        })
+        .unwrap_or(0);
+    confirmed.saturating_add(reserved)
+}
+
+/// Snapshot returned from inspecting the monthly spend ledger under lock before calling any
+/// external `[pre_pay].command` hook.
+pub struct SpendLedgerPrecheck {
+    pub monthly_spent_cents: u64,
+    pub already_settled: bool,
+}
+
+/// Inspect the current monthly spend (confirmed + pending reservations) under the interprocess
+/// lock without holding the lock across external hook commands.
+pub fn inspect_monthly_spend_locked(
+    ledger_path: &Path,
+    month_key: &str,
+    auth_key: &str,
+    amount_cents: u64,
+    max_monthly: Option<u64>,
+    command: &str,
+) -> Result<SpendLedgerPrecheck, CliError> {
+    let res = with_private_file_lock(ledger_path, || {
+        let ledger = load_spend_ledger_unlocked(ledger_path)?;
+        if ledger
+            .settled_auth_keys
+            .get(month_key)
+            .is_some_and(|m| m.contains_key(auth_key))
+        {
+            let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
+            return Ok(SpendLedgerPrecheck {
+                monthly_spent_cents: spent,
+                already_settled: true,
+            });
+        }
+        if let Some(existing) = ledger.pending.get(month_key).and_then(|m| m.get(auth_key))
+            && existing.amount_cents != amount_cents
+        {
+            return Err(format!(
+                "payment authorization already has a pending reservation for {}c (attempted {}c)",
+                existing.amount_cents, amount_cents
+            ));
+        }
+        let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
+        if let Some(cap) = max_monthly
+            && spent.saturating_add(amount_cents) > cap
+        {
+            return Err(format!(
+                "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {month_key}"
+            ));
+        }
+        Ok(SpendLedgerPrecheck {
+            monthly_spent_cents: spent,
+            already_settled: false,
+        })
+    });
+    res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
+}
+
+/// Atomically re-verify the monthly spend cap and persist a durable pending reservation keyed by
+/// `auth_key` under the interprocess lock strictly BEFORE sending any payment request.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "atomic budget reservation binds path, UTC month, authorization key, amount, cap, and audit metadata"
+)]
+pub fn reserve_monthly_spend_locked(
+    ledger_path: &Path,
+    month_key: &str,
+    auth_key: &str,
+    amount_cents: u64,
+    max_monthly: Option<u64>,
+    command: &str,
+    target: &str,
+    now_ms: u64,
+) -> Result<PrePayLedgerReceipt, CliError> {
+    let res = with_private_file_lock(ledger_path, || {
+        let mut ledger = load_spend_ledger_unlocked(ledger_path)?;
+        let already_settled = ledger
+            .settled_auth_keys
+            .get(month_key)
+            .is_some_and(|m| m.contains_key(auth_key));
+        if !already_settled {
+            let existing_pending = ledger.pending.get(month_key).and_then(|m| m.get(auth_key));
+            if let Some(existing) = existing_pending
+                && existing.amount_cents != amount_cents
+            {
+                return Err(format!(
+                    "payment authorization already has a pending reservation for {}c (attempted {}c)",
+                    existing.amount_cents, amount_cents
+                ));
+            }
+            let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
+            if let Some(cap) = max_monthly
+                && spent.saturating_add(amount_cents) > cap
+            {
+                return Err(format!(
+                    "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {month_key}"
+                ));
+            }
+            if amount_cents > 0 && existing_pending.is_none() {
+                ledger.pending.entry(month_key.to_string()).or_default().insert(
+                    auth_key.to_string(),
+                    PendingSpendReservation {
+                        amount_cents,
+                        command: command.to_string(),
+                        target: target.to_string(),
+                        created_at_ms: now_ms,
+                    },
+                );
+                save_spend_ledger_unlocked(ledger_path, &ledger)?;
+            }
+        }
+        Ok(PrePayLedgerReceipt {
+            ledger_path: ledger_path.to_path_buf(),
+            month_key: month_key.to_string(),
+            auth_key: auth_key.to_string(),
+            amount_cents,
+        })
+    });
+    res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
+}
+
+/// Handle returned by `check_pre_pay_guardrail` representing an interprocess-locked monthly budget
+/// reservation that is promoted to `entries` on `200 OK`, released on definite pre-settlement
+/// rejections, and retained on uncertain outcomes (`5xx` / timeout / transport drop).
+#[derive(Debug, Clone)]
+pub struct PrePayLedgerReceipt {
+    ledger_path: PathBuf,
+    month_key: String,
+    auth_key: String,
+    amount_cents: u64,
+}
+
+impl PrePayLedgerReceipt {
+    /// Atomically move this authorization's pending reservation into the confirmed UTC `YYYY-MM`
+    /// bucket under the interprocess file lock (idempotent on retries sharing `tx_hash`).
+    pub fn record_confirmed_tx(&self, tx_hash: &str) -> Result<(), CliError> {
+        let key = tx_hash.trim();
+        with_private_file_lock(&self.ledger_path, || {
+            let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
+            if let Some(pend_map) = ledger.pending.get_mut(&self.month_key) {
+                pend_map.remove(&self.auth_key);
+                if pend_map.is_empty() {
+                    ledger.pending.remove(&self.month_key);
+                }
+            }
+            if !key.is_empty() && self.amount_cents > 0 {
+                let month_map = ledger.entries.entry(self.month_key.clone()).or_default();
+                month_map.entry(key.to_string()).or_insert(self.amount_cents);
+                ledger
+                    .settled_auth_keys
+                    .entry(self.month_key.clone())
+                    .or_default()
+                    .insert(self.auth_key.clone(), key.to_string());
+            }
+            save_spend_ledger_unlocked(&self.ledger_path, &ledger)
+        })
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))
+    }
+
+    /// Release this reservation because a local error occurred strictly BEFORE transmitting any
+    /// HTTP payment request to the server.
+    pub fn release_pre_dispatch(&self) {
+        let _ = with_private_file_lock(&self.ledger_path, || {
+            let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
+            let removed = ledger
+                .pending
+                .get_mut(&self.month_key)
+                .and_then(|m| m.remove(&self.auth_key))
+                .is_some();
+            if ledger
+                .pending
+                .get(&self.month_key)
+                .is_some_and(BTreeMap::is_empty)
+            {
+                ledger.pending.remove(&self.month_key);
+            }
+            if removed {
+                save_spend_ledger_unlocked(&self.ledger_path, &ledger)?;
+            }
+            Ok(())
+        });
+    }
+
+    /// Release this reservation ONLY when the server returned a definite HTTP `4xx` pre-settlement
+    /// rejection (`400..500`, non-5xx); retain the pending reservation across `5xx` (`503`
+    /// uncertain settlement), timeouts, and post-dispatch transport failures so uncertain funds
+    /// remain accounted against `max_monthly_usdc_cents` until reconciled.
+    pub fn release_if_definite_rejection(&self, err: &CliError) {
+        let definite_4xx = err
+            .server_http_status
+            .is_some_and(|st| (400..500).contains(&st))
+            && !matches!(
+                err.body.code,
+                ErrorCode::ServiceUnavailable
+                    | ErrorCode::InternalError
+                    | ErrorCode::ClassifierUnavailable
+            );
+        if definite_4xx {
+            self.release_pre_dispatch();
+        }
+    }
+}
+
+/// Strictly fenced dead-letter entry stored one JSON object per line in `watch-dlq.jsonl`,
+/// bound to the originating `(server_url, agent_id, device_id)` and identified by `entry_id`
+/// for concurrent-safe lock-merged replay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WatchDlqEntry {
+    #[serde(default)]
+    pub entry_id: String,
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub agent_id: String,
+    #[serde(default)]
+    pub device_id: String,
+    pub event_id: String,
+    pub route: String,
+    pub lane: String,
+    pub prompt_injection_warnings: Vec<String>,
+    pub fenced_body: String,
+    pub error: String,
+    pub failed_at_ms: u64,
+}
+
+fn read_watch_dlq_unlocked(path: &Path) -> Result<Vec<WatchDlqEntry>, String> {
+    let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
+        return Ok(Vec::new());
+    };
+    let text = String::from_utf8(raw)
+        .map_err(|e| format!("decode DLQ file {} as UTF-8: {e}", path.display()))?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
+            out.push(entry);
+        }
+    }
+    Ok(out)
+}
+
+fn write_watch_dlq_bounded_unlocked(
+    path: &Path,
+    mut entries: Vec<WatchDlqEntry>,
+) -> Result<(), String> {
+    if entries.len() > MAX_WATCH_DLQ_LINES {
+        let drop_n = entries.len() - MAX_WATCH_DLQ_LINES;
+        entries.drain(0..drop_n);
+    }
+    // Trim oldest entries if total serialized size would exceed 10 MiB.
+    loop {
+        let mut buf = Vec::new();
+        let mut overflow = false;
+        for item in &entries {
+            let line = serde_json::to_vec(item).map_err(|e| format!("encode DLQ entry: {e}"))?;
+            if buf.len().saturating_add(line.len() + 1) > MAX_WATCH_DLQ_BYTES {
+                overflow = true;
+                break;
+            }
+            buf.extend_from_slice(&line);
+            buf.push(b'\n');
+        }
+        if !overflow {
+            return write_atomic_private_file(path, &buf);
+        }
+        if entries.len() <= 1 {
+            return Err("single DLQ entry exceeds MAX_WATCH_DLQ_BYTES".into());
+        }
+        entries.remove(0);
+    }
+}
+
+/// Append one strictly fenced DLQ entry under an interprocess file lock while enforcing `0o600`,
+/// non-symlink, `10 MiB`, and `4,096`-line bounds.
+pub fn append_watch_dlq_entry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
+    append_watch_dlq_entries(path, std::slice::from_ref(entry))
+}
+
+/// Append multiple strictly fenced DLQ entries atomically under the interprocess file lock.
+pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> Result<(), String> {
+    if new_entries.is_empty() {
+        return Ok(());
+    }
+    with_private_file_lock(path, || {
+        let mut existing = read_watch_dlq_unlocked(path)?;
+        for entry in new_entries {
+            let mut item = entry.clone();
+            if item.entry_id.trim().is_empty() {
+                item.entry_id = generate_dlq_entry_id();
+            }
+            existing.push(item);
+        }
+        write_watch_dlq_bounded_unlocked(path, existing)
+    })
+}
+
+/// Batch claimed for replay strictly matching the caller's loaded keystore identity & server URL.
+pub struct WatchDlqReplayClaim {
+    pub matched: Vec<WatchDlqEntry>,
+    pub skipped_foreign: usize,
+    pub skipped_unbound: usize,
+}
+
+/// Snapshot and claim DLQ entries belonging strictly to `(server_url, agent_id, device_id)` under
+/// the interprocess lock, leaving foreign-account and legacy unbound records untouched.
+pub fn claim_watch_dlq_batch(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<WatchDlqReplayClaim, String> {
+    let norm_origin = normalize_origin_key(server_url);
+    with_private_file_lock(path, || {
+        let mut all = read_watch_dlq_unlocked(path)?;
+        let mut matched = Vec::new();
+        let mut skipped_foreign = 0usize;
+        let mut skipped_unbound = 0usize;
+        let mut assigned_missing_id = false;
+        for entry in &mut all {
+            if entry.server_url.trim().is_empty()
+                || entry.agent_id.trim().is_empty()
+                || entry.device_id.trim().is_empty()
+            {
+                skipped_unbound += 1;
+                continue;
+            }
+            if normalize_origin_key(&entry.server_url) == norm_origin
+                && entry.agent_id == agent_id
+                && entry.device_id == device_id
+            {
+                if entry.entry_id.trim().is_empty() {
+                    entry.entry_id = generate_dlq_entry_id();
+                    assigned_missing_id = true;
+                }
+                matched.push(entry.clone());
+            } else {
+                skipped_foreign += 1;
+            }
+        }
+        if assigned_missing_id {
+            write_watch_dlq_bounded_unlocked(path, all)?;
+        }
+        Ok(WatchDlqReplayClaim {
+            matched,
+            skipped_foreign,
+            skipped_unbound,
+        })
+    })
+}
+
+/// Merge replay outcomes back into the live DLQ file under the interprocess lock by stable
+/// `entry_id`, preserving any new failures appended concurrently by a live `bba watch` daemon
+/// as well as all foreign/unbound records.
+pub fn commit_watch_dlq_replay(
+    path: &Path,
+    succeeded_ids: &HashSet<String>,
+    failed_updates: &HashMap<String, (String, u64)>,
+) -> Result<(), String> {
+    if succeeded_ids.is_empty() && failed_updates.is_empty() {
+        return Ok(());
+    }
+    with_private_file_lock(path, || {
+        let existing = read_watch_dlq_unlocked(path)?;
+        let mut merged = Vec::with_capacity(existing.len());
+        for mut entry in existing {
+            if !entry.entry_id.is_empty() && succeeded_ids.contains(&entry.entry_id) {
+                continue;
+            }
+            if let Some((err, ts)) = failed_updates.get(&entry.entry_id) {
+                entry.error = err.clone();
+                entry.failed_at_ms = *ts;
+            }
+            merged.push(entry);
+        }
+        write_watch_dlq_bounded_unlocked(path, merged)
+    })
+}

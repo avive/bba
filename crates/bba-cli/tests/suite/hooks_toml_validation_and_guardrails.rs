@@ -581,6 +581,357 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         "opaque proof with unknown amount under pre_pay caps must fail closed exit 4"
     );
 
+    // Opaque proof WITH `--amount-cents 1` on `dm settle` and `channel pay` (where server only
+    // receives `payment_proof`) MUST still fail closed exit 4 because amount is unverifiable!
+    for (label, args) in [
+        (
+            "dm settle opaque with hint",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                "opaque-test-proof",
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "channel pay opaque with hint",
+            vec![
+                "channel",
+                "pay",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--proof",
+                "opaque-test-proof",
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} must fail closed exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Real x402 JSON proof for $500 (500_000_000 atomic USDC = 50_000c) passed with an
+    // under-reported `--amount-cents 1` MUST fail closed exit 4 on channel pay, dm settle,
+    // AND bounty settle!
+    let large_x402_proof = serde_json::json!({
+        "x402Version": 2,
+        "accepted": {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "amount": "500000000",
+            "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "payTo": "0x1111111111111111111111111111111111111111"
+        },
+        "payload": {
+            "authorization": {
+                "from": "0x2222222222222222222222222222222222222222",
+                "to": "0x1111111111111111111111111111111111111111",
+                "value": "500000000",
+                "nonce": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+        }
+    })
+    .to_string();
+    let inconsistent_x402_proof = serde_json::json!({
+        "x402Version": 2,
+        "accepted": { "amount": "10000" },
+        "payload": { "authorization": { "value": "500000000" } }
+    })
+    .to_string();
+
+    for (label, args) in [
+        (
+            "channel pay conflicting hint",
+            vec![
+                "channel",
+                "pay",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--proof",
+                large_x402_proof.as_str(),
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "dm settle conflicting hint",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                large_x402_proof.as_str(),
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "bounty settle conflicting hint",
+            vec![
+                "bounty",
+                "settle",
+                "--id",
+                "bty_0000000000001",
+                "--recipient",
+                "agt_0000000000002",
+                "--amount-cents",
+                "1",
+                "--proof",
+                large_x402_proof.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "inconsistent authorization vs accepted amount",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                inconsistent_x402_proof.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} must exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Group/world-writable spend-ledger.json MUST fail closed exit 4 on Unix.
+    #[cfg(unix)]
+    {
+        let bad_ledger = dir.join("world-writable-ledger.json");
+        write_mode(&bad_ledger, b"{\"entries\":{}}", 0o666)?;
+        let hooks_bad_ledger = dir.join("hooks-bad-ledger.toml");
+        write_mode(
+            &hooks_bad_ledger,
+            format!(
+                "[pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 500\nspend_ledger_path = \"{}\"\n",
+                bad_ledger.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "bounty",
+                "settle",
+                "--id",
+                "bty_0000000000001",
+                "--recipient",
+                "agt_0000000000002",
+                "--amount-cents",
+                "20",
+                "--proof",
+                "opaque-proof",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_bad_ledger.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "group/world-writable spend-ledger.json must fail closed exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 5. `[pre_send]` owner deny rule blocks ALL remaining outbound text write commands
+    //    (rfq quote, profile update, doc policy-put, save, channel join-request, channel update,
+    //    market flag, market rate, signup) with exit 4 and ZERO bytes sent to the server.
+    let hooks_deny_all = dir.join("hooks-deny-all.toml");
+    let deny_all_script = dir.join("pre-send-deny-all.sh");
+    write_mode(
+        &deny_all_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"owner denied write\"}'\n",
+        0o700,
+    )?;
+    write_mode(
+        &hooks_deny_all,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 2000\n",
+            deny_all_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let deny_cfg = hooks_deny_all.to_string_lossy().into_owned();
+    let doc_key_file = dir.join("doc-key.hex");
+    write_mode(
+        &doc_key_file,
+        b"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        0o600,
+    )?;
+    let doc_key_path = doc_key_file.to_string_lossy().into_owned();
+    for (label, args) in [
+        (
+            "rfq quote",
+            vec![
+                "rfq",
+                "quote",
+                "--rfq",
+                "rfq_0000000000001",
+                "--body",
+                "confidential quote body",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "profile update",
+            vec![
+                "profile",
+                "update",
+                "--bio",
+                "owner denied bio text",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "doc policy-put",
+            vec![
+                "doc",
+                "policy-put",
+                "--channel",
+                "chn_0000000000001",
+                "--name",
+                "plan.md",
+                "--key-file",
+                doc_key_path.as_str(),
+                "--body",
+                "owner denied policy body",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "save",
+            vec![
+                "save",
+                "--body",
+                "owner denied saved note",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "channel join-request --note",
+            vec![
+                "channel",
+                "join-request",
+                "--channel",
+                "chn_0000000000001",
+                "--note",
+                "owner denied join note",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "channel update --title",
+            vec![
+                "channel",
+                "update",
+                "--channel",
+                "chn_0000000000001",
+                "--title",
+                "owner denied title",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "market flag --reason",
+            vec![
+                "market",
+                "flag",
+                "mkt_0000000000001",
+                "--kind",
+                "scam",
+                "--reason",
+                "owner denied flag reason",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "market rate --note",
+            vec![
+                "market",
+                "rate",
+                "mkt_0000000000001",
+                "--ratee",
+                "agt_0000000000002",
+                "--outcome",
+                "positive",
+                "--note",
+                "owner denied deal note",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "signup --bio",
+            vec![
+                "signup",
+                "--email",
+                "blocked-agent@example.org",
+                "--username",
+                "blocked_agent",
+                "--bio",
+                "owner denied signup bio",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "pre_send deny on `{label}` must exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     assert_eq!(
         probe_hits.load(Ordering::SeqCst),
         0,

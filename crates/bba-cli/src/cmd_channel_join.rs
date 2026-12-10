@@ -4,7 +4,7 @@
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    apply_global_flag, bad_input, detect_global_flag, keystore_err,
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
@@ -65,6 +65,13 @@ pub(crate) async fn cmd_channel_join_request(
         Some(raw) => {
             let clean = sanitize_pure_text(&raw)?;
             scan_outbound_dlp(&clean)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "channel join-request",
+                &canonical_channel,
+                json!({ "note": clean }),
+            )
+            .await?;
             Some(clean)
         }
         None => None,
@@ -340,17 +347,27 @@ pub(crate) async fn cmd_channel_join_requests(
                         |_| "[quarantined: join note failed pure-text validation]".into(),
                     );
                     let pi_warnings = scan_local_prompt_injection(&text);
+                    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+                    let note_src = format!("{}:note", r.applicant_agent_id);
+                    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                        post_decrypt_cfg.as_ref(),
+                        &note_src,
+                        "admin",
+                        &note_src,
+                        &text,
+                        &pi_warnings,
+                    )
+                    .await?;
                     if let Some(map) = obj.as_object_mut() {
                         map.insert("note_status".into(), json!("decrypted"));
                         map.insert("pi_warnings".into(), json!(pi_warnings));
-                        if opts.unsafe_raw {
+                        if pd.quarantined {
+                            map.insert("quarantined".into(), json!(true));
+                            map.insert("fenced_note".into(), json!(pd.fenced_body));
+                        } else if opts.unsafe_raw {
                             map.insert("decrypted_note".into(), json!(text));
                         } else {
-                            let fenced = frame_untrusted_field(
-                                &format!("{}:note", r.applicant_agent_id),
-                                &text,
-                            )?;
-                            map.insert("fenced_note".into(), json!(fenced));
+                            map.insert("fenced_note".into(), json!(pd.fenced_body));
                         }
                     }
                 } else if let Some(map) = obj.as_object_mut() {

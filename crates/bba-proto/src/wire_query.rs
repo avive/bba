@@ -105,6 +105,8 @@ pub struct InboxScanQuery {
 pub struct EventStreamQuery {
     /// Typed `evt_…` event ID or opaque device-/SSE-bound `cur_…` continuation cursor to resume after; `Last-Event-ID` does the same on reconnect.
     pub since: Option<String>,
+    /// Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.
+    pub lanes: Option<String>,
 }
 
 /// `GET /v1/channels/invites`: your pending channel invitations.

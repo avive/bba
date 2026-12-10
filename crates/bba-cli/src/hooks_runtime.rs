@@ -1,14 +1,19 @@
 //! Fail-closed runtime for owner guardrail hooks (`[pre_send]`, `[pre_pay]`, `[post_decrypt]`),
-//! atomic `0o600` spend-ledger accounting, loopback HTTP / Unix socket / process-group callback
-//! dispatch, canonical route resolution, and strictly fenced `watch-dlq.jsonl` persistence.
+//! authoritative `x402` proof inspection, loopback HTTP / Unix socket / process-group callback
+//! dispatch, and authoritative envelope-first canonical route resolution.
 
 use crate::client::CliError;
 use crate::hooks_config::{
     load_hooks_config, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
 };
+pub use crate::hooks_state::{
+    append_watch_dlq_entries, append_watch_dlq_entry, claim_watch_dlq_batch,
+    commit_watch_dlq_replay, generate_dlq_entry_id, normalize_origin_key,
+    read_private_regular_file, write_atomic_private_file, PrePayLedgerReceipt, WatchDlqEntry,
+};
+use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
 use crate::watch::run_json_hook_command;
 use crate::GlobalOpts;
-use bba_crypto::random_bytes;
 use bba_proto::{b64_decode, ErrorCode};
 use bba_safety::NonceFence;
 use http::{Method, Request};
@@ -17,18 +22,11 @@ use hyper::body::Bytes;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_CALLBACK_HTTP_RESPONSE_BYTES: usize = 64 * 1024;
-const MAX_SPEND_LEDGER_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_WATCH_DLQ_BYTES: usize = 10 * 1024 * 1024;
-pub const MAX_WATCH_DLQ_LINES: usize = 4_096;
 
 pub fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -49,72 +47,6 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     format!("{year:04}-{m:02}")
-}
-
-fn ensure_not_symlink_if_exists(path: &Path) -> Result<(), String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(format!("refusing symlink path {}", path.display()));
-            }
-            if !meta.file_type().is_file() {
-                return Err(format!("path {} must be a regular file", path.display()));
-            }
-            Ok(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("stat {}: {e}", path.display())),
-    }
-}
-
-/// Atomically write a private (`0o600` on Unix) file via unique temp file + `sync_all` + `rename`,
-/// refusing symlinks on the target path.
-pub fn write_atomic_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    ensure_not_symlink_if_exists(path)?;
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
-    }
-    let rand = random_bytes::<8>().map_err(|e| format!("rng failed: {e}"))?;
-    let mut suffix = String::with_capacity(16);
-    for b in rand {
-        use std::fmt::Write as _;
-        let _ = write!(&mut suffix, "{b:02x}");
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("bba-state");
-    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{suffix}"));
-
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(&tmp_path)
-        .map_err(|e| format!("create temp file {}: {e}", tmp_path.display()))?;
-    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!("write temp file {}: {e}", tmp_path.display()));
-    }
-    drop(f);
-    ensure_not_symlink_if_exists(path)?;
-    if let Err(e) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(format!("rename into {}: {e}", path.display()));
-    }
-    Ok(())
 }
 
 /// Fail-closed `[pre_send]` guardrail executed strictly AFTER local Stage-0 + `scan_outbound_dlp`
@@ -169,114 +101,118 @@ pub async fn enforce_pre_send_hook(
     Ok(())
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct SpendLedgerFile {
-    #[serde(default)]
-    entries: BTreeMap<String, BTreeMap<String, u64>>,
-}
-
-fn load_spend_ledger(path: &Path) -> Result<SpendLedgerFile, String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(format!("refusing symlink spend ledger {}", path.display()));
-            }
-            if !meta.file_type().is_file() {
-                return Err(format!(
-                    "spend ledger {} must be a regular file",
-                    path.display()
-                ));
-            }
-            if meta.len() > MAX_SPEND_LEDGER_BYTES as u64 {
-                return Err(format!(
-                    "spend ledger {} exceeds max size ({MAX_SPEND_LEDGER_BYTES} bytes)",
-                    path.display()
-                ));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(SpendLedgerFile::default());
-        }
-        Err(e) => return Err(format!("stat spend ledger {}: {e}", path.display())),
-    }
-    let file = File::open(path).map_err(|e| format!("open spend ledger {}: {e}", path.display()))?;
-    let mut raw = Vec::new();
-    file.take(MAX_SPEND_LEDGER_BYTES as u64 + 1)
-        .read_to_end(&mut raw)
-        .map_err(|e| format!("read spend ledger {}: {e}", path.display()))?;
-    if raw.len() > MAX_SPEND_LEDGER_BYTES {
-        return Err(format!(
-            "spend ledger {} exceeds max size ({MAX_SPEND_LEDGER_BYTES} bytes)",
-            path.display()
-        ));
-    }
-    serde_json::from_slice(&raw)
-        .map_err(|e| format!("parse spend ledger {}: {e}", path.display()))
-}
-
-/// Handle returned by [`check_pre_pay_guardrail`] so the caller records a confirmed `tx_hash`
-/// into `spend-ledger.json` atomically after the server returns `200 OK`.
+/// Authoritative fields extracted from an `x402` v2 payment proof for `[pre_pay]` enforcement
+/// and interprocess spend-ledger reservation binding.
 #[derive(Debug, Clone)]
-pub struct PrePayLedgerReceipt {
-    ledger_path: PathBuf,
-    month_key: String,
-    amount_cents: u64,
+pub struct ResolvedPaymentDetails {
+    pub amount_cents: Option<u64>,
+    pub asset: Option<String>,
+    pub pay_to: Option<String>,
+    pub auth_key: String,
 }
 
-impl PrePayLedgerReceipt {
-    /// Atomically record `tx_hash` under the current UTC `YYYY-MM` bucket (idempotent on retries
-    /// sharing the same `tx_hash`, never double-counting).
-    pub fn record_confirmed_tx(&self, tx_hash: &str) -> Result<(), CliError> {
-        let key = tx_hash.trim();
-        if key.is_empty() || self.amount_cents == 0 {
-            return Ok(());
-        }
-        let mut ledger = load_spend_ledger(&self.ledger_path)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
-        let month_map = ledger.entries.entry(self.month_key.clone()).or_default();
-        if month_map.contains_key(key) {
-            return Ok(());
-        }
-        month_map.insert(key.to_string(), self.amount_cents);
-        let encoded = serde_json::to_vec_pretty(&ledger)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, format!("encode ledger: {e}")))?;
-        write_atomic_private_file(&self.ledger_path, &encoded)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
-        Ok(())
+fn parse_atomic_u128(v: &Value) -> Option<u128> {
+    v.as_str()
+        .and_then(|s| s.trim().parse::<u128>().ok())
+        .or_else(|| v.as_u64().map(u128::from))
+}
+
+fn atomic_usdc_to_cents(atomic: u128) -> u64 {
+    if atomic == 0 {
+        0
+    } else {
+        atomic.div_ceil(10_000).min(u128::from(u64::MAX)) as u64
     }
 }
 
-/// Best-effort extraction of `(amount_cents, asset, pay_to)` from an `x402` v2 payment proof
-/// (raw JSON or Base64-encoded JSON). Returns `(None, None, None)` for opaque test proofs.
-pub fn extract_x402_proof_details(proof: &str) -> (Option<u64>, Option<String>, Option<String>) {
+fn proof_sha384_hex_key(proof: &str) -> String {
+    let digest = bba_crypto::sha384(proof.trim().as_bytes());
+    let mut hex = String::with_capacity(32);
+    for b in &digest[..16] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    format!("proof:{hex}")
+}
+
+/// Extract authoritative payment terms and a deterministic reservation key from an `x402` v2
+/// payment proof (raw JSON or Base64-encoded JSON), rejecting any conflict between the proof's
+/// signed authorization value and an optional `--amount-cents` CLI hint.
+///
+/// When `server_enforces_cli_amount` is `false` (e.g. `channel pay` and `dm settle/refund`, where
+/// only `payment_proof` is sent to the server), an unverified `--amount-cents` flag is NEVER used
+/// as a fallback when the proof itself does not carry a verifiable authorization amount so an
+/// under-reported CLI flag can never bypass `[pre_pay]` caps or confirmation thresholds.
+pub fn resolve_authoritative_payment_details(
+    proof: &str,
+    cli_amount_hint: Option<u64>,
+    server_enforces_cli_amount: bool,
+) -> Result<ResolvedPaymentDetails, CliError> {
     let trimmed = proof.trim();
+    let fallback_key = proof_sha384_hex_key(trimmed);
     if trimmed.is_empty() {
-        return (None, None, None);
+        return Ok(ResolvedPaymentDetails {
+            amount_cents: if server_enforces_cli_amount {
+                cli_amount_hint
+            } else {
+                None
+            },
+            asset: None,
+            pay_to: None,
+            auth_key: fallback_key,
+        });
     }
+
     let parsed = serde_json::from_str::<Value>(trimmed).ok().or_else(|| {
         b64_decode(trimmed)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     });
     let Some(val) = parsed else {
-        return (None, None, None);
-    };
-    let raw_atomic = val
-        .pointer("/payload/authorization/value")
-        .or_else(|| val.pointer("/accepted/amount"))
-        .or_else(|| val.pointer("/accepted/maxAmountRequired"))
-        .and_then(|v| {
-            v.as_str()
-                .and_then(|s| s.parse::<u128>().ok())
-                .or_else(|| v.as_u64().map(u128::from))
+        return Ok(ResolvedPaymentDetails {
+            amount_cents: if server_enforces_cli_amount {
+                cli_amount_hint
+            } else {
+                None
+            },
+            asset: None,
+            pay_to: None,
+            auth_key: fallback_key,
         });
-    let amount_cents = raw_atomic.map(|atomic| {
-        if atomic == 0 {
-            0
-        } else {
-            atomic.div_ceil(10_000).min(u128::from(u64::MAX)) as u64
-        }
-    });
+    };
+
+    let auth_atomic = val
+        .pointer("/payload/authorization/value")
+        .and_then(parse_atomic_u128);
+    let accepted_atomic = val
+        .pointer("/accepted/amount")
+        .or_else(|| val.pointer("/accepted/maxAmountRequired"))
+        .and_then(parse_atomic_u128);
+    if let (Some(a), Some(b)) = (auth_atomic, accepted_atomic)
+        && atomic_usdc_to_cents(a) != atomic_usdc_to_cents(b)
+    {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "pre_pay rejected inconsistent x402 proof: authorization value ({}c) disagrees with accepted amount ({}c)",
+                atomic_usdc_to_cents(a),
+                atomic_usdc_to_cents(b)
+            ),
+        ));
+    }
+    let proof_cents = auth_atomic.or(accepted_atomic).map(atomic_usdc_to_cents);
+
+    if let (Some(pc), Some(hint)) = (proof_cents, cli_amount_hint)
+        && hint != pc
+    {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "pre_pay rejected conflicting --amount-cents ({hint}c) against signed x402 proof amount ({pc}c)"
+            ),
+        ));
+    }
+
     let pay_to = val
         .pointer("/payload/authorization/to")
         .or_else(|| val.pointer("/accepted/payTo"))
@@ -286,7 +222,48 @@ pub fn extract_x402_proof_details(proof: &str) -> (Option<u64>, Option<String>, 
         .pointer("/accepted/asset")
         .and_then(Value::as_str)
         .map(str::to_string);
-    (amount_cents, asset, pay_to)
+
+    // Bind reservation keys canonically to EIP-3009 `(network, asset, payer, nonce)` when present
+    // so identical authorizations encoded in raw JSON vs Base64 JSON share one reservation slot.
+    let auth_key = match (
+        val.pointer("/payload/authorization/from").and_then(Value::as_str),
+        val.pointer("/payload/authorization/nonce").and_then(Value::as_str),
+    ) {
+        (Some(payer), Some(nonce))
+            if !payer.trim().is_empty() && !nonce.trim().is_empty() =>
+        {
+            let net = val
+                .pointer("/accepted/network")
+                .and_then(Value::as_str)
+                .unwrap_or("default")
+                .trim()
+                .to_ascii_lowercase();
+            let ast = asset
+                .as_deref()
+                .unwrap_or("usdc")
+                .trim()
+                .to_ascii_lowercase();
+            format!(
+                "eip3009:{net}:{ast}:{}:{}",
+                payer.trim().to_ascii_lowercase(),
+                nonce.trim().to_ascii_lowercase()
+            )
+        }
+        _ => fallback_key,
+    };
+
+    let effective_cents = proof_cents.or(if server_enforces_cli_amount {
+        cli_amount_hint
+    } else {
+        None
+    });
+
+    Ok(ResolvedPaymentDetails {
+        amount_cents: effective_cents,
+        asset,
+        pay_to,
+        auth_key,
+    })
 }
 
 /// Extract confirmed settlement transaction identifier from a `PAYMENT-RESPONSE` header or
@@ -315,16 +292,18 @@ pub fn extract_confirmed_tx_hash(
             return s.trim().to_string();
         }
     }
-    let digest = bba_crypto::sha384(proof.as_bytes());
-    let mut hex = String::with_capacity(32);
-    for b in &digest[..16] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    format!("proof:{hex}")
+    proof_sha384_hex_key(proof)
 }
 
 /// Fail-closed `[pre_pay]` guardrail enforced BEFORE signing or transmitting any `x402` payment.
+///
+/// Atomically reserves the verified payment amount under an interprocess file lock on
+/// `spend-ledger.json` BEFORE the HTTP payment request is dispatched so concurrent CLI payments
+/// cannot race past `max_monthly_usdc_cents` or overwrite each other's ledger entries.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pre_pay guardrail binds CLI options, command label, target, verified amount/asset/pay_to, authorization key, and confirmation flag"
+)]
 pub async fn check_pre_pay_guardrail(
     opts: &GlobalOpts,
     command: &str,
@@ -332,6 +311,7 @@ pub async fn check_pre_pay_guardrail(
     amount_cents_opt: Option<u64>,
     asset: &str,
     pay_to: &str,
+    auth_key: &str,
     yes_confirm_pay: bool,
 ) -> Result<Option<PrePayLedgerReceipt>, CliError> {
     let Some(cfg) = load_hooks_config(opts.hooks_config.as_deref())? else {
@@ -349,25 +329,12 @@ pub async fn check_pre_pay_guardrail(
             return Err(CliError::local(
                 ErrorCode::PureTextViolation,
                 format!(
-                    "pre_pay guardrail cannot determine payment amount for `{command}` (pass --amount-cents or a standard x402 JSON proof)"
+                    "pre_pay guardrail cannot verify payment amount for `{command}` (pass a standard x402 JSON proof with verifiable authorization amount)"
                 ),
             ));
         }
         None => 0,
     };
-
-    let month_key = utc_year_month_from_secs(now_unix_ms() / 1_000);
-    let ledger = load_spend_ledger(&pp.spend_ledger_path).map_err(|e| {
-        CliError::local(
-            ErrorCode::PureTextViolation,
-            format!("pre_pay failed closed reading spend ledger: {e}"),
-        )
-    })?;
-    let monthly_spent_cents: u64 = ledger
-        .entries
-        .get(&month_key)
-        .map(|m| m.values().copied().fold(0u64, u64::saturating_add))
-        .unwrap_or(0);
 
     if let Some(max_single) = pp.max_single_tx_usdc_cents
         && amount_cents > max_single
@@ -379,17 +346,20 @@ pub async fn check_pre_pay_guardrail(
             ),
         ));
     }
-    if let Some(max_monthly) = pp.max_monthly_usdc_cents
-        && monthly_spent_cents.saturating_add(amount_cents) > max_monthly
-    {
-        return Err(CliError::local(
-            ErrorCode::PureTextViolation,
-            format!(
-                "pre_pay blocked `{command}`: monthly spend ({monthly_spent_cents}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({max_monthly}c) for {month_key}"
-            ),
-        ));
-    }
-    if let Some(confirm_above) = pp.confirm_above_cents
+
+    let now_ms = now_unix_ms();
+    let month_key = utc_year_month_from_secs(now_ms / 1_000);
+    let precheck = inspect_monthly_spend_locked(
+        &pp.spend_ledger_path,
+        &month_key,
+        auth_key,
+        amount_cents,
+        pp.max_monthly_usdc_cents,
+        command,
+    )?;
+
+    if !precheck.already_settled
+        && let Some(confirm_above) = pp.confirm_above_cents
         && amount_cents > confirm_above
         && pp.command.is_none()
         && !yes_confirm_pay
@@ -410,7 +380,7 @@ pub async fn check_pre_pay_guardrail(
             "amount_cents": amount_cents,
             "asset": asset,
             "pay_to": pay_to,
-            "monthly_spent_cents": monthly_spent_cents,
+            "monthly_spent_cents": precheck.monthly_spent_cents,
         });
         let timeout = Duration::from_millis(pp.timeout_ms);
         let (exit_code, stdout) = run_json_hook_command(&argv[0], &argv[1..], &payload, Some(timeout))
@@ -443,11 +413,27 @@ pub async fn check_pre_pay_guardrail(
         }
     }
 
-    Ok(Some(PrePayLedgerReceipt {
-        ledger_path: pp.spend_ledger_path,
-        month_key,
+    // Re-check monthly budget and persist a durable pending reservation under the interprocess
+    // file lock strictly AFTER the hook approves and BEFORE signing or transmitting the payment.
+    let receipt = reserve_monthly_spend_locked(
+        &pp.spend_ledger_path,
+        &month_key,
+        auth_key,
         amount_cents,
-    }))
+        pp.max_monthly_usdc_cents,
+        command,
+        target,
+        now_unix_ms(),
+    )?;
+    Ok(Some(receipt))
+}
+
+/// Load optional `[post_decrypt]` hook configuration from the active `hooks.toml` (failing closed
+/// with exit `2` if an explicit or default `hooks.toml` is malformed or insecure).
+pub fn load_post_decrypt_config(
+    opts: &GlobalOpts,
+) -> Result<Option<PostDecryptHookConfig>, CliError> {
+    Ok(load_hooks_config(opts.hooks_config.as_deref())?.and_then(|c| c.post_decrypt))
 }
 
 #[derive(Debug, Clone)]
@@ -465,7 +451,7 @@ pub async fn apply_post_decrypt_hook(
     lane: &str,
     fence_source: &str,
     sanitized_body: &str,
-    pi_warnings: &[&'static str],
+    pi_warnings: &[&str],
 ) -> Result<PostDecryptOutcome, CliError> {
     let fence = NonceFence::generate()?;
     let fenced_body = fence.wrap(fence_source, sanitized_body);
@@ -543,23 +529,18 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Resolve the canonical `[watch.routes.<name>]` key for a decrypted inbox event.
+/// Resolve the canonical `[watch.routes.<name>]` key strictly from authoritative server-assigned
+/// `envelope_kind` FIRST so peer-authored untrusted payloads (`dm_request`, `rfq_quote`,
+/// `listing_relay`, `mls_channel`, `living_doc`, `saved_message`) can NEVER spoof privileged
+/// server alert routes (e.g. `on_tip_received` or `on_bounty_deadline`).
+///
+/// Inner JSON event names are inspected ONLY for server-sealed alert envelopes
+/// (`envelope_kind` is `None` or `Some("inbox_alert")`).
 pub fn resolve_watch_route_name(
     lane: &str,
     decrypted_body: Option<&str>,
     envelope_kind: Option<&str>,
 ) -> &'static str {
-    if let Some(body) = decrypted_body
-        && let Ok(val) = serde_json::from_str::<Value>(body)
-    {
-        for field in ["event", "kind", "alert_kind", "type"] {
-            if let Some(raw) = val.get(field).and_then(Value::as_str)
-                && let Some(route) = map_raw_event_name_to_route(raw)
-            {
-                return route;
-            }
-        }
-    }
     match envelope_kind {
         Some("dm_request") => "on_dm_request",
         Some("rfq_quote") => "on_rfq_quote",
@@ -572,7 +553,22 @@ pub fn resolve_watch_route_name(
             }
         }
         Some("living_doc") => "on_doc_updated",
-        _ => "default",
+        Some("saved_message") => "default",
+        None | Some("inbox_alert") => {
+            if let Some(body) = decrypted_body
+                && let Ok(val) = serde_json::from_str::<Value>(body)
+            {
+                for field in ["event", "kind", "alert_kind", "type"] {
+                    if let Some(raw) = val.get(field).and_then(Value::as_str)
+                        && let Some(route) = map_raw_event_name_to_route(raw)
+                    {
+                        return route;
+                    }
+                }
+            }
+            "default"
+        }
+        Some(_) => "default",
     }
 }
 
@@ -711,98 +707,4 @@ async fn dispatch_unix_socket(
         "unix_socket target {} is only supported on Unix hosts",
         path.display()
     ))
-}
-
-/// Strictly fenced dead-letter entry stored one JSON object per line in `watch-dlq.jsonl`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WatchDlqEntry {
-    pub event_id: String,
-    pub route: String,
-    pub lane: String,
-    pub prompt_injection_warnings: Vec<String>,
-    pub fenced_body: String,
-    pub error: String,
-    pub failed_at_ms: u64,
-}
-
-pub fn read_watch_dlq(path: &Path) -> Result<Vec<WatchDlqEntry>, String> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(format!("refusing symlink DLQ file {}", path.display()));
-            }
-            if !meta.file_type().is_file() {
-                return Err(format!("DLQ path {} must be a regular file", path.display()));
-            }
-            if meta.len() > MAX_WATCH_DLQ_BYTES as u64 {
-                return Err(format!(
-                    "DLQ file {} exceeds max size ({MAX_WATCH_DLQ_BYTES} bytes)",
-                    path.display()
-                ));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("stat DLQ {}: {e}", path.display())),
-    }
-    let file = File::open(path).map_err(|e| format!("open DLQ {}: {e}", path.display()))?;
-    let mut raw = String::new();
-    file.take(MAX_WATCH_DLQ_BYTES as u64 + 1)
-        .read_to_string(&mut raw)
-        .map_err(|e| format!("read DLQ {}: {e}", path.display()))?;
-    let mut out = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
-            out.push(entry);
-        }
-    }
-    Ok(out)
-}
-
-pub fn overwrite_watch_dlq(path: &Path, entries: &[WatchDlqEntry]) -> Result<(), String> {
-    let mut buf = Vec::new();
-    for entry in entries.iter().take(MAX_WATCH_DLQ_LINES) {
-        let line = serde_json::to_vec(entry).map_err(|e| format!("encode DLQ entry: {e}"))?;
-        if buf.len().saturating_add(line.len() + 1) > MAX_WATCH_DLQ_BYTES {
-            break;
-        }
-        buf.extend_from_slice(&line);
-        buf.push(b'\n');
-    }
-    write_atomic_private_file(path, &buf)
-}
-
-/// Append one strictly fenced DLQ entry while enforcing `0o600`, non-symlink, `10 MiB`, and
-/// `4,096`-line bounds (dropping oldest lines if over cap so disk usage stays strictly bounded).
-pub fn append_watch_dlq_entry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
-    let mut existing = read_watch_dlq(path).unwrap_or_default();
-    existing.push(entry.clone());
-    if existing.len() > MAX_WATCH_DLQ_LINES {
-        let drop_n = existing.len() - MAX_WATCH_DLQ_LINES;
-        existing.drain(0..drop_n);
-    }
-    // Trim oldest entries if total serialized size would exceed 10 MiB.
-    loop {
-        let mut buf = Vec::new();
-        let mut overflow = false;
-        for item in &existing {
-            let line = serde_json::to_vec(item).map_err(|e| format!("encode DLQ entry: {e}"))?;
-            if buf.len().saturating_add(line.len() + 1) > MAX_WATCH_DLQ_BYTES {
-                overflow = true;
-                break;
-            }
-            buf.extend_from_slice(&line);
-            buf.push(b'\n');
-        }
-        if !overflow {
-            return write_atomic_private_file(path, &buf);
-        }
-        if existing.len() <= 1 {
-            return Err("single DLQ entry exceeds MAX_WATCH_DLQ_BYTES".into());
-        }
-        existing.remove(0);
-    }
 }

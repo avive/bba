@@ -475,6 +475,20 @@ async fn cmd_channel_update(
         None => None,
     };
 
+    if clean_title.is_some() || clean_desc.is_some() || create_invite_link.is_some() {
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            "channel update",
+            &channel,
+            json!({
+                "title": clean_title,
+                "description": clean_desc,
+                "invite_label": create_invite_link.as_ref().map(|l| &l.label),
+            }),
+        )
+        .await?;
+    }
+
     let revoke_link_raw = match revoke_invite_link_id.as_deref() {
         Some(raw) => Some(
             parse_typed_id(IdKind::Event, raw)
@@ -713,15 +727,19 @@ async fn cmd_channel_pay(
     }
 
     let pre_pay_receipt = if !effective_proof.is_empty() {
-        let (proof_cents, proof_asset, proof_pay_to) =
-            crate::hooks_runtime::extract_x402_proof_details(effective_proof);
+        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+            effective_proof,
+            amount_cents_override,
+            false,
+        )?;
         crate::hooks_runtime::check_pre_pay_guardrail(
             opts,
             "channel pay",
             &channel,
-            amount_cents_override.or(proof_cents),
-            proof_asset.as_deref().unwrap_or("USDC-BASE"),
-            proof_pay_to.as_deref().unwrap_or(&channel),
+            resolved_pay.amount_cents,
+            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+            resolved_pay.pay_to.as_deref().unwrap_or(&channel),
+            &resolved_pay.auth_key,
             yes_confirm_pay,
         )
         .await?
@@ -729,40 +747,53 @@ async fn cmd_channel_pay(
         None
     };
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let signed_at_ms = now_unix_ms();
-    let client_nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_channel_pay_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        channel_raw,
-        effective_proof,
-        expected_pay_mode,
-        expected_period_days,
-        signed_at_ms,
-        &client_nonce,
-    );
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = PayChannelAccessRequestDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
-        payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
-        expected_pay_mode,
-        expected_period_days,
-        signed_at_ms,
-        client_nonce_b64: b64_encode(&client_nonce),
-        signature_b64: b64_encode(&sig),
+    let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], PayChannelAccessRequestDto), CliError> =
+        (|| {
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let signed_at_ms = now_unix_ms();
+            let client_nonce = fresh_v2_nonce()?;
+            let sign_bytes = canonical_channel_pay_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                channel_raw,
+                effective_proof,
+                expected_pay_mode,
+                expected_period_days,
+                signed_at_ms,
+                &client_nonce,
+            );
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = PayChannelAccessRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+                expected_pay_mode,
+                expected_period_days,
+                signed_at_ms,
+                client_nonce_b64: b64_encode(&client_nonce),
+                signature_b64: b64_encode(&sig),
+            };
+            Ok((ks, pass, req))
+        })();
+    let (mut ks, pass, req) = match prep_res {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref receipt) = pre_pay_receipt {
+                receipt.release_pre_dispatch();
+            }
+            return Err(e);
+        }
     };
     let mut extra_headers: Vec<(&str, &str)> = Vec::new();
     if let Some(ref tok) = invite_token {
         extra_headers.push(("x-bba-invite-token", tok.as_str()));
     }
     let client = BbaHttpClient::new(&opts.server_url);
-    let (resp, resp_headers): (ChannelAccessPassDto, _) = client
+    let (resp, resp_headers): (ChannelAccessPassDto, _) = match client
         .authed_post_json_with_headers_and_response(
             &format!("/v1/channels/{}/access/pay", percent_encode(&channel)),
             &req,
@@ -771,7 +802,16 @@ async fn cmd_channel_pay(
             &opts.keystore_path,
             pass,
         )
-        .await?;
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref receipt) = pre_pay_receipt {
+                receipt.release_if_definite_rejection(&e);
+            }
+            return Err(e);
+        }
+    };
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
     let pr_hdr = resp_headers
         .get("payment-response")

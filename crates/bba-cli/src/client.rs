@@ -34,7 +34,10 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub struct CliError {
     pub body: ApiErrorBody,
     /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
-    pub payment_required: Option<String>,
+    pub payment_required: Option<Box<str>>,
+    /// HTTP status code received directly from the server when this error came from an HTTP
+    /// response (`None` for local validation, transport, timeout, or response-decode errors).
+    pub server_http_status: Option<u16>,
 }
 
 impl CliError {
@@ -42,6 +45,7 @@ impl CliError {
         Self {
             body: ApiErrorBody::new(code, message),
             payment_required: None,
+            server_http_status: None,
         }
     }
 
@@ -53,7 +57,8 @@ impl CliError {
         body.ensure_doc_url();
         Self {
             body,
-            payment_required,
+            payment_required: payment_required.map(String::into_boxed_str),
+            server_http_status: None,
         }
     }
 
@@ -681,16 +686,16 @@ impl BbaHttpClient {
                 })
                 .flatten();
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
-                return Err(CliError::from_api_with_payment_required(
-                    err,
-                    payment_required,
-                ));
+                let mut cli_err = CliError::from_api_with_payment_required(err, payment_required);
+                cli_err.server_http_status = Some(status.as_u16());
+                return Err(cli_err);
             }
             let mut fallback = CliError::local(
                 fallback_error_code_for_status(status),
                 format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
             );
-            fallback.payment_required = payment_required;
+            fallback.payment_required = payment_required.map(String::into_boxed_str);
+            fallback.server_http_status = Some(status.as_u16());
             return Err(fallback);
         }
 

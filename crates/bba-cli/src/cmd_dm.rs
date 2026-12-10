@@ -5,7 +5,7 @@
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
+    apply_global_flag, bad_input, detect_global_flag, keystore_err,
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
@@ -348,10 +348,22 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 let clean = sanitize_pure_text(&raw_text)
                     .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into());
                 let patterns = scan_local_prompt_injection(&clean);
-                let display = if opts.unsafe_raw {
+                let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+                let pd_outcome = crate::hooks_runtime::apply_post_decrypt_hook(
+                    post_decrypt_cfg.as_ref(),
+                    &dm.dm_id,
+                    "dm",
+                    &format!("{}:request", dm.dm_id),
+                    &clean,
+                    &patterns,
+                )
+                .await?;
+                let display = if pd_outcome.quarantined {
+                    pd_outcome.fenced_body
+                } else if opts.unsafe_raw {
                     clean
                 } else {
-                    frame_untrusted_field(&format!("{}:request", dm.dm_id), &clean)?
+                    pd_outcome.fenced_body
                 };
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("decrypted_body".to_string(), Value::String(display));
@@ -359,6 +371,9 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         "prompt_injection_suspected".to_string(),
                         Value::Bool(!patterns.is_empty()),
                     );
+                    if pd_outcome.quarantined {
+                        obj.insert("quarantined".to_string(), Value::Bool(true));
+                    }
                 }
             }
         }
@@ -474,15 +489,19 @@ async fn cmd_dm_payment(
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
 
     let pre_pay_receipt = if !effective_proof.is_empty() {
-        let (proof_cents, proof_asset, proof_pay_to) =
-            crate::hooks_runtime::extract_x402_proof_details(effective_proof);
+        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+            effective_proof,
+            amount_cents_override,
+            false,
+        )?;
         crate::hooks_runtime::check_pre_pay_guardrail(
             opts,
             &format!("dm {label}"),
             &dm_id_str,
-            amount_cents_override.or(proof_cents),
-            proof_asset.as_deref().unwrap_or("USDC-BASE"),
-            proof_pay_to.as_deref().unwrap_or(&dm_id_str),
+            resolved_pay.amount_cents,
+            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+            resolved_pay.pay_to.as_deref().unwrap_or(&dm_id_str),
+            &resolved_pay.auth_key,
             yes_confirm_pay,
         )
         .await?
@@ -490,43 +509,56 @@ async fn cmd_dm_payment(
         None
     };
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let signed_at_ms = now_unix_ms();
-    let client_nonce = fresh_v2_nonce()?;
-    let sign_bytes = if is_refund {
-        canonical_dm_refund_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            dm_raw,
-            effective_proof,
-            signed_at_ms,
-            &client_nonce,
-        )
-    } else {
-        canonical_dm_settle_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            dm_raw,
-            effective_proof,
-            signed_at_ms,
-            &client_nonce,
-        )
-    };
-    let sig = ks
-        .device_signer()
-        .map_err(keystore_err)?
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = DmPaymentRequestDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
-        payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
-        signed_at_ms,
-        client_nonce_b64: b64_encode(&client_nonce),
-        signature_b64: b64_encode(&sig),
+    let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], DmPaymentRequestDto), CliError> =
+        (|| {
+            let pass = require_passphrase(opts)?;
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let signed_at_ms = now_unix_ms();
+            let client_nonce = fresh_v2_nonce()?;
+            let sign_bytes = if is_refund {
+                canonical_dm_refund_v2_bytes(
+                    CipherSuiteId::MlDsa87,
+                    dm_raw,
+                    effective_proof,
+                    signed_at_ms,
+                    &client_nonce,
+                )
+            } else {
+                canonical_dm_settle_v2_bytes(
+                    CipherSuiteId::MlDsa87,
+                    dm_raw,
+                    effective_proof,
+                    signed_at_ms,
+                    &client_nonce,
+                )
+            };
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = DmPaymentRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
+                signed_at_ms,
+                client_nonce_b64: b64_encode(&client_nonce),
+                signature_b64: b64_encode(&sig),
+            };
+            Ok((ks, pass, req))
+        })();
+    let (mut ks, pass, req) = match prep_res {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref receipt) = pre_pay_receipt {
+                receipt.release_pre_dispatch();
+            }
+            return Err(e);
+        }
     };
     let client = BbaHttpClient::new(&opts.server_url);
     let path = format!("/v1/dms/{}/{label}", percent_encode(&dm_id_str));
-    let (resp, resp_headers): (DmViewDto, _) = client
+    let (resp, resp_headers): (DmViewDto, _) = match client
         .authed_post_json_with_headers_and_response(
             &path,
             &req,
@@ -535,7 +567,16 @@ async fn cmd_dm_payment(
             &opts.keystore_path,
             pass,
         )
-        .await?;
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref receipt) = pre_pay_receipt {
+                receipt.release_if_definite_rejection(&e);
+            }
+            return Err(e);
+        }
+    };
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
     let pr_hdr = resp_headers
         .get("payment-response")

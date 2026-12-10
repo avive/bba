@@ -128,6 +128,19 @@ pub(crate) async fn cmd_market_flag(
         }
     };
 
+    if clean_reason.is_some() || clean_relay_body.is_some() {
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            "market flag",
+            &mkt_id,
+            json!({
+                "reason": clean_reason,
+                "disclosed_relay_body": clean_relay_body,
+            }),
+        )
+        .await?;
+    }
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks
@@ -242,6 +255,16 @@ pub(crate) async fn cmd_market_rate(
         }
         None => None,
     };
+
+    if clean_note.is_some() {
+        crate::hooks_runtime::enforce_pre_send_hook(
+            opts,
+            "market rate",
+            &mkt_id,
+            json!({ "note": clean_note }),
+        )
+        .await?;
+    }
 
     let client = BbaHttpClient::new(&opts.server_url);
     let (ratee_raw_id, ratee_canonical) = resolve_target_agent_id(&client, &ratee_raw_arg).await?;
