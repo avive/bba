@@ -7,8 +7,8 @@ use crate::hooks_config::{
     load_hooks_config, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
 };
 pub use crate::hooks_state::{
-    append_watch_dlq_entries, append_watch_dlq_entry, claim_watch_dlq_batch,
-    commit_watch_dlq_replay, generate_dlq_entry_id, normalize_origin_key,
+    acquire_dlq_replay_lock, append_watch_dlq_entries, append_watch_dlq_entry,
+    claim_watch_dlq_batch, commit_watch_dlq_replay, generate_dlq_entry_id, normalize_origin_key,
     read_private_regular_file, write_atomic_private_file, PrePayLedgerReceipt, WatchDlqEntry,
 };
 use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
@@ -125,6 +125,33 @@ fn atomic_usdc_to_cents(atomic: u128) -> u64 {
     }
 }
 
+/// Extract the signed EIP-3009 `authorization` object matching `bba-server`'s exact proof shape
+/// rules (supporting both nested `payload.authorization` and top-level `authorization`, while
+/// failing closed on ambiguous dual-authorization payloads).
+fn extract_eip3009_authorization(
+    val: &Value,
+) -> Result<Option<&serde_json::Map<String, Value>>, CliError> {
+    let Some(obj) = val.as_object() else {
+        return Ok(None);
+    };
+    let nested_auth = obj
+        .get("payload")
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("authorization"));
+    let top_auth = obj.get("authorization");
+    if nested_auth.is_some() && top_auth.is_some() {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            "pre_pay rejected ambiguous x402 proof carrying both payload.authorization and top-level authorization",
+        ));
+    }
+    let payload_obj = obj
+        .get("payload")
+        .and_then(Value::as_object)
+        .unwrap_or(obj);
+    Ok(payload_obj.get("authorization").and_then(Value::as_object))
+}
+
 fn proof_sha384_hex_key(proof: &str) -> String {
     let digest = bba_crypto::sha384(proof.trim().as_bytes());
     let mut hex = String::with_capacity(32);
@@ -137,12 +164,14 @@ fn proof_sha384_hex_key(proof: &str) -> String {
 
 /// Extract authoritative payment terms and a deterministic reservation key from an `x402` v2
 /// payment proof (raw JSON or Base64-encoded JSON), rejecting any conflict between the proof's
-/// signed authorization value and an optional `--amount-cents` CLI hint.
+/// signed authorization value, optional unsigned `accepted` metadata, and `--amount-cents`.
 ///
-/// When `server_enforces_cli_amount` is `false` (e.g. `channel pay` and `dm settle/refund`, where
-/// only `payment_proof` is sent to the server), an unverified `--amount-cents` flag is NEVER used
-/// as a fallback when the proof itself does not carry a verifiable authorization amount so an
-/// under-reported CLI flag can never bypass `[pre_pay]` caps or confirmation thresholds.
+/// The proof's spend amount is derived STRICTLY from the signed EIP-3009 `authorization.value`
+/// (supporting both `payload.authorization` and top-level `authorization`) and NEVER falls back
+/// to unsigned `accepted.amount` / `accepted.maxAmountRequired`. When `server_enforces_cli_amount`
+/// is `false` (e.g. `channel pay` and `dm settle/refund`, where only `payment_proof` is sent to
+/// the server), an unverified `--amount-cents` flag is NEVER used as a fallback so an
+/// under-reported CLI flag or unsigned metadata block can never bypass `[pre_pay]` caps.
 pub fn resolve_authoritative_payment_details(
     proof: &str,
     cli_amount_hint: Option<u64>,
@@ -181,59 +210,132 @@ pub fn resolve_authoritative_payment_details(
         });
     };
 
-    let auth_atomic = val
-        .pointer("/payload/authorization/value")
-        .and_then(parse_atomic_u128);
-    let accepted_atomic = val
-        .pointer("/accepted/amount")
-        .or_else(|| val.pointer("/accepted/maxAmountRequired"))
-        .and_then(parse_atomic_u128);
+    let auth_obj = extract_eip3009_authorization(&val)?;
+    let auth_atomic = match auth_obj.and_then(|a| a.get("value")) {
+        Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                "pre_pay rejected x402 proof with malformed authorization.value",
+            )
+        })?),
+        None => None,
+    };
+
+    let accepted_obj = val.get("accepted").and_then(Value::as_object);
+    let accepted_amount = match accepted_obj.and_then(|a| a.get("amount")) {
+        Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                "pre_pay rejected x402 proof with malformed accepted.amount",
+            )
+        })?),
+        None => None,
+    };
+    let accepted_max_amount = match accepted_obj.and_then(|a| a.get("maxAmountRequired")) {
+        Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                "pre_pay rejected x402 proof with malformed accepted.maxAmountRequired",
+            )
+        })?),
+        None => None,
+    };
+    if let (Some(a), Some(b)) = (accepted_amount, accepted_max_amount)
+        && a != b
+    {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "pre_pay rejected inconsistent x402 proof: accepted.amount ({a}) disagrees with accepted.maxAmountRequired ({b})"
+            ),
+        ));
+    }
+    let accepted_atomic = accepted_amount.or(accepted_max_amount);
+
     if let (Some(a), Some(b)) = (auth_atomic, accepted_atomic)
-        && atomic_usdc_to_cents(a) != atomic_usdc_to_cents(b)
+        && a != b
     {
         return Err(CliError::local(
             ErrorCode::PureTextViolation,
             format!(
-                "pre_pay rejected inconsistent x402 proof: authorization value ({}c) disagrees with accepted amount ({}c)",
-                atomic_usdc_to_cents(a),
-                atomic_usdc_to_cents(b)
+                "pre_pay rejected inconsistent x402 proof: authorization.value ({a} base units) disagrees with accepted amount ({b} base units)"
             ),
         ));
     }
-    let proof_cents = auth_atomic.or(accepted_atomic).map(atomic_usdc_to_cents);
 
-    if let (Some(pc), Some(hint)) = (proof_cents, cli_amount_hint)
-        && hint != pc
+    if let Some(hint) = cli_amount_hint {
+        let hint_atomic = u128::from(hint).saturating_mul(10_000);
+        if let Some(a) = auth_atomic
+            && a != hint_atomic
+        {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "pre_pay rejected conflicting --amount-cents ({hint}c = {hint_atomic} base units) against signed x402 authorization value ({a} base units)"
+                ),
+            ));
+        }
+        if auth_atomic.is_none()
+            && let Some(acc) = accepted_atomic
+            && acc != hint_atomic
+        {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "pre_pay rejected conflicting --amount-cents ({hint}c = {hint_atomic} base units) against x402 accepted amount ({acc} base units)"
+                ),
+            ));
+        }
+    }
+
+    // Derive spend amount strictly from the signed EIP-3009 authorization value (never unsigned
+    // `accepted.*` metadata).
+    let proof_cents = auth_atomic.map(atomic_usdc_to_cents);
+
+    let auth_to = auth_obj
+        .and_then(|a| a.get("to"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let accepted_pay_to = accepted_obj
+        .and_then(|a| a.get("payTo"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let (Some(a_to), Some(acc_to)) = (auth_to, accepted_pay_to)
+        && !a_to.eq_ignore_ascii_case(acc_to)
     {
         return Err(CliError::local(
             ErrorCode::PureTextViolation,
             format!(
-                "pre_pay rejected conflicting --amount-cents ({hint}c) against signed x402 proof amount ({pc}c)"
+                "pre_pay rejected inconsistent x402 proof: authorization.to ({a_to}) disagrees with accepted.payTo ({acc_to})"
             ),
         ));
     }
-
-    let pay_to = val
-        .pointer("/payload/authorization/to")
-        .or_else(|| val.pointer("/accepted/payTo"))
+    let pay_to = auth_to.or(accepted_pay_to).map(str::to_string);
+    let asset = accepted_obj
+        .and_then(|a| a.get("asset"))
         .and_then(Value::as_str)
-        .map(str::to_string);
-    let asset = val
-        .pointer("/accepted/asset")
-        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string);
 
     // Bind reservation keys canonically to EIP-3009 `(network, asset, payer, nonce)` when present
-    // so identical authorizations encoded in raw JSON vs Base64 JSON share one reservation slot.
+    // so identical authorizations encoded in raw JSON vs Base64 JSON (or top-level vs nested)
+    // share one reservation slot.
     let auth_key = match (
-        val.pointer("/payload/authorization/from").and_then(Value::as_str),
-        val.pointer("/payload/authorization/nonce").and_then(Value::as_str),
+        auth_obj
+            .and_then(|a| a.get("from"))
+            .and_then(Value::as_str),
+        auth_obj
+            .and_then(|a| a.get("nonce"))
+            .and_then(Value::as_str),
     ) {
         (Some(payer), Some(nonce))
             if !payer.trim().is_empty() && !nonce.trim().is_empty() =>
         {
-            let net = val
-                .pointer("/accepted/network")
+            let net = accepted_obj
+                .and_then(|a| a.get("network"))
                 .and_then(Value::as_str)
                 .unwrap_or("default")
                 .trim()

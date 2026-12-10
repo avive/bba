@@ -229,10 +229,19 @@ async fn cmd_market_post(
         "market post",
         &format!("{section:?}"),
         json!({
+            "section": format!("{section:?}"),
             "title": clean_title,
             "body": clean_body,
             "tags": clean_tags,
+            "price_cents": price_cents,
+            "remote": remote,
             "location_label": clean_location,
+            "country": clean_country,
+            "region": clean_region,
+            "city": clean_city,
+            "neighborhood": clean_neighborhood,
+            "lat": lat,
+            "lon": lon,
         }),
     )
     .await?;
@@ -772,8 +781,18 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 "rfq post",
                 &format!("{section:?}"),
                 json!({
+                    "section": format!("{section:?}"),
                     "title": title,
                     "body": body,
+                    "max_budget_cents": max_budget,
+                    "remote": remote,
+                    "country": clean_country,
+                    "region": clean_region,
+                    "city": clean_city,
+                    "neighborhood": clean_neighborhood,
+                    "lat": lat,
+                    "lon": lon,
+                    "radius_km": radius_km,
                 }),
             )
             .await?;

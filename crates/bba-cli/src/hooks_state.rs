@@ -200,12 +200,22 @@ pub fn write_atomic_private_file(path: &Path, bytes: &[u8]) -> Result<(), String
     Ok(())
 }
 
-/// Acquire an exclusive OS interprocess advisory lock on a companion `.<name>.lock` file beside
-/// `target_path`, execute `f`, and release the lock automatically on scope exit.
-pub fn with_private_file_lock<T>(
+/// RAII guard holding an OS advisory interprocess file lock on a verified private (`0o600`)
+/// companion lock file, releasing automatically when dropped.
+pub struct PrivateFileLockGuard {
+    lock_file: File,
+}
+
+impl Drop for PrivateFileLockGuard {
+    fn drop(&mut self) {
+        let _ = self.lock_file.unlock();
+    }
+}
+
+fn acquire_private_lock_with_suffix(
     target_path: &Path,
-    f: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
+    suffix: &str,
+) -> Result<PrivateFileLockGuard, String> {
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -221,7 +231,7 @@ pub fn with_private_file_lock<T>(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("bba-state");
-    let lock_path = target_path.with_file_name(format!(".{file_name}.lock"));
+    let lock_path = target_path.with_file_name(format!(".{file_name}{suffix}"));
 
     let pre_meta = match fs::symlink_metadata(&lock_path) {
         Ok(m) => {
@@ -297,10 +307,24 @@ pub fn with_private_file_lock<T>(
     lock_file
         .lock()
         .map_err(|e| format!("acquire file lock {}: {e}", lock_path.display()))?;
-    let res = f();
-    let _ = lock_file.unlock();
-    drop(lock_file);
-    res
+    Ok(PrivateFileLockGuard { lock_file })
+}
+
+/// Acquire a dedicated interprocess replay lock (`.<dlq>.replay.lock`) serializing concurrent
+/// `bba watch --replay-dlq` runs so overlapping replays cannot double-dispatch identical DLQ
+/// entries, while keeping the short-lived `.<dlq>.lock` free for live `bba watch` appends.
+pub fn acquire_dlq_replay_lock(dlq_path: &Path) -> Result<PrivateFileLockGuard, String> {
+    acquire_private_lock_with_suffix(dlq_path, ".replay.lock")
+}
+
+/// Acquire an exclusive OS interprocess advisory lock on a companion `.<name>.lock` file beside
+/// `target_path`, execute `f`, and release the lock automatically on scope exit.
+pub fn with_private_file_lock<T>(
+    target_path: &Path,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = acquire_private_lock_with_suffix(target_path, ".lock")?;
+    f()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,6 +333,11 @@ struct PendingSpendReservation {
     command: String,
     target: String,
     created_at_ms: u64,
+    /// Unique identifier of the CLI invocation that created this pending reservation. Only the
+    /// owning attempt may release it on local pre-dispatch errors or fresh `4xx` rejections;
+    /// subsequent retries reusing an uncertain hold can only promote it on `200 OK`.
+    #[serde(default)]
+    owner_attempt_id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -438,6 +467,8 @@ pub fn reserve_monthly_spend_locked(
             .settled_auth_keys
             .get(month_key)
             .is_some_and(|m| m.contains_key(auth_key));
+        let attempt_id = generate_dlq_entry_id();
+        let mut created_reservation = false;
         if !already_settled {
             let existing_pending = ledger.pending.get(month_key).and_then(|m| m.get(auth_key));
             if let Some(existing) = existing_pending
@@ -464,9 +495,11 @@ pub fn reserve_monthly_spend_locked(
                         command: command.to_string(),
                         target: target.to_string(),
                         created_at_ms: now_ms,
+                        owner_attempt_id: attempt_id.clone(),
                     },
                 );
                 save_spend_ledger_unlocked(ledger_path, &ledger)?;
+                created_reservation = true;
             }
         }
         Ok(PrePayLedgerReceipt {
@@ -474,20 +507,25 @@ pub fn reserve_monthly_spend_locked(
             month_key: month_key.to_string(),
             auth_key: auth_key.to_string(),
             amount_cents,
+            attempt_id,
+            created_reservation,
         })
     });
     res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
 }
 
 /// Handle returned by `check_pre_pay_guardrail` representing an interprocess-locked monthly budget
-/// reservation that is promoted to `entries` on `200 OK`, released on definite pre-settlement
-/// rejections, and retained on uncertain outcomes (`5xx` / timeout / transport drop).
+/// reservation that is promoted to `entries` on `200 OK`, released ONLY by its owning fresh
+/// attempt on local pre-dispatch errors or definite non-timeout `4xx` rejections, and retained
+/// across uncertain outcomes (`5xx` / `408` / timeout / transport drop) and subsequent retries.
 #[derive(Debug, Clone)]
 pub struct PrePayLedgerReceipt {
     ledger_path: PathBuf,
     month_key: String,
     auth_key: String,
     amount_cents: u64,
+    attempt_id: String,
+    created_reservation: bool,
 }
 
 impl PrePayLedgerReceipt {
@@ -517,11 +555,23 @@ impl PrePayLedgerReceipt {
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))
     }
 
-    /// Release this reservation because a local error occurred strictly BEFORE transmitting any
-    /// HTTP payment request to the server.
+    /// Release this reservation ONLY when this invocation created it AND a local error occurred
+    /// strictly BEFORE transmitting any HTTP payment request. Retries reusing a pre-existing
+    /// uncertain hold NEVER drop the original owner's reservation.
     pub fn release_pre_dispatch(&self) {
+        if !self.created_reservation {
+            return;
+        }
         let _ = with_private_file_lock(&self.ledger_path, || {
             let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
+            let is_owner = ledger
+                .pending
+                .get(&self.month_key)
+                .and_then(|m| m.get(&self.auth_key))
+                .is_some_and(|r| !r.owner_attempt_id.is_empty() && r.owner_attempt_id == self.attempt_id);
+            if !is_owner {
+                return Ok(());
+            }
             let removed = ledger
                 .pending
                 .get_mut(&self.month_key)
@@ -541,14 +591,18 @@ impl PrePayLedgerReceipt {
         });
     }
 
-    /// Release this reservation ONLY when the server returned a definite HTTP `4xx` pre-settlement
-    /// rejection (`400..500`, non-5xx); retain the pending reservation across `5xx` (`503`
-    /// uncertain settlement), timeouts, and post-dispatch transport failures so uncertain funds
-    /// remain accounted against `max_monthly_usdc_cents` until reconciled.
+    /// Release this reservation ONLY when this invocation created it AND the server returned a
+    /// definite non-timeout HTTP `4xx` pre-settlement rejection (`400..500`, excluding `408`);
+    /// retain pending reservations across `5xx` (`503` uncertain settlement), `408`, timeouts,
+    /// transport drops, AND all retry attempts reusing an earlier uncertain hold until a `200 OK`
+    /// settlement promotes it.
     pub fn release_if_definite_rejection(&self, err: &CliError) {
+        if !self.created_reservation {
+            return;
+        }
         let definite_4xx = err
             .server_http_status
-            .is_some_and(|st| (400..500).contains(&st))
+            .is_some_and(|st| (400..500).contains(&st) && st != 408)
             && !matches!(
                 err.body.code,
                 ErrorCode::ServiceUnavailable

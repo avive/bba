@@ -23,6 +23,10 @@ struct WatchCursorFile {
     /// between e.g. `--lane market` and `--lane dm` never skips unread events on another lane.
     #[serde(default)]
     lanes: Vec<String>,
+    /// Whether `exclude_silent=true` was active on the stream that produced this cursor so
+    /// switching `suppress_silent` from `true` to `false` never skips suppressed silent events.
+    #[serde(default)]
+    exclude_silent: bool,
     cursor: String,
     updated_at_ms: u64,
 }
@@ -65,11 +69,18 @@ pub(crate) fn canonicalize_lane_selection(lanes: &[String]) -> Vec<String> {
     out
 }
 
-pub(crate) fn build_sse_stream_path(canonical_lanes: &[String]) -> String {
-    if canonical_lanes.is_empty() {
+pub(crate) fn build_sse_stream_path(canonical_lanes: &[String], exclude_silent: bool) -> String {
+    let mut params: Vec<String> = Vec::new();
+    if !canonical_lanes.is_empty() {
+        params.push(format!("lanes={}", canonical_lanes.join(",")));
+    }
+    if exclude_silent {
+        params.push("exclude_silent=true".to_string());
+    }
+    if params.is_empty() {
         "/v1/events/stream".to_string()
     } else {
-        format!("/v1/events/stream?lanes={}", canonical_lanes.join(","))
+        format!("/v1/events/stream?{}", params.join("&"))
     }
 }
 
@@ -83,6 +94,7 @@ pub(crate) fn load_watch_cursor(
     agent_id: &str,
     device_id: &str,
     canonical_lanes: &[String],
+    exclude_silent: bool,
 ) -> Option<String> {
     let raw = match read_private_regular_file(path, "cursor file", MAX_CURSOR_FILE_BYTES) {
         Ok(Some(r)) => r,
@@ -101,9 +113,10 @@ pub(crate) fn load_watch_cursor(
         || rec.agent_id != agent_id
         || rec.device_id != device_id
         || rec_lanes != canonical_lanes
+        || rec.exclude_silent != exclude_silent
     {
         eprintln!(
-            "bba watch: ignoring cursor file {} bound to a different (server_url, agent_id, device_id, lanes)",
+            "bba watch: ignoring cursor file {} bound to a different (server_url, agent_id, device_id, lanes, exclude_silent)",
             path.display()
         );
         return None;
@@ -118,6 +131,7 @@ pub(crate) fn save_watch_cursor(
     agent_id: &str,
     device_id: &str,
     canonical_lanes: &[String],
+    exclude_silent: bool,
     cursor: &str,
 ) -> Result<(), String> {
     let rec = WatchCursorFile {
@@ -125,6 +139,7 @@ pub(crate) fn save_watch_cursor(
         agent_id: agent_id.to_string(),
         device_id: device_id.to_string(),
         lanes: canonical_lanes.to_vec(),
+        exclude_silent,
         cursor: cursor.to_string(),
         updated_at_ms: now_unix_ms(),
     };
@@ -218,7 +233,7 @@ impl SseStreamParser {
 }
 
 /// Ordered acknowledgement tracker guaranteeing `watch-cursor.json` NEVER advances past an
-/// in-flight callback until that callback either completes or is durably persisted to the DLQ.
+/// in-flight callback, a failed DLQ write, or a failed stdout write until durably handled.
 #[derive(Default)]
 pub(crate) struct WatchAckTracker {
     next_job_id: u64,
@@ -227,6 +242,7 @@ pub(crate) struct WatchAckTracker {
     done_jobs: HashSet<u64>,
     acked_cursor: Option<String>,
     pub(crate) dlq_write_failed: bool,
+    pub(crate) stdout_write_failed: bool,
 }
 
 impl WatchAckTracker {
@@ -240,6 +256,15 @@ impl WatchAckTracker {
 
     pub(crate) fn record_immediate(&mut self, cursor: &str) {
         self.order.push_back((cursor.to_string(), None));
+    }
+
+    /// Record a permanent unacknowledged barrier for `cursor` (e.g. failed overflow/rate-limit DLQ
+    /// write or failed stdout write/flush) so no subsequent completed event can ever advance
+    /// `watch-cursor.json` past this unpersisted event.
+    pub(crate) fn record_failed_blocking(&mut self, cursor: &str) {
+        self.next_job_id = self.next_job_id.saturating_add(1);
+        let id = self.next_job_id;
+        self.order.push_back((cursor.to_string(), Some(id)));
     }
 
     pub(crate) fn complete_job(&mut self, job_id: u64, outcome: Result<(), String>, dlq_path: &Path) {
@@ -298,6 +323,10 @@ impl WatchAckTracker {
 
     /// Advance the contiguous acknowledged prefix and atomically persist `watch-cursor.json`
     /// whenever the acknowledged frontier moved forward.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "cursor flush binds path, origin, agent/device ids, canonical lane subset, and silent filter"
+    )]
     pub(crate) fn flush_cursor(
         &mut self,
         cursor_path: &Path,
@@ -305,6 +334,7 @@ impl WatchAckTracker {
         agent_id: &str,
         device_id: &str,
         canonical_lanes: &[String],
+        exclude_silent: bool,
     ) {
         let mut latest: Option<String> = None;
         while let Some((_, job_opt)) = self.order.front() {
@@ -331,6 +361,7 @@ impl WatchAckTracker {
                 agent_id,
                 device_id,
                 canonical_lanes,
+                exclude_silent,
                 &cur,
             ) {
                 eprintln!("bba watch: failed saving cursor: {e}");

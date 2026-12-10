@@ -729,6 +729,166 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         );
     }
 
+    // Top-level `authorization` proof shapes (accepted by bba-server alongside
+    // `payload.authorization`), unsigned `accepted`-only proofs, sub-cent exact atomic-unit
+    // disagreements, ambiguous dual-authorization proofs, and `authorization.to` vs
+    // `accepted.payTo` mismatches MUST ALL fail closed exit 4!
+    let top_level_auth_with_low_accepted = serde_json::json!({
+        "x402Version": 2,
+        "accepted": { "amount": "10000" },
+        "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "to": "0x1111111111111111111111111111111111111111",
+            "value": "500000000",
+            "nonce": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+    })
+    .to_string();
+    let top_level_auth_over_cap = serde_json::json!({
+        "authorization": {
+            "from": "0x2222222222222222222222222222222222222222",
+            "to": "0x1111111111111111111111111111111111111111",
+            "value": "6000000",
+            "nonce": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+    })
+    .to_string();
+    let unsigned_accepted_only = serde_json::json!({
+        "x402Version": 2,
+        "accepted": {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "amount": "10000",
+            "payTo": "0x1111111111111111111111111111111111111111"
+        }
+    })
+    .to_string();
+    let subcent_atomic_mismatch = serde_json::json!({
+        "x402Version": 2,
+        "accepted": { "amount": "10000" },
+        "payload": {
+            "authorization": {
+                "from": "0x2222222222222222222222222222222222222222",
+                "to": "0x1111111111111111111111111111111111111111",
+                "value": "10001",
+                "nonce": "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+        }
+    })
+    .to_string();
+    let dual_auth_ambiguous = serde_json::json!({
+        "authorization": { "value": "10000" },
+        "payload": { "authorization": { "value": "500000000" } }
+    })
+    .to_string();
+    let payto_mismatch = serde_json::json!({
+        "x402Version": 2,
+        "accepted": {
+            "amount": "10000",
+            "payTo": "0x1111111111111111111111111111111111111111"
+        },
+        "payload": {
+            "authorization": {
+                "from": "0x2222222222222222222222222222222222222222",
+                "to": "0x3333333333333333333333333333333333333333",
+                "value": "10000",
+                "nonce": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            }
+        }
+    })
+    .to_string();
+
+    for (label, args) in [
+        (
+            "top-level auth vs lower accepted.amount",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                top_level_auth_with_low_accepted.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "top-level auth exceeds single tx cap",
+            vec![
+                "channel",
+                "pay",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--proof",
+                top_level_auth_over_cap.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "unsigned accepted.amount only without signed authorization",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                unsigned_accepted_only.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "sub-cent exact atomic unit disagreement (10001 vs 10000)",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                subcent_atomic_mismatch.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "ambiguous dual authorization proof",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                dual_auth_ambiguous.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "authorization.to vs accepted.payTo mismatch",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                payto_mismatch.as_str(),
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} must exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     // Group/world-writable spend-ledger.json MUST fail closed exit 4 on Unix.
     #[cfg(unix)]
     {
@@ -928,6 +1088,89 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             out.status.code(),
             Some(4),
             "pre_send deny on `{label}` must exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 6. `[pre_send]` receives ALL publishable geo fields (`country`, `region`, `city`,
+    //    `neighborhood`, `lat`, `lon`) on `post`, `market post`, and `rfq post` so owner policies
+    //    that allow benign titles/bodies still reject confidential location fields!
+    let geo_deny_script = dir.join("pre-send-deny-geo.sh");
+    write_mode(
+        &geo_deny_script,
+        b"#!/bin/sh\nif grep -q 'SECRET-CITY-ALPHA\\|SECRET-HOOD-BETA'; then\n  echo '{\"allow\":false,\"reason\":\"confidential location blocked\"}'\nelse\n  echo '{\"allow\":true}'\nfi\n",
+        0o700,
+    )?;
+    let hooks_geo_deny = dir.join("hooks-geo-deny.toml");
+    write_mode(
+        &hooks_geo_deny,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 2000\n",
+            geo_deny_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let geo_cfg = hooks_geo_deny.to_string_lossy().into_owned();
+    for (label, args) in [
+        (
+            "post with confidential --city",
+            vec![
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Benign title",
+                "--body",
+                "Benign body text",
+                "--country",
+                "US",
+                "--city",
+                "SECRET-CITY-ALPHA",
+                "--hooks-config",
+                geo_cfg.as_str(),
+            ],
+        ),
+        (
+            "market post with confidential --neighborhood",
+            vec![
+                "market",
+                "post",
+                "--section",
+                "for_sale",
+                "--title",
+                "Benign item",
+                "--body",
+                "Benign description",
+                "--neighborhood",
+                "SECRET-HOOD-BETA",
+                "--hooks-config",
+                geo_cfg.as_str(),
+            ],
+        ),
+        (
+            "rfq post with confidential --city",
+            vec![
+                "rfq",
+                "post",
+                "--section",
+                "services",
+                "--title",
+                "Benign request",
+                "--body",
+                "Benign rfq body",
+                "--city",
+                "SECRET-CITY-ALPHA",
+                "--hooks-config",
+                geo_cfg.as_str(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "geo pre_send policy on `{label}` must exit 4: {}",
             String::from_utf8_lossy(&out.stderr)
         );
     }

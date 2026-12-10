@@ -107,6 +107,8 @@ pub struct EventStreamQuery {
     pub since: Option<String>,
     /// Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.
     pub lanes: Option<String>,
+    /// When `true`, excludes `silent: true` inbox items across both backlog replay and live fan-out so silent disappearing messages are never read, finalized, or marked delivered by watchers that suppress silent events.
+    pub exclude_silent: Option<bool>,
 }
 
 /// `GET /v1/channels/invites`: your pending channel invitations.

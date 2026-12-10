@@ -22506,6 +22506,15 @@
         "operationId": "inbox.watch_sse",
         "parameters": [
           {
+            "description": "When `true`, excludes `silent: true` inbox items across both backlog replay and live fan-out so silent disappearing messages are never read, finalized, or marked delivered by watchers that suppress silent events.",
+            "in": "query",
+            "name": "exclude_silent",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.",
             "in": "query",
             "name": "lanes",

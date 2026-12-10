@@ -1582,11 +1582,18 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         "post",
         &format!("b/{slug}"),
         json!({
+            "kind": kind,
             "title": clean_title,
             "body": clean_body,
             "canonical_url": canonical_url,
             "tags": tags,
             "poll_choices": clean_poll_choices,
+            "country": clean_country,
+            "region": clean_region,
+            "city": clean_city,
+            "neighborhood": clean_neighborhood,
+            "lat": lat,
+            "lon": lon,
         }),
     )
     .await?;

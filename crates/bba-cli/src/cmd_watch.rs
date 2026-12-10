@@ -6,8 +6,9 @@ use crate::hooks_config::{
     load_hooks_config, AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig,
 };
 use crate::hooks_runtime::{
-    append_watch_dlq_entry, claim_watch_dlq_batch, commit_watch_dlq_replay, dispatch_watch_route,
-    generate_dlq_entry_id, normalize_origin_key, now_unix_ms, WatchDlqEntry,
+    acquire_dlq_replay_lock, append_watch_dlq_entry, claim_watch_dlq_batch,
+    commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id, normalize_origin_key,
+    now_unix_ms, WatchDlqEntry,
 };
 use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
 use crate::keystore::{load_keystore, LocalKeystoreState};
@@ -220,12 +221,28 @@ pub async fn run_inbox_hooks_for_items(
     Ok((dispatched, failed))
 }
 
+fn write_watch_stdout(payload: &Value) -> Result<(), String> {
+    let encoded = serde_json::to_string(payload).map_err(|e| format!("encode event JSON: {e}"))?;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{encoded}").map_err(|e| format!("write stdout: {e}"))?;
+    out.flush().map_err(|e| format!("flush stdout: {e}"))
+}
+
 async fn run_replay_dlq(
     watch_cfg: &WatchDaemonConfig,
     server_url: &str,
     agent_id: &str,
     device_id: &str,
 ) -> Result<(), CliError> {
+    // Hold a dedicated interprocess replay lock across claim -> dispatch -> commit so overlapping
+    // `bba watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
+    // while keeping the short-lived `.<dlq>.lock` free for live `bba watch` appends.
+    let replay_lock_path = watch_cfg.dead_letter_path.clone();
+    let _replay_lock = tokio::task::spawn_blocking(move || acquire_dlq_replay_lock(&replay_lock_path))
+        .await
+        .map_err(|e| CliError::local(ErrorCode::InternalError, format!("replay lock join error: {e}")))?
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+
     let claim = claim_watch_dlq_batch(&watch_cfg.dead_letter_path, server_url, agent_id, device_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
     let total = claim.matched.len();
@@ -447,7 +464,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         watch_cfg.lanes.clone()
     };
     let canonical_lanes = canonicalize_lane_selection(&raw_lanes);
-    let sse_stream_path = build_sse_stream_path(&canonical_lanes);
+    let exclude_silent = watch_cfg.suppress_silent;
+    let sse_stream_path = build_sse_stream_path(&canonical_lanes, exclude_silent);
 
     let mut stream_cursor: Option<String> = match since_override {
         Some(c) if !c.trim().is_empty() => Some(c.trim().to_string()),
@@ -457,6 +475,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             &agent_id,
             &device_id,
             &canonical_lanes,
+            exclude_silent,
         ),
     };
 
@@ -534,6 +553,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             &agent_id,
             &device_id,
             &canonical_lanes,
+            exclude_silent,
         );
 
         let stream_resp = tokio::select! {
@@ -577,6 +597,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 &agent_id,
                                 &device_id,
                                 &canonical_lanes,
+                                exclude_silent,
                                 true,
                             )
                             .await;
@@ -609,6 +630,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         &canonical_lanes,
+                        exclude_silent,
                         true,
                     )
                     .await;
@@ -641,6 +663,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 &agent_id,
                 &device_id,
                 &canonical_lanes,
+                exclude_silent,
             );
             let next_frame = if once {
                 tokio::select! {
@@ -659,6 +682,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 &agent_id,
                                 &device_id,
                                 &canonical_lanes,
+                                exclude_silent,
                             );
                         }
                         continue;
@@ -686,6 +710,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 &agent_id,
                                 &device_id,
                                 &canonical_lanes,
+                                exclude_silent,
                             );
                         }
                         continue;
@@ -732,6 +757,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             &agent_id,
                             &device_id,
                             &canonical_lanes,
+                            exclude_silent,
                         );
                     }
                     resync_immediate = true;
@@ -759,6 +785,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         &canonical_lanes,
+                        exclude_silent,
                     );
                     continue;
                 }
@@ -772,6 +799,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         &canonical_lanes,
+                        exclude_silent,
                     );
                     continue;
                 }
@@ -791,6 +819,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     Ok(d) => d,
                     Err(e) => {
                         eprintln!("bba watch: decrypt error on {}: {}", item.event_id, e.body.message);
+                        tracker.record_failed_blocking(&ev_id);
                         continue;
                     }
                 };
@@ -806,6 +835,15 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     let payload = build_callback_payload(&dec);
 
                     if let Some(route_cfg) = matched_route {
+                        if force_stdout
+                            && let Err(e) = write_watch_stdout(&payload)
+                        {
+                            eprintln!("bba watch: failed writing event to stdout: {e}");
+                            tracker.stdout_write_failed = true;
+                            tracker.record_failed_blocking(&ev_id);
+                            exit_loop = true;
+                            break;
+                        }
                         let now = Instant::now();
                         while recent_window
                             .front()
@@ -824,6 +862,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry) {
                                 eprintln!("bba watch: failed writing overflow DLQ: {e}");
                                 tracker.dlq_write_failed = true;
+                                tracker.record_failed_blocking(&ev_id);
                                 skip_cursor_ack = true;
                             }
                         } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
@@ -837,6 +876,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry) {
                                 eprintln!("bba watch: failed writing rate-limit DLQ: {e}");
                                 tracker.dlq_write_failed = true;
+                                tracker.record_failed_blocking(&ev_id);
                                 skip_cursor_ack = true;
                             }
                         } else {
@@ -879,21 +919,17 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 (job_id, res)
                             });
                         }
-                        if force_stdout {
-                            let _ = writeln!(
-                                std::io::stdout(),
-                                "{}",
-                                serde_json::to_string(&payload).unwrap_or_default()
-                            );
-                            let _ = std::io::stdout().flush();
+                    } else {
+                        // Never silently discard an already-delivered non-silent event when a
+                        // selected lane has no matching route or default route: emit the strictly
+                        // fenced NDJSON payload to stdout and fail closed if stdout write fails.
+                        if let Err(e) = write_watch_stdout(&payload) {
+                            eprintln!("bba watch: failed writing event to stdout: {e}");
+                            tracker.stdout_write_failed = true;
+                            tracker.record_failed_blocking(&ev_id);
+                            exit_loop = true;
+                            break;
                         }
-                    } else if force_stdout || watch_cfg.routes.is_empty() {
-                        let _ = writeln!(
-                            std::io::stdout(),
-                            "{}",
-                            serde_json::to_string(&payload).unwrap_or_default()
-                        );
-                        let _ = std::io::stdout().flush();
                     }
                 }
 
@@ -905,11 +941,12 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         &canonical_lanes,
+                        exclude_silent,
                     );
                 }
             }
 
-            if resync_immediate {
+            if exit_loop || resync_immediate {
                 break;
             }
         }
@@ -955,6 +992,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         &canonical_lanes,
+                        exclude_silent,
                         true,
                     )
                     .await;
@@ -969,6 +1007,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             &agent_id,
                             &device_id,
                             &canonical_lanes,
+                            exclude_silent,
                         );
                     }
                 }
@@ -983,6 +1022,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             &agent_id,
             &device_id,
             &canonical_lanes,
+            exclude_silent,
         );
     } else {
         drain_and_flush(
@@ -995,15 +1035,20 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             &agent_id,
             &device_id,
             &canonical_lanes,
+            exclude_silent,
             true,
         )
         .await;
     }
 
-    if tracker.dlq_write_failed {
+    if tracker.dlq_write_failed || tracker.stdout_write_failed {
         return Err(CliError::local(
             ErrorCode::InternalError,
-            "one or more watch callbacks could not be durably persisted to the dead-letter queue",
+            if tracker.dlq_write_failed {
+                "one or more watch callbacks could not be durably persisted to the dead-letter queue"
+            } else {
+                "failed writing watch event payload to stdout"
+            },
         ));
     }
     Ok(())
@@ -1022,11 +1067,19 @@ fn reap_completed_callbacks(
     agent_id: &str,
     device_id: &str,
     canonical_lanes: &[String],
+    exclude_silent: bool,
 ) {
     while let Some(res) = join_set.try_join_next() {
         if let Ok((job_id, outcome)) = res {
             tracker.complete_job(job_id, outcome, dlq_path);
-            tracker.flush_cursor(cursor_path, server_url, agent_id, device_id, canonical_lanes);
+            tracker.flush_cursor(
+                cursor_path,
+                server_url,
+                agent_id,
+                device_id,
+                canonical_lanes,
+                exclude_silent,
+            );
         }
     }
 }
@@ -1045,13 +1098,21 @@ async fn drain_and_flush(
     agent_id: &str,
     device_id: &str,
     canonical_lanes: &[String],
+    exclude_silent: bool,
     bound_timeout: bool,
 ) {
     let drain_fut = async {
         while let Some(res) = join_set.join_next().await {
             if let Ok((job_id, outcome)) = res {
                 tracker.complete_job(job_id, outcome, dlq_path);
-                tracker.flush_cursor(cursor_path, server_url, agent_id, device_id, canonical_lanes);
+                tracker.flush_cursor(
+                    cursor_path,
+                    server_url,
+                    agent_id,
+                    device_id,
+                    canonical_lanes,
+                    exclude_silent,
+                );
             }
         }
         while hb_set.join_next().await.is_some() {}
@@ -1072,5 +1133,12 @@ async fn drain_and_flush(
     // Any still-in-flight callback whose task was aborted is durably dead-lettered BEFORE
     // flushing the cursor so no event is ever silently lost across shutdown.
     tracker.dead_letter_remaining_in_flight(dlq_path);
-    tracker.flush_cursor(cursor_path, server_url, agent_id, device_id, canonical_lanes);
+    tracker.flush_cursor(
+        cursor_path,
+        server_url,
+        agent_id,
+        device_id,
+        canonical_lanes,
+        exclude_silent,
+    );
 }
