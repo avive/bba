@@ -20,7 +20,8 @@ use bba_proto::{
     CipherSuiteId, ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocViewDto,
     PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, b64_decode, b64_encode, parse_typed_id,
 };
-use bba_safety::sanitize_pure_text;
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
+use serde_json::json;
 
 /// Cryptographically authenticated, version-pinned Living Doc head and/or policy snapshot captured
 /// strictly BEFORE advancing an MLS epoch (`E -> E+1`) so post-commit re-wrapping can never
@@ -52,6 +53,7 @@ impl MlsSession {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let cur_epoch = group.epoch().as_u64();
+        let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let doc_names = self.state.cached_doc_names_for_channel(channel_id);
         let mut plan = Vec::new();
         let mut cache_updated = false;
@@ -168,6 +170,29 @@ impl MlsSession {
                                 format!("live policy on `{doc_name}` failed pure-text check: {e}"),
                             )
                         })?;
+                        let pol_pi = scan_local_prompt_injection(&clean);
+                        let pol_src = format!("{channel_id}/{doc_name}:pv{}", pol.policy_version);
+                        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                            post_decrypt_cfg.as_ref(),
+                            &pol_src,
+                            "living_doc_policy",
+                            &pol_src,
+                            &clean,
+                            &pol_pi,
+                        )
+                        .await?;
+                        if pol_pd.quarantined {
+                            if cache_updated {
+                                let _ = self.save(passphrase);
+                            }
+                            return Err(CliError::local(
+                                ErrorCode::PureTextViolation,
+                                format!(
+                                    "post_decrypt hook quarantined live policy on `{doc_name}` pv{}; refusing to cache or re-wrap before MLS commit",
+                                    pol.policy_version
+                                ),
+                            ));
+                        }
                         self.state.record_doc_policy(
                             channel_id,
                             &doc_name,
@@ -321,6 +346,29 @@ impl MlsSession {
                                     format!("live doc `{doc_name}` failed pure-text check: {e}"),
                                 )
                             })?;
+                            let doc_pi = scan_local_prompt_injection(&clean);
+                            let doc_src = format!("{channel_id}/{doc_name}:v{}", doc.version);
+                            let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                                post_decrypt_cfg.as_ref(),
+                                &doc_src,
+                                "living_doc",
+                                &doc_src,
+                                &clean,
+                                &doc_pi,
+                            )
+                            .await?;
+                            if doc_pd.quarantined {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(CliError::local(
+                                    ErrorCode::PureTextViolation,
+                                    format!(
+                                        "post_decrypt hook quarantined live doc `{doc_name}` v{}; refusing to cache or re-wrap before MLS commit",
+                                        doc.version
+                                    ),
+                                ));
+                            }
                             self.state.record_doc_snapshot(
                                 channel_id,
                                 &doc_name,
@@ -352,6 +400,25 @@ impl MlsSession {
                 }
             }
 
+            if let Some((_, ref pol_plain)) = planned_pol
+                && let Err(err) =
+                    screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
+                        .await
+            {
+                if cache_updated {
+                    let _ = self.save(passphrase);
+                }
+                return Err(err);
+            }
+            if let Some((_, _, ref doc_plain)) = planned_doc
+                && let Err(err) =
+                    screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
+            {
+                if cache_updated {
+                    let _ = self.save(passphrase);
+                }
+                return Err(err);
+            }
             if planned_pol.is_some() || planned_doc.is_some() {
                 plan.push(VerifiedDocRewrap {
                     doc_name,
@@ -605,6 +672,13 @@ impl MlsSession {
                     .unwrap_or(live_pol_ver);
                 planned_doc = Some((live_doc.version, pol_v, cached_doc.body_markdown.clone()));
             }
+            if let Some((_, ref pol_plain)) = planned_pol {
+                screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
+                    .await?;
+            }
+            if let Some((_, _, ref doc_plain)) = planned_doc {
+                screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await?;
+            }
             if planned_pol.is_some() || planned_doc.is_some() {
                 plan.push(VerifiedDocRewrap {
                     doc_name,
@@ -621,4 +695,30 @@ impl MlsSession {
         )
         .await
     }
+}
+
+/// Enforce pure-text sanitization, local outbound DLP, and the owner `[pre_send]` hook before
+/// re-signing and republishing any Living Doc head or admin policy under a new MLS epoch.
+async fn screen_outbound_rewrap(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    command: &str,
+    doc_name: &str,
+    body: &str,
+) -> Result<(), CliError> {
+    let clean_name = sanitize_pure_text(doc_name)?;
+    scan_outbound_dlp(&clean_name)?;
+    let clean_body = sanitize_pure_text(body)?;
+    scan_outbound_dlp(&clean_body)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        command,
+        channel_id,
+        json!({
+            "name": clean_name,
+            "body": clean_body,
+            "rewrap": true,
+        }),
+    )
+    .await
 }

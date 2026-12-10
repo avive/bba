@@ -84,6 +84,13 @@ async fn cmd_topic_create(
     let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
     let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "channel topic create",
+        &channel_id,
+        serde_json::json!({ "slug": norm_slug }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -228,6 +235,17 @@ async fn cmd_topic_set_closed(
     let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
     let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        if closed {
+            "channel topic close"
+        } else {
+            "channel topic reopen"
+        },
+        &channel_id,
+        serde_json::json!({ "slug": norm_slug, "closed": closed }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

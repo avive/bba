@@ -16,7 +16,9 @@ use bba_proto::{
     MAX_LIVING_DOC_NAMED_WRITERS, PutLivingDocAccessRequestDto, WIRE_PROTOCOL_VERSION_V2,
     b64_encode, format_typed_id, parse_typed_id,
 };
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
+use serde_json::json;
 
 /// Execute `bba doc access-get|lock|unlock|writers`.
 pub(crate) async fn cmd_doc_access(
@@ -59,7 +61,7 @@ pub(crate) async fn cmd_doc_access(
             "usage: bba doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
         ))
     })?;
-    let doc_name = name.ok_or_else(|| {
+    let doc_name_raw = name.ok_or_else(|| {
         bad_input(format!(
             "usage: bba doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
         ))
@@ -67,9 +69,18 @@ pub(crate) async fn cmd_doc_access(
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    // Screen `doc_name` (and any `--writer` arguments) through pure-text sanitization and local
+    // outbound DLP STRICTLY BEFORE ANY HTTP request (including `access-get`, `@username` lookup,
+    // and version prefetch).
+    let doc_name = sanitize_pure_text(&doc_name_raw)?;
+    scan_outbound_dlp(&doc_name)?;
+    let mut clean_writers: Vec<String> = Vec::with_capacity(raw_writers.len());
+    for w in &raw_writers {
+        let cw = sanitize_pure_text(w)?;
+        scan_outbound_dlp(&cw)?;
+        clean_writers.push(cw);
+    }
+
     let access_path = format!(
         "/v1/channels/{}/docs/{}/access",
         percent_encode(&channel_id),
@@ -77,6 +88,9 @@ pub(crate) async fn cmd_doc_access(
     );
 
     if action == "access-get" {
+        let pass = require_passphrase(opts)?;
+        let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let client = BbaHttpClient::new(&opts.server_url);
         let view: LivingDocAccessViewDto = client
             .authed_get_json(&access_path, &mut ks, &opts.keystore_path, pass)
             .await?;
@@ -87,21 +101,40 @@ pub(crate) async fn cmd_doc_access(
         return Ok(());
     }
 
-    let mode = match action {
-        "lock" => LivingDocAccessMode::LockedAdminsOnly,
-        "unlock" => LivingDocAccessMode::Inherit,
-        "writers" => LivingDocAccessMode::NamedWriters,
+    let (mode, mode_label) = match action {
+        "lock" => (LivingDocAccessMode::LockedAdminsOnly, "locked_admins_only"),
+        "unlock" => (LivingDocAccessMode::Inherit, "inherit"),
+        "writers" => (LivingDocAccessMode::NamedWriters, "named_writers"),
         _ => return Err(bad_input(format!("unknown doc access action `{action}`"))),
     };
 
-    let mut writer_raw_ids: Vec<u64> = Vec::with_capacity(raw_writers.len());
+    if mode == LivingDocAccessMode::NamedWriters && clean_writers.is_empty() {
+        return Err(bad_input(
+            "bba doc writers requires at least one --writer <agt_id|@username>; use `bba doc lock` or `bba doc unlock` to clear named writers",
+        ));
+    }
+
+    // Enforce owner `[pre_send]` hook strictly BEFORE any HTTP lookup (`@username` resolution,
+    // version prefetch `GET`, or `PUT`).
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        &format!("doc {action}"),
+        &channel_id,
+        json!({
+            "name": doc_name,
+            "mode": mode_label,
+            "writers": clean_writers,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    let mut writer_raw_ids: Vec<u64> = Vec::with_capacity(clean_writers.len());
     if mode == LivingDocAccessMode::NamedWriters {
-        if raw_writers.is_empty() {
-            return Err(bad_input(
-                "bba doc writers requires at least one --writer <agt_id|@username>; use `bba doc lock` or `bba doc unlock` to clear named writers",
-            ));
-        }
-        for w in &raw_writers {
+        for w in &clean_writers {
             let (raw, _) = resolve_target_agent_id(&client, w).await?;
             writer_raw_ids.push(raw);
         }

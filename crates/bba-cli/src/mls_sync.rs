@@ -1355,6 +1355,40 @@ impl MlsSession {
         allow_bootstrap: bool,
         allow_external_join: bool,
     ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
+        self.ensure_channel_group_with_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_id,
+            allow_bootstrap,
+            allow_external_join,
+            true,
+        )
+        .await
+    }
+
+    /// Same as [`Self::ensure_channel_group`], with explicit control over whether later server
+    /// commits are eagerly merged after adopting a pending Welcome (`catch_up_existing_commits`).
+    /// Read paths pass `false` so a newly welcomed offline device drains Welcome-epoch messages
+    /// BEFORE stepping through later commits under `.max_past_epochs(0)`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates Welcome adoption, optional commit catch-up, epoch-0 bootstrap, and External Commit join"
+    )]
+    pub async fn ensure_channel_group_with_options(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_id: Option<&str>,
+        allow_bootstrap: bool,
+        allow_external_join: bool,
+        catch_up_existing_commits: bool,
+    ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
         let dm_peer_raw = match dm_peer_agent_id {
             Some(s) => Some(
                 parse_typed_id(IdKind::Agent, s)
@@ -1373,9 +1407,11 @@ impl MlsSession {
         let mut joined_via_external_commit = false;
 
         if self.channel_group_ids.contains_key(channel_id) {
-            merged_commits += self
-                .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
-                .await?;
+            if catch_up_existing_commits {
+                merged_commits += self
+                    .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
+                    .await?;
+            }
             let group = self
                 .load_channel_group(channel_id)?
                 .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing loaded group"))?;

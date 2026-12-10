@@ -189,12 +189,19 @@ async fn execute_mls_payload_send(
     notify_agent_ids: &[String],
     topic: Option<&str>,
 ) -> Result<(), CliError> {
-    // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server.
+    // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server,
+    //    including the plaintext server-side routing `topic` slug whenever set.
+    let mut hook_fields = mls_payload_pre_send_hook_fields(payload);
+    if let Some(topic_slug) = topic
+        && let Some(map) = hook_fields.as_object_mut()
+    {
+        map.insert("topic".into(), json!(topic_slug));
+    }
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         &target.hook_command(verb),
         target.hook_target(),
-        mls_payload_pre_send_hook_fields(payload),
+        hook_fields,
     )
     .await?;
 
@@ -557,8 +564,11 @@ pub(crate) async fn run_mls_read(
 
     let already_joined = session.channel_group_ids.contains_key(channel_id);
     if !already_joined {
+        // Defer post-Welcome commit merging (`catch_up_existing_commits = false`) so a newly
+        // welcomed offline device drains messages sent at the Welcome epoch BEFORE stepping
+        // through subsequent commits under `.max_past_epochs(0)`.
         let _ = session
-            .ensure_channel_group(
+            .ensure_channel_group_with_options(
                 &client,
                 &mut ks,
                 opts,
@@ -567,6 +577,7 @@ pub(crate) async fn run_mls_read(
                 target.dm_peer(),
                 true,
                 true,
+                false,
             )
             .await?;
     } else {
@@ -662,17 +673,27 @@ pub(crate) async fn run_mls_read(
             0
         };
 
-    // Multi-page epoch-draining guard (preserving `max_past_epochs(0)` forward secrecy):
-    // - If this page is non-empty and EVERY returned message belongs to `<= local_epoch_before_sync`,
-    //   more unread messages at `local_epoch_before_sync` may still wait on subsequent pages (e.g.
-    //   `--limit 1`, >50 messages, or server byte-capped pages). Defer advancing epochs until a
-    //   later page actually crosses into a newer epoch or reaches an empty tip.
-    // - If this page crosses into newer epoch(s) (`max_wire_epoch > local_epoch_before_sync`),
+    // Multi-page and topic-filtered epoch-draining guard (preserving `max_past_epochs(0)` forward
+    // secrecy):
+    // - On a `--topic`-filtered read, `wire_msgs` contains ONLY one topic's rows and does NOT
+    //   prove that other topics or untagged messages at `local_epoch_before_sync` have been
+    //   drained. NEVER advance the shared channel MLS group epoch solely on filtered topic-page
+    //   evidence; defer shared epoch advancement so unread messages in sibling topics remain
+    //   decryptable on an unfiltered `bba channel read <chn_id>`!
+    // - If an unfiltered page is non-empty and EVERY returned message belongs to
+    //   `<= local_epoch_before_sync`, more unread messages at `local_epoch_before_sync` may still
+    //   wait on subsequent pages (e.g. `--limit 1`, >50 messages, or server byte-capped pages).
+    //   Defer advancing epochs until a later page crosses into a newer epoch or reaches an empty
+    //   tip.
+    // - If an unfiltered page crosses into newer epoch(s) (`max_wire_epoch > local_epoch_before_sync`),
     //   advance strictly up to `Some(max_wire_epoch)` so we decrypt every message on this page
     //   epoch-by-epoch without overshooting into `max_wire_epoch + 1`.
-    // - If `wire_msgs` is empty, advance freely to the current tip (`None`).
+    // - If an unfiltered `wire_msgs` page is empty, advance freely to the current tip (`None`).
+    let topic_filtered = args.topic.is_some();
     let max_wire_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
-    let sync_epoch_cap: Option<Option<u64>> = if wire_msgs.is_empty() {
+    let sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
+        None
+    } else if wire_msgs.is_empty() {
         Some(None)
     } else if max_wire_epoch.is_some_and(|max_ep| max_ep > local_epoch_before_sync) {
         Some(max_wire_epoch)
@@ -746,10 +767,14 @@ pub(crate) async fn run_mls_read(
         decrypt_error: Option<&'static str>,
     }
     let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
+    let mut topic_epoch_advance_deferred = false;
     for (wire, maybe_plain, sender_dev) in decrypted_rows {
         let Some(plain) = maybe_plain else {
             let reason = if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
                 "deferred_sync_error"
+            } else if topic_filtered && wire.mls_epoch > group_epoch_after {
+                topic_epoch_advance_deferred = true;
+                "deferred_topic_filtered_epoch_advance"
             } else if wire.mls_epoch < group_epoch_after {
                 "unavailable_past_epoch_forward_secrecy"
             } else {
@@ -975,9 +1000,12 @@ pub(crate) async fn run_mls_read(
             None => {
                 let status = entry.decrypt_error.unwrap_or("decryption_failed");
                 obj.insert("decrypt_status".into(), json!(status));
-                if status == "deferred_sync_error" {
+                if status == "deferred_sync_error"
+                    || status == "deferred_topic_filtered_epoch_advance"
+                {
                     // Preserve raw wire envelope so consumed disappearing/burn-on-read ciphertexts
-                    // remain recoverable after a post-read `/mls/commits` failure.
+                    // remain recoverable after a post-read `/mls/commits` failure or deferred
+                    // topic-filtered epoch advance.
                     obj.insert("ciphertext_b64".into(), json!(entry.wire.ciphertext_b64));
                     obj.insert(
                         "author_signature_b64".into(),
@@ -1002,6 +1030,12 @@ pub(crate) async fn run_mls_read(
             && let Some(map) = out.as_object_mut()
         {
             map.insert("sync_error".into(), json!(err.body));
+        }
+        if topic_epoch_advance_deferred && let Some(map) = out.as_object_mut() {
+            map.insert(
+                "epoch_advance_deferred_for_topic_filter".into(),
+                json!(true),
+            );
         }
         if !folded.orphan_reactions.is_empty()
             && let Some(map) = out.as_object_mut()
@@ -1036,9 +1070,11 @@ pub(crate) async fn run_mls_read(
                 .map(std::string::ToString::to_string)
                 .unwrap_or_else(|| {
                     let status = item["decrypt_status"].as_str().unwrap_or("");
-                    if status == "deferred_sync_error" {
+                    if status == "deferred_sync_error"
+                        || status == "deferred_topic_filtered_epoch_advance"
+                    {
                         format!(
-                            "[deferred_sync_error ciphertext_b64={}]",
+                            "[{status} ciphertext_b64={}]",
                             item["ciphertext_b64"].as_str().unwrap_or("")
                         )
                     } else {
