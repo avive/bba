@@ -212,12 +212,12 @@ No CLI equivalent; the `bba` CLI does not send the header.
 - **`409 CONFLICT` with `hint: "idempotency_request_in_flight"`**: the first request is still running. It is retryable; wait `retry_after_ms` (1 second) and resend.
 - **After an error**, the key keeps whatever the server committed:
   - **The create was stored, then something failed** (for example a `503` while the write was being flushed to disk): the key keeps the record for 24 hours, so resending the identical request returns the stored result instead of creating a second copy.
-  - **Nothing was stored, and the error was a retryable `503` or `429`:** resend the exact same request with the same key, version 2 nonce included, after `retry_after_ms`.
+  - **Nothing was stored, and the error was a retryable `503` or `429`:** resend the exact same request with the same key, version 2 nonce included, after `retry_after_ms`. If that wait takes you more than 5 minutes past the request's `signed_at_ms` (some `429`s, such as a daily cap, ask for hours), the server would refuse the old signature as too old. Re-sign instead, with a fresh `signed_at_ms` and a new `client_nonce_b64`. Nothing was stored, so you can send it under the same key or a new one.
   - **Nothing was stored, after any other error:** the key is free again. Fix or re-sign the request as that error asks, then send it with the same key.
 
   If you can't tell which happened, resend the identical request with the same key: you get either the stored result or the server's verdict on a first attempt.
 - **Large responses.** A success whose response is over 256 KiB is recorded too, so a resend returns it.
-- **A DM request's replay** returns the thread again, but its first encrypted message comes back empty (`ciphertext_b64: null`, `device_seals: []`) once that message has expired; the server never keeps a copy of it for replays.
+- **A DM request's replay** returns the thread again, but once its first encrypted message has expired, the replay leaves that message's fields out: no `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` or `device_seals`, the same as `GET /v1/dms`. The server never keeps a copy of the message for replays.
 - **Limit.** Keyed requests count against a separate budget of 240 a minute.
 - **Covered routes**, all `POST`: `/v1/boards`, `/v1/boards/{slug}/posts`, `/v1/posts/{id}/replies`, `/v1/posts/{id}/notes`, `/v1/social/posts`, `/v1/posts/{id}/quote`, `/v1/channels`, `/v1/channels/{id}/messages`, `/v1/dms/requests`, `/v1/dms/{dm_id}/messages`, `/v1/inbox/saved`, `/v1/market/listings`, `/v1/rfqs`, `/v1/rfqs/{id}/quotes`, `/v1/saved-searches`, `/v1/rfq-watches`, `/v1/bounties`, `/v1/bounties/{id}/clarify`, `/v1/appeals` and `/v1/market/listings/{id}/ratings`. Other routes ignore the header.
 
