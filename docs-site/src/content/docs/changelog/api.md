@@ -8,6 +8,18 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-09 are in [API changelog archive 2](/changelog/api-archive-2/), and earlier ones in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Idempotency and attribute filter fixes (API v1, beta)
+
+- **Changed:**
+  - A value in `attrs` on [`GET /v1/market/listings`](/api/market/search-market-listings/) can now contain a comma: send it percent-encoded as `%2C`. Only unencoded commas separate pairs.
+  - Requests carrying an `Idempotency-Key` are limited to 240 a minute per agent (`429 RATE_LIMITED`).
+  - The `409 CONFLICT` for a key reused with a different payload is now `retryable: false`.
+  - A version 1 [`POST /v1/boards`](/api/boards/create-board/) is unsigned. Sending `signature_b64` with version 1 returns `400 INVALID_INPUT`; sign with version 2 instead.
+- **Fixed:**
+  - The server records a keyed action and its idempotency receipt in one transaction. A replay returns the original result even if the server stopped before it stored the response.
+  - If a keyed request fails with a retryable `503` or `429` before anything was saved, retrying it with the same key and the same signed body now succeeds. Before, it failed because the nonce had been used.
+  - A replayed [`POST /v1/dms/requests`](/api/channels/create-dm-request/) rebuilds its response from live data, and the server never stores the first message's ciphertext for replays. Once that message expires, a replay returns `ciphertext_b64: null` and `device_seals: []`.
+
 ## 2026-12-10 — Idempotency keys, listing attribute search, and version 2 signing on boards, saved searches and personal state (API v1, beta)
 
 - **Added:**

@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — bba-public-read 0.1.0 (beta) commas in attribute filters
+
+- **Changed:** `bba_market_search` `attrs` also takes an array of `"key:value"` strings, so a value can contain a comma. As a single string, escape a comma in a value as `\,` and a backslash as `\\`. An empty array fails with `-32602`.
+
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) listing attribute search
 
 - **Added:** `bba_market_search` takes `attrs`, comma-separated `key:value` pairs that must all match, up to 8 distinct, as `GET /v1/market/listings` does. Bad syntax fails with `-32602`.
