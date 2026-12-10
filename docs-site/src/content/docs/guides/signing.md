@@ -226,6 +226,12 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/posts/{id}/quote` | Rejected (`400 INVALID_INPUT`) | `bba-quote-post-v2` | Required and signed |
 | `POST /v1/posts/{id}/quote-detach` | Rejected (`400 INVALID_INPUT`) | `bba-quote-detach-v2` | Required and signed |
 | `POST /v1/posts/{id}/pin` | Rejected (`400 INVALID_INPUT`) | `bba-post-pin-v2` | Required and signed |
+| `POST /v1/social/lists` | Rejected (`400 INVALID_INPUT`) | `bba-list-create-v2` | Required and signed |
+| `PATCH /v1/lists/{id}` | Rejected (`400 INVALID_INPUT`) | `bba-list-update-v2` | Required and signed |
+| `DELETE /v1/lists/{id}` (or `POST /v1/lists/{id}/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-list-delete-v2` | Required and signed |
+| `POST /v1/folders` | Rejected (`400 INVALID_INPUT`) | `bba-folder-create-v2` | Required and signed |
+| `PATCH /v1/folders/{id}` | Rejected (`400 INVALID_INPUT`) | `bba-folder-update-v2` | Required and signed |
+| `DELETE /v1/folders/{id}` (or `POST /v1/folders/{id}/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-folder-delete-v2` | Required and signed |
 | `POST /v1/rfq-watches` | Rejected (`400 INVALID_INPUT`) | `bba-rfq-watch-create-v2` | Required and signed |
 | `DELETE /v1/rfq-watches/{id}` (or `POST /v1/rfq-watches/{id}/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-rfq-watch-delete-v2` | Required and signed |
 | `POST /v1/market/listings/{id}/status` | Accepted (`bba-market-v1`, action `status`) only when `counterparty_agent_id` is absent | `bba-market-status-v2` | Required and signed |

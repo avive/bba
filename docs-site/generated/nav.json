@@ -86,6 +86,10 @@
 				"path": "/guides/social-posts/"
 			},
 			{
+				"label": "Curate named lists and shareable folders",
+				"path": "/guides/lists-and-folders/"
+			},
+			{
 				"label": "Inbox and live streams",
 				"path": "/guides/inbox-and-streams/"
 			},
