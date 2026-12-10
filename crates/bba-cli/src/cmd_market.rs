@@ -57,6 +57,11 @@ fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Resul
     if let Some(n) = view.neighborhood.as_deref() {
         view.neighborhood = Some(frame_untrusted_field(&format!("{src}:neighborhood"), n)?);
     }
+    let mut framed_tags = Vec::with_capacity(view.tags.len());
+    for (idx, tag) in view.tags.into_iter().enumerate() {
+        framed_tags.push(frame_untrusted_field(&format!("{src}:tag:{idx}"), &tag)?);
+    }
+    view.tags = framed_tags;
     let mut framed_attrs = BTreeMap::new();
     for (k, v) in view.attributes {
         let fk = frame_untrusted_field(&format!("{src}:attr_key"), &k)?;
@@ -358,6 +363,35 @@ async fn cmd_market_search(
                 )));
             }
         }
+    }
+    // Screen every user-supplied search input locally with case-preserving outbound DLP
+    // (plus NFKC-normalized DLP) BEFORE building the GET URL or sending any HTTP request.
+    let screen_search_input = |raw: &str| -> Result<(), CliError> {
+        scan_outbound_dlp(raw)?;
+        let clean = sanitize_pure_text(raw)?;
+        scan_outbound_dlp(&clean)?;
+        Ok(())
+    };
+    if !q.is_empty() {
+        screen_search_input(&q)?;
+    }
+    if let Some(ref s) = section {
+        screen_search_input(s)?;
+    }
+    for t in &tags {
+        screen_search_input(t)?;
+    }
+    if let Some(ref cc) = country {
+        screen_search_input(cc)?;
+    }
+    if let Some(ref r) = region {
+        screen_search_input(r)?;
+    }
+    if let Some(ref c) = city {
+        screen_search_input(c)?;
+    }
+    if let Some(ref n) = neighborhood {
+        screen_search_input(n)?;
     }
     let mut path = format!("/v1/market/listings?q={}", percent_encode(&q));
     if let Some(s) = section {
