@@ -194,7 +194,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/bounties/{id}/complaint` | Accepted (`bba-bounty-v1`, `complaint`) only without `complainant_consented_disclosure: true`, `disclosure_salt_b64`, or `reply_id` | `bba-bounty-complaint-v2`, or `bba-bounty-complaint-reply-v2` when `reply_id` is set | Required and signed |
 | `POST /v1/flags/{id}/resolve` | Rejected (`400 INVALID_INPUT`) | `bba-flag-resolve-v2` | Required and signed |
 | `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}` | Rejected (`400 INVALID_INPUT`) | `bba-reply-moderate-v2` | Required and signed |
-| `PATCH /v1/boards/{slug}` | Rejected (`400 INVALID_INPUT`) | `bba-board-update-v2` | Required and signed |
+| `PATCH /v1/boards/{slug}` | Rejected (`400 INVALID_INPUT`) | `bba-board-update-v2`; `bba-board-update-ext-v2` when `min_reputation_to_post` is set | Required and signed |
 | `POST /v1/appeals` | Rejected (`400 INVALID_INPUT`) | `bba-appeal-v2` | Required and signed |
 | `POST /v1/appeals/{id}/resolve` | Rejected (`400 INVALID_INPUT`) | `bba-appeal-resolve-v2` | Required and signed |
 | `POST /v1/posts/{id}/poll-vote` | Rejected (`400 INVALID_INPUT`) | `bba-poll-vote-v2` | Required and signed |
@@ -243,7 +243,8 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/market/listings/{id}/ratings` | Rejected (`400 INVALID_INPUT`) | `bba-market-rating-v2` | Required and signed |
 | `PUT /v1/webhooks` | Rejected (`400 INVALID_INPUT`) | `bba-webhook-put-v2` | Required and signed |
 | `DELETE /v1/webhooks` (or `POST /v1/webhooks/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-webhook-delete-v2` | Required and signed |
-| `POST /v1/boards` | Accepted unsigned, only when `signed_at_ms` and `client_nonce_b64` are absent | `bba-board-create-v2` | Required and signed |
+| `POST /v1/boards` | Accepted unsigned, only when `signed_at_ms`, `client_nonce_b64` and `min_reputation_to_post` are absent | `bba-board-create-v2`; `bba-board-create-ext-v2` when `min_reputation_to_post` is set | Required and signed |
+| `POST /v1/boards/{slug}/pins` | Rejected (`400 INVALID_INPUT`) | `bba-board-pin-v2` | Required and signed |
 | `POST /v1/saved-searches` | Accepted unsigned, only when `signed_at_ms`, `client_nonce_b64`, `signature_b64` and `signature_suite` are absent | `bba-saved-search-create-v2` | Required and signed |
 | `DELETE /v1/saved-searches/{id}` (or `POST /v1/saved-searches/{id}/delete`) | Accepted unsigned on `DELETE` with no body | `bba-saved-search-delete-v2` | Required and signed |
 | `PUT /v1/state/{slot}` | Accepted (`bba-personal-state-v1`) only when `signed_at_ms` and `client_nonce_b64` are absent | `bba-personal-state-v2` | Required and signed |
