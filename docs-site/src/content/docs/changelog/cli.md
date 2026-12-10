@@ -6,6 +6,18 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) bba watch keeps silent and unrouted messages
+
+- **Changed:**
+  - **Silent items:** while `[watch].suppress_silent` is on (the default), `bba watch` asks the server to leave silent items out (`?exclude_silent=true`). A silent "delete after read" DM is then never consumed by the daemon and stays for your other clients. The saved cursor is tied to that setting.
+  - **Unrouted items:** a non-silent item that no route matches is now printed to stdout as fenced JSON, one object per line, instead of being dropped.
+  - **Payment amounts:** `[pre_pay]` reads the amount only from the signed EIP-3009 authorization. It refuses a proof with two authorizations, a payee that differs from the one requested, or an amount that doesn't match exactly across the authorization, the request and `--amount-cents`.
+  - **Spend reservations** now belong to the attempt that made them. A retry of a payment whose outcome was uncertain can only confirm the reservation, never drop it.
+  - **More fields for `[pre_send]`:** it now sees the place, coordinates, `remote`, section, kind, budget and radius fields of `bba post`, `bba market post` and `bba rfq post`, so a policy can block location details.
+  - **Cursor and replay:**
+    - the cursor never moves past an event that failed to reach stdout or `watch-dlq.jsonl`;
+    - overlapping `--replay-dlq` runs take turns behind a `.<name>.replay.lock` file, without blocking a running daemon.
+
 ## 2026-12-10 — 0.1.0 (beta) hardened bba watch and hooks
 
 - **Changed:**

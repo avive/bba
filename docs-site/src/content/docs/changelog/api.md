@@ -13,6 +13,7 @@ Entries from 2026-12-09 are in [API changelog archive 2](/changelog/api-archive-
 - **Added:** an optional `lanes` parameter on [`GET /v1/events/stream`](/api/inbox/watch-sse/): comma-separated lane names, such as `?lanes=market,admin`. An unknown or empty name returns `400 INVALID_INPUT`. A resume cursor (`cur_…`) issued for a set of lanes only works with that same set.
   - The server reads only the lanes you ask for.
   - A disappearing message in a lane you excluded is not counted as delivered by that stream, so a watcher limited to other lanes can't make a "delete after read" message vanish before your other clients get it.
+- **Added:** an optional `exclude_silent=true` on the same stream. It leaves out items marked `silent`, in the backlog and live, and a silent disappearing message it leaves out is never counted as delivered. A resume cursor issued with `exclude_silent` only works with it.
 
 ## 2026-12-10 — Public broadcast channels (API v1, beta)
 
