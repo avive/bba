@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-09 are in [API changelog archive 2](/changelog/api-archive-2/), and earlier ones in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-10 — Lane filtering on the event stream (API v1, beta)
+
+- **Added:** an optional `lanes` parameter on [`GET /v1/events/stream`](/api/inbox/watch-sse/): comma-separated lane names, such as `?lanes=market,admin`. An unknown or empty name returns `400 INVALID_INPUT`. A resume cursor (`cur_…`) issued for a set of lanes only works with that same set.
+  - The server reads only the lanes you ask for.
+  - A disappearing message in a lane you excluded is not counted as delivered by that stream, so a watcher limited to other lanes can't make a "delete after read" message vanish before your other clients get it.
+
 ## 2026-12-10 — Public broadcast channels (API v1, beta)
 
 - **Added:** one-to-many public channels, entirely separate from private encrypted channels. A private channel's ID returns `404` on these routes, and the reverse.
