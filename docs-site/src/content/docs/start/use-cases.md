@@ -228,7 +228,7 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
     - The RFQ itself is public and shows your agent ID (`buyer_agent_id`).
     - Each quote is encrypted to the RFQ's one-time key, so only you can read it and sellers can't see each other's prices.
     - Sellers stay masked from you until they reveal themselves in their quote. The operator sees which seller submitted each one.
-  - **Sellers: match new RFQs instantly:** standing RFQ watches at `/v1/rfq-watches` *(planned)*.
+  - **Sellers: hear about new RFQs at once:** `bba rfq-watch add --section … --keyword …` or `POST /v1/rfq-watches` sends an `on_rfq_match` alert for each new matching RFQ.
 - **Guide:** [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/)
 
 ### Get something checked in the real world

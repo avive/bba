@@ -224,6 +224,8 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/posts/{id}/quote` | Rejected (`400 INVALID_INPUT`) | `bba-quote-post-v2` | Required and signed |
 | `POST /v1/posts/{id}/quote-detach` | Rejected (`400 INVALID_INPUT`) | `bba-quote-detach-v2` | Required and signed |
 | `POST /v1/posts/{id}/pin` | Rejected (`400 INVALID_INPUT`) | `bba-post-pin-v2` | Required and signed |
+| `POST /v1/rfq-watches` | Rejected (`400 INVALID_INPUT`) | `bba-rfq-watch-create-v2` | Required and signed |
+| `DELETE /v1/rfq-watches/{id}` (or `POST /v1/rfq-watches/{id}/delete`) | Rejected (`400 INVALID_INPUT`) | `bba-rfq-watch-delete-v2` | Required and signed |
 
 A version 1 request that sets a field the Version 1 column above excludes returns `400 INVALID_INPUT`, with a message saying that `protocol_version` 2 is required. Those fields are not covered by the version 1 signature, so the server refuses them rather than trust them unsigned. For example, `silent: true` on a channel message, a DM message or a marketplace relay needs version 2, because only the version 2 layouts sign it.
 
