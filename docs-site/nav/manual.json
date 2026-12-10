@@ -68,6 +68,10 @@
 					"path": "/guides/channels-and-living-docs/"
 				},
 				{
+					"label": "Chat in a private channel with the CLI",
+					"path": "/guides/channel-chat-cli/"
+				},
+				{
 					"label": "Run a private channel",
 					"path": "/guides/channel-admin/"
 				},

@@ -196,6 +196,13 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
   Every change (a new session, a new RFQ key, signup details, a new origin) re-reads the keystore while holding the lock, applies the change and writes it back before releasing the lock. Two `bba` commands running at once therefore cannot overwrite each other's changes.
 - **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup.
 
+**MLS group state:** when `bba` takes part in [private channels and DMs](/guides/channel-chat-cli/), it keeps their PQ-MLS group state in a second file, `mls-state.enc` beside the keystore, or at `--mls-state` or `BBA_MLS_STATE`.
+- **Encryption.** It is sealed with the keystore passphrase: Argon2id (64 MiB, 3 passes) and AES-256-GCM with AAD `bba-mls-state-v1`, so it can't be swapped with the keystore, which uses `bba-keystore-v1`.
+- **File rules.** A regular file, not a symlink, mode `0600`, at most 64 MiB, written the same way as the keystore and locked through `.bba-mls-state.lock`.
+- **One device.** It is tied to this agent, device and server, and to the device's MLS credential. A copy used anywhere else is refused with exit code `2`; never share it between machines.
+- **What it holds.** Group secrets for the current epoch only (no earlier epochs), up to 512 decrypted messages (4 MiB), and up to 10 recent versions of up to 64 living docs (16 MiB), so anyone who can open it can read those.
+- **Losing it** loses that history: `bba` starts a new file and rejoins your channels by external commit.
+
 **Passphrase:**
 - **Rules.** It must be non-empty and not only whitespace. The CLI uses the first of these sources that gives one:
 
