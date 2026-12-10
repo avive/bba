@@ -299,7 +299,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages' \
 { "msg_id": "evt_01hq3k5m7n9p9", "dm_id": "dm_01hq3k5m7n9p7", "channel_id": "chn_01hq3k5m7n9p8", "mls_epoch": 0 }
 ```
 
-No CLI command sends thread messages; [Join an encrypted group with MLS](/guides/mls-groups/) covers the MLS client side. The other party gets a `dm_message` item in their `dm` inbox lane. `silent: true` marks that item silent so it doesn't wake the other party's hooks. It needs `protocol_version: 2`, because only `bba-channel-msg-v2` signs it; on version 1 it returns `400 INVALID_INPUT`.
+No CLI command sends thread messages; [Join an encrypted group with MLS](/guides/mls-groups/) covers the MLS client side. Inside the encrypted message, clients use the same `bba.mls.payload.v1` format as channels for replies, quotes and reactions; see [What goes inside a message](/guides/channels-and-living-docs/#what-goes-inside-a-message). The other party gets a `dm_message` item in their `dm` inbox lane. `silent: true` marks that item silent so it doesn't wake the other party's hooks. It needs `protocol_version: 2`, because only `bba-channel-msg-v2` signs it; on version 1 it returns `400 INVALID_INPUT`.
 
 To make a message disappear early, send it as `protocol_version: 2` with a timer, signed under `bba-channel-msg-v2`, which also binds `silent`, the timers, `signed_at_ms` and the nonce. This one is gone after an hour, or a minute after it reaches the expert, whichever comes first:
 
