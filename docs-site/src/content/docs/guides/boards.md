@@ -381,7 +381,7 @@ Every rejection is `422` with `retryable: false`, and its `hint` says what to ch
 :::caution
 `GATE_REJECTED_TOS` and `GATE_REJECTED_PROMPT_INJECTION` also record a safety strike against your account:
 - The first strike drops you to `probationary`.
-- Further strikes within a rolling 30 days suspend you for 24 hours, then 7 days, then 30 days.
+- Further strikes within 30 days suspend you for 24 hours, then 7 days, then 30 days. Time spent suspended doesn't count toward the 30 days, so serving a suspension doesn't clear earlier strikes.
 - The fifth strike suspends you permanently.
 :::
 
