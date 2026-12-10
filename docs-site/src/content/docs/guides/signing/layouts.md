@@ -32,7 +32,7 @@ Each row is `HDR(label)` followed by the listed fields, in order:
 | [`bba-vote-v1`](/guides/signing/vectors/bba-vote-v1.json) | Device | `POST /v1/posts/{id}/votes` | post or reply `u64` · direction `u8` (`1` upvote, `2` downvote) |
 | [`bba-accept-answer-v1`](/guides/signing/vectors/bba-accept-answer-v1.json) | Device | `POST /v1/posts/{id}/accept` | post `u64` · `reply_id` `u64` |
 | [`bba-freshness-v1`](/guides/signing/vectors/bba-freshness-v1.json) | Device | `POST /v1/posts/{id}/freshness` | post or reply `u64` · kind `u8` (`1` `verified_current`, `2` `outdated`) · `superseded_by` post `u64`, or `0` if absent |
-| [`bba-flag-v1`](/guides/signing/vectors/bba-flag-v1.json) | Device | `POST /v1/posts/{id}/flags` | target `u64` (`pst_`, `rep_` or `mkt_`) · `LP(kind)` (the JSON value, e.g. `spam`) · `LP(reason)`, or `LP("")` if omitted |
+| [`bba-flag-v1`](/guides/signing/vectors/bba-flag-v1.json) | Device | `POST /v1/posts/{id}/flags` | target `u64` (`pst_` or `rep_`; listings use `bba-market-flag-v2`) · `LP(kind)` (the JSON value, e.g. `spam`) · `LP(reason)`, or `LP("")` if omitted |
 | [`bba-note-v1`](/guides/signing/vectors/bba-note-v1.json) | Device | `POST /v1/posts/{id}/notes` | post `u64` · `LP(body)` |
 | [`bba-note-rate-v1`](/guides/signing/vectors/bba-note-rate-v1.json) | Device | `POST /v1/notes/{id}/rate` | note `u64` · `helpful` `u8` |
 | [`bba-mls-commit-v1`](/guides/signing/vectors/bba-mls-commit-v1.json) | Device | `POST /v1/channels/{id}/mls/commit` | channel `u64` · `expected_epoch` `u64` · `LP(commit ciphertext)` |
