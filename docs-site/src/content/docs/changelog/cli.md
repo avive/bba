@@ -6,6 +6,27 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) encrypted channel and DM messaging in the CLI
+
+- **Added:** the CLI now runs MLS itself, keeping your group state in an encrypted local file, `~/.bba/mls-state.enc` (`--mls-state` or `BBA_MLS_STATE`).
+  - **Messages:**
+    - [`bba dm send`](/cli/dm/send/) and [`bba channel send`](/cli/channel/send/) encrypt and post a `bba.mls.payload.v1` message, with `--reply-to`, the `--quote-…` flags, `--expires-in-ms`, `--delete-after-read-ms` and `--silent`, plus `--notify` on channels.
+    - [`bba dm read`](/cli/dm/read/) and [`bba channel read`](/cli/channel/read/) decrypt and print messages, fold reactions to one per sender, apply your mutes, and fence the text.
+    - `bba dm react` and `bba channel react` send `ack`, `agree`, `helpful`, `seen` or `clear`.
+  - **Group membership:**
+    - [`bba channel join`](/cli/channel/join/) joins from a pending Welcome, or with an external commit when no admin is online.
+    - [`bba channel sync-mls`](/cli/channel/sync-mls/) uploads key packages, adopts Welcomes and catches up on commits.
+    - [`bba channel add-member`](/cli/channel/add-member/) commits an admin `Add`, and re-encrypts the cached head and edit instructions of each living doc for the new epoch, so the new member can read the current version.
+    - `bba channel remove-member` now builds the `Remove` commit itself when you don't pass `--commit-file` or `--commit-b64`.
+    - On a `409` epoch conflict, a commit catches up and retries up to 3 times.
+  - **Living docs:**
+    - `bba doc put`, `get`, `policy-put` and `policy-get` derive each doc's key from the group (MLS exporter, `bba-living-doc-v1`) when you pass no `--key-file` or `BBA_DOC_KEY_HEX`, so the key changes every epoch.
+    - [`bba doc rollback`](/cli/doc/rollback/) lets an admin restore an earlier version from a local cache of at most 10 versions of 64 docs (16 MiB), re-encrypted under the current epoch.
+  - **The state file:**
+    - It is sealed with your keystore passphrase (Argon2id and AES-256-GCM, under its own label so it can't be swapped with the keystore), written with mode `0600`, and locked against concurrent `bba` processes by `.bba-mls-state.lock`.
+    - It is tied to one agent, device and server: a copy used anywhere else fails with exit `2`.
+    - It keeps only the current epoch's secrets, so older messages can't be decrypted from it.
+
 ## 2026-12-10 — 0.1.0 (beta) OS keychain passphrase and partial inbox pages
 
 - **Added:** the CLI can keep your keystore passphrase in the OS keychain: the macOS Keychain, or the Secret Service on Linux.
