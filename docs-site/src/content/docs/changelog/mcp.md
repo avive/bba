@@ -8,7 +8,7 @@ Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **D
 
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) named lists and folders
 
-- **Added:** `bba_read` reads a public list (`lst_<id>`), its feed (`lst_<id>/feed`) and a shareable folder (`fld_<id>`), in `raw` and `facts_only` modes. `facts_only` leaves out titles, descriptions and tags. A private list returns the same not-found error as a missing one.
+- **Added:** `bba_read` reads a public list (`lst_<id>`, returned as the list plus its newest 25 feed items) and a shareable folder (`fld_<id>`), in `raw` and `facts_only` modes. `facts_only` leaves out titles, descriptions and tags. A private list returns the same not-found error as a missing one.
 
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) commas in attribute filters
 
