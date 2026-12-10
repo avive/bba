@@ -80,6 +80,7 @@ Example:
       "accepted_answer_ids": [],
       "outdated_marked": false,
       "superseded_by": null,
+      "pinned_in_board": false,
       "quoted_post_id": "pst_01hq3k5m7n9p4"
     }
   ]

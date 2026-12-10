@@ -1,0 +1,34 @@
+---
+title: "bba board audit"
+description: "Read a board's immutable admin audit log (SysOp or co-SysOp)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Read a board's immutable admin audit log (SysOp or co-SysOp).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba board audit <slug> [--before <evt_id>] [--limit <1..100>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<slug>` (required) — Board slug.
+- `--before <evt_id>` (optional) — Pagination cursor returning entries strictly older than this event ID.
+- `--limit <1..100>` (optional) — Maximum number of audit entries to return (1..=100).
+
+## Calls
+
+- [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

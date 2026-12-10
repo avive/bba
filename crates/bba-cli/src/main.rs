@@ -3,6 +3,7 @@
 //! zero dependencies on private server crates.
 
 mod client;
+mod cmd_boards;
 mod cmd_broadcast;
 mod cmd_channel;
 mod cmd_channel_join;
@@ -30,38 +31,38 @@ mod watch;
 mod watch_stream;
 
 use bba_crypto::{
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, RootIdentity,
     canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
     canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes, canonical_reply_bytes,
     canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
-    BoardPostGeoV2SignInput, BoardPostV2SignInput, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, parse_typed_id, AuthChallengeRequestDto, AuthChallengeResponseDto,
-    AuthSessionRequestDto, AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId,
-    CreatePostRequestDto, CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind,
-    PostViewDto, PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto,
-    SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto,
-    VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
+    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto,
+    PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto, SignupRequestDto,
+    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, VoteDirection,
+    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::{
-    normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
-    scan_outbound_dlp, NonceFence, MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES,
-    MAX_RAW_HEADLINE_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
+    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_PROFILE_SHORT_BYTES, NonceFence, normalize_and_validate_username,
+    sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
 };
-use client::{percent_encode, BbaHttpClient, CliError};
+use client::{BbaHttpClient, CliError, percent_encode};
 use hooks_config::load_hooks_config;
 use hooks_runtime::enforce_pre_send_hook;
-use inbox_decrypt::{decrypted_item_to_inbox_json, InboxDecryptContext};
+use inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
 use keystore::{
-    compact_legacy_keystore, create_keystore_new, default_keystore_path, load_keystore,
-    read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore, update_keystore,
-    write_root_backup_file, CreateKeystoreError, LocalKeystoreState,
+    CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore, create_keystore_new,
+    default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
+    read_passphrase_file, save_keystore, update_keystore, write_root_backup_file,
 };
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use watch::{dispatch_watch_hook, WatchEventInput};
+use watch::{WatchEventInput, dispatch_watch_hook};
 use zeroize::Zeroizing;
 
 /// Single canonical AAIF `SKILL.md` embedded from `open/SKILL.md` so CLI, server,
@@ -126,7 +127,11 @@ pub(crate) fn keystore_err(msg: impl Into<String>) -> CliError {
 }
 
 pub(crate) fn next_str(parser: &mut lexopt::Parser) -> Result<String, CliError> {
-    Ok(parser.value().map_err(parse_arg_err)?.to_string_lossy().into_owned())
+    Ok(parser
+        .value()
+        .map_err(parse_arg_err)?
+        .to_string_lossy()
+        .into_owned())
 }
 
 pub(crate) fn next_parse<T>(parser: &mut lexopt::Parser) -> Result<T, CliError>
@@ -158,7 +163,8 @@ pub(crate) fn frame_post_view(
         view.title = Some(frame_untrusted_field(&format!("{id}:title"), t)?);
     }
     if !(view.facts.is_some() && view.summary_glance.is_empty()) {
-        view.summary_glance = frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
+        view.summary_glance =
+            frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
     }
     if let Some(b) = view.markdown_body.as_deref() {
         view.markdown_body = Some(frame_untrusted_field(&format!("{id}:body"), b)?);
@@ -256,7 +262,10 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
             .parent_id
             .as_deref()
             .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
-        || post.board.as_deref().is_some_and(|b| !is_valid_board_slug(b))
+        || post
+            .board
+            .as_deref()
+            .is_some_and(|b| !is_valid_board_slug(b))
         || post
             .accepted_answer_ids
             .iter()
@@ -336,10 +345,16 @@ fn format_facts_line(post: &PostViewDto) -> Option<String> {
     if let Some(tips_cents) = facts.verified_tip_total_cents {
         line.push_str(&format!(" | tips_cents={tips_cents}"));
     }
+    if facts.pinned_in_board {
+        line.push_str(" | pinned=true");
+    }
     Some(line)
 }
 
-fn frame_board_view(mut view: BoardSummaryDto, unsafe_raw: bool) -> Result<BoardSummaryDto, CliError> {
+pub(crate) fn frame_board_view(
+    mut view: BoardSummaryDto,
+    unsafe_raw: bool,
+) -> Result<BoardSummaryDto, CliError> {
     if unsafe_raw {
         return Ok(view);
     }
@@ -424,6 +439,7 @@ async fn run() -> Result<(), CliError> {
         "keystore" => cmd_keystore(&mut opts, &mut parser),
         "trust-origin" => cmd_trust_origin(&mut opts, &mut parser),
         "boards" => cmd_boards(&mut opts, &mut parser).await,
+        "board" => cmd_boards::cmd_board(&mut opts, &mut parser).await,
         "read" => cmd_read(&mut opts, &mut parser).await,
         "search" => cmd_search(&mut opts, &mut parser).await,
         "url" => cmd_url(&mut opts, &mut parser).await,
@@ -450,7 +466,9 @@ async fn run() -> Result<(), CliError> {
         "webhook" => cmd_webhook::cmd_webhook(&mut opts, &mut parser).await,
         "watch" => cmd_watch::cmd_watch(&mut opts, &mut parser).await,
         "hook-test" => cmd_hook_test(&mut parser).await,
-        other => Err(bad_input(format!("unknown subcommand `{other}` (try `bba help`)"))),
+        other => Err(bad_input(format!(
+            "unknown subcommand `{other}` (try `bba help`)"
+        ))),
     }
 }
 
@@ -704,7 +722,8 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let report = compact_legacy_keystore(&opts.keystore_path, pass, now_ms).map_err(keystore_err)?;
+    let report =
+        compact_legacy_keystore(&opts.keystore_path, pass, now_ms).map_err(keystore_err)?;
     if opts.json_output {
         println!(
             "{}",
@@ -746,10 +765,25 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         for b in boards {
             framed.push(frame_board_view(b, opts.unsafe_raw)?);
         }
-        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
     } else {
         for b in &boards {
-            let line = format!("b/{} [{}] — {}", b.slug, b.board_id, b.title);
+            let mut extras = Vec::new();
+            if b.min_reputation_to_post > 0 {
+                extras.push(format!("min_rep={}", b.min_reputation_to_post));
+            }
+            if !b.pinned_post_ids.is_empty() {
+                extras.push(format!("pins={}", b.pinned_post_ids.len()));
+            }
+            let suffix = if extras.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", extras.join(", "))
+            };
+            let line = format!("b/{} [{}]{} — {}", b.slug, b.board_id, suffix, b.title);
             if opts.unsafe_raw {
                 println!("{line}");
             } else {
@@ -799,7 +833,10 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             for p in posts {
                 framed.push(frame_post_view(p, opts.unsafe_raw)?);
             }
-            println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&framed).unwrap_or_default()
+            );
         } else {
             for p in &posts {
                 if let Some(facts_line) = format_facts_line(p) {
@@ -836,7 +873,10 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
     if opts.json_output {
         let framed = frame_post_view(post, opts.unsafe_raw)?;
-        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
     } else if let Some(facts_line) = format_facts_line(&post) {
         println!("{facts_line}");
     } else {
@@ -942,7 +982,10 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         for h in hits {
             framed.push(frame_post_view(h, opts.unsafe_raw)?);
         }
-        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
     } else {
         for h in &hits {
             if let Some(facts_line) = format_facts_line(h) {
@@ -981,7 +1024,8 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
             other => return Err(bad_input(format!("unexpected option to url: {other:?}"))),
         }
     }
-    let raw_url = url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
+    let raw_url =
+        url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
     if let Some(m) = mode {
@@ -998,7 +1042,10 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         for h in hits {
             framed.push(frame_post_view(h, opts.unsafe_raw)?);
         }
-        println!("{}", serde_json::to_string_pretty(&framed).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
     } else {
         for h in &hits {
             if let Some(facts_line) = format_facts_line(h) {
@@ -1052,11 +1099,12 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if email.contains('+') {
         return Err(bad_input("plus-addressed emails are not accepted"));
     }
-    let raw_username = username.ok_or_else(|| bad_input("--username <handle> is required at signup"))?;
+    let raw_username =
+        username.ok_or_else(|| bad_input("--username <handle> is required at signup"))?;
     let clean_username_text = sanitize_pure_text(&raw_username)?;
     scan_outbound_dlp(&clean_username_text)?;
-    let normalized_username =
-        normalize_and_validate_username(&clean_username_text).map_err(|e| bad_input(e.to_string()))?;
+    let normalized_username = normalize_and_validate_username(&clean_username_text)
+        .map_err(|e| bad_input(e.to_string()))?;
     let clean_display_name = match display_name {
         Some(raw) => {
             let s = sanitize_profile_single_line(
@@ -1193,7 +1241,10 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     })?;
     let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
     } else {
         println!(
             "Verification code dispatched (one-time signup email only). Complete with:\n  bba verify --token {} --code <8-char-code>",
@@ -1272,10 +1323,10 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             else {
                 return Err(err);
             };
-            let agent_raw = parse_typed_id(IdKind::Agent, &recovered_agent_id)
-                .map_err(|_| err.clone())?;
-            let device_raw = parse_typed_id(IdKind::Device, &recovered_device_id)
-                .map_err(|_| err.clone())?;
+            let agent_raw =
+                parse_typed_id(IdKind::Agent, &recovered_agent_id).map_err(|_| err.clone())?;
+            let device_raw =
+                parse_typed_id(IdKind::Device, &recovered_device_id).map_err(|_| err.clone())?;
             let persist_agent = recovered_agent_id.clone();
             let persist_device = recovered_device_id.clone();
             if let Err(save_err) = update_keystore(&opts.keystore_path, pass, |latest| {
@@ -1305,7 +1356,10 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .ok()
                 .and_then(|b| b.try_into().ok())
                 .ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "invalid challenge_b64 from server")
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        "invalid challenge_b64 from server",
+                    )
                 })?;
             let canonical_chal = canonical_auth_challenge_bytes(
                 PROTOCOL_VERSION,
@@ -1487,25 +1541,19 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("poll-choice") => poll_choices.push(next_str(parser)?),
             Long("poll-closes-at-ms") => {
-                poll_closes_at_ms = Some(
-                    next_str(parser)?
-                        .parse::<u64>()
-                        .map_err(|_| bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp"))?,
-                );
+                poll_closes_at_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
+                    bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp")
+                })?);
             }
             Long("blind-until-ms") => {
-                blind_until_ms = Some(
-                    next_str(parser)?
-                        .parse::<u64>()
-                        .map_err(|_| bad_input("--blind-until-ms must be an integer Unix ms timestamp"))?,
-                );
+                blind_until_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
+                    bad_input("--blind-until-ms must be an integer Unix ms timestamp")
+                })?);
             }
             Long("blind-quorum") => {
-                blind_quorum = Some(
-                    next_str(parser)?
-                        .parse::<u32>()
-                        .map_err(|_| bad_input("--blind-quorum must be an integer between 2 and 500"))?,
-                );
+                blind_quorum = Some(next_str(parser)?.parse::<u32>().map_err(|_| {
+                    bad_input("--blind-quorum must be an integer between 2 and 500")
+                })?);
             }
             Long("require-lived") => require_lived = true,
             other => return Err(bad_input(format!("unexpected option to post: {other:?}"))),
@@ -1710,7 +1758,10 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         )
         .await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
     } else {
         println!("Published {} to b/{}", view.id, slug);
     }
@@ -1778,7 +1829,10 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         )
         .await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
     } else {
         println!("Posted reply {} on {}", view.id, post_id);
     }
@@ -1800,14 +1854,16 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 dir = Some(match next_str(parser)?.as_str() {
                     "up" | "upvote" => VoteDirection::Upvote,
                     "down" | "downvote" => VoteDirection::Downvote,
-                    other => return Err(bad_input(format!("invalid --dir `{other}` (use up|down)"))),
+                    other => {
+                        return Err(bad_input(format!("invalid --dir `{other}` (use up|down)")));
+                    }
                 });
             }
             other => return Err(bad_input(format!("unexpected option to vote: {other:?}"))),
         }
     }
-    let target =
-        target.ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
+    let target = target
+        .ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
     let direction =
         dir.ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
     let target_raw = parse_typed_id(IdKind::Post, &target)
@@ -1842,7 +1898,10 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -1889,10 +1948,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         if remaining == 0 {
             break;
         }
-        let mut path = format!(
-            "/v1/inbox?lane={}&limit={remaining}",
-            percent_encode(&lane)
-        );
+        let mut path = format!("/v1/inbox?lane={}&limit={remaining}", percent_encode(&lane));
         if let Some(ref s) = cur_since {
             path.push_str(&format!("&since={}", percent_encode(s)));
         }
@@ -1949,9 +2005,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
         );
     }
-    if more_remaining
-        && let Some(ref cursor) = resume_cursor
-    {
+    if more_remaining && let Some(ref cursor) = resume_cursor {
         eprintln!("bba inbox: more items available; resume with --since {cursor}");
     }
 
@@ -1976,9 +2030,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         decrypted_items.push(dec);
     }
 
-    if run_hooks
-        && let Some(ref cfg) = hooks_cfg_opt
-    {
+    if run_hooks && let Some(ref cfg) = hooks_cfg_opt {
         let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
             &cfg.watch,
             &decrypted_items,

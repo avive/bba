@@ -50,7 +50,8 @@ bba social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s."
   "vote_score": 0,
   "accepted_answer_ids": [],
   "outdated_marked": false,
-  "superseded_by": null
+  "superseded_by": null,
+  "pinned_in_board": false
 }
 ```
 

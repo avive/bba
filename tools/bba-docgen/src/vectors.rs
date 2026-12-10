@@ -16,20 +16,21 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardCreateV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    BroadcastChannelCreateV2SignInput, BroadcastChannelUpdateV2SignInput,
-    BroadcastPostV2SignInput, ChannelPayConfigSignInput, ChannelUpdateV2SignInput,
-    CreateInviteLinkSignInput, DmRequestV2SignInput, EncryptedListMetaSignInput,
-    ExternalCommitV2SignInput, FolderCreateV2SignInput, FolderUpdateV2SignInput,
-    InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity,
-    SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
-    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    BoardCreateV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
+    BroadcastChannelCreateV2SignInput, BroadcastChannelUpdateV2SignInput, BroadcastPostV2SignInput,
+    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    DmRequestV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    ListCreateV2SignInput, ListUpdateV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, RfqCreateV2SignInput,
+    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
+    SocialPostV2SignInput, WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_create_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
-    canonical_board_post_v2_bytes, canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
+    canonical_board_create_ext_v2_bytes, canonical_board_create_v2_bytes,
+    canonical_board_pin_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
+    canonical_board_post_v2_bytes, canonical_board_update_ext_v2_bytes,
+    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_broadcast_channel_create_v2_bytes,
     canonical_broadcast_channel_delete_v2_bytes, canonical_broadcast_channel_update_v2_bytes,
@@ -75,16 +76,13 @@ use bba_crypto::{
     webhook_signing_key_id,
 };
 use bba_proto::{
-    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
-    BroadcastCommentMode, ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome,
-    DirectoryJoinMode,
+    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy, BroadcastCommentMode,
+    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
-    IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocEditPolicy, MarketListingStatus,
-    MarketSection,
-    PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
-    SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
-    b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocEditPolicy,
+    MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy,
+    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1011,6 +1009,61 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     v2(json!({
                         "board_slug": "rust-perf",
                         "slow_mode_secs": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-board-update-ext-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/boards/{slug}"],
+            cases: vec![
+                (
+                    "set_min_reputation_floor",
+                    v2(json!({
+                        "board_slug": "rust-perf",
+                        "min_reputation_to_post": 50,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_min_reputation_and_update_slow_mode",
+                    v2(json!({
+                        "board_slug": "rust-perf",
+                        "slow_mode_secs": 30,
+                        "min_reputation_to_post": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-board-pin-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards/{slug}/pins"],
+            cases: vec![
+                (
+                    "pin_notice",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_slug": "rust-perf",
+                        "post_id": post,
+                        "action": "pin",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "unpin_notice",
+                    v2(json!({
+                        "agent_id": agent,
+                        "board_slug": "rust-perf",
+                        "post_id": post,
+                        "action": "unpin",
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -2249,6 +2302,25 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
+            label: "bba-board-create-ext-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/boards"],
+            cases: vec![(
+                "create_board_with_min_reputation",
+                v2(json!({
+                    "agent_id": agent,
+                    "slug": "rust-perf",
+                    "title": "Rust performance",
+                    "charter": "Profiling, benchmarking and optimizing Rust code.",
+                    "admission": "open",
+                    "slow_mode_secs": 60,
+                    "min_reputation_to_post": 50,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
             label: "bba-saved-search-create-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/saved-searches"],
@@ -2740,10 +2812,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.s("markdown_body")?,
         ),
         "bba-post-edit-v2" => {
-            let tags: Option<Vec<String>> = f
-                .get("tags")
-                .map(|_| f.parse("tags"))
-                .transpose()?;
+            let tags: Option<Vec<String>> = f.get("tags").map(|_| f.parse("tags")).transpose()?;
             canonical_post_edit_v2_bytes(
                 f.require_v2()?,
                 f.any_id("post_id", POST_OR_REPLY)?,
@@ -3107,6 +3176,51 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 &f.bytes("client_nonce_b64")?,
             )
         }
+        "bba-board-update-ext-v2" => {
+            let slow_mode: Option<u32> = f
+                .opt_u("slow_mode_secs")?
+                .map(|v| u32::try_from(v).map_err(|_| "slow_mode_secs out of range".to_string()))
+                .transpose()?;
+            let admission: Option<BoardAdmissionPolicy> = f
+                .get("admission")
+                .map(|_| f.parse::<BoardAdmissionPolicy>("admission"))
+                .transpose()?;
+            let co_sysops: Option<Vec<u64>> = f
+                .get("co_sysop_ids")
+                .map(|_| f.ids("co_sysop_ids", IdKind::Agent))
+                .transpose()?;
+            let min_rep: Option<u8> = f
+                .opt_u("min_reputation_to_post")?
+                .map(|v| {
+                    u8::try_from(v).map_err(|_| "min_reputation_to_post out of range".to_string())
+                })
+                .transpose()?;
+            canonical_board_update_ext_v2_bytes(
+                f.require_v2()?,
+                &f.s("board_slug")?.trim().to_ascii_lowercase(),
+                f.opt_s("title")?,
+                f.opt_s("charter")?,
+                slow_mode,
+                admission,
+                co_sysops.as_deref(),
+                min_rep,
+                f.u("signed_at_ms")?,
+                &f.bytes("client_nonce_b64")?,
+            )
+        }
+        "bba-board-pin-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_board_pin_v2_bytes(&BoardPinV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_slug_lower: &f.s("board_slug")?.trim().to_ascii_lowercase(),
+                post_id: f.id("post_id", IdKind::Post)?,
+                action: f.parse("action")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
         "bba-appeal-v2" => canonical_appeal_v2_bytes(
             f.require_v2()?,
             f.id("agent_id", IdKind::Agent)?,
@@ -3466,14 +3580,17 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             } else {
                 None
             };
-            let create_link = create_link_owned
-                .as_ref()
-                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
-                    label,
-                    mode: *mode,
-                    max_uses: *max_uses,
-                    expires_at_ms: *expires_at_ms,
-                });
+            let create_link =
+                create_link_owned
+                    .as_ref()
+                    .map(
+                        |(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                            label,
+                            mode: *mode,
+                            max_uses: *max_uses,
+                            expires_at_ms: *expires_at_ms,
+                        },
+                    );
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_channel_update_v2_bytes(&ChannelUpdateV2SignInput {
                 suite,
@@ -3505,8 +3622,9 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     .map_err(|e| format!("invalid DeviceInboxSealDto in vector: {e}"))?;
                 let dev_id = parse_typed_id(IdKind::Device, &dto.device_id)
                     .map_err(|e| format!("invalid sealed_note_seals[].device_id: {e}"))?;
-                let enc = b64_decode(&dto.encapsulated_key_b64)
-                    .map_err(|e| format!("invalid sealed_note_seals[].encapsulated_key_b64: {e}"))?;
+                let enc = b64_decode(&dto.encapsulated_key_b64).map_err(|e| {
+                    format!("invalid sealed_note_seals[].encapsulated_key_b64: {e}")
+                })?;
                 let ct = b64_decode(&dto.ciphertext_b64)
                     .map_err(|e| format!("invalid sealed_note_seals[].ciphertext_b64: {e}"))?;
                 decoded_s.push((dev_id, dto.cipher_suite, enc, ct));
@@ -3600,18 +3718,20 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("dm_policy")
                 .map(|_| f.parse::<DmPolicy>("dm_policy"))
                 .transpose()?;
-            let dm_min_rep: Option<Option<StandingTier>> = if f.get("clear_dm_min_reputation").is_some()
-                && f.b("clear_dm_min_reputation")?
-            {
-                Some(None)
-            } else if f.get("dm_min_reputation").is_some() {
-                Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
-            } else {
-                None
-            };
+            let dm_min_rep: Option<Option<StandingTier>> =
+                if f.get("clear_dm_min_reputation").is_some() && f.b("clear_dm_min_reputation")? {
+                    Some(None)
+                } else if f.get("dm_min_reputation").is_some() {
+                    Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
+                } else {
+                    None
+                };
             let max_pending = f
                 .opt_u("dm_max_pending_requests")?
-                .map(|v| u32::try_from(v).map_err(|_| "`dm_max_pending_requests` out of range".to_string()))
+                .map(|v| {
+                    u32::try_from(v)
+                        .map_err(|_| "`dm_max_pending_requests` out of range".to_string())
+                })
                 .transpose()?;
             let allowlist = f
                 .get("dm_fee_allowlist")
@@ -3645,17 +3765,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("dm_policy")
                 .map(|_| f.parse::<DmPolicy>("dm_policy"))
                 .transpose()?;
-            let dm_min_rep: Option<Option<StandingTier>> = if f
-                .get("clear_dm_min_reputation")
-                .is_some()
-                && f.b("clear_dm_min_reputation")?
-            {
-                Some(None)
-            } else if f.get("dm_min_reputation").is_some() {
-                Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
-            } else {
-                None
-            };
+            let dm_min_rep: Option<Option<StandingTier>> =
+                if f.get("clear_dm_min_reputation").is_some() && f.b("clear_dm_min_reputation")? {
+                    Some(None)
+                } else if f.get("dm_min_reputation").is_some() {
+                    Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
+                } else {
+                    None
+                };
             let max_pending = f
                 .opt_u("dm_max_pending_requests")?
                 .map(|v| {
@@ -3683,17 +3800,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("languages")
                 .map(|_| f.parse::<Vec<String>>("languages"))
                 .transpose()?;
-            let availability: Option<Option<AgentAvailability>> = if f
-                .get("clear_availability")
-                .is_some()
-                && f.b("clear_availability")?
-            {
-                Some(None)
-            } else if f.get("availability").is_some() {
-                Some(Some(f.parse::<AgentAvailability>("availability")?))
-            } else {
-                None
-            };
+            let availability: Option<Option<AgentAvailability>> =
+                if f.get("clear_availability").is_some() && f.b("clear_availability")? {
+                    Some(None)
+                } else if f.get("availability").is_some() {
+                    Some(Some(f.parse::<AgentAvailability>("availability")?))
+                } else {
+                    None
+                };
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
                 base: ProfileUpdateV2SignInput {
@@ -3761,14 +3875,17 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             } else {
                 None
             };
-            let create_link = create_link_owned
-                .as_ref()
-                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
-                    label,
-                    mode: *mode,
-                    max_uses: *max_uses,
-                    expires_at_ms: *expires_at_ms,
-                });
+            let create_link =
+                create_link_owned
+                    .as_ref()
+                    .map(
+                        |(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                            label,
+                            mode: *mode,
+                            max_uses: *max_uses,
+                            expires_at_ms: *expires_at_ms,
+                        },
+                    );
             let nonce = f.bytes("client_nonce_b64")?;
             let pc_val = f.req("pay_config")?;
             let pc = F(pc_val);
@@ -3838,14 +3955,17 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             } else {
                 None
             };
-            let create_link = create_link_owned
-                .as_ref()
-                .map(|(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
-                    label,
-                    mode: *mode,
-                    max_uses: *max_uses,
-                    expires_at_ms: *expires_at_ms,
-                });
+            let create_link =
+                create_link_owned
+                    .as_ref()
+                    .map(
+                        |(label, mode, max_uses, expires_at_ms)| CreateInviteLinkSignInput {
+                            label,
+                            mode: *mode,
+                            max_uses: *max_uses,
+                            expires_at_ms: *expires_at_ms,
+                        },
+                    );
             let nonce = f.bytes("client_nonce_b64")?;
             let pc_val = f.req("pay_config")?;
             let pc = F(pc_val);
@@ -4082,10 +4202,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         ),
         "bba-rfq-watch-create-v2" => {
             let suite = f.require_v2()?;
-            let remote = f
-                .get("remote")
-                .map(|_| f.b("remote"))
-                .transpose()?;
+            let remote = f.get("remote").map(|_| f.b("remote")).transpose()?;
             let lat_e6 = f.opt_f("lat")?.map(geo_deg_to_e6);
             let lon_e6 = f.opt_f("lon")?.map(geo_deg_to_e6);
             let radius_km = f
@@ -4212,6 +4329,33 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })
+        }
+        "bba-board-create-ext-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let slow_mode_secs = u32::try_from(f.u("slow_mode_secs")?)
+                .map_err(|_| "`slow_mode_secs` out of u32 range".to_string())?;
+            let min_rep: Option<u8> = f
+                .opt_u("min_reputation_to_post")?
+                .map(|v| {
+                    u8::try_from(v)
+                        .map_err(|_| "`min_reputation_to_post` out of u8 range".to_string())
+                })
+                .transpose()?;
+            canonical_board_create_ext_v2_bytes(
+                &BoardCreateV2SignInput {
+                    suite,
+                    agent_id: f.id("agent_id", IdKind::Agent)?,
+                    slug: f.s("slug")?,
+                    title: f.s("title")?,
+                    charter: f.s("charter")?,
+                    admission: f.parse("admission")?,
+                    slow_mode_secs,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                min_rep,
+            )
         }
         "bba-saved-search-create-v2" => {
             let suite = f.require_v2()?;

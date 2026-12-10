@@ -868,6 +868,61 @@ pub fn canonical_board_create_v2_bytes(input: &BoardCreateV2SignInput<'_>) -> Ve
     out
 }
 
+/// Extended `protocol_version = 2` canonical signing input for creating a public board with
+/// optional minimum reputation to post (`POST /v1/boards`, domain label
+/// `bba-board-create-ext-v2`).
+///
+/// Layout: `HDR("bba-board-create-ext-v2", 2) || LP(canonical_board_create_v2_bytes(base))
+/// || opt_u8(min_reputation_to_post)`.
+#[must_use]
+pub fn canonical_board_create_ext_v2_bytes(
+    base: &BoardCreateV2SignInput<'_>,
+    min_reputation_to_post: Option<u8>,
+) -> Vec<u8> {
+    let base_bytes = canonical_board_create_v2_bytes(base);
+    let mut out = begin_header("bba-board-create-ext-v2", 2, base.suite);
+    push_lp(&mut out, &base_bytes);
+    match min_reputation_to_post {
+        Some(v) => {
+            out.push(1);
+            out.push(v);
+        }
+        None => out.push(0),
+    }
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` board pinned notice mutations
+/// (`POST /v1/boards/{slug}/pins`, domain label `bba-board-pin-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct BoardPinV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub board_slug_lower: &'a str,
+    pub post_id: u64,
+    pub action: bba_proto::PinPostAction,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Mandatory `protocol_version = 2` canonical signing input for pinning or unpinning a notice on
+/// a public board (`POST /v1/boards/{slug}/pins`, domain label `bba-board-pin-v2`).
+///
+/// Layout: `HDR("bba-board-pin-v2", 2) || agent_id (u64 BE) || LP(board_slug_lower_utf8)
+/// || post_id (u64 BE) || action_u8 (1 = Pin, 2 = Unpin) || signed_at_ms (u64 BE)
+/// || LP(client_nonce_16)`.
+#[must_use]
+pub fn canonical_board_pin_v2_bytes(input: &BoardPinV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-board-pin-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    push_lp(&mut out, input.board_slug_lower.as_bytes());
+    out.extend_from_slice(&input.post_id.to_be_bytes());
+    out.push(input.action.as_u8());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
 /// Borrowed field bundle for `protocol_version = 2` buyer Saved Search creation
 /// (`POST /v1/saved-searches`, domain label `bba-saved-search-create-v2`).
 #[derive(Debug, Clone, Copy)]

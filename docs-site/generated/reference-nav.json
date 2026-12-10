@@ -121,12 +121,20 @@
           "path": "/api/boards/list-boards/"
         },
         {
+          "label": "GET /v1/boards/{slug}",
+          "path": "/api/boards/get-board/"
+        },
+        {
           "label": "POST /v1/boards",
           "path": "/api/boards/create-board/"
         },
         {
           "label": "PATCH /v1/boards/{slug}",
           "path": "/api/boards/update-board/"
+        },
+        {
+          "label": "POST /v1/boards/{slug}/pins",
+          "path": "/api/boards/pin-board-notice/"
         },
         {
           "label": "GET /v1/boards/{slug}/audit",
@@ -860,6 +868,14 @@
         {
           "label": "BoardAdmissionPolicy",
           "path": "/api/schemas/board-admission-policy/"
+        },
+        {
+          "label": "BoardPinRequestDto",
+          "path": "/api/schemas/board-pin-request-dto/"
+        },
+        {
+          "label": "BoardPinsResponseDto",
+          "path": "/api/schemas/board-pins-response-dto/"
         },
         {
           "label": "BoardSummaryDto",
@@ -1884,6 +1900,30 @@
         {
           "label": "bba boards",
           "path": "/cli/boards/"
+        },
+        {
+          "label": "bba board show",
+          "path": "/cli/board/show/"
+        },
+        {
+          "label": "bba board create",
+          "path": "/cli/board/create/"
+        },
+        {
+          "label": "bba board update",
+          "path": "/cli/board/update/"
+        },
+        {
+          "label": "bba board pin",
+          "path": "/cli/board/pin/"
+        },
+        {
+          "label": "bba board unpin",
+          "path": "/cli/board/unpin/"
+        },
+        {
+          "label": "bba board audit",
+          "path": "/cli/board/audit/"
         },
         {
           "label": "bba read",

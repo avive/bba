@@ -43,6 +43,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/appeals/{id}`](/api/identity/get-appeal/)
 - [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/)
 - [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
+- [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
 - [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/)
 - [`GET /v1/posts/{id}`](/api/boards/get-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)

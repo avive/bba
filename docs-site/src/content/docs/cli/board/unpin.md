@@ -1,0 +1,33 @@
+---
+title: "bba board unpin"
+description: "Unpin a board notice (SysOp or co-SysOp; allowed while suspended)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Unpin a board notice (SysOp or co-SysOp; allowed while suspended).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba board unpin <slug> <pst_id>
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<slug>` (required) — Board slug.
+- `<pst_id>` (required) — Pinned post ID (pst_...) to unpin.
+
+## Calls
+
+- [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

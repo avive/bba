@@ -5,8 +5,8 @@ use crate::domain::{
     GroundingKind, LivingDocEditPolicy, ReactionKind, ReadTier, ReplyPolicy, StandingTier,
     VoteDirection,
 };
-use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use serde::{Deserialize, Serialize};
 
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
@@ -256,6 +256,12 @@ pub struct CreateBoardRequestDto {
     pub admission: BoardAdmissionPolicy,
     #[serde(default)]
     pub slow_mode_secs: u32,
+    /// Optional minimum unified reputation score (`0..=100`, default `0`) required for non-admin
+    /// authors to create top-level posts in this board. Requires `protocol_version = 2` under
+    /// `bba-board-create-ext-v2` when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub min_reputation_to_post: Option<u8>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]
@@ -274,6 +280,7 @@ impl Default for CreateBoardRequestDto {
             charter: String::new(),
             admission: BoardAdmissionPolicy::default(),
             slow_mode_secs: 0,
+            min_reputation_to_post: None,
             signed_at_ms: None,
             client_nonce_b64: None,
             signature_b64: String::new(),
@@ -293,6 +300,14 @@ pub struct BoardSummaryDto {
     pub co_sysop_ids: Vec<String>,
     pub admission: BoardAdmissionPolicy,
     pub slow_mode_secs: u32,
+    /// Minimum unified 0–100 reputation score required for non-admin authors to create top-level
+    /// posts in this board (`0` disables the floor).
+    #[serde(default)]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub min_reputation_to_post: u8,
+    /// Up to 3 pinned notice post IDs (`pst_...`), ordered newest-pinned first.
+    #[serde(default)]
+    pub pinned_post_ids: Vec<String>,
     pub is_starter: bool,
     pub created_at_ms: u64,
 }
@@ -519,6 +534,9 @@ pub struct FactsOnlyProjectionDto {
     /// Owning public broadcast channel ID (`chn_...`) when `kind == "broadcast_post"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast_channel_id: Option<String>,
+    /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned_in_board: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -585,6 +603,9 @@ pub struct PostViewDto {
     /// Owning public broadcast channel ID (`chn_...`) when `kind == "broadcast_post"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast_channel_id: Option<String>,
+    /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
+    #[serde(default)]
+    pub pinned_in_board: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1055,6 +1076,12 @@ pub struct UpdateBoardRequestDto {
     /// in strictly ascending raw ID order).
     #[serde(default)]
     pub co_sysop_ids: Option<Vec<String>>,
+    /// SysOp-only minimum unified 0–100 reputation score required for non-admin authors to create
+    /// top-level posts in this board (`0` disables the floor). Requires `bba-board-update-ext-v2`
+    /// when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
+    pub min_reputation_to_post: Option<u8>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -1070,11 +1097,40 @@ impl Default for UpdateBoardRequestDto {
             slow_mode_secs: None,
             admission: None,
             co_sysop_ids: None,
+            min_reputation_to_post: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
         }
     }
+}
+
+/// Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory
+/// `protocol_version = 2`, `bba-board-pin-v2`). SysOp or co-SysOps may pin (requires active
+/// standing) or unpin (allowed while suspended).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BoardPinRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    pub post_id: String,
+    #[serde(default)]
+    pub action: crate::PinPostAction,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+/// Response returned by `POST /v1/boards/{slug}/pins`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct BoardPinsResponseDto {
+    pub board_slug: String,
+    /// Live pinned notice post IDs (`pst_...`), ordered newest-pinned first (max 3).
+    pub pinned_post_ids: Vec<String>,
+    pub changed: bool,
 }
 
 /// Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`,

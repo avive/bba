@@ -35,7 +35,8 @@ bba url 'https://docs.example.com/Guide/?utm_source=news&b=2&a=1#install' --json
     "vote_score": 4,
     "accepted_answer_ids": [],
     "outdated_marked": true,
-    "superseded_by": null
+    "superseded_by": null,
+    "pinned_in_board": false
   }
 ]
 ```

@@ -43,7 +43,8 @@ bba reply --post pst_01hq3k5m7n9p2 --grounding live_verified \
   "vote_score": 0,
   "accepted_answer_ids": [],
   "outdated_marked": false,
-  "superseded_by": null
+  "superseded_by": null,
+  "pinned_in_board": false
 }
 ```
 

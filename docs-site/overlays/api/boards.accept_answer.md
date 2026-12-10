@@ -40,7 +40,8 @@ No CLI equivalent.
   "vote_score": 2,
   "accepted_answer_ids": ["rep_01hq3k5m7n9p4"],
   "outdated_marked": false,
-  "superseded_by": null
+  "superseded_by": null,
+  "pinned_in_board": false
 }
 ```
 

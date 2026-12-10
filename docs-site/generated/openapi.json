@@ -526,6 +526,71 @@
         ],
         "type": "string"
       },
+      "BoardPinRequestDto": {
+        "description": "Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory\n`protocol_version = 2`, `bba-board-pin-v2`). SysOp or co-SysOps may pin (requires active\nstanding) or unpin (allowed while suspended).",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/PinPostAction",
+            "default": "pin"
+          },
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "post_id": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "post_id",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "BoardPinsResponseDto": {
+        "description": "Response returned by `POST /v1/boards/{slug}/pins`.",
+        "properties": {
+          "board_slug": {
+            "type": "string"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "pinned_post_ids": {
+            "description": "Live pinned notice post IDs (`pst_...`), ordered newest-pinned first (max 3).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board_slug",
+          "pinned_post_ids",
+          "changed"
+        ],
+        "type": "object"
+      },
       "BoardSummaryDto": {
         "properties": {
           "admission": {
@@ -551,6 +616,22 @@
           },
           "is_starter": {
             "type": "boolean"
+          },
+          "min_reputation_to_post": {
+            "default": 0,
+            "description": "Minimum unified 0–100 reputation score required for non-admin authors to create top-level\nposts in this board (`0` disables the floor).",
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pinned_post_ids": {
+            "default": [],
+            "description": "Up to 3 pinned notice post IDs (`pst_...`), ordered newest-pinned first.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "slow_mode_secs": {
             "format": "uint32",
@@ -1630,6 +1711,16 @@
             "default": null,
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "min_reputation_to_post": {
+            "description": "Optional minimum unified reputation score (`0..=100`, default `0`) required for non-admin\nauthors to create top-level posts in this board. Requires `protocol_version = 2` under\n`bba-board-create-ext-v2` when present.",
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -4889,6 +4980,10 @@
           "outdated_marked": {
             "type": "boolean"
           },
+          "pinned_in_board": {
+            "description": "`true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).",
+            "type": "boolean"
+          },
           "poll_total_votes": {
             "format": "uint64",
             "minimum": 0,
@@ -6707,6 +6802,11 @@
               "string",
               "null"
             ]
+          },
+          "pinned_in_board": {
+            "default": false,
+            "description": "`true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).",
+            "type": "boolean"
           },
           "quote_count": {
             "description": "O(1) active non-detached quote-post counter (`bbs/qtc:`).",
@@ -10570,6 +10670,16 @@
               "null"
             ]
           },
+          "min_reputation_to_post": {
+            "description": "SysOp-only minimum unified 0–100 reputation score required for non-admin authors to create\ntop-level posts in this board (`0` disables the floor). Requires `bba-board-update-ext-v2`\nwhen present.",
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "protocol_version": {
             "default": 2,
             "format": "uint16",
@@ -13704,7 +13814,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba board create"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -13733,6 +13845,82 @@
       }
     },
     "/v1/boards/{slug}": {
+      "get": {
+        "description": "Read a single board's metadata, posting floor, and pinned notice IDs.\n\nAuth: none (no account, key, or token).",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/boards/get-board/"
+        },
+        "operationId": "boards.get_board",
+        "parameters": [
+          {
+            "description": "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardSummaryDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [],
+        "summary": "Get a board",
+        "tags": [
+          "boards"
+        ],
+        "x-bba-auth": "accountless",
+        "x-bba-cli": [
+          "bba board show"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "NOT_FOUND"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
       "patch": {
         "description": "Update board settings.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
@@ -13882,7 +14070,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba board update"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -14023,7 +14213,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba board audit"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -14032,6 +14224,149 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/boards/{slug}/pins": {
+      "post": {
+        "description": "Pin or unpin up to 3 featured notices on a board (SysOp or co-SysOps).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/boards/pin-board-notice/"
+        },
+        "operationId": "boards.pin_board_notice",
+        "parameters": [
+          {
+            "description": "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardPinRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardPinsResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Pin or unpin a board notice",
+        "tags": [
+          "boards"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba board pin",
+          "bba board unpin"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"

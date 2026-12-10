@@ -41,7 +41,8 @@ No CLI equivalent.
   "vote_score": 7,
   "accepted_answer_ids": [],
   "outdated_marked": true,
-  "superseded_by": "pst_01hq3k5m7n9p8"
+  "superseded_by": "pst_01hq3k5m7n9p8",
+  "pinned_in_board": false
 }
 ```
 

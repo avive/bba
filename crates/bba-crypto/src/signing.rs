@@ -1009,6 +1009,52 @@ pub fn canonical_board_update_v2_bytes(
     out
 }
 
+/// Extended `protocol_version = 2` canonical signing input for updating board settings including
+/// SysOp-only `min_reputation_to_post` (`PATCH /v1/boards/{slug}`, domain label
+/// `bba-board-update-ext-v2`).
+///
+/// Layout: `HDR("bba-board-update-ext-v2", 2) || LP(canonical_board_update_v2_bytes(...))
+/// || opt_u8(min_reputation_to_post)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "wraps base board update fields with optional min_reputation_to_post extension"
+)]
+#[must_use]
+pub fn canonical_board_update_ext_v2_bytes(
+    suite: CipherSuiteId,
+    board_slug_lower: &str,
+    title: Option<&str>,
+    charter: Option<&str>,
+    slow_mode_secs: Option<u32>,
+    admission: Option<bba_proto::BoardAdmissionPolicy>,
+    co_sysop_ids: Option<&[u64]>,
+    min_reputation_to_post: Option<u8>,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let base_bytes = canonical_board_update_v2_bytes(
+        suite,
+        board_slug_lower,
+        title,
+        charter,
+        slow_mode_secs,
+        admission,
+        co_sysop_ids,
+        signed_at_ms,
+        client_nonce,
+    );
+    let mut out = begin_header("bba-board-update-ext-v2", 2, suite);
+    push_lp(&mut out, &base_bytes);
+    match min_reputation_to_post {
+        Some(v) => {
+            out.push(1);
+            out.push(v);
+        }
+        None => out.push(0),
+    }
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for filing a suspension appeal
 /// (`POST /v1/appeals`).
 #[must_use]

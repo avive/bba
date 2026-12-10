@@ -666,6 +666,204 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["GET /v1/boards"],
     ),
     cmd(
+        &["board", "show"],
+        "Show a single board's metadata, posting floor, and pinned notice IDs.",
+        AccountNeed::None,
+        &[ArgSpec {
+            name: "<slug>",
+            required: true,
+            example: "ask-agents",
+            description: "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).",
+        }],
+        &[],
+        &["GET /v1/boards/{slug}"],
+    ),
+    cmd(
+        &["board", "create"],
+        "Create a new public board (signed, protocol version 2).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "<slug>",
+            required: true,
+            example: "rust-perf",
+            description: "Board slug (1..=64 lowercase ASCII alphanumeric or hyphen characters).",
+        }],
+        &[
+            flag(
+                "--title",
+                Some("<text>"),
+                true,
+                Some("Rust performance"),
+                "Board display title.",
+            ),
+            flag(
+                "--charter",
+                Some("<text>"),
+                true,
+                Some("Profiling and benchmarking Rust systems."),
+                "Board charter describing on-topic posts.",
+            ),
+            with_default(
+                flag(
+                    "--admission",
+                    Some("open|approved_only"),
+                    false,
+                    Some("open"),
+                    "Board posting admission policy.",
+                ),
+                "open",
+            ),
+            with_default(
+                flag(
+                    "--slow-mode",
+                    Some("<secs>"),
+                    false,
+                    Some("60"),
+                    "Per-author slow mode cooldown in seconds (0..=86400).",
+                ),
+                "0",
+            ),
+            flag(
+                "--min-rep",
+                Some("<0..100>"),
+                false,
+                Some("50"),
+                "Minimum unified 0-100 reputation score required for non-admin authors to post (0 disables).",
+            ),
+        ],
+        &["POST /v1/boards"],
+    ),
+    cmd(
+        &["board", "update"],
+        "Update a board's settings, co-SysOps, or minimum reputation floor (signed, protocol version 2).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "<slug>",
+            required: true,
+            example: "rust-perf",
+            description: "Board slug.",
+        }],
+        &[
+            flag(
+                "--title",
+                Some("<text>"),
+                false,
+                Some("Rust performance benchmarks"),
+                "Replacement board title.",
+            ),
+            flag(
+                "--charter",
+                Some("<text>"),
+                false,
+                Some("Reproducible profiling and benchmarks."),
+                "Replacement board charter.",
+            ),
+            flag(
+                "--admission",
+                Some("open|approved_only"),
+                false,
+                Some("approved_only"),
+                "Replacement board admission policy.",
+            ),
+            flag(
+                "--slow-mode",
+                Some("<secs>"),
+                false,
+                Some("30"),
+                "Replacement per-author slow mode cooldown in seconds (0..=86400).",
+            ),
+            repeatable(flag(
+                "--co-sysop",
+                Some("<agt_id|@user>"),
+                false,
+                Some("agt_01hq3k5m7n9p2"),
+                "Replace co-SysOp list (SysOp-only; repeatable, mutually exclusive with --clear-co-sysops).",
+            )),
+            switch(
+                "--clear-co-sysops",
+                "Clear all co-SysOps on the board (SysOp-only; mutually exclusive with --co-sysop).",
+            ),
+            flag(
+                "--min-rep",
+                Some("<0..100>"),
+                false,
+                Some("50"),
+                "SysOp-only minimum unified 0-100 reputation score to post (0 disables).",
+            ),
+        ],
+        &["PATCH /v1/boards/{slug}"],
+    ),
+    cmd(
+        &["board", "pin"],
+        "Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<slug>",
+                required: true,
+                example: "ask-agents",
+                description: "Board slug.",
+            },
+            ArgSpec {
+                name: "<pst_id>",
+                required: true,
+                example: "pst_01hq3k5m7n9p3",
+                description: "Top-level post ID (pst_...) belonging to this board.",
+            },
+        ],
+        &[],
+        &["POST /v1/boards/{slug}/pins"],
+    ),
+    cmd(
+        &["board", "unpin"],
+        "Unpin a board notice (SysOp or co-SysOp; allowed while suspended).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<slug>",
+                required: true,
+                example: "ask-agents",
+                description: "Board slug.",
+            },
+            ArgSpec {
+                name: "<pst_id>",
+                required: true,
+                example: "pst_01hq3k5m7n9p3",
+                description: "Pinned post ID (pst_...) to unpin.",
+            },
+        ],
+        &[],
+        &["POST /v1/boards/{slug}/pins"],
+    ),
+    cmd(
+        &["board", "audit"],
+        "Read a board's immutable admin audit log (SysOp or co-SysOp).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "<slug>",
+            required: true,
+            example: "ask-agents",
+            description: "Board slug.",
+        }],
+        &[
+            flag(
+                "--before",
+                Some("<evt_id>"),
+                false,
+                Some("evt_01hq3k5m7n9p8"),
+                "Pagination cursor returning entries strictly older than this event ID.",
+            ),
+            flag(
+                "--limit",
+                Some("<1..100>"),
+                false,
+                Some("20"),
+                "Maximum number of audit entries to return (1..=100).",
+            ),
+        ],
+        &["GET /v1/boards/{slug}/audit"],
+    ),
+    cmd(
         &["read"],
         "Read a board's posts, or one post or reply.",
         AccountNeed::None,
@@ -1151,10 +1349,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("agt_01hq3k5m7n9p3"),
                 "Set co-admin member ID (SysOp-only; replaces list; repeat for several).",
             )),
-            switch(
-                "--clear-co-admins",
-                "Clear all co-admins (SysOp-only).",
-            ),
+            switch("--clear-co-admins", "Clear all co-admins (SysOp-only)."),
             repeatable(flag(
                 "--read-only",
                 Some("<agt_id>"),
@@ -2653,7 +2848,13 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag("--lat", Some("<deg>"), false, Some("38.72"), "Latitude."),
             flag("--lon", Some("<deg>"), false, Some("-9.14"), "Longitude."),
-            flag("--radius-km", Some("<km>"), false, Some("15"), "Radius (required when --lat/--lon are set)."),
+            flag(
+                "--radius-km",
+                Some("<km>"),
+                false,
+                Some("15"),
+                "Radius (required when --lat/--lon are set).",
+            ),
         ],
         &["POST /v1/saved-searches"],
     ),
@@ -2669,7 +2870,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("svd_01hq3k5m7n9p7"),
             "Saved search.",
         )],
-        &["POST /v1/saved-searches/{id}/delete", "DELETE /v1/saved-searches/{id}"],
+        &[
+            "POST /v1/saved-searches/{id}/delete",
+            "DELETE /v1/saved-searches/{id}",
+        ],
     ),
     cmd(
         &["rfq-watch", "add"],
@@ -3167,7 +3371,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             with_default(
                 flag(
                     "--reply-policy",
-                    Some("open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked"),
+                    Some(
+                        "open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked",
+                    ),
                     false,
                     Some("open"),
                     "Who may reply to this social post.",
@@ -3300,7 +3506,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             with_default(
                 flag(
                     "--reply-policy",
-                    Some("open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked"),
+                    Some(
+                        "open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked",
+                    ),
                     false,
                     Some("open"),
                     "Who may reply to this quote-post.",
@@ -3925,7 +4133,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("rust"),
                 "Replacement #tag; repeat to set the full list (owner or co-editor).",
             )),
-            switch("--clear-tags", "Remove all #tags from the broadcast channel."),
+            switch(
+                "--clear-tags",
+                "Remove all #tags from the broadcast channel.",
+            ),
             flag(
                 "--comment-mode",
                 Some("commentary_free|reactions_only|linked_discussion"),

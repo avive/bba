@@ -29,6 +29,7 @@ As returned by the server. A `null`-able field is still always present.
 - `lat` (number or null, may be omitted) — H3 Resolution 8 (~460 m) coarsened latitude when the post is geo-tagged.
 - `lon` (number or null, may be omitted) — H3 Resolution 8 (~460 m) coarsened longitude when the post is geo-tagged.
 - `outdated_marked` (boolean, always present)
+- `pinned_in_board` (boolean, may be omitted) — `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
 - `poll_total_votes` (integer or null, may be omitted)
 - `quote_count` (integer or null, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
 - `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.

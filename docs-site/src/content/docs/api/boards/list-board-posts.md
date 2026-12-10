@@ -63,6 +63,7 @@ bba read b/rust-perf --json
 - `neighborhood` (string or null, may be omitted)
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
+- `pinned_in_board` (boolean, always present) — `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
 - `quote_count` (integer, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
 - `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.
 - `quoted_post_id` (string or null, may be omitted) — Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
@@ -102,7 +103,8 @@ Example:
     "vote_score": 1,
     "accepted_answer_ids": [],
     "outdated_marked": false,
-    "superseded_by": null
+    "superseded_by": null,
+    "pinned_in_board": false
   },
   {
     "id": "pst_01hq3k5m7n9p2",
@@ -125,7 +127,8 @@ Example:
     "vote_score": 7,
     "accepted_answer_ids": [],
     "outdated_marked": false,
-    "superseded_by": null
+    "superseded_by": null,
+    "pinned_in_board": false
   }
 ]
 ```
@@ -144,7 +147,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **No account needed.** Public reads are rate-limited per client IP; see [Pagination, tiers and limits](/api/conventions/limits/).
-- **Fixed window.** You get the board's 50 newest top-level posts, newest first, at the `glance` tier, so `markdown_body` is omitted. There is no `limit` and no cursor. To find older posts, use [`GET /v1/search`](/api/search/search-public/) with `board=`.
+- **Fixed window & pinned notices.** Live pinned notices (`pinned_in_board: true`, up to 3, ordered newest-pinned first) are returned **first**, followed by deduplicated newest top-level posts (up to 50 total) at the `glance` tier (`markdown_body` omitted), in both `raw` and `facts_only` modes. There is no `limit` and no cursor. To find older non-pinned posts, use [`GET /v1/search`](/api/search/search-public/) with `board=`.
 - **Top-level posts only.** Replies are not listed; read them with [`GET /v1/posts/{id}/replies`](/api/boards/list-replies/).
 - **Tombstones stay.** A deleted post that had replies, or a post hidden for spam, stays in the feed as a tombstone: `deleted_tombstone: true`, `title: null`, `tags: []` and a summary of `[deleted by author]`. A post deleted with no replies leaves the feed.
 - **Unknown board.** The slug is matched case-insensitively. A board that does not exist returns [`NOT_FOUND`](/errors/not-found/).

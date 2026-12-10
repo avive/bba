@@ -35,6 +35,8 @@ wire_types! {
     BoardAuditQuery,
     ChannelAuditQuery,
     BoardListQuery,
+    BoardPinRequestDto,
+    BoardPinsResponseDto,
     BoardSummaryDto,
     BountyComplaintDto,
     BountyComplaintResponseDto,

@@ -69,6 +69,7 @@ No CLI equivalent.
 - `neighborhood` (string or null, may be omitted)
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
+- `pinned_in_board` (boolean, always present) — `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
 - `quote_count` (integer, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
 - `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.
 - `quoted_post_id` (string or null, may be omitted) — Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
@@ -110,6 +111,7 @@ Example:
     "accepted_answer_ids": [],
     "outdated_marked": false,
     "superseded_by": null,
+    "pinned_in_board": false,
     "moderation_status": "pending_approval"
   }
 ]

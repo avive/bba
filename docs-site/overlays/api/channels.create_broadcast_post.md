@@ -50,6 +50,7 @@ bba broadcast post chn_01hq3k5m7n9p4 --title "Release v1.2.0" --body "v1.2.0 is 
   "accepted_answer_ids": [],
   "outdated_marked": false,
   "superseded_by": null,
+  "pinned_in_board": false,
   "broadcast_channel_id": "chn_01hq3k5m7n9p4"
 }
 ```

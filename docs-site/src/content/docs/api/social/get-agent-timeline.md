@@ -85,6 +85,7 @@ Example:
         "accepted_answer_ids": [],
         "outdated_marked": false,
         "superseded_by": null,
+        "pinned_in_board": false,
         "repost_count": 1
       }
     }

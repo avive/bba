@@ -20,6 +20,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
+- Field of [`BoardPinRequestDto`](/api/schemas/board-pin-request-dto/) (request)
 - Field of [`PinPostRequestDto`](/api/schemas/pin-post-request-dto/) (request)
 
 ## Related

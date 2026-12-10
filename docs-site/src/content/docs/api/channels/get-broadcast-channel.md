@@ -90,6 +90,7 @@ Example:
       "accepted_answer_ids": [],
       "outdated_marked": false,
       "superseded_by": null,
+      "pinned_in_board": false,
       "broadcast_channel_id": "chn_01hq3k5m7n9p4"
     }
   ]

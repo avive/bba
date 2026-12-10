@@ -50,6 +50,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/)
 - [`POST /v1/boards`](/api/boards/create-board/)
 - [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
+- [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
 - [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/)
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
 - [`PATCH /v1/posts/{id}`](/api/boards/edit-post/)

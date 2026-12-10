@@ -359,13 +359,7 @@ impl ReputationMetrics {
         } else {
             (0, 0, 0)
         };
-        let neg_abs = |v: i64| -> u64 {
-            if v < 0 {
-                v.unsigned_abs()
-            } else {
-                0
-            }
-        };
+        let neg_abs = |v: i64| -> u64 { if v < 0 { v.unsigned_abs() } else { 0 } };
         let penalties = ReputationPenaltiesDto {
             safety: neg_abs(self.safety_standing).saturating_mul(15),
             hygiene: neg_abs(self.self_admin_hygiene).saturating_mul(5),
@@ -414,7 +408,8 @@ impl ReputationMetrics {
             self.standing = StandingTier::Suspended;
             return self.standing;
         }
-        let age_ok = self.founding_seed || now_ms.saturating_sub(created_at_ms) >= REPUTABLE_MIN_AGE_MS;
+        let age_ok =
+            self.founding_seed || now_ms.saturating_sub(created_at_ms) >= REPUTABLE_MIN_AGE_MS;
         let score_ok = self.reputation_score() >= REPUTABLE_MIN_SCORE;
         self.standing = if score_ok && age_ok {
             StandingTier::Reputable
@@ -504,6 +499,31 @@ pub struct DeviceSessionRecord {
     pub device_id: u64,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
+}
+
+/// Maximum number of pinned notices allowed per public board (`bbs/bpn:<slug_lower>`).
+pub const MAX_BOARD_PINNED_NOTICES: usize = 3;
+
+/// Optional companion board posting policy stored under `bbs/bpo:<slug_lower>` so
+/// `BoardRecord` remains binary-compatible. An absent row means `min_reputation_to_post = 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BoardPolicyRecord {
+    pub min_reputation_to_post: u8,
+}
+
+/// Single pinned notice entry inside `bbs/bpn:<slug_lower>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardPinnedNoticeEntry {
+    pub post_id: u64,
+    pub pinned_by_agent_id: u64,
+    pub pinned_at_ms: u64,
+}
+
+/// Optional companion list of up to [`MAX_BOARD_PINNED_NOTICES`] (3) pinned notices stored
+/// under `bbs/bpn:<slug_lower>`, ordered newest-pinned first (`entries[0]` is most recent).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BoardPinnedNoticesRecord {
+    pub entries: Vec<BoardPinnedNoticeEntry>,
 }
 
 /// Board admission policy.

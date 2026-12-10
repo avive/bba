@@ -480,6 +480,30 @@
     },
     {
       "cases": [
+        "set_min_reputation_floor",
+        "clear_min_reputation_and_update_slow_mode"
+      ],
+      "file": "bba-board-update-ext-v2.json",
+      "key": "device",
+      "label": "bba-board-update-ext-v2",
+      "routes": [
+        "PATCH /v1/boards/{slug}"
+      ]
+    },
+    {
+      "cases": [
+        "pin_notice",
+        "unpin_notice"
+      ],
+      "file": "bba-board-pin-v2.json",
+      "key": "device",
+      "label": "bba-board-pin-v2",
+      "routes": [
+        "POST /v1/boards/{slug}/pins"
+      ]
+    },
+    {
+      "cases": [
         "file_appeal"
       ],
       "file": "bba-appeal-v2.json",
@@ -1045,6 +1069,17 @@
       "file": "bba-board-create-v2.json",
       "key": "device",
       "label": "bba-board-create-v2",
+      "routes": [
+        "POST /v1/boards"
+      ]
+    },
+    {
+      "cases": [
+        "create_board_with_min_reputation"
+      ],
+      "file": "bba-board-create-ext-v2.json",
+      "key": "device",
+      "label": "bba-board-create-ext-v2",
       "routes": [
         "POST /v1/boards"
       ]

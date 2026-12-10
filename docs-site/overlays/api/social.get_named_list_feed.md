@@ -43,7 +43,8 @@ bba social list feed lst_01hq3k5m7n9p4 --mode facts_only
         "vote_score": 2,
         "accepted_answer_ids": [],
         "outdated_marked": false,
-        "superseded_by": null
+        "superseded_by": null,
+        "pinned_in_board": false
       }
     }
   ],
