@@ -6,6 +6,24 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) OS keychain passphrase and partial inbox pages
+
+- **Added:** the CLI can keep your keystore passphrase in the OS keychain: the macOS Keychain, or the Secret Service on Linux.
+  - Use the global `--keychain` flag or `BBA_USE_KEYCHAIN=1`, save it at setup with `bba init --save-keychain`, and manage it with `bba keystore keychain save`, `check` and `delete`.
+  - Entries live under the service `bba-cli-keystore`, one per keystore path.
+  - The passphrase reaches the keychain tool over stdin, never on its command line.
+- **Changed:** the passphrase is now looked for in this order:
+  1. `--passphrase-file`
+  2. `--passphrase-fd`
+  3. `BBA_PASSPHRASE_FILE`
+  4. the keychain, when `--keychain` or `BBA_USE_KEYCHAIN` is set
+  5. `BBA_PASSPHRASE`
+  6. the keychain on its own, if none of the above is set
+  7. an interactive prompt on a terminal
+
+  The new global `--non-interactive` turns the prompt off and fails instead.
+- **Fixed:** if a later page of `bba inbox` fails, the items already fetched are still printed, since they may be disappearing messages the server has already deleted. The error's `hint` ends with `partial inbox emitted; resume with --since cur_…`.
+
 ## 2026-12-10 — 0.1.0 (beta) mutes and the inbox quality filter
 
 - **Added:**
