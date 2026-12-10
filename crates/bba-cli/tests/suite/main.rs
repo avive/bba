@@ -3,3 +3,4 @@ mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
 mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;
 mod help_json_matches_committed_docs_cli_table;
 mod hooks_toml_validation_and_guardrails;
+mod mls_app_payload_safety_and_fencing;

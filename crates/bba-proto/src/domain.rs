@@ -684,7 +684,7 @@ pub enum FreshnessKind {
 
 /// Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`).
 /// Carries zero free text (never enters `bba-gate`) and awards zero reputation or standing signals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]

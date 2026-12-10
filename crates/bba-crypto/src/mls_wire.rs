@@ -5,8 +5,9 @@
 //! device-bound credential & ACL transition verification across every leaf.
 
 use crate::{
-    inspect_ratchet_tree, sha384, verify_bound_mls_credential, CryptoError, MlsAgentClient,
-    MlsDeviceBindingCredential, WelcomeReceipt, BBA_PQ_MLS_CIPHERSUITE, MAX_WELCOME_RECEIPTS,
+    BBA_PQ_MLS_CIPHERSUITE, CryptoError, MAX_WELCOME_RECEIPTS, MlsAgentClient,
+    MlsDeviceBindingCredential, WelcomeReceipt, inspect_ratchet_tree, sha384,
+    verify_bound_mls_credential,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -295,7 +296,9 @@ impl MlsAgentClient {
         targets: &[(&[u8], &ExpectedMlsDeviceIdentity)],
     ) -> Result<StagedMlsAddCommit, CryptoError> {
         if targets.is_empty() {
-            return Err(CryptoError::Mls("add_members requires at least one KeyPackage".into()));
+            return Err(CryptoError::Mls(
+                "add_members requires at least one KeyPackage".into(),
+            ));
         }
         let prov = self.provider_for_group(group)?;
         let mut validated = Vec::with_capacity(targets.len());
@@ -410,9 +413,9 @@ impl MlsAgentClient {
         let group_info_bytes = MlsMessageOut::from(gi.clone())
             .tls_serialize_detached()
             .map_err(|e| CryptoError::Mls(format!("serialize GroupInfo failed: {e:?}")))?;
-        let pending = group
-            .pending_commit()
-            .ok_or_else(|| CryptoError::Mls("missing pending commit after staging Remove".into()))?;
+        let pending = group.pending_commit().ok_or_else(|| {
+            CryptoError::Mls("missing pending commit after staging Remove".into())
+        })?;
         let staged_tree = pending
             .export_ratchet_tree(prov.crypto(), group.export_ratchet_tree())
             .map_err(|e| CryptoError::Mls(format!("export staged ratchet tree failed: {e:?}")))?
@@ -543,13 +546,9 @@ impl MlsAgentClient {
             let gid_obj = GroupId::from_slice(&receipt.group_id);
             let existing_ctx: Option<GroupContext> =
                 if let Some(prov) = self.group_providers.get(&receipt.group_id) {
-                    prov.storage()
-                        .group_context(&gid_obj)
-                        .map_err(|e| {
-                            CryptoError::Mls(format!(
-                                "read authoritative GroupContext failed: {e:?}"
-                            ))
-                        })?
+                    prov.storage().group_context(&gid_obj).map_err(|e| {
+                        CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
+                    })?
                 } else {
                     self.provider
                         .storage()
@@ -646,21 +645,20 @@ impl MlsAgentClient {
 
         // Check authoritative existing group state BEFORE replacing `self.group_providers` or
         // deleting the local single-use KeyPackage.
-        let existing_prov: Option<&LibcruxMlsProvider> = if let Some(prov) =
-            self.group_providers.get(&gid)
-        {
-            Some(prov)
-        } else if self
-            .provider
-            .storage()
-            .group_context::<GroupId, GroupContext>(&gid_obj)
-            .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
-            .is_some()
-        {
-            Some(&self.provider)
-        } else {
-            None
-        };
+        let existing_prov: Option<&LibcruxMlsProvider> =
+            if let Some(prov) = self.group_providers.get(&gid) {
+                Some(prov)
+            } else if self
+                .provider
+                .storage()
+                .group_context::<GroupId, GroupContext>(&gid_obj)
+                .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
+                .is_some()
+            {
+                Some(&self.provider)
+            } else {
+                None
+            };
 
         if let Some(prov) = existing_prov {
             let existing_ctx: GroupContext = prov
@@ -859,11 +857,9 @@ impl MlsAgentClient {
         let gid = gid_obj.as_slice().to_vec();
         let existing_ctx: Option<GroupContext> = if let Some(prov) = self.group_providers.get(&gid)
         {
-            prov.storage()
-                .group_context(&gid_obj)
-                .map_err(|e| {
-                    CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
-                })?
+            prov.storage().group_context(&gid_obj).map_err(|e| {
+                CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
+            })?
         } else {
             self.provider
                 .storage()
@@ -903,8 +899,11 @@ impl MlsAgentClient {
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        let staged =
-            self.stage_external_commit_bytes(group_info_bytes, ratchet_tree_bytes, resolve_device_pk)?;
+        let staged = self.stage_external_commit_bytes(
+            group_info_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+        )?;
         let commit_bytes = staged.commit_bytes.clone();
         let group_info_bytes = staged.group_info_bytes.clone();
         let ratchet_tree_bytes = staged.ratchet_tree_bytes.clone();
@@ -958,9 +957,10 @@ impl MlsAgentClient {
                 }
                 match &sender {
                     Sender::Member(leaf_idx) => {
-                        let sender_leaf = group.public_group().leaf(*leaf_idx).ok_or_else(|| {
-                            CryptoError::Mls("commit sender leaf missing from group".into())
-                        })?;
+                        let sender_leaf =
+                            group.public_group().leaf(*leaf_idx).ok_or_else(|| {
+                                CryptoError::Mls("commit sender leaf missing from group".into())
+                            })?;
                         let committer = verify_member_leaf_with_resolver(
                             sender_leaf.credential(),
                             sender_leaf.signature_key().as_slice(),
@@ -1072,18 +1072,14 @@ impl MlsAgentClient {
                 let mut removed_indices = HashSet::new();
                 for rem in staged.remove_proposals() {
                     let removed_idx = rem.remove_proposal().removed();
-                    let removed_leaf = group
-                        .public_group()
-                        .leaf(removed_idx)
-                        .ok_or_else(|| {
-                            CryptoError::Mls("Remove proposal targets blank leaf".into())
-                        })?;
+                    let removed_leaf = group.public_group().leaf(removed_idx).ok_or_else(|| {
+                        CryptoError::Mls("Remove proposal targets blank leaf".into())
+                    })?;
                     let removed = MlsDeviceBindingCredential::from_bytes(
                         removed_leaf.credential().serialized_content(),
                     )?;
-                    let allowed_by_agent = expected
-                        .allowed_remove_agents
-                        .contains(&removed.agent_id);
+                    let allowed_by_agent =
+                        expected.allowed_remove_agents.contains(&removed.agent_id);
                     let allowed_by_device = expected.allowed_remove_device
                         == Some((removed.agent_id, removed.device_id));
                     let allowed_by_self_resync = matches!(sender, Sender::NewMemberCommit)
@@ -1238,11 +1234,12 @@ impl MlsAgentClient {
             1,
             MAX_MLS_APPLICATION_WIRE_BYTES,
         )?;
-        let msg_in = MlsMessageIn::tls_deserialize_exact(ciphertext)
-            .map_err(|e| CryptoError::Mls(format!("deserialize application message failed: {e:?}")))?;
-        let proto = msg_in
-            .try_into_protocol_message()
-            .map_err(|e| CryptoError::Mls(format!("app msg into protocol message failed: {e:?}")))?;
+        let msg_in = MlsMessageIn::tls_deserialize_exact(ciphertext).map_err(|e| {
+            CryptoError::Mls(format!("deserialize application message failed: {e:?}"))
+        })?;
+        let proto = msg_in.try_into_protocol_message().map_err(|e| {
+            CryptoError::Mls(format!("app msg into protocol message failed: {e:?}"))
+        })?;
         let processed = group
             .process_message(prov, proto)
             .map_err(|e| CryptoError::Mls(format!("process application message failed: {e:?}")))?;
@@ -1252,5 +1249,29 @@ impl MlsAgentClient {
                 "expected ApplicationMessage, got {other:?}"
             ))),
         }
+    }
+
+    /// Validate, encode, and PQ-MLS encrypt a structured [`bba_proto::MlsAppPayloadV1`]
+    /// application payload (`bba.mls.payload.v1`, max 64 KiB plaintext) at the group's current epoch.
+    pub fn encrypt_mls_app_payload_v1(
+        &self,
+        group: &mut MlsGroup,
+        payload: &bba_proto::MlsAppPayloadV1,
+    ) -> Result<Vec<u8>, CryptoError> {
+        let plaintext = bba_proto::encode_mls_app_payload_v1(payload)
+            .map_err(|e| CryptoError::Mls(format!("encode MLS app payload failed: {e}")))?;
+        self.encrypt_application_bytes(group, &plaintext)
+    }
+
+    /// Decrypt TLS-serialized PQ-MLS application bytes and deterministically decode them into
+    /// [`bba_proto::DecodedMlsAppPayload`] (`V1`, `LegacyPlainText`, or `UnsupportedVersion`).
+    pub fn decrypt_mls_application_payload(
+        &self,
+        group: &mut MlsGroup,
+        ciphertext: &[u8],
+    ) -> Result<bba_proto::DecodedMlsAppPayload, CryptoError> {
+        let plaintext = self.decrypt_application_bytes(group, ciphertext)?;
+        bba_proto::decode_mls_application_payload(&plaintext)
+            .map_err(|e| CryptoError::Mls(format!("decode MLS app payload failed: {e}")))
     }
 }

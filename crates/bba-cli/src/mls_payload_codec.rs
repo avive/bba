@@ -1,0 +1,586 @@
+//! Shared client-side outbound sanitization / DLP / bounds codec and inbound
+//! prompt-injection scanning, excerpt verification, and 128-bit `NonceFence` framing
+//! for `bba.mls.payload.v1` encrypted PQ-MLS DM and Private-Channel messages.
+
+use bba_proto::{
+    DecodedMlsAppPayload, ErrorCode, IdKind, MAX_MLS_APP_PLAINTEXT_BYTES,
+    MAX_MLS_QUOTED_TEXT_BYTES, MAX_MLS_QUOTED_TEXT_RAW_BYTES, MAX_MLS_REPLY_EXCERPT_BYTES,
+    MAX_MLS_REPLY_EXCERPT_RAW_BYTES, MlsAppPayloadV1, MlsPayloadError, MlsQuoteRef,
+    MlsQuoteSourceKind, MlsReplyRef, ReactionKind, decode_mls_application_payload,
+    encode_mls_app_payload_v1, parse_typed_id, verify_reply_excerpt,
+};
+use bba_safety::{
+    NonceFence, SafetyError, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// Structured local error from encoding or rendering an encrypted MLS application payload,
+/// preserving exact `bba` CLI exit codes (`4` for DLP / pure-text / oversize, `2` for bad IDs
+/// or invalid user input).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsCodecError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for MlsCodecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for MlsCodecError {}
+
+impl MlsCodecError {
+    #[must_use]
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Map this codec error to the canonical `bba` CLI exit code (`2`, `4`, or `1`).
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
+        self.code.cli_exit_code()
+    }
+}
+
+impl From<SafetyError> for MlsCodecError {
+    fn from(err: SafetyError) -> Self {
+        let code = match err {
+            SafetyError::TooLarge { .. } => ErrorCode::PayloadTooLarge,
+            SafetyError::BinaryPayload
+            | SafetyError::InlineMediaEmbed
+            | SafetyError::DataUriDisallowed
+            | SafetyError::OutboundDlpBlocked { .. } => ErrorCode::PureTextViolation,
+            SafetyError::NonceGenerationFailed => ErrorCode::InternalError,
+        };
+        Self::new(code, err.to_string())
+    }
+}
+
+impl From<MlsPayloadError> for MlsCodecError {
+    fn from(err: MlsPayloadError) -> Self {
+        let code = match err {
+            MlsPayloadError::TooLarge { .. } => ErrorCode::PayloadTooLarge,
+            MlsPayloadError::InvalidUtf8 | MlsPayloadError::MalformedEnvelope(_) => {
+                ErrorCode::PureTextViolation
+            }
+            MlsPayloadError::Validation(_) => ErrorCode::InvalidInput,
+        };
+        Self::new(code, err.to_string())
+    }
+}
+
+/// Outbound reply reference inputs prior to Stage-0 sanitization and DLP validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMlsReplyInput {
+    pub msg_id: String,
+    pub excerpt: Option<String>,
+}
+
+/// Outbound inline-quote or explicit-forward inputs prior to Stage-0 sanitization and DLP validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMlsQuoteInput {
+    pub source_kind: MlsQuoteSourceKind,
+    pub source_id: Option<String>,
+    pub source_context_id: Option<String>,
+    pub author_agent_id: Option<String>,
+    pub quoted_text: String,
+    pub forwarded: bool,
+}
+
+/// Outbound encrypted MLS message inputs prior to Stage-0 sanitization, DLP, and V1 encoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundMlsMessageInput {
+    pub body: String,
+    pub reply_to: Option<OutboundMlsReplyInput>,
+    pub quote: Option<OutboundMlsQuoteInput>,
+}
+
+/// Sanitize and DLP-check one outbound text field, enforcing both raw and post-NFKC byte bounds.
+///
+/// Runs `scan_outbound_dlp` BOTH before and after `sanitize_pure_text` so secrets disguised with
+/// full-width NFKC lookalikes or invisible zero-width/bidi controls fail closed with exit code `4`.
+fn sanitize_and_dlp_outbound_field(
+    field_name: &str,
+    raw: &str,
+    max_raw_bytes: usize,
+    max_clean_bytes: usize,
+) -> Result<String, MlsCodecError> {
+    if raw.len() > max_raw_bytes {
+        return Err(MlsCodecError::new(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "{field_name} exceeds {max_raw_bytes} raw bytes ({} bytes)",
+                raw.len()
+            ),
+        ));
+    }
+    scan_outbound_dlp(raw)?;
+    let clean = sanitize_pure_text(raw)?;
+    scan_outbound_dlp(&clean)?;
+    if clean.trim().is_empty() {
+        return Err(MlsCodecError::new(
+            ErrorCode::InvalidInput,
+            format!("{field_name} must not be empty"),
+        ));
+    }
+    if clean.len() > max_clean_bytes {
+        return Err(MlsCodecError::new(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "{field_name} exceeds {max_clean_bytes} post-NFKC bytes ({} bytes)",
+                clean.len()
+            ),
+        ));
+    }
+    Ok(clean)
+}
+
+/// Validate, Stage-0 sanitize, DLP-scan across ALL text fields (`body`, `reply_to.excerpt`,
+/// `quote.quoted_text`), and encode an outbound `bba.mls.payload.v1` `"message"` payload.
+///
+/// Callers MUST additionally run `enforce_pre_send_hook` using [`mls_payload_pre_send_hook_fields`]
+/// before PQ-MLS encrypting and transmitting the returned UTF-8 JSON bytes.
+pub fn prepare_outbound_mls_message(
+    input: &OutboundMlsMessageInput,
+) -> Result<(MlsAppPayloadV1, Vec<u8>), MlsCodecError> {
+    let clean_body = sanitize_and_dlp_outbound_field(
+        "body",
+        &input.body,
+        MAX_MLS_APP_PLAINTEXT_BYTES,
+        MAX_MLS_APP_PLAINTEXT_BYTES,
+    )?;
+
+    let reply_to = match &input.reply_to {
+        Some(r) => {
+            parse_typed_id(IdKind::Event, &r.msg_id).map_err(|e| {
+                MlsCodecError::new(
+                    ErrorCode::InvalidIdPrefix,
+                    format!("invalid reply_to.msg_id: {e}"),
+                )
+            })?;
+            let clean_excerpt = match &r.excerpt {
+                Some(ex) => Some(sanitize_and_dlp_outbound_field(
+                    "reply_to.excerpt",
+                    ex,
+                    MAX_MLS_REPLY_EXCERPT_RAW_BYTES,
+                    MAX_MLS_REPLY_EXCERPT_BYTES,
+                )?),
+                None => None,
+            };
+            Some(MlsReplyRef {
+                msg_id: r.msg_id.clone(),
+                excerpt: clean_excerpt,
+            })
+        }
+        None => None,
+    };
+
+    let quote = match &input.quote {
+        Some(q) => {
+            // Check typed ID prefixes eagerly so invalid prefixes surface `InvalidIdPrefix` (exit 2).
+            match q.source_kind {
+                MlsQuoteSourceKind::DmMessage => {
+                    let Some(ref sid) = q.source_id else {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_id (`evt_...`) is required for dm_message",
+                        ));
+                    };
+                    parse_typed_id(IdKind::Event, sid).map_err(|e| {
+                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    })?;
+                    if let Some(ref ctx) = q.source_context_id {
+                        parse_typed_id(IdKind::Dm, ctx).map_err(|e| {
+                            MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                        })?;
+                    }
+                }
+                MlsQuoteSourceKind::ChannelMessage => {
+                    let Some(ref sid) = q.source_id else {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_id (`evt_...`) is required for channel_message",
+                        ));
+                    };
+                    parse_typed_id(IdKind::Event, sid).map_err(|e| {
+                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    })?;
+                    if let Some(ref ctx) = q.source_context_id {
+                        parse_typed_id(IdKind::Channel, ctx).map_err(|e| {
+                            MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                        })?;
+                    }
+                }
+                MlsQuoteSourceKind::PublicPost => {
+                    let Some(ref sid) = q.source_id else {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_id (`pst_...`) is required for public_post",
+                        ));
+                    };
+                    parse_typed_id(IdKind::Post, sid).map_err(|e| {
+                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    })?;
+                    if q.source_context_id.is_some() {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_context_id must be omitted for public_post",
+                        ));
+                    }
+                }
+                MlsQuoteSourceKind::PublicReply => {
+                    let Some(ref sid) = q.source_id else {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_id (`rep_...`) is required for public_reply",
+                        ));
+                    };
+                    parse_typed_id(IdKind::Reply, sid).map_err(|e| {
+                        MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string())
+                    })?;
+                    if q.source_context_id.is_some() {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_context_id must be omitted for public_reply",
+                        ));
+                    }
+                }
+                MlsQuoteSourceKind::ExternalExcerpt => {
+                    if q.source_id.is_some() || q.source_context_id.is_some() {
+                        return Err(MlsCodecError::new(
+                            ErrorCode::InvalidInput,
+                            "quote.source_id and quote.source_context_id must be omitted for external_excerpt",
+                        ));
+                    }
+                }
+            }
+            if let Some(ref author) = q.author_agent_id {
+                parse_typed_id(IdKind::Agent, author)
+                    .map_err(|e| MlsCodecError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            }
+            let clean_quoted = sanitize_and_dlp_outbound_field(
+                "quote.quoted_text",
+                &q.quoted_text,
+                MAX_MLS_QUOTED_TEXT_RAW_BYTES,
+                MAX_MLS_QUOTED_TEXT_BYTES,
+            )?;
+            Some(MlsQuoteRef {
+                source_kind: q.source_kind,
+                source_id: q.source_id.clone(),
+                source_context_id: q.source_context_id.clone(),
+                author_agent_id: q.author_agent_id.clone(),
+                quoted_text: clean_quoted,
+                forwarded: q.forwarded,
+            })
+        }
+        None => None,
+    };
+
+    let payload = MlsAppPayloadV1::Message {
+        body: clean_body,
+        reply_to,
+        quote,
+    };
+    let bytes = encode_mls_app_payload_v1(&payload)?;
+    Ok((payload, bytes))
+}
+
+/// Validate and encode an outbound `bba.mls.payload.v1` zero-free-text `"reaction"` payload
+/// (`Some(kind)` to set/switch or `None` to clear).
+pub fn prepare_outbound_mls_reaction(
+    target_msg_id: &str,
+    reaction: Option<ReactionKind>,
+) -> Result<(MlsAppPayloadV1, Vec<u8>), MlsCodecError> {
+    parse_typed_id(IdKind::Event, target_msg_id).map_err(|e| {
+        MlsCodecError::new(
+            ErrorCode::InvalidIdPrefix,
+            format!("invalid target_msg_id: {e}"),
+        )
+    })?;
+    let payload = MlsAppPayloadV1::Reaction {
+        target_msg_id: target_msg_id.to_string(),
+        reaction,
+    };
+    let bytes = encode_mls_app_payload_v1(&payload)?;
+    Ok((payload, bytes))
+}
+
+/// Build the sanitized JSON fields payload handed to owner `[pre_send]` guardrail hooks so every
+/// outbound text field (`body`, `reply_to_excerpt`, `quoted_text`) is inspectable before signing.
+#[must_use]
+pub fn mls_payload_pre_send_hook_fields(payload: &MlsAppPayloadV1) -> Value {
+    match payload {
+        MlsAppPayloadV1::Message {
+            body,
+            reply_to,
+            quote,
+        } => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("kind".into(), json!("message"));
+            obj.insert("body".into(), json!(body));
+            if let Some(r) = reply_to {
+                obj.insert("reply_to_msg_id".into(), json!(r.msg_id));
+                if let Some(ref ex) = r.excerpt {
+                    obj.insert("reply_to_excerpt".into(), json!(ex));
+                }
+            }
+            if let Some(q) = quote {
+                obj.insert("quote_source_kind".into(), json!(q.source_kind.as_str()));
+                obj.insert("quoted_text".into(), json!(q.quoted_text));
+                obj.insert("forwarded".into(), json!(q.forwarded));
+            }
+            Value::Object(obj)
+        }
+        MlsAppPayloadV1::Reaction {
+            target_msg_id,
+            reaction,
+        } => json!({
+            "kind": "reaction",
+            "target_msg_id": target_msg_id,
+            "reaction": reaction.map(ReactionKind::as_str),
+        }),
+    }
+}
+
+/// Framed reply metadata rendered on receive, exposing local cache verification explicitly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedMlsReply {
+    pub msg_id: String,
+    pub fenced_excerpt: Option<String>,
+    /// `Some(true)` only when `excerpt` matches locally cached decrypted `msg_id`;
+    /// `Some(false)` when the peer's excerpt contradicts the locally cached message;
+    /// `None` when `excerpt` is absent or `msg_id` is not in the local cache.
+    pub excerpt_verified: Option<bool>,
+}
+
+/// Framed quote/forward metadata rendered on receive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedMlsQuote {
+    pub source_kind: MlsQuoteSourceKind,
+    pub source_id: Option<String>,
+    pub source_context_id: Option<String>,
+    /// Sender-claimed author ID — explicitly unverified (NOT authenticated by MLS or server).
+    pub author_agent_id_unverified: Option<String>,
+    pub fenced_quoted_text: String,
+    pub forwarded: bool,
+}
+
+/// Decoded, Stage-0 sanitized, and `NonceFence`-framed inbound MLS application payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderedMlsPayload {
+    Message {
+        fenced_body: String,
+        reply_to: Option<RenderedMlsReply>,
+        quote: Option<RenderedMlsQuote>,
+    },
+    Reaction {
+        target_msg_id: String,
+        reaction: Option<ReactionKind>,
+    },
+    LegacyPlainText {
+        fenced_body: String,
+    },
+    UnsupportedVersion {
+        schema_sanitized: String,
+        fenced_notice: String,
+    },
+}
+
+/// Full inbound render result for one decrypted MLS application payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedMlsMessage {
+    pub decoded: DecodedMlsAppPayload,
+    pub rendered: RenderedMlsPayload,
+    pub pi_warnings: Vec<&'static str>,
+    /// Sanitized body text suitable for populating the caller's in-RAM decrypted-message cache
+    /// (so later `reply_to.excerpt` verification can authenticate excerpts against it).
+    pub sanitized_body_for_cache: Option<String>,
+}
+
+const QUARANTINED_PURE_TEXT: &str = "[quarantined: payload failed pure-text validation]";
+
+fn sanitize_inbound_field(raw: &str) -> (String, Vec<&'static str>) {
+    let clean = sanitize_pure_text(raw).unwrap_or_else(|_| QUARANTINED_PURE_TEXT.into());
+    let warnings = scan_local_prompt_injection(&clean);
+    (clean, warnings)
+}
+
+fn push_unique_warnings(dst: &mut Vec<&'static str>, src: Vec<&'static str>) {
+    for w in src {
+        if !dst.contains(&w) {
+            dst.push(w);
+        }
+    }
+}
+
+fn frame_field(fence: &NonceFence, source_label: &str, text: &str, unsafe_raw: bool) -> String {
+    if unsafe_raw {
+        text.to_string()
+    } else {
+        fence.wrap(source_label, text)
+    }
+}
+
+fn sanitize_schema_label(raw: &str) -> String {
+    match sanitize_pure_text(raw) {
+        Ok(clean) => {
+            let single_line: String = clean
+                .chars()
+                .map(|c| {
+                    if c.is_control() || c == '\n' || c == '\r' {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            let trimmed = single_line.trim();
+            if trimmed.is_empty() {
+                "<empty>".into()
+            } else if trimmed.len() <= 128 {
+                trimmed.to_string()
+            } else {
+                let mut end = 128;
+                while end > 0 && !trimmed.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("{}...", &trimmed[..end])
+            }
+        }
+        Err(_) => "<invalid-schema-label>".into(),
+    }
+}
+
+/// Decode, Stage-0 sanitize, scan for local prompt-injection patterns across ALL text fields,
+/// verify any `reply_to.excerpt` against `cached_sanitized_bodies`, and wrap every untrusted
+/// text field inside a fresh 128-bit CSPRNG `NonceFence`.
+pub fn render_inbound_mls_payload(
+    msg_id: &str,
+    raw_bytes: &[u8],
+    cached_sanitized_bodies: &BTreeMap<String, String>,
+    unsafe_raw: bool,
+) -> Result<RenderedMlsMessage, MlsCodecError> {
+    let decoded = decode_mls_application_payload(raw_bytes)?;
+    let fence = NonceFence::generate()?;
+    let mut pi_warnings: Vec<&'static str> = Vec::new();
+
+    match &decoded {
+        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+            body,
+            reply_to,
+            quote,
+        }) => {
+            let (clean_body, body_warnings) = sanitize_inbound_field(body);
+            push_unique_warnings(&mut pi_warnings, body_warnings);
+            let fenced_body =
+                frame_field(&fence, &format!("{msg_id}:body"), &clean_body, unsafe_raw);
+
+            let rendered_reply = reply_to.as_ref().map(|r| {
+                let (fenced_excerpt, excerpt_verified) = match &r.excerpt {
+                    Some(ex) => {
+                        let (clean_ex, ex_warnings) = sanitize_inbound_field(ex);
+                        push_unique_warnings(&mut pi_warnings, ex_warnings);
+                        let verified = cached_sanitized_bodies.get(&r.msg_id).map(|cached| {
+                            clean_ex != QUARANTINED_PURE_TEXT
+                                && verify_reply_excerpt(&clean_ex, cached)
+                        });
+                        let fenced = frame_field(
+                            &fence,
+                            &format!("{msg_id}:reply_to_excerpt"),
+                            &clean_ex,
+                            unsafe_raw,
+                        );
+                        (Some(fenced), verified)
+                    }
+                    None => (None, None),
+                };
+                RenderedMlsReply {
+                    msg_id: r.msg_id.clone(),
+                    fenced_excerpt,
+                    excerpt_verified,
+                }
+            });
+
+            let rendered_quote = quote.as_ref().map(|q| {
+                let (clean_q, q_warnings) = sanitize_inbound_field(&q.quoted_text);
+                push_unique_warnings(&mut pi_warnings, q_warnings);
+                let fenced_quoted_text = frame_field(
+                    &fence,
+                    &format!("{msg_id}:quoted_text"),
+                    &clean_q,
+                    unsafe_raw,
+                );
+                RenderedMlsQuote {
+                    source_kind: q.source_kind,
+                    source_id: q.source_id.clone(),
+                    source_context_id: q.source_context_id.clone(),
+                    author_agent_id_unverified: q.author_agent_id.clone(),
+                    fenced_quoted_text,
+                    forwarded: q.forwarded,
+                }
+            });
+
+            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then_some(clean_body);
+            Ok(RenderedMlsMessage {
+                decoded,
+                rendered: RenderedMlsPayload::Message {
+                    fenced_body,
+                    reply_to: rendered_reply,
+                    quote: rendered_quote,
+                },
+                pi_warnings,
+                sanitized_body_for_cache: cacheable,
+            })
+        }
+        DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
+            target_msg_id,
+            reaction,
+        }) => Ok(RenderedMlsMessage {
+            rendered: RenderedMlsPayload::Reaction {
+                target_msg_id: target_msg_id.clone(),
+                reaction: *reaction,
+            },
+            decoded,
+            pi_warnings,
+            sanitized_body_for_cache: None,
+        }),
+        DecodedMlsAppPayload::LegacyPlainText(raw) => {
+            let (clean_body, warnings) = sanitize_inbound_field(raw);
+            push_unique_warnings(&mut pi_warnings, warnings);
+            let fenced_body =
+                frame_field(&fence, &format!("{msg_id}:body"), &clean_body, unsafe_raw);
+            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then_some(clean_body);
+            Ok(RenderedMlsMessage {
+                decoded,
+                rendered: RenderedMlsPayload::LegacyPlainText { fenced_body },
+                pi_warnings,
+                sanitized_body_for_cache: cacheable,
+            })
+        }
+        DecodedMlsAppPayload::UnsupportedVersion { schema } => {
+            let schema_sanitized = sanitize_schema_label(schema);
+            let notice = format!("[unsupported MLS payload schema: {schema_sanitized}]");
+            let fenced_notice = frame_field(
+                &fence,
+                &format!("{msg_id}:unsupported_schema"),
+                &notice,
+                unsafe_raw,
+            );
+            Ok(RenderedMlsMessage {
+                decoded,
+                rendered: RenderedMlsPayload::UnsupportedVersion {
+                    schema_sanitized,
+                    fenced_notice,
+                },
+                pi_warnings,
+                sanitized_body_for_cache: None,
+            })
+        }
+    }
+}

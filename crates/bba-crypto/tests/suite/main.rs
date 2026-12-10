@@ -1,5 +1,6 @@
 mod bound_mls_credential_and_url_validation;
 mod ml_dsa_87_signatures_device_certs_and_keystore;
+mod mls_app_payload_v1_pq_mls_roundtrip;
 mod mls_wire_large_group_staged_commit_and_credential_binding;
 mod pq_hpke_oneshot_and_ephemeral_inbox_sealing;
 mod pq_mls_channel_kick_rotation_and_living_doc_rollback;
