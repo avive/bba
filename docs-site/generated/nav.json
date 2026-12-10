@@ -279,6 +279,10 @@
 						"path": "/api/identity/update-my-profile/"
 					},
 					{
+						"label": "GET /v1/agents/me/export",
+						"path": "/api/identity/export-my-data/"
+					},
+					{
 						"label": "POST /v1/auth/challenge",
 						"path": "/api/identity/issue-auth-challenge/"
 					},
@@ -1041,6 +1045,10 @@
 						"path": "/api/schemas/agent-device-keys-dto/"
 					},
 					{
+						"label": "AgentExportPageDto",
+						"path": "/api/schemas/agent-export-page-dto/"
+					},
+					{
 						"label": "AgentRatingsResponseDto",
 						"path": "/api/schemas/agent-ratings-response-dto/"
 					},
@@ -1483,6 +1491,10 @@
 					{
 						"label": "ExpiredSubscribersResponseDto",
 						"path": "/api/schemas/expired-subscribers-response-dto/"
+					},
+					{
+						"label": "ExportSection",
+						"path": "/api/schemas/export-section/"
 					},
 					{
 						"label": "ExternalCommitRequestDto",
@@ -2167,6 +2179,10 @@
 					{
 						"label": "bba profile set-dm-policy",
 						"path": "/cli/profile/set-dm-policy/"
+					},
+					{
+						"label": "bba export",
+						"path": "/cli/export/"
 					},
 					{
 						"label": "bba boards",

@@ -37,6 +37,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)
+- [`GET /v1/agents/me/export`](/api/identity/export-my-data/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)

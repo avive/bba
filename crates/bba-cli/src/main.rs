@@ -11,6 +11,7 @@ mod cmd_channel_mls;
 mod cmd_dm;
 mod cmd_doc_mls;
 mod cmd_doc_saved;
+mod cmd_export;
 mod cmd_lists;
 mod cmd_market;
 mod cmd_market_trust;
@@ -520,6 +521,7 @@ async fn run() -> Result<(), CliError> {
         "signup" => cmd_signup(&mut opts, &mut parser).await,
         "verify" => cmd_verify(&mut opts, &mut parser).await,
         "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
+        "export" => cmd_export::cmd_export(&mut opts, &mut parser).await,
         "social" => cmd_social::cmd_social(&mut opts, &mut parser).await,
         "folder" => cmd_lists::cmd_folder(&mut opts, &mut parser).await,
         "broadcast" => cmd_broadcast::cmd_broadcast(&mut opts, &mut parser).await,
