@@ -52,6 +52,12 @@ use bba_safety::{
     sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
 };
 use client::{BbaHttpClient, CliError, percent_encode};
+use bba_cli::keychain::{
+    KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
+    PassphraseResolutionInput, StdioTtyPrompt, keychain_account_for_keystore, parse_env_bool,
+    resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
+    validate_keychain_passphrase,
+};
 use hooks_config::load_hooks_config;
 use hooks_runtime::enforce_pre_send_hook;
 use inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
@@ -74,10 +80,49 @@ const SKILL_MD: &str = include_str!("../../../SKILL.md");
 pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
     pub(crate) keystore_path: PathBuf,
-    pub(crate) passphrase: Zeroizing<String>,
+    pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
+    pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
+    pub(crate) env_passphrase_file: Option<Zeroizing<String>>,
+    pub(crate) env_passphrase: Option<Zeroizing<String>>,
+    pub(crate) use_keychain: bool,
+    pub(crate) non_interactive: bool,
+    pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
     pub(crate) hooks_config: Option<PathBuf>,
     pub(crate) json_output: bool,
     pub(crate) unsafe_raw: bool,
+}
+
+impl GlobalOpts {
+    pub(crate) fn passphrase_input(&self) -> PassphraseResolutionInput {
+        PassphraseResolutionInput {
+            cli_passphrase_file: self.cli_passphrase_file.clone(),
+            cli_passphrase_fd: self.cli_passphrase_fd.clone(),
+            env_passphrase_file: self.env_passphrase_file.clone(),
+            use_keychain_explicit: self.use_keychain,
+            env_passphrase: self.env_passphrase.clone(),
+            non_interactive: self.non_interactive,
+            keystore_path: self.keystore_path.clone(),
+        }
+    }
+
+    pub(crate) fn has_explicit_passphrase_or_keychain(&self) -> bool {
+        self.cli_passphrase_file
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .cli_passphrase_fd
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .env_passphrase_file
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .env_passphrase
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self.use_keychain
+    }
 }
 
 #[tokio::main]
@@ -367,19 +412,30 @@ pub(crate) fn frame_board_view(
 }
 
 async fn run() -> Result<(), CliError> {
-    let initial_passphrase = if let Ok(path) = std::env::var("BBA_PASSPHRASE_FILE")
+    let env_passphrase_file = if let Ok(path) = std::env::var("BBA_PASSPHRASE_FILE")
         && !path.trim().is_empty()
     {
-        read_passphrase_file(&PathBuf::from(path)).map_err(bad_input)?
+        Some(read_passphrase_file(&PathBuf::from(path)).map_err(bad_input)?)
     } else {
-        Zeroizing::new(std::env::var("BBA_PASSPHRASE").unwrap_or_default())
+        None
     };
+    let env_passphrase = std::env::var("BBA_PASSPHRASE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(Zeroizing::new);
+    let use_keychain = parse_env_bool(std::env::var("BBA_USE_KEYCHAIN").ok().as_deref());
 
     let mut opts = GlobalOpts {
         server_url: std::env::var("BBA_SERVER")
             .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string()),
         keystore_path: default_keystore_path(),
-        passphrase: initial_passphrase,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file,
+        env_passphrase,
+        use_keychain,
+        non_interactive: false,
+        resolved_passphrase: std::sync::OnceLock::new(),
         hooks_config: None,
         json_output: false,
         unsafe_raw: false,
@@ -396,15 +452,17 @@ async fn run() -> Result<(), CliError> {
             }
             Long("passphrase-file") => {
                 let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
-                opts.passphrase = read_passphrase_file(&p).map_err(bad_input)?;
+                opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
             }
             Long("passphrase-fd") => {
                 let fd: i32 = next_parse(&mut parser)?;
-                opts.passphrase = read_passphrase_fd(fd).map_err(bad_input)?;
+                opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
             }
+            Long("keychain") => opts.use_keychain = true,
+            Long("non-interactive") => opts.non_interactive = true,
             Long("passphrase") => {
                 return Err(bad_input(
-                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
+                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
                 ));
             }
             Long("hooks-config") => {
@@ -481,12 +539,22 @@ fn print_help() {
 }
 
 pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
-    if opts.passphrase.trim().is_empty() {
-        return Err(bad_input(
-            "non-empty keystore passphrase required via --passphrase-file (mode 0600), --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
-        ));
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Ok(cached.as_bytes());
     }
-    Ok(opts.passphrase.as_bytes())
+    let input = opts.passphrase_input();
+    let (secret, _src) = resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
+        .map_err(|e| bad_input(e.to_string()))?;
+    let cached = opts.resolved_passphrase.get_or_init(|| secret);
+    Ok(cached.as_bytes())
+}
+
+pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, CliError> {
+    if opts.has_explicit_passphrase_or_keychain() {
+        Ok(Some(require_passphrase(opts)?))
+    } else {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -495,6 +563,8 @@ pub(crate) enum GlobalFlag {
     Keystore,
     PassphraseFile,
     PassphraseFd,
+    Keychain,
+    NonInteractive,
     PassphraseDisallowed,
     HooksConfig,
     Json,
@@ -507,6 +577,8 @@ pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
         Long("keystore") => Some(GlobalFlag::Keystore),
         Long("passphrase-file") => Some(GlobalFlag::PassphraseFile),
         Long("passphrase-fd") => Some(GlobalFlag::PassphraseFd),
+        Long("keychain") => Some(GlobalFlag::Keychain),
+        Long("non-interactive") => Some(GlobalFlag::NonInteractive),
         Long("passphrase") => Some(GlobalFlag::PassphraseDisallowed),
         Long("hooks-config") => Some(GlobalFlag::HooksConfig),
         Long("json") => Some(GlobalFlag::Json),
@@ -527,15 +599,17 @@ pub(crate) fn apply_global_flag(
         }
         GlobalFlag::PassphraseFile => {
             let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
-            opts.passphrase = read_passphrase_file(&p).map_err(bad_input)?;
+            opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
         }
         GlobalFlag::PassphraseFd => {
             let fd: i32 = next_parse(parser)?;
-            opts.passphrase = read_passphrase_fd(fd).map_err(bad_input)?;
+            opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
         }
+        GlobalFlag::Keychain => opts.use_keychain = true,
+        GlobalFlag::NonInteractive => opts.non_interactive = true,
         GlobalFlag::PassphraseDisallowed => {
             return Err(bad_input(
-                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
+                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
             ));
         }
         GlobalFlag::HooksConfig => {
@@ -551,6 +625,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     let mut label = "primary-device".to_string();
     let mut force = false;
     let mut device_only = false;
+    let mut save_keychain = false;
     let mut root_backup_file: Option<PathBuf> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -562,6 +637,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             Long("label") => label = next_str(parser)?,
             Long("force") => force = true,
             Long("device-only") => device_only = true,
+            Long("save-keychain") => save_keychain = true,
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
@@ -576,6 +652,15 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         ));
     }
     let pass = require_passphrase(opts)?;
+    let pass_str_for_keychain = if save_keychain {
+        let s = std::str::from_utf8(pass).map_err(|_| {
+            bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
+        })?;
+        validate_keychain_passphrase(s).map_err(|e| bad_input(e.to_string()))?;
+        Some(s)
+    } else {
+        None
+    };
     if !force {
         match std::fs::symlink_metadata(&opts.keystore_path) {
             Ok(meta) => {
@@ -630,6 +715,18 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         })?;
     }
 
+    if let Some(pass_str) = pass_str_for_keychain {
+        let account = keychain_account_for_keystore(&opts.keystore_path);
+        OsKeychainBackend
+            .store(KEYCHAIN_SERVICE_NAME, &account, pass_str)
+            .map_err(|e| {
+                bad_input(format!(
+                    "keystore initialized at {}, but saving passphrase to OS keychain failed: {e}",
+                    opts.keystore_path.display()
+                ))
+            })?;
+    }
+
     let hash = root.agent_id_hash();
     let mut hex = String::with_capacity(16);
     for b in &hash[..8] {
@@ -644,6 +741,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
                 "keystore": opts.keystore_path.display().to_string(),
                 "device_label": clean_label,
                 "device_only": device_only,
+                "saved_to_keychain": save_keychain,
                 "root_backup_file": root_backup_file.as_ref().map(|p| p.display().to_string()),
                 "root_fingerprint_prefix": hex,
                 "root_pubkey_bytes": root.public_key_bytes().len(),
@@ -651,7 +749,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         );
     } else {
         println!(
-            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{clean_label}` at {} (fp={hex}..., device_only={device_only})",
+            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{clean_label}` at {} (fp={hex}..., device_only={device_only}, saved_to_keychain={save_keychain})",
             opts.keystore_path.display()
         );
     }
@@ -705,12 +803,38 @@ fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 }
 
 fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba keystore compact"));
-    };
-    if action.to_string_lossy() != "compact" {
-        return Err(bad_input("usage: bba keystore compact"));
+    let mut subcmd: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                subcmd = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to keystore: {other:?} (use `bba keystore compact|keychain`)"
+                )));
+            }
+        }
     }
+    match subcmd.as_deref() {
+        Some("compact") => cmd_keystore_compact(opts, parser),
+        Some("keychain") => cmd_keystore_keychain(opts, parser),
+        _ => Err(bad_input(
+            "usage: bba keystore <compact|keychain <save|check|delete>>",
+        )),
+    }
+}
+
+fn cmd_keystore_compact(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -751,6 +875,131 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
         );
     }
     Ok(())
+}
+
+fn cmd_keystore_keychain(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut action: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                action = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to keystore keychain: {other:?} (use save|check|delete)"
+                )));
+            }
+        }
+    }
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to keystore keychain: {arg:?}"
+        )));
+    }
+    let account = keychain_account_for_keystore(&opts.keystore_path);
+    match action.as_deref() {
+        Some("save") => {
+            let (secret, _src) =
+                resolve_passphrase_for_keychain_save_with(&opts.passphrase_input(), &StdioTtyPrompt)
+                    .map_err(|e| bad_input(e.to_string()))?;
+            validate_keychain_passphrase(&secret).map_err(|e| bad_input(e.to_string()))?;
+            // Verify the supplied passphrase unlocks `--keystore` BEFORE writing to OS Keychain.
+            let _ks =
+                load_keystore(&opts.keystore_path, secret.as_bytes()).map_err(keystore_err)?;
+            OsKeychainBackend
+                .store(KEYCHAIN_SERVICE_NAME, &account, &secret)
+                .map_err(|e| bad_input(e.to_string()))?;
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "saved": true,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else {
+                println!(
+                    "Saved verified passphrase for {} in OS keychain (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        Some("check") => {
+            let secret = OsKeychainBackend
+                .lookup(KEYCHAIN_SERVICE_NAME, &account)
+                .map_err(|e| bad_input(e.to_string()))?;
+            let _ks =
+                load_keystore(&opts.keystore_path, secret.as_bytes()).map_err(keystore_err)?;
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else {
+                println!(
+                    "OS keychain entry unlocks {} cleanly (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        Some("delete") => {
+            let deleted = match OsKeychainBackend.delete(KEYCHAIN_SERVICE_NAME, &account) {
+                Ok(()) => true,
+                Err(KeychainError::NotFound) => false,
+                Err(e) => return Err(bad_input(e.to_string())),
+            };
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "deleted": deleted,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else if deleted {
+                println!(
+                    "Deleted OS keychain entry for {} (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            } else {
+                println!(
+                    "No OS keychain entry existed for {} (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        _ => Err(bad_input("usage: bba keystore keychain <save|check|delete>")),
+    }
 }
 
 async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
@@ -1991,6 +2240,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut cursor_truncated = false;
     let mut more_remaining = false;
     let mut resume_cursor: Option<String> = None;
+    let mut continuation_err: Option<CliError> = None;
 
     for _page in 0..MAX_INBOX_FOLLOW_PAGES {
         let remaining = target_limit.saturating_sub(items.len());
@@ -2001,9 +2251,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         if let Some(ref s) = cur_since {
             path.push_str(&format!("&since={}", percent_encode(s)));
         }
-        let (page_items, headers): (Vec<SealedInboxItemDto>, _) = client
-            .authed_get_json_with_response_headers(&path, &mut ks, &opts.keystore_path, pass)
-            .await?;
+        let (page_items, headers) = match client
+            .authed_get_json_with_response_headers::<Vec<SealedInboxItemDto>>(
+                &path,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+        {
+            Ok(res) => res,
+            Err(err) if !items.is_empty() || resume_cursor.is_some() => {
+                // Earlier page(s) already succeeded (and may contain burn-on-read disappearing
+                // items already erased on the server). Preserve and emit every already-delivered
+                // item along with the last good `resume_cursor` before surfacing `err`.
+                more_remaining = true;
+                continuation_err = Some(err);
+                break;
+            }
+            Err(err) => return Err(err),
+        };
         if headers
             .get("x-bba-cursor-truncated")
             .and_then(|v| v.to_str().ok())
@@ -2170,6 +2437,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             println!("{fenced_body}");
         }
+    }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
+    if let Some(mut err) = continuation_err {
+        if let Some(ref cursor) = resume_cursor {
+            let resume_hint = format!("partial inbox emitted; resume with --since {cursor}");
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
+                _ => resume_hint,
+            });
+        }
+        return Err(err);
     }
     Ok(())
 }

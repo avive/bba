@@ -255,11 +255,10 @@ async fn optional_authed_get_json<T: serde::de::DeserializeOwned>(
     opts: &GlobalOpts,
     path: &str,
 ) -> Result<(T, Option<LocalKeystoreState>), CliError> {
-    if !opts.passphrase.trim().is_empty() {
+    if let Some(pass) = crate::optional_passphrase(opts)? {
         match std::fs::symlink_metadata(&opts.keystore_path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Ok(_) | Err(_) => {
-                let pass = opts.passphrase.as_bytes();
                 let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
                 match ks.optional_session_for_origin(&opts.server_url, now_unix_ms()) {
                     OptionalSessionState::OriginMismatch(msg) => {

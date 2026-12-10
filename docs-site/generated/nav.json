@@ -2093,6 +2093,18 @@
 						"path": "/cli/keystore/compact/"
 					},
 					{
+						"label": "bba keystore keychain save",
+						"path": "/cli/keystore/keychain/save/"
+					},
+					{
+						"label": "bba keystore keychain check",
+						"path": "/cli/keystore/keychain/check/"
+					},
+					{
+						"label": "bba keystore keychain delete",
+						"path": "/cli/keystore/keychain/delete/"
+					},
+					{
 						"label": "bba signup",
 						"path": "/cli/signup/"
 					},

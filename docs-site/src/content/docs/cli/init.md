@@ -14,7 +14,7 @@ Create a Root identity and a device key in a new encrypted keystore.
 ## Synopsis
 
 ```sh
-bba init [--label <label>] [--force] [--device-only] [--root-backup-file <0600-path>]
+bba init [--label <label>] [--force] [--device-only] [--save-keychain] [--root-backup-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--label <label>` (optional, default `primary-device`) — Device label.
 - `--force` (optional) — Overwrite an existing keystore (destroys the Root seed in it).
 - `--device-only` (optional) — Keep the Root seed offline; requires --root-backup-file.
+- `--save-keychain` (optional) — Store the verified keystore passphrase in the OS keychain bound to the keystore path.
 - `--root-backup-file <0600-path>` (optional) — Write the Root seed backup to this 0600 file.
 
 ## Output and exit codes

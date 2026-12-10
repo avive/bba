@@ -1,0 +1,475 @@
+//! Unit and CLI contract tests for OS Keychain passphrase integration:
+//! - Exact 6-step passphrase resolution precedence (`--passphrase-file` > `--passphrase-fd` >
+//!   `BBA_PASSPHRASE_FILE` > explicit `--keychain`/`BBA_USE_KEYCHAIN=1` > `BBA_PASSPHRASE` >
+//!   automatic OS Keychain fallback > interactive TTY prompt).
+//! - Per-keystore canonical-path account isolation (`keystore:<16hex>`).
+//! - Zero passphrase on process argv, stdout, or stderr (macOS `-i` `-X <hex>` stdin builder and
+//!   Linux `secret-tool` stdin argv builder).
+//! - Verification against `--keystore` BEFORE saving to keychain (`bba keystore keychain save`
+//!   rejects wrong passphrase exit 3 without touching keychain).
+//! - Clean fail-closed exit 2 with actionable hint when headless keychain is unavailable, and
+//!   preserved `--passphrase` argv refusal.
+
+use bba_cli::keychain::{
+    KEYCHAIN_SERVICE_NAME, KeychainBackend, KeychainError, PassphraseResolutionInput,
+    PassphraseSource, TtyPassphrasePrompt, build_linux_secret_tool_store_args,
+    build_macos_security_store_stdin, keychain_account_for_keystore, parse_env_bool,
+    resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
+    validate_keychain_passphrase,
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
+
+#[allow(clippy::expect_used, reason = "test temp dir helper")]
+fn temp_dir(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("bba-kc-{label}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+struct MockKeychain {
+    entries: RefCell<HashMap<(String, String), String>>,
+    unavailable_msg: Option<String>,
+    lookup_calls: RefCell<usize>,
+}
+
+impl MockKeychain {
+    fn new() -> Self {
+        Self {
+            entries: RefCell::new(HashMap::new()),
+            unavailable_msg: None,
+            lookup_calls: RefCell::new(0),
+        }
+    }
+
+    fn unavailable(msg: &str) -> Self {
+        Self {
+            entries: RefCell::new(HashMap::new()),
+            unavailable_msg: Some(msg.to_string()),
+            lookup_calls: RefCell::new(0),
+        }
+    }
+}
+
+impl KeychainBackend for MockKeychain {
+    fn store(&self, service: &str, account: &str, passphrase: &str) -> Result<(), KeychainError> {
+        if let Some(ref msg) = self.unavailable_msg {
+            return Err(KeychainError::Unavailable(msg.clone()));
+        }
+        validate_keychain_passphrase(passphrase)?;
+        self.entries.borrow_mut().insert(
+            (service.to_string(), account.to_string()),
+            passphrase.to_string(),
+        );
+        Ok(())
+    }
+
+    fn lookup(&self, service: &str, account: &str) -> Result<Zeroizing<String>, KeychainError> {
+        *self.lookup_calls.borrow_mut() += 1;
+        if let Some(ref msg) = self.unavailable_msg {
+            return Err(KeychainError::Unavailable(msg.clone()));
+        }
+        self.entries
+            .borrow()
+            .get(&(service.to_string(), account.to_string()))
+            .cloned()
+            .map(Zeroizing::new)
+            .ok_or(KeychainError::NotFound)
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainError> {
+        if let Some(ref msg) = self.unavailable_msg {
+            return Err(KeychainError::Unavailable(msg.clone()));
+        }
+        if self
+            .entries
+            .borrow_mut()
+            .remove(&(service.to_string(), account.to_string()))
+            .is_some()
+        {
+            Ok(())
+        } else {
+            Err(KeychainError::NotFound)
+        }
+    }
+}
+
+struct MockTty {
+    tty: bool,
+    answer: Option<String>,
+}
+
+impl TtyPassphrasePrompt for MockTty {
+    fn is_tty(&self) -> bool {
+        self.tty
+    }
+
+    fn prompt(&self, _label: &str) -> Result<Zeroizing<String>, KeychainError> {
+        self.answer
+            .clone()
+            .map(Zeroizing::new)
+            .ok_or_else(|| KeychainError::Unavailable("no tty input".into()))
+    }
+}
+
+#[test]
+fn passphrase_six_step_precedence_and_fail_closed_keychain_resolution() {
+    let dir = temp_dir("precedence");
+    let ks_a = dir.join("ks-a.json");
+    let ks_b = dir.join("ks-b.json");
+    fs::write(&ks_a, b"{}").expect("write a");
+    fs::write(&ks_b, b"{}").expect("write b");
+
+    // Per-keystore-path account isolation: distinct paths yield distinct accounts, while
+    // pre-creation parent-canonicalized path matches post-creation canonicalized path!
+    let pre_init_path = dir.join("ks-new.json");
+    let acc_pre = keychain_account_for_keystore(&pre_init_path);
+    fs::write(&pre_init_path, b"{}").expect("create ks-new");
+    let acc_post = keychain_account_for_keystore(&pre_init_path);
+    assert_eq!(
+        acc_pre, acc_post,
+        "pre-init and post-init account keys must match"
+    );
+    let acc_a = keychain_account_for_keystore(&ks_a);
+    let acc_b = keychain_account_for_keystore(&ks_b);
+    assert!(acc_a.starts_with("keystore:") && acc_a.len() == "keystore:".len() + 16);
+    assert_ne!(
+        acc_a, acc_b,
+        "distinct keystore paths must not collide in keychain"
+    );
+
+    let kc = MockKeychain::new();
+    kc.store(KEYCHAIN_SERVICE_NAME, &acc_a, "from-keychain-a")
+        .expect("store a");
+    kc.store(KEYCHAIN_SERVICE_NAME, &acc_b, "from-keychain-b")
+        .expect("store b");
+    let tty = MockTty {
+        tty: true,
+        answer: Some("from-tty".into()),
+    };
+
+    // Step 1 beats Steps 2..6.
+    let (p1, s1) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            cli_passphrase_file: Some(Zeroizing::new("from-cli-file".into())),
+            cli_passphrase_fd: Some(Zeroizing::new("from-cli-fd".into())),
+            env_passphrase_file: Some(Zeroizing::new("from-env-file".into())),
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            non_interactive: false,
+            keystore_path: ks_a.clone(),
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 1");
+    assert_eq!(p1.as_str(), "from-cli-file");
+    assert_eq!(s1, PassphraseSource::CliPassphraseFile);
+    assert_eq!(
+        *kc.lookup_calls.borrow(),
+        0,
+        "step 1 must not query keychain"
+    );
+
+    // Step 2 beats Steps 3..6.
+    let (p2, s2) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            cli_passphrase_fd: Some(Zeroizing::new("from-cli-fd".into())),
+            env_passphrase_file: Some(Zeroizing::new("from-env-file".into())),
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 2");
+    assert_eq!(p2.as_str(), "from-cli-fd");
+    assert_eq!(s2, PassphraseSource::CliPassphraseFd);
+
+    // Step 3 beats Steps 4..6.
+    let (p3, s3) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            env_passphrase_file: Some(Zeroizing::new("from-env-file".into())),
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 3");
+    assert_eq!(p3.as_str(), "from-env-file");
+    assert_eq!(s3, PassphraseSource::EnvPassphraseFile);
+
+    // Step 4 (explicit `--keychain` / `BBA_USE_KEYCHAIN=1`) beats Step 5 (`BBA_PASSPHRASE`)!
+    let (p4, s4) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 4 explicit keychain");
+    assert_eq!(p4.as_str(), "from-keychain-a");
+    assert_eq!(s4, PassphraseSource::OsKeychain);
+
+    // Explicit `--keychain` fails closed when headless keychain is unavailable (does NOT silently
+    // fall back to `BBA_PASSPHRASE` or TTY).
+    let headless_kc = MockKeychain::unavailable(
+        "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>",
+    );
+    let err_explicit = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &headless_kc,
+        &tty,
+    )
+    .expect_err("explicit --keychain must fail closed when unavailable");
+    assert!(err_explicit.to_string().contains("--passphrase-file"));
+
+    // Step 5 (`BBA_PASSPHRASE`) is used without querying keychain when `--keychain` is unset.
+    let lookups_before = *kc.lookup_calls.borrow();
+    let (p5, s5) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            env_passphrase: Some(Zeroizing::new("from-env".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 5 env");
+    assert_eq!(p5.as_str(), "from-env");
+    assert_eq!(s5, PassphraseSource::EnvPassphrase);
+    assert_eq!(
+        *kc.lookup_calls.borrow(),
+        lookups_before,
+        "BBA_PASSPHRASE should avoid unnecessary keychain subprocesses when --keychain is unset"
+    );
+
+    // Step 4 automatic fallback when 1..3 and `BBA_PASSPHRASE` are all unset: isolates ks_b!
+    let (p_fb, s_fb) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            keystore_path: ks_b.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("fallback keychain");
+    assert_eq!(p_fb.as_str(), "from-keychain-b");
+    assert_eq!(s_fb, PassphraseSource::OsKeychain);
+
+    // Step 6 interactive TTY prompt when keychain has no entry and `--non-interactive` is false.
+    let ks_empty = dir.join("ks-empty.json");
+    let (p6, s6) = resolve_passphrase_with(
+        &PassphraseResolutionInput {
+            keystore_path: ks_empty.clone(),
+            ..Default::default()
+        },
+        &kc,
+        &tty,
+    )
+    .expect("step 6 tty");
+    assert_eq!(p6.as_str(), "from-tty");
+    assert_eq!(s6, PassphraseSource::TtyPrompt);
+
+    // `--non-interactive` disables Step 6 TTY prompt and fails closed.
+    assert!(
+        resolve_passphrase_with(
+            &PassphraseResolutionInput {
+                non_interactive: true,
+                keystore_path: ks_empty.clone(),
+                ..Default::default()
+            },
+            &kc,
+            &tty,
+        )
+        .is_err()
+    );
+
+    // `keychain save` source resolver skips OS Keychain and uses non-keychain sources cleanly.
+    let (psave, ssave) = resolve_passphrase_for_keychain_save_with(
+        &PassphraseResolutionInput {
+            use_keychain_explicit: true,
+            env_passphrase: Some(Zeroizing::new("save-me".into())),
+            keystore_path: ks_a.clone(),
+            ..Default::default()
+        },
+        &tty,
+    )
+    .expect("resolve save");
+    assert_eq!(psave.as_str(), "save-me");
+    assert_eq!(ssave, PassphraseSource::EnvPassphrase);
+
+    assert!(parse_env_bool(Some("1")));
+    assert!(parse_env_bool(Some("TRUE")));
+    assert!(!parse_env_bool(Some("0")));
+    assert!(!parse_env_bool(None));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keychain_command_builders_keep_secrets_off_argv_and_reject_control_chars() {
+    let secret = r#"pass "with quotes" & \backslash & spaces!"#;
+    let macos_stdin = build_macos_security_store_stdin(
+        KEYCHAIN_SERVICE_NAME,
+        "keystore:0123456789abcdef",
+        secret,
+    )
+    .expect("macos stdin script");
+    assert!(
+        macos_stdin.starts_with(
+            "add-generic-password -U -s bba-cli-keystore -a keystore:0123456789abcdef -X "
+        ),
+        "macOS batch script must use hex -X over stdin"
+    );
+    assert!(
+        !macos_stdin.contains(secret),
+        "hex -X encoding must not embed raw quotes/spaces that could split batch commands"
+    );
+    assert!(
+        build_macos_security_store_stdin(
+            KEYCHAIN_SERVICE_NAME,
+            "keystore:0123456789abcdef",
+            "line1\nline2",
+        )
+        .is_err(),
+        "newline in passphrase must be rejected"
+    );
+    assert!(
+        build_macos_security_store_stdin(
+            KEYCHAIN_SERVICE_NAME,
+            "keystore:0123456789abcdef",
+            "has\0nul",
+        )
+        .is_err(),
+        "NUL in passphrase must be rejected"
+    );
+
+    let linux_args =
+        build_linux_secret_tool_store_args(KEYCHAIN_SERVICE_NAME, "keystore:0123456789abcdef");
+    assert!(
+        !linux_args.iter().any(|a| a.contains(secret)),
+        "Linux secret-tool argv must never contain the passphrase"
+    );
+}
+
+#[test]
+fn cli_keychain_save_verifies_keystore_before_storing_and_never_leaks_passphrase() {
+    let dir = temp_dir("cli-bin");
+    let ks_path = dir.join("keystore.json");
+    let right_pass = "super-secret-right-passphrase-2026";
+    let wrong_pass = "wrong-passphrase-must-exit-3";
+
+    // 1. `--passphrase` on argv remains unconditionally rejected with exit code 2.
+    let argv_refuse = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "init",
+            "--keystore",
+            ks_path.to_str().expect("path"),
+            "--passphrase",
+            right_pass,
+        ])
+        .output()
+        .expect("run bba init --passphrase");
+    assert_eq!(argv_refuse.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&argv_refuse.stderr).contains(right_pass));
+
+    // 2. Initialize a real encrypted keystore without touching host keychain.
+    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_PASSPHRASE", right_pass)
+        .args([
+            "init",
+            "--keystore",
+            ks_path.to_str().expect("path"),
+            "--json",
+        ])
+        .output()
+        .expect("run bba init");
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let init_json: serde_json::Value = serde_json::from_slice(&init_out.stdout).expect("init json");
+    assert_eq!(init_json["saved_to_keychain"], false);
+    assert!(!String::from_utf8_lossy(&init_out.stdout).contains(right_pass));
+
+    // 3. `bba keystore keychain save` with WRONG passphrase fails closed with exit code 3
+    //    BEFORE ever calling the OS keychain backend, and never leaks the passphrase!
+    let wrong_save = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_PASSPHRASE", wrong_pass)
+        .args([
+            "keystore",
+            "keychain",
+            "save",
+            "--keystore",
+            ks_path.to_str().expect("path"),
+            "--non-interactive",
+        ])
+        .output()
+        .expect("run keychain save wrong pass");
+    assert_eq!(
+        wrong_save.status.code(),
+        Some(3),
+        "wrong passphrase on `keystore keychain save` must fail with keystore exit code 3 before touching keychain: {}",
+        String::from_utf8_lossy(&wrong_save.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&wrong_save.stderr).contains(wrong_pass));
+    assert!(!String::from_utf8_lossy(&wrong_save.stdout).contains(wrong_pass));
+
+    // 4. `bba keystore keychain check` on an unsaved temp keystore path fails cleanly with exit 2
+    //    (not found / unavailable) without printing any secret.
+    let check_missing = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .args([
+            "keystore",
+            "keychain",
+            "check",
+            "--keystore",
+            ks_path.to_str().expect("path"),
+            "--non-interactive",
+        ])
+        .output()
+        .expect("run keychain check");
+    assert_eq!(
+        check_missing.status.code(),
+        Some(2),
+        "missing keychain entry must fail closed exit 2: {}",
+        String::from_utf8_lossy(&check_missing.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

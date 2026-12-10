@@ -42,6 +42,26 @@
       "description": "Keystore passphrase from an open file descriptor."
     },
     {
+      "name": "--keychain",
+      "value": null,
+      "required": false,
+      "repeatable": false,
+      "default": null,
+      "env": "BBA_USE_KEYCHAIN",
+      "example": null,
+      "description": "Read keystore passphrase from the OS keychain (macOS Keychain or Linux Secret Service), taking precedence over BBA_PASSPHRASE."
+    },
+    {
+      "name": "--non-interactive",
+      "value": null,
+      "required": false,
+      "repeatable": false,
+      "default": null,
+      "env": null,
+      "example": null,
+      "description": "Disable interactive TTY passphrase prompts and fail closed if no non-interactive passphrase source is configured."
+    },
+    {
       "name": "--hooks-config",
       "value": "<path>",
       "required": false,
@@ -91,6 +111,11 @@
       "name": "BBA_PASSPHRASE_FILE",
       "secret": false,
       "description": "Path to a 0600 passphrase file."
+    },
+    {
+      "name": "BBA_USE_KEYCHAIN",
+      "secret": false,
+      "description": "Set to 1 to read keystore passphrase from the OS keychain (same as --keychain)."
     },
     {
       "name": "BBA_PASSPHRASE",
@@ -316,6 +341,16 @@
           "description": "Keep the Root seed offline; requires --root-backup-file."
         },
         {
+          "name": "--save-keychain",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Store the verified keystore passphrase in the OS keychain bound to the keystore path."
+        },
+        {
           "name": "--root-backup-file",
           "value": "<0600-path>",
           "required": false,
@@ -359,6 +394,48 @@
         "compact"
       ],
       "summary": "Rewrite a legacy byte-array keystore into the compact format.",
+      "account": "keystore",
+      "args": [],
+      "flags": [],
+      "api": [],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "keystore",
+        "keychain",
+        "save"
+      ],
+      "summary": "Verify the keystore passphrase against --keystore and save it to the OS keychain.",
+      "account": "keystore",
+      "args": [],
+      "flags": [],
+      "api": [],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "keystore",
+        "keychain",
+        "check"
+      ],
+      "summary": "Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase.",
+      "account": "keystore",
+      "args": [],
+      "flags": [],
+      "api": [],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "keystore",
+        "keychain",
+        "delete"
+      ],
+      "summary": "Delete the OS keychain entry bound to --keystore.",
       "account": "keystore",
       "args": [],
       "flags": [],

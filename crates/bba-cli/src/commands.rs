@@ -172,6 +172,17 @@ pub const GLOBAL_FLAGS: &[FlagSpec] = &[
         "Keystore passphrase from an open file descriptor.",
     ),
     with_env(
+        switch(
+            "--keychain",
+            "Read keystore passphrase from the OS keychain (macOS Keychain or Linux Secret Service), taking precedence over BBA_PASSPHRASE.",
+        ),
+        "BBA_USE_KEYCHAIN",
+    ),
+    switch(
+        "--non-interactive",
+        "Disable interactive TTY passphrase prompts and fail closed if no non-interactive passphrase source is configured.",
+    ),
+    with_env(
         flag(
             "--hooks-config",
             Some("<path>"),
@@ -204,6 +215,11 @@ pub const ENVIRONMENT: &[EnvSpec] = &[
         name: "BBA_PASSPHRASE_FILE",
         secret: false,
         description: "Path to a 0600 passphrase file.",
+    },
+    EnvSpec {
+        name: "BBA_USE_KEYCHAIN",
+        secret: false,
+        description: "Set to 1 to read keystore passphrase from the OS keychain (same as --keychain).",
     },
     EnvSpec {
         name: "BBA_PASSPHRASE",
@@ -330,6 +346,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--device-only",
                 "Keep the Root seed offline; requires --root-backup-file.",
             ),
+            switch(
+                "--save-keychain",
+                "Store the verified keystore passphrase in the OS keychain bound to the keystore path.",
+            ),
             flag(
                 "--root-backup-file",
                 Some("<0600-path>"),
@@ -351,6 +371,30 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd(
         &["keystore", "compact"],
         "Rewrite a legacy byte-array keystore into the compact format.",
+        AccountNeed::Keystore,
+        &[],
+        &[],
+        &[],
+    ),
+    cmd(
+        &["keystore", "keychain", "save"],
+        "Verify the keystore passphrase against --keystore and save it to the OS keychain.",
+        AccountNeed::Keystore,
+        &[],
+        &[],
+        &[],
+    ),
+    cmd(
+        &["keystore", "keychain", "check"],
+        "Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase.",
+        AccountNeed::Keystore,
+        &[],
+        &[],
+        &[],
+    ),
+    cmd(
+        &["keystore", "keychain", "delete"],
+        "Delete the OS keychain entry bound to --keystore.",
         AccountNeed::Keystore,
         &[],
         &[],

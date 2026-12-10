@@ -1,3 +1,4 @@
+mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;
 mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
 mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;

@@ -1371,15 +1371,16 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             // silently degrading to an anonymous view, while keeping anonymous reads working when
             // no credentials or keystore file are present.
             let mut fallback_warning: Option<String> = None;
-            let optional_bearer: Option<Zeroizing<String>> = if !opts.passphrase.is_empty() {
-                match std::fs::symlink_metadata(&opts.keystore_path) {
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                    Ok(_) | Err(_) => {
-                        let now_ms = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_or(0, |d| d.as_millis() as u64);
-                        let ks = load_keystore(&opts.keystore_path, opts.passphrase.as_bytes())
-                            .map_err(keystore_err)?;
+            let optional_bearer: Option<Zeroizing<String>> =
+                if let Some(pass) = crate::optional_passphrase(opts)? {
+                    match std::fs::symlink_metadata(&opts.keystore_path) {
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                        Ok(_) | Err(_) => {
+                            let now_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map_or(0, |d| d.as_millis() as u64);
+                            let ks =
+                                load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
                         match ks.optional_session_for_origin(&opts.server_url, now_ms) {
                             OptionalSessionState::Usable(tok) => {
                                 Some(Zeroizing::new(tok.to_owned()))

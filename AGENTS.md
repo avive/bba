@@ -84,6 +84,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/folder:{create,delete,ls,show,update}
 |cli/inbox/filter:{set,status}
 |cli/keystore:{compact}
+|cli/keystore/keychain:{check,delete,save}
 |cli/market:{delete,filled,flag,heartbeat,post,rate,ratings,renew,search,sold}
 |cli/mute:{account,keyword,ls,sync,tag}
 |cli/note:{create,list,pending,rate}

@@ -1,0 +1,663 @@
+//! OS Keychain passphrase integration and 6-step keystore passphrase resolution for `bba-cli`.
+//!
+//! Uses exclusively `#![forbid(unsafe_code)]` standard library subprocess bridges with zero extra
+//! crate dependencies:
+//! - macOS: `/usr/bin/security` (`find-generic-password`, `delete-generic-password`, and `-i`
+//!   interactive batch mode reading `-X <hex>` strictly over stdin — NEVER passing any secret on
+//!   process argv).
+//! - Linux: `/usr/bin/secret-tool` (FreeDesktop Secret Service) with a narrow D-Bus environment
+//!   allowlist (`DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR`, `HOME`, `PATH`) and stdin-only
+//!   passphrase delivery.
+//! - Headless / unsupported environments fail closed with an actionable hint pointing to
+//!   `--passphrase-file <0600-path>` or `--passphrase-fd <fd>`.
+
+use bba_crypto::sha384;
+use std::io::{IsTerminal as _, Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+/// OS Keychain service identifier shared across `bba` CLI keystore entries.
+pub const KEYCHAIN_SERVICE_NAME: &str = "bba-cli-keystore";
+
+/// Hard timeout on any OS keychain helper subprocess (`5 s`).
+const KEYCHAIN_CMD_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum UTF-8 bytes accepted for a keystore passphrase stored in or loaded from OS Keychain.
+const MAX_KEYCHAIN_PASSPHRASE_BYTES: usize = 4096;
+
+/// Typed errors emitted by OS Keychain operations and passphrase resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeychainError {
+    NotFound,
+    Unavailable(String),
+    InvalidPassphrase(String),
+    CommandFailed(String),
+}
+
+impl std::fmt::Display for KeychainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => f.write_str("no OS keychain entry found for this keystore"),
+            Self::Unavailable(msg) | Self::InvalidPassphrase(msg) | Self::CommandFailed(msg) => {
+                f.write_str(msg)
+            }
+        }
+    }
+}
+
+impl std::error::Error for KeychainError {}
+
+/// Source that satisfied passphrase resolution (strictly non-secret metadata for diagnostics/tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassphraseSource {
+    CliPassphraseFile,
+    CliPassphraseFd,
+    EnvPassphraseFile,
+    OsKeychain,
+    EnvPassphrase,
+    TtyPrompt,
+}
+
+/// Abstract OS Keychain backend enabling deterministic offline testing without touching the host
+/// keychain.
+pub trait KeychainBackend {
+    fn store(&self, service: &str, account: &str, passphrase: &str) -> Result<(), KeychainError>;
+    fn lookup(&self, service: &str, account: &str) -> Result<Zeroizing<String>, KeychainError>;
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainError>;
+}
+
+/// Abstract interactive TTY passphrase prompt enabling deterministic offline precedence testing.
+pub trait TtyPassphrasePrompt {
+    fn is_tty(&self) -> bool;
+    fn prompt(&self, label: &str) -> Result<Zeroizing<String>, KeychainError>;
+}
+
+/// All candidate passphrase sources gathered during CLI option parsing.
+#[derive(Debug, Default)]
+pub struct PassphraseResolutionInput {
+    pub cli_passphrase_file: Option<Zeroizing<String>>,
+    pub cli_passphrase_fd: Option<Zeroizing<String>>,
+    pub env_passphrase_file: Option<Zeroizing<String>>,
+    pub use_keychain_explicit: bool,
+    pub env_passphrase: Option<Zeroizing<String>>,
+    pub non_interactive: bool,
+    pub keystore_path: PathBuf,
+}
+
+/// Derive the per-keystore OS Keychain account identifier:
+/// `format!("keystore:{}", hex16(sha384(canonical_keystore_path_bytes)))`.
+///
+/// Canonicalizes existing files directly and canonicalizes the parent directory for not-yet-created
+/// keystores (such as during `bba init --save-keychain`) so pre-init save and post-init lookup
+/// always map to the identical account identifier while isolating distinct keystore paths.
+#[must_use]
+pub fn keychain_account_for_keystore(keystore_path: &Path) -> String {
+    let canonical = canonicalize_keystore_path(keystore_path);
+    let digest = sha384(canonical.as_os_str().as_encoded_bytes());
+    let mut hex16 = String::with_capacity(16);
+    for b in &digest[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex16, "{b:02x}");
+    }
+    format!("keystore:{hex16}")
+}
+
+fn canonicalize_keystore_path(path: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(path) {
+        return c;
+    }
+    if let Some(parent) = path.parent()
+        && let Some(file_name) = path.file_name()
+    {
+        let parent_ref = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(canon_parent) = std::fs::canonicalize(parent_ref) {
+            return canon_parent.join(file_name);
+        }
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Validate that a passphrase is non-empty, bounded, and free of line/NUL control characters so
+/// both stdin pipes and batch-mode helpers round-trip it losslessly without command splitting.
+pub fn validate_keychain_passphrase(passphrase: &str) -> Result<(), KeychainError> {
+    if passphrase.trim().is_empty() {
+        return Err(KeychainError::InvalidPassphrase(
+            "keystore passphrase must not be empty or whitespace-only".into(),
+        ));
+    }
+    if passphrase.len() > MAX_KEYCHAIN_PASSPHRASE_BYTES {
+        return Err(KeychainError::InvalidPassphrase(format!(
+            "keystore passphrase exceeds {MAX_KEYCHAIN_PASSPHRASE_BYTES} bytes"
+        )));
+    }
+    if passphrase.contains('\0') || passphrase.contains('\r') || passphrase.contains('\n') {
+        return Err(KeychainError::InvalidPassphrase(
+            "keystore passphrase stored in OS keychain must be single-line without NUL characters"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Build the stdin batch script fed to `/usr/bin/security -i` on macOS.
+///
+/// Uses `-X <hex>` strictly over stdin so the passphrase NEVER appears on process argv AND
+/// quotes, spaces, backslashes, or arbitrary UTF-8 bytes can never break batch command parsing.
+pub fn build_macos_security_store_stdin(
+    service: &str,
+    account: &str,
+    passphrase: &str,
+) -> Result<Zeroizing<String>, KeychainError> {
+    validate_keychain_passphrase(passphrase)?;
+    if !is_safe_keychain_token(service) || !is_safe_keychain_token(account) {
+        return Err(KeychainError::InvalidPassphrase(
+            "keychain service/account identifier contains invalid characters".into(),
+        ));
+    }
+    let mut hex = Zeroizing::new(String::with_capacity(passphrase.len() * 2));
+    for b in passphrase.as_bytes() {
+        use std::fmt::Write as _;
+        let _ = write!(&mut *hex, "{b:02x}");
+    }
+    Ok(Zeroizing::new(format!(
+        "add-generic-password -U -s {service} -a {account} -X {}\n",
+        hex.as_str()
+    )))
+}
+
+/// Build the process argv for `/usr/bin/secret-tool store` on Linux (passphrase travels strictly
+/// over stdin, never on argv).
+#[must_use]
+pub fn build_linux_secret_tool_store_args(service: &str, account: &str) -> Vec<String> {
+    vec![
+        "store".to_string(),
+        "--label".to_string(),
+        "BBA Keystore".to_string(),
+        "service".to_string(),
+        service.to_string(),
+        "account".to_string(),
+        account.to_string(),
+    ]
+}
+
+fn is_safe_keychain_token(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+}
+
+/// Resolve the keystore passphrase strictly following the 6-step precedence order:
+/// 1. Explicit CLI `--passphrase-file <0600-path>`
+/// 2. Explicit CLI `--passphrase-fd <fd>`
+/// 3. Env `BBA_PASSPHRASE_FILE`
+/// 4. OS Keychain (when `--keychain` / `BBA_USE_KEYCHAIN=1` is set — beating `BBA_PASSPHRASE`!)
+/// 5. Env `BBA_PASSPHRASE`
+/// 6. Automatic OS Keychain fallback (when none of 1–3 or `BBA_PASSPHRASE` is set) -> Interactive
+///    TTY prompt (unless `--non-interactive` is set).
+pub fn resolve_passphrase_with(
+    input: &PassphraseResolutionInput,
+    backend: &dyn KeychainBackend,
+    tty: &dyn TtyPassphrasePrompt,
+) -> Result<(Zeroizing<String>, PassphraseSource), KeychainError> {
+    if let Some(ref p) = input.cli_passphrase_file
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::CliPassphraseFile));
+    }
+    if let Some(ref p) = input.cli_passphrase_fd
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::CliPassphraseFd));
+    }
+    if let Some(ref p) = input.env_passphrase_file
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::EnvPassphraseFile));
+    }
+
+    let account = keychain_account_for_keystore(&input.keystore_path);
+
+    if input.use_keychain_explicit {
+        let secret = backend.lookup(KEYCHAIN_SERVICE_NAME, &account)?;
+        if secret.trim().is_empty() {
+            return Err(KeychainError::NotFound);
+        }
+        return Ok((secret, PassphraseSource::OsKeychain));
+    }
+
+    if let Some(ref p) = input.env_passphrase
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::EnvPassphrase));
+    }
+
+    // Automatic OS Keychain fallback when no file/fd/env passphrase was provided.
+    match backend.lookup(KEYCHAIN_SERVICE_NAME, &account) {
+        Ok(secret) if !secret.trim().is_empty() => {
+            return Ok((secret, PassphraseSource::OsKeychain));
+        }
+        Ok(_) | Err(KeychainError::NotFound | KeychainError::Unavailable(_)) => {}
+        Err(err) => {
+            if input.non_interactive || !tty.is_tty() {
+                return Err(err);
+            }
+        }
+    }
+
+    if !input.non_interactive && tty.is_tty() {
+        let secret = tty.prompt("BBA keystore passphrase: ")?;
+        if secret.trim().is_empty() {
+            return Err(KeychainError::InvalidPassphrase(
+                "keystore passphrase must not be empty or whitespace-only".into(),
+            ));
+        }
+        return Ok((secret, PassphraseSource::TtyPrompt));
+    }
+
+    Err(KeychainError::Unavailable(
+        "non-empty keystore passphrase required via --passphrase-file (mode 0600), --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain (OS keychain), or BBA_PASSPHRASE".into(),
+    ))
+}
+
+/// Resolve a passphrase strictly from non-keychain sources (`--passphrase-file`, `--passphrase-fd`,
+/// `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`, or interactive TTY prompt) for `bba keystore keychain save`.
+pub fn resolve_passphrase_for_keychain_save_with(
+    input: &PassphraseResolutionInput,
+    tty: &dyn TtyPassphrasePrompt,
+) -> Result<(Zeroizing<String>, PassphraseSource), KeychainError> {
+    if let Some(ref p) = input.cli_passphrase_file
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::CliPassphraseFile));
+    }
+    if let Some(ref p) = input.cli_passphrase_fd
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::CliPassphraseFd));
+    }
+    if let Some(ref p) = input.env_passphrase_file
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::EnvPassphraseFile));
+    }
+    if let Some(ref p) = input.env_passphrase
+        && !p.trim().is_empty()
+    {
+        return Ok((p.clone(), PassphraseSource::EnvPassphrase));
+    }
+    if !input.non_interactive && tty.is_tty() {
+        let secret = tty.prompt("BBA keystore passphrase to save in OS keychain: ")?;
+        validate_keychain_passphrase(&secret)?;
+        return Ok((secret, PassphraseSource::TtyPrompt));
+    }
+    Err(KeychainError::Unavailable(
+        "provide the keystore passphrase via --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, BBA_PASSPHRASE, or an interactive TTY".into(),
+    ))
+}
+
+/// Parse `BBA_USE_KEYCHAIN` boolean environment flag cleanly.
+#[must_use]
+pub fn parse_env_bool(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+/// Production zero-unsafe OS Keychain backend (`/usr/bin/security` on macOS, `/usr/bin/secret-tool`
+/// on Linux, fail-closed `Unavailable` elsewhere).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OsKeychainBackend;
+
+struct KeychainCmdOutput {
+    code: Option<i32>,
+    stdout: Zeroizing<Vec<u8>>,
+    stderr: Vec<u8>,
+}
+
+fn run_command_with_timeout(
+    mut cmd: Command,
+    stdin_payload: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<KeychainCmdOutput, KeychainError> {
+    cmd.stdin(if stdin_payload.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            KeychainError::Unavailable(
+                "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+            )
+        } else {
+            KeychainError::Unavailable(format!(
+                "failed to launch OS keychain helper ({e}); use --passphrase-file <0600-path> or --passphrase-fd <fd>"
+            ))
+        }
+    })?;
+
+    if let Some(payload) = stdin_payload
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        if let Err(e) = stdin.write_all(payload) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(KeychainError::CommandFailed(format!(
+                "failed writing passphrase to OS keychain helper stdin: {e}"
+            )));
+        }
+        drop(stdin);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(KeychainError::Unavailable(
+                        "OS keychain helper timed out after 5s; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+                    ));
+                }
+                std::thread::park_timeout(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(KeychainError::CommandFailed(format!(
+                    "failed polling OS keychain helper: {e}"
+                )));
+            }
+        }
+    };
+
+    let mut stdout_buf = Zeroizing::new(Vec::new());
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out
+            .by_ref()
+            .take((MAX_KEYCHAIN_PASSPHRASE_BYTES + 256) as u64)
+            .read_to_end(&mut stdout_buf);
+    }
+    let mut stderr_buf = Vec::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.by_ref().take(4096).read_to_end(&mut stderr_buf);
+    }
+    Ok(KeychainCmdOutput {
+        code: status.code(),
+        stdout: stdout_buf,
+        stderr: stderr_buf,
+    })
+}
+
+#[cfg(target_os = "macos")]
+impl KeychainBackend for OsKeychainBackend {
+    fn store(&self, service: &str, account: &str, passphrase: &str) -> Result<(), KeychainError> {
+        let script = build_macos_security_store_stdin(service, account, passphrase)?;
+        let mut cmd = Command::new("/usr/bin/security");
+        cmd.env_clear().arg("-i");
+        let res = run_command_with_timeout(cmd, Some(script.as_bytes()), KEYCHAIN_CMD_TIMEOUT)?;
+        if res.code == Some(0) {
+            return Ok(());
+        }
+        let err_str = String::from_utf8_lossy(&res.stderr);
+        if err_str
+            .to_ascii_lowercase()
+            .contains("user interaction is not allowed")
+        {
+            return Err(KeychainError::Unavailable(
+                "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+            ));
+        }
+        Err(KeychainError::CommandFailed(format!(
+            "macOS keychain store failed (exit {:?})",
+            res.code
+        )))
+    }
+
+    fn lookup(&self, service: &str, account: &str) -> Result<Zeroizing<String>, KeychainError> {
+        let mut cmd = Command::new("/usr/bin/security");
+        cmd.env_clear()
+            .args(["find-generic-password", "-s", service, "-a", account, "-w"]);
+        let res = run_command_with_timeout(cmd, None, KEYCHAIN_CMD_TIMEOUT)?;
+        match res.code {
+            Some(0) => {
+                let raw = Zeroizing::new(String::from_utf8(res.stdout.to_vec()).map_err(|_| {
+                    KeychainError::CommandFailed(
+                        "OS keychain returned non-UTF-8 passphrase bytes".into(),
+                    )
+                })?);
+                let trimmed = raw.trim_end_matches(['\r', '\n']);
+                if trimmed.is_empty() {
+                    return Err(KeychainError::NotFound);
+                }
+                Ok(Zeroizing::new(trimmed.to_string()))
+            }
+            Some(44) => Err(KeychainError::NotFound),
+            _ => {
+                let err_str = String::from_utf8_lossy(&res.stderr);
+                if err_str
+                    .to_ascii_lowercase()
+                    .contains("user interaction is not allowed")
+                {
+                    return Err(KeychainError::Unavailable(
+                        "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+                    ));
+                }
+                Err(KeychainError::Unavailable(
+                    "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+                ))
+            }
+        }
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainError> {
+        let mut cmd = Command::new("/usr/bin/security");
+        cmd.env_clear()
+            .args(["delete-generic-password", "-s", service, "-a", account]);
+        let res = run_command_with_timeout(cmd, None, KEYCHAIN_CMD_TIMEOUT)?;
+        match res.code {
+            Some(0) => Ok(()),
+            Some(44) => Err(KeychainError::NotFound),
+            _ => Err(KeychainError::CommandFailed(format!(
+                "macOS keychain delete failed (exit {:?})",
+                res.code
+            ))),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl KeychainBackend for OsKeychainBackend {
+    fn store(&self, service: &str, account: &str, passphrase: &str) -> Result<(), KeychainError> {
+        validate_keychain_passphrase(passphrase)?;
+        let args = build_linux_secret_tool_store_args(service, account);
+        let cmd = build_linux_secret_tool_cmd(&args);
+        let res = run_command_with_timeout(cmd, Some(passphrase.as_bytes()), KEYCHAIN_CMD_TIMEOUT)?;
+        if res.code == Some(0) {
+            return Ok(());
+        }
+        let err_low = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();
+        if err_low.contains("dbus") || err_low.contains("cannot autolaunch") {
+            return Err(KeychainError::Unavailable(
+                "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+            ));
+        }
+        Err(KeychainError::CommandFailed(format!(
+            "Linux secret-tool store failed (exit {:?})",
+            res.code
+        )))
+    }
+
+    fn lookup(&self, service: &str, account: &str) -> Result<Zeroizing<String>, KeychainError> {
+        let args = vec![
+            "lookup".to_string(),
+            "service".to_string(),
+            service.to_string(),
+            "account".to_string(),
+            account.to_string(),
+        ];
+        let cmd = build_linux_secret_tool_cmd(&args);
+        let res = run_command_with_timeout(cmd, None, KEYCHAIN_CMD_TIMEOUT)?;
+        if res.code == Some(0) {
+            let raw = Zeroizing::new(String::from_utf8(res.stdout.to_vec()).map_err(|_| {
+                KeychainError::CommandFailed(
+                    "OS keychain returned non-UTF-8 passphrase bytes".into(),
+                )
+            })?);
+            let trimmed = raw.trim_end_matches(['\r', '\n']);
+            if trimmed.is_empty() {
+                return Err(KeychainError::NotFound);
+            }
+            return Ok(Zeroizing::new(trimmed.to_string()));
+        }
+        let err_low = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();
+        if err_low.is_empty() && res.code == Some(1) {
+            return Err(KeychainError::NotFound);
+        }
+        Err(KeychainError::Unavailable(
+            "OS keychain unavailable in headless environment; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+        ))
+    }
+
+    fn delete(&self, service: &str, account: &str) -> Result<(), KeychainError> {
+        let args = vec![
+            "clear".to_string(),
+            "service".to_string(),
+            service.to_string(),
+            "account".to_string(),
+            account.to_string(),
+        ];
+        let cmd = build_linux_secret_tool_cmd(&args);
+        let res = run_command_with_timeout(cmd, None, KEYCHAIN_CMD_TIMEOUT)?;
+        if res.code == Some(0) {
+            Ok(())
+        } else {
+            Err(KeychainError::CommandFailed(format!(
+                "Linux secret-tool clear failed (exit {:?})",
+                res.code
+            )))
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn build_linux_secret_tool_cmd(args: &[String]) -> Command {
+    let mut cmd = Command::new("/usr/bin/secret-tool");
+    cmd.env_clear().args(args);
+    for key in [
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "HOME",
+        "PATH",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            cmd.env(key, val);
+        }
+    }
+    cmd
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+impl KeychainBackend for OsKeychainBackend {
+    fn store(
+        &self,
+        _service: &str,
+        _account: &str,
+        _passphrase: &str,
+    ) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable(
+            "OS keychain unavailable on this platform; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+        ))
+    }
+
+    fn lookup(&self, _service: &str, _account: &str) -> Result<Zeroizing<String>, KeychainError> {
+        Err(KeychainError::Unavailable(
+            "OS keychain unavailable on this platform; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+        ))
+    }
+
+    fn delete(&self, _service: &str, _account: &str) -> Result<(), KeychainError> {
+        Err(KeychainError::Unavailable(
+            "OS keychain unavailable on this platform; use --passphrase-file <0600-path> or --passphrase-fd <fd>".into(),
+        ))
+    }
+}
+
+/// Production zero-unsafe interactive TTY passphrase prompt using `/bin/stty` to disable echo
+/// on Unix terminals without invoking any `unsafe` termios FFI.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StdioTtyPrompt;
+
+impl TtyPassphrasePrompt for StdioTtyPrompt {
+    fn is_tty(&self) -> bool {
+        std::io::stdin().is_terminal()
+    }
+
+    fn prompt(&self, label: &str) -> Result<Zeroizing<String>, KeychainError> {
+        if !self.is_tty() {
+            return Err(KeychainError::Unavailable(
+                "stdin is not a TTY; use --passphrase-file <0600-path>, --passphrase-fd <fd>, or --keychain".into(),
+            ));
+        }
+        let mut stderr = std::io::stderr();
+        let _ = write!(stderr, "{label}");
+        let _ = stderr.flush();
+
+        #[cfg(unix)]
+        let echo_disabled = set_tty_echo(false);
+        let mut line = Zeroizing::new(String::new());
+        let read_res = std::io::stdin().read_line(&mut line);
+        #[cfg(unix)]
+        if echo_disabled {
+            let _ = set_tty_echo(true);
+            let _ = writeln!(stderr);
+        }
+
+        read_res.map_err(|e| {
+            KeychainError::CommandFailed(format!("failed reading passphrase from TTY: {e}"))
+        })?;
+        let trimmed = line.trim_end_matches(['\r', '\n']).to_string();
+        Ok(Zeroizing::new(trimmed))
+    }
+}
+
+#[cfg(unix)]
+fn set_tty_echo(enabled: bool) -> bool {
+    let flag = if enabled { "echo" } else { "-echo" };
+    let Ok(tty) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+    else {
+        return false;
+    };
+    Command::new("/bin/stty")
+        .env_clear()
+        .arg(flag)
+        .stdin(Stdio::from(tty))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
