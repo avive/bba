@@ -618,28 +618,62 @@ pub(crate) async fn run_mls_read(
         }
     };
 
-    if let Some(mut local_group) = session.load_channel_group(channel_id)? {
-        drain_epoch(
-            &mut session,
-            &mut local_group,
-            &mut decrypted_by_idx,
-            &mut state_mutated,
-        );
+    let local_epoch_before_sync =
+        if let Some(mut local_group) = session.load_channel_group(channel_id)? {
+            let ep = local_group.epoch().as_u64();
+            drain_epoch(
+                &mut session,
+                &mut local_group,
+                &mut decrypted_by_idx,
+                &mut state_mutated,
+            );
+            ep
+        } else {
+            0
+        };
+
+    // Multi-page epoch-draining guard (preserving `max_past_epochs(0)` forward secrecy):
+    // - If this page is non-empty and EVERY returned message belongs to `<= local_epoch_before_sync`,
+    //   more unread messages at `local_epoch_before_sync` may still wait on subsequent pages (e.g.
+    //   `--limit 1`, >50 messages, or server byte-capped pages). Defer advancing epochs until a
+    //   later page actually crosses into a newer epoch or reaches an empty tip.
+    // - If this page crosses into newer epoch(s) (`max_wire_epoch > local_epoch_before_sync`),
+    //   advance strictly up to `Some(max_wire_epoch)` so we decrypt every message on this page
+    //   epoch-by-epoch without overshooting into `max_wire_epoch + 1`.
+    // - If `wire_msgs` is empty, advance freely to the current tip (`None`).
+    let max_wire_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
+    let sync_epoch_cap: Option<Option<u64>> = if wire_msgs.is_empty() {
+        Some(None)
+    } else if max_wire_epoch.is_some_and(|max_ep| max_ep > local_epoch_before_sync) {
+        Some(max_wire_epoch)
+    } else {
+        None
+    };
+
+    // Preserve already-fetched messages (especially consumed zero-delay `delete_after_read_ms = 0`
+    // DMs) if `/mls/commits` fails after `/messages` already succeeded: emit the recoverable page
+    // (including raw opaque ciphertext for unsynced newer-epoch items) AND surface the sync error!
+    let mut sync_error: Option<CliError> = None;
+    if let Some(cap) = sync_epoch_cap
+        && let Err(err) = session
+            .catch_up_commits_bounded_with_epoch_hook(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                channel_id,
+                dm_peer_raw,
+                cap,
+                |sess, grp| drain_epoch(sess, grp, &mut decrypted_by_idx, &mut state_mutated),
+            )
+            .await
+    {
+        sync_error = Some(err);
     }
-    let _ = session
-        .catch_up_commits_with_epoch_hook(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            channel_id,
-            dm_peer_raw,
-            |sess, grp| drain_epoch(sess, grp, &mut decrypted_by_idx, &mut state_mutated),
-        )
-        .await?;
-    let group = session
+    let group_epoch_after = session
         .load_channel_group(channel_id)?
-        .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing loaded group"))?;
+        .map(|g| g.epoch().as_u64())
+        .unwrap_or(local_epoch_before_sync);
 
     let decrypted_rows: Vec<(
         EncryptedChannelMessageViewDto,
@@ -684,7 +718,9 @@ pub(crate) async fn run_mls_read(
     let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
     for (wire, maybe_plain, sender_dev) in decrypted_rows {
         let Some(plain) = maybe_plain else {
-            let reason = if wire.mls_epoch < group.epoch().as_u64() {
+            let reason = if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
+                "deferred_sync_error"
+            } else if wire.mls_epoch < group_epoch_after {
                 "unavailable_past_epoch_forward_secrecy"
             } else {
                 "decryption_failed"
@@ -904,10 +940,20 @@ pub(crate) async fn run_mls_read(
                 }
             }
             None => {
-                obj.insert(
-                    "decrypt_status".into(),
-                    json!(entry.decrypt_error.unwrap_or("decryption_failed")),
-                );
+                let status = entry.decrypt_error.unwrap_or("decryption_failed");
+                obj.insert("decrypt_status".into(), json!(status));
+                if status == "deferred_sync_error" {
+                    // Preserve raw wire envelope so consumed disappearing/burn-on-read ciphertexts
+                    // remain recoverable after a post-read `/mls/commits` failure.
+                    obj.insert("ciphertext_b64".into(), json!(entry.wire.ciphertext_b64));
+                    obj.insert(
+                        "author_signature_b64".into(),
+                        json!(entry.wire.author_signature_b64),
+                    );
+                    if let Some(dar) = entry.wire.delete_after_read_ms {
+                        obj.insert("delete_after_read_ms".into(), json!(dar));
+                    }
+                }
             }
         }
         output_items.push(Value::Object(obj));
@@ -916,9 +962,14 @@ pub(crate) async fn run_mls_read(
     if opts.json_output {
         let mut out = json!({
             "channel_id": channel_id,
-            "mls_epoch": group.epoch().as_u64(),
+            "mls_epoch": group_epoch_after,
             "messages": output_items,
         });
+        if let Some(ref err) = sync_error
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("sync_error".into(), json!(err.body));
+        }
         if !folded.orphan_reactions.is_empty()
             && let Some(map) = out.as_object_mut()
         {
@@ -939,7 +990,9 @@ pub(crate) async fn run_mls_read(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if output_items.is_empty() {
-        println!("(no messages)");
+        if sync_error.is_none() {
+            println!("(no messages)");
+        }
     } else {
         for item in &output_items {
             let mid = item["msg_id"].as_str().unwrap_or("?");
@@ -947,8 +1000,18 @@ pub(crate) async fn run_mls_read(
             let ep = item["mls_epoch"].as_u64().unwrap_or(0);
             let body = item["body"]
                 .as_str()
-                .or_else(|| item["decrypt_status"].as_str())
-                .unwrap_or("");
+                .map(std::string::ToString::to_string)
+                .unwrap_or_else(|| {
+                    let status = item["decrypt_status"].as_str().unwrap_or("");
+                    if status == "deferred_sync_error" {
+                        format!(
+                            "[deferred_sync_error ciphertext_b64={}]",
+                            item["ciphertext_b64"].as_str().unwrap_or("")
+                        )
+                    } else {
+                        status.to_string()
+                    }
+                });
             let filtered_tag = if item["filtered"].as_bool() == Some(true) {
                 format!(
                     " [filtered: {}]",
@@ -971,6 +1034,9 @@ pub(crate) async fn run_mls_read(
                 .unwrap_or_default();
             println!("{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n");
         }
+    }
+    if let Some(err) = sync_error {
+        return Err(err);
     }
     Ok(())
 }

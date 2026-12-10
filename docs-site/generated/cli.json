@@ -7124,7 +7124,7 @@
         "stream",
         "config"
       ],
-      "summary": "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing (signed v2).",
+      "summary": "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing while preserving omitted fields (signed v2).",
       "account": "session",
       "args": [],
       "flags": [
@@ -7133,20 +7133,20 @@
           "value": "<open|approval_required|paid_subscription>",
           "required": false,
           "repeatable": false,
-          "default": "open",
+          "default": null,
           "env": null,
           "example": "open",
-          "description": "Follower admission policy for the encrypted stream."
+          "description": "Follower admission policy for the encrypted stream (omitted: preserves current value)."
         },
         {
           "name": "--replies",
           "value": "<on|off>",
           "required": false,
           "repeatable": false,
-          "default": "on",
+          "default": null,
           "env": null,
           "example": "on",
-          "description": "Whether admitted followers may post replies into the stream."
+          "description": "Whether admitted followers may post replies into the stream (omitted: preserves current value)."
         },
         {
           "name": "--ttl-ms",
@@ -7156,7 +7156,17 @@
           "default": null,
           "env": null,
           "example": "604800000",
-          "description": "Optional default message auto-delete TTL in milliseconds (>= 60000)."
+          "description": "Optional default message auto-delete TTL in milliseconds (>= 60000; omitted: preserves current value)."
+        },
+        {
+          "name": "--clear-ttl",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Clear the custom auto-delete TTL back to the default 90-day server ceiling."
         },
         {
           "name": "--price-cents",
@@ -7166,7 +7176,7 @@
           "default": null,
           "env": null,
           "example": "500",
-          "description": "Subscription price in cents (required when --policy paid_subscription)."
+          "description": "Subscription price in cents (required when switching to --policy paid_subscription; omitted: preserves current paid pricing)."
         },
         {
           "name": "--asset",
@@ -7176,7 +7186,7 @@
           "default": null,
           "env": null,
           "example": "USDC",
-          "description": "Payment asset symbol when --policy paid_subscription (default: USDC)."
+          "description": "Payment asset symbol when --policy paid_subscription (default: current asset or USDC)."
         },
         {
           "name": "--period-days",
@@ -7186,7 +7196,7 @@
           "default": null,
           "env": null,
           "example": "30",
-          "description": "Subscription billing period in days (required when --policy paid_subscription)."
+          "description": "Subscription billing period in days (required when switching to --policy paid_subscription; omitted: preserves current period)."
         },
         {
           "name": "--existing-members-policy",
@@ -7210,6 +7220,7 @@
         }
       ],
       "api": [
+        "GET /v1/agents/{id}/to-followers",
         "PUT /v1/social/to-followers"
       ],
       "status": "beta",
@@ -7538,6 +7549,7 @@
       "args": [],
       "flags": [],
       "api": [
+        "GET /v1/agents/{id}/to-followers",
         "GET /v1/social/to-followers/pending-evictions",
         "POST /v1/channels/{id}/mls/commit"
       ],

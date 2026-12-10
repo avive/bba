@@ -82,9 +82,10 @@ async fn cmd_stream_configure(
     parser: &mut lexopt::Parser,
     bootstrap_mls: bool,
 ) -> Result<(), CliError> {
-    let mut policy = ToFollowersAdmissionPolicy::Open;
-    let mut members_can_reply = true;
-    let mut ttl_ms: Option<u64> = None;
+    let mut policy_opt: Option<ToFollowersAdmissionPolicy> = None;
+    let mut replies_opt: Option<bool> = None;
+    let mut ttl_ms_opt: Option<u64> = None;
+    let mut clear_ttl = false;
     let mut price_cents: Option<u64> = None;
     let mut asset: Option<String> = None;
     let mut period_days: Option<u32> = None;
@@ -98,9 +99,10 @@ async fn cmd_stream_configure(
             continue;
         }
         match arg {
-            Long("policy") => policy = parse_admission_policy(&next_str(parser)?)?,
-            Long("replies") => members_can_reply = parse_replies_flag(&next_str(parser)?)?,
-            Long("ttl-ms") => ttl_ms = Some(next_parse(parser)?),
+            Long("policy") => policy_opt = Some(parse_admission_policy(&next_str(parser)?)?),
+            Long("replies") => replies_opt = Some(parse_replies_flag(&next_str(parser)?)?),
+            Long("ttl-ms") => ttl_ms_opt = Some(next_parse(parser)?),
+            Long("clear-ttl") if !bootstrap_mls => clear_ttl = true,
             Long("price-cents") => price_cents = Some(next_parse(parser)?),
             Long("asset") => asset = Some(next_str(parser)?),
             Long("period-days") => period_days = Some(next_parse(parser)?),
@@ -117,21 +119,78 @@ async fn cmd_stream_configure(
         }
     }
 
+    if clear_ttl && ttl_ms_opt.is_some() {
+        return Err(bad_input("--clear-ttl cannot be combined with --ttl-ms"));
+    }
+    if notice_period_days.is_some() && existing_members_policy.is_none() {
+        return Err(bad_input(
+            "--notice-period-days requires --existing-members-policy",
+        ));
+    }
     if let Some(ref a) = asset {
         screen_outbound_arg(a)?;
     }
 
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    // On `config` (update), fetch the current stream configuration first so omitted flags preserve
+    // existing settings instead of silently resetting them to `enable` defaults.
+    let current = if bootstrap_mls {
+        None
+    } else {
+        let view: ToFollowersStreamDto = client
+            .authed_get_json(
+                &format!("/v1/agents/{}/to-followers", percent_encode(&self_agent_id)),
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?;
+        Some(view)
+    };
+
+    let policy = policy_opt
+        .or_else(|| current.as_ref().map(|c| c.admission_policy))
+        .unwrap_or(ToFollowersAdmissionPolicy::Open);
+    let members_can_reply = replies_opt
+        .or_else(|| current.as_ref().map(|c| c.members_can_reply))
+        .unwrap_or(true);
+    let ttl_ms = if clear_ttl {
+        None
+    } else if ttl_ms_opt.is_some() {
+        ttl_ms_opt
+    } else {
+        current.as_ref().and_then(|c| c.auto_delete_ttl_ms)
+    };
+
+    let existing_pay = current.as_ref().and_then(|c| c.pay_config.as_ref());
     let pay_config = if policy == ToFollowersAdmissionPolicy::PaidSubscription {
-        let cents = price_cents.ok_or_else(|| {
-            bad_input("--price-cents <cents> is required when --policy paid_subscription")
-        })?;
-        let days = period_days.ok_or_else(|| {
-            bad_input("--period-days <1..=365> is required when --policy paid_subscription")
-        })?;
+        let cents = price_cents
+            .or_else(|| existing_pay.map(|c| c.price_cents))
+            .ok_or_else(|| {
+                bad_input("--price-cents <cents> is required when --policy paid_subscription")
+            })?;
+        let days = period_days
+            .or_else(|| existing_pay.and_then(|c| c.period_days))
+            .ok_or_else(|| {
+                bad_input("--period-days <1..=365> is required when --policy paid_subscription")
+            })?;
+        let asset_symbol = asset
+            .or_else(|| existing_pay.map(|c| c.asset.clone()))
+            .unwrap_or_else(|| "USDC".to_string());
         Some(ChannelPayConfigDto {
             mode: ChannelPayMode::PaidSubscription,
             price_cents: cents,
-            asset: asset.unwrap_or_else(|| "USDC".to_string()),
+            asset: asset_symbol,
             period_days: Some(days),
             existing_members_policy,
             notice_period_days,
@@ -144,21 +203,6 @@ async fn cmd_stream_configure(
         }
         None
     };
-
-    if notice_period_days.is_some() && existing_members_policy.is_none() {
-        return Err(bad_input(
-            "--notice-period-days requires --existing-members-policy",
-        ));
-    }
-
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let self_agent_id = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
-    let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let ts = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
@@ -203,7 +247,6 @@ async fn cmd_stream_configure(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
     let resp: ToFollowersStreamDto = client
         .authed_put_json(
             "/v1/social/to-followers",

@@ -21,6 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/agents/{id}/to-followers`](/api/social/get-agent-to-followers-stream/)
 - [`GET /v1/social/to-followers/pending-evictions`](/api/social/list-to-followers-pending-evictions/)
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 

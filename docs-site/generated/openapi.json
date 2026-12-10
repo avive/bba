@@ -13474,10 +13474,12 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
+          "bba social stream config",
           "bba social stream show",
           "bba social stream join",
           "bba social stream post",
-          "bba social stream read"
+          "bba social stream read",
+          "bba social stream evict-pending"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [

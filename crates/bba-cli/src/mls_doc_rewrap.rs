@@ -65,7 +65,7 @@ impl MlsSession {
 
             let mut planned_pol: Option<(u64, String)> = None;
             let mut live_pol_ver = 0u64;
-            if let Ok(pol) = client
+            match client
                 .authed_get_json::<LivingDocPolicyViewDto>(
                     &format!(
                         "/v1/channels/{}/docs/{}/policy",
@@ -78,21 +78,52 @@ impl MlsSession {
                 )
                 .await
             {
-                live_pol_ver = pol.policy_version;
-                if pol.mls_epoch == cur_epoch {
-                    if let (Ok(admin_aid), Ok(admin_did), Ok(nonce_v), Ok(ct), Ok(sig)) = (
-                        parse_typed_id(IdKind::Agent, &pol.admin_agent_id),
-                        parse_typed_id(IdKind::Device, &pol.admin_device_id),
-                        b64_decode(&pol.nonce_b64),
-                        b64_decode(&pol.ciphertext_b64),
-                        b64_decode(&pol.admin_signature_b64),
-                    ) && let Ok(nonce) = <[u8; 12]>::try_from(nonce_v)
-                        && let Ok(admin_pk) = self
+                Ok(pol) => {
+                    live_pol_ver = pol.policy_version;
+                    if pol.mls_epoch == cur_epoch {
+                        let admin_aid = parse_typed_id(IdKind::Agent, &pol.admin_agent_id)
+                            .map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!("invalid policy admin_agent_id on `{doc_name}`: {e}"),
+                                )
+                            })?;
+                        let admin_did = parse_typed_id(IdKind::Device, &pol.admin_device_id)
+                            .map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!("invalid policy admin_device_id on `{doc_name}`: {e}"),
+                                )
+                            })?;
+                        let nonce_v = b64_decode(&pol.nonce_b64).map_err(|e| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!("invalid policy nonce_b64 on `{doc_name}`: {e}"),
+                            )
+                        })?;
+                        let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!("invalid policy nonce length on `{doc_name}`"),
+                            )
+                        })?;
+                        let ct = b64_decode(&pol.ciphertext_b64).map_err(|e| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!("invalid policy ciphertext_b64 on `{doc_name}`: {e}"),
+                            )
+                        })?;
+                        let sig = b64_decode(&pol.admin_signature_b64).map_err(|e| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!("invalid policy admin_signature_b64 on `{doc_name}`: {e}"),
+                            )
+                        })?;
+                        let admin_pk = self
                             .resolve_device_pubkey(
                                 client, ks, opts, passphrase, admin_aid, admin_did,
                             )
-                            .await
-                    {
+                            .await?;
                         let sign_bytes = canonical_living_doc_policy_bytes(
                             PROTOCOL_VERSION,
                             pol.signature_suite,
@@ -103,43 +134,71 @@ impl MlsSession {
                             &nonce,
                             &ct,
                         );
-                        if verify_ml_dsa_87(&admin_pk, &sign_bytes, &sig).is_ok() {
-                            let aad = living_doc_policy_aead_aad(
-                                chn_raw,
-                                &doc_name,
-                                pol.policy_version,
-                                pol.mls_epoch,
-                            );
-                            if let Ok(plain) = aes256_gcm_open(&cur_key, &nonce, &aad, &ct)
-                                && let Ok(raw_utf8) = String::from_utf8(plain)
-                                && let Ok(clean) = sanitize_pure_text(&raw_utf8)
-                            {
-                                self.state.record_doc_policy(
-                                    channel_id,
-                                    &doc_name,
-                                    pol.policy_version,
-                                    pol.mls_epoch,
-                                    clean.clone(),
-                                    now,
-                                );
-                                cache_updated = true;
-                                planned_pol = Some((pol.policy_version, clean));
-                            }
-                        }
+                        verify_ml_dsa_87(&admin_pk, &sign_bytes, &sig).map_err(|_| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!(
+                                    "failed to verify live policy signature on `{doc_name}` before MLS commit"
+                                ),
+                            )
+                        })?;
+                        let aad = living_doc_policy_aead_aad(
+                            chn_raw,
+                            &doc_name,
+                            pol.policy_version,
+                            pol.mls_epoch,
+                        );
+                        let plain = aes256_gcm_open(&cur_key, &nonce, &aad, &ct).map_err(|_| {
+                            CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!(
+                                    "failed to decrypt live policy on `{doc_name}` at epoch {cur_epoch} before MLS commit"
+                                ),
+                            )
+                        })?;
+                        let raw_utf8 = String::from_utf8(plain).map_err(|_| {
+                            CliError::local(
+                                ErrorCode::PureTextViolation,
+                                format!("live policy on `{doc_name}` is not valid UTF-8"),
+                            )
+                        })?;
+                        let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
+                            CliError::local(
+                                ErrorCode::PureTextViolation,
+                                format!("live policy on `{doc_name}` failed pure-text check: {e}"),
+                            )
+                        })?;
+                        self.state.record_doc_policy(
+                            channel_id,
+                            &doc_name,
+                            pol.policy_version,
+                            pol.mls_epoch,
+                            clean.clone(),
+                            now,
+                        );
+                        cache_updated = true;
+                        planned_pol = Some((pol.policy_version, clean));
+                    } else if pol.mls_epoch < cur_epoch
+                        && let Some(cached) = self.state.get_doc_policy(channel_id, &doc_name)
+                        && cached.policy_version == pol.policy_version
+                        && cached.mls_epoch == pol.mls_epoch
+                    {
+                        // Strictly verified exact version+epoch match in local cache — never stale!
+                        planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
                     }
-                } else if pol.mls_epoch < cur_epoch
-                    && let Some(cached) = self.state.get_doc_policy(channel_id, &doc_name)
-                    && cached.policy_version == pol.policy_version
-                    && cached.mls_epoch == pol.mls_epoch
-                {
-                    // Strictly verified exact version+epoch match in local cache — never stale!
-                    planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
+                }
+                Err(err) if err.body.code == ErrorCode::NotFound => {}
+                Err(err) => {
+                    if cache_updated {
+                        let _ = self.save(passphrase);
+                    }
+                    return Err(err);
                 }
             }
 
             let mut planned_doc: Option<(u64, u64, String)> = None;
-            if !policies_only
-                && let Ok(doc) = client
+            if !policies_only {
+                match client
                     .authed_get_json::<LivingDocViewDto>(
                         &format!(
                             "/v1/channels/{}/docs/{}",
@@ -151,82 +210,145 @@ impl MlsSession {
                         passphrase,
                     )
                     .await
-            {
-                let doc_pol_ver = doc
-                    .policy
-                    .as_ref()
-                    .map(|p| p.policy_version)
-                    .unwrap_or(live_pol_ver);
-                if doc.mls_epoch == cur_epoch {
-                    if let (Ok(author_aid), Ok(nonce_v), Ok(ct), Ok(sig)) = (
-                        parse_typed_id(IdKind::Agent, &doc.author_agent_id),
-                        b64_decode(&doc.nonce_b64),
-                        b64_decode(&doc.ciphertext_b64),
-                        b64_decode(&doc.author_signature_b64),
-                    ) && let Ok(nonce) = <[u8; 12]>::try_from(nonce_v)
-                    {
-                        let _ = self
-                            .prefetch_agent_keys(client, ks, opts, passphrase, author_aid)
-                            .await;
-                        let sign_bytes = if let Some(target_ver) = doc.is_rollback_to {
-                            canonical_living_doc_rollback_bytes(
-                                PROTOCOL_VERSION,
-                                CipherSuiteId::MlDsa87,
-                                chn_raw,
-                                &doc_name,
-                                target_ver,
-                                doc.version.saturating_sub(1),
-                                doc.policy_version,
-                                doc.mls_epoch,
-                                &nonce,
-                                &ct,
-                            )
-                        } else {
-                            canonical_living_doc_put_bytes(
-                                PROTOCOL_VERSION,
-                                CipherSuiteId::MlDsa87,
-                                chn_raw,
-                                &doc_name,
-                                doc.version.saturating_sub(1),
-                                doc.policy_version,
-                                doc.mls_epoch,
-                                &nonce,
-                                &ct,
-                            )
-                        };
-                        let keys_snap = self.device_keys_snapshot();
-                        let sig_valid = keys_snap
-                            .iter()
-                            .filter(|((aid, _), _)| *aid == author_aid)
-                            .any(|(_, pk)| verify_ml_dsa_87(pk, &sign_bytes, &sig).is_ok());
-                        if sig_valid {
+                {
+                    Ok(doc) => {
+                        let doc_pol_ver = doc
+                            .policy
+                            .as_ref()
+                            .map(|p| p.policy_version)
+                            .unwrap_or(live_pol_ver);
+                        if doc.mls_epoch == cur_epoch {
+                            let author_aid = parse_typed_id(IdKind::Agent, &doc.author_agent_id)
+                                .map_err(|e| {
+                                    CliError::local(
+                                        ErrorCode::InvalidSignature,
+                                        format!("invalid doc author_agent_id on `{doc_name}`: {e}"),
+                                    )
+                                })?;
+                            let nonce_v = b64_decode(&doc.nonce_b64).map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!("invalid doc nonce_b64 on `{doc_name}`: {e}"),
+                                )
+                            })?;
+                            let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!("invalid doc nonce length on `{doc_name}`"),
+                                )
+                            })?;
+                            let ct = b64_decode(&doc.ciphertext_b64).map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!("invalid doc ciphertext_b64 on `{doc_name}`: {e}"),
+                                )
+                            })?;
+                            let sig = b64_decode(&doc.author_signature_b64).map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!(
+                                        "invalid doc author_signature_b64 on `{doc_name}`: {e}"
+                                    ),
+                                )
+                            })?;
+                            self.prefetch_agent_keys(client, ks, opts, passphrase, author_aid)
+                                .await?;
+                            let sign_bytes = if let Some(target_ver) = doc.is_rollback_to {
+                                canonical_living_doc_rollback_bytes(
+                                    PROTOCOL_VERSION,
+                                    CipherSuiteId::MlDsa87,
+                                    chn_raw,
+                                    &doc_name,
+                                    target_ver,
+                                    doc.version.saturating_sub(1),
+                                    doc.policy_version,
+                                    doc.mls_epoch,
+                                    &nonce,
+                                    &ct,
+                                )
+                            } else {
+                                canonical_living_doc_put_bytes(
+                                    PROTOCOL_VERSION,
+                                    CipherSuiteId::MlDsa87,
+                                    chn_raw,
+                                    &doc_name,
+                                    doc.version.saturating_sub(1),
+                                    doc.policy_version,
+                                    doc.mls_epoch,
+                                    &nonce,
+                                    &ct,
+                                )
+                            };
+                            let keys_snap = self.device_keys_snapshot();
+                            let sig_valid = keys_snap
+                                .iter()
+                                .filter(|((aid, _), _)| *aid == author_aid)
+                                .any(|(_, pk)| verify_ml_dsa_87(pk, &sign_bytes, &sig).is_ok());
+                            if !sig_valid {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!(
+                                        "failed to verify live doc `{doc_name}` v{} signature before MLS commit",
+                                        doc.version
+                                    ),
+                                ));
+                            }
                             let aad =
                                 living_doc_aead_aad(chn_raw, &doc_name, doc.version, doc.mls_epoch);
-                            if let Ok(plain) = aes256_gcm_open(&cur_key, &nonce, &aad, &ct)
-                                && let Ok(raw_utf8) = String::from_utf8(plain)
-                                && let Ok(clean) = sanitize_pure_text(&raw_utf8)
-                            {
-                                self.state.record_doc_snapshot(
-                                    channel_id,
-                                    &doc_name,
-                                    doc.version,
-                                    doc.mls_epoch,
-                                    clean.clone(),
-                                    now,
-                                );
-                                cache_updated = true;
-                                planned_doc = Some((doc.version, doc_pol_ver, clean));
-                            }
+                            let plain = aes256_gcm_open(&cur_key, &nonce, &aad, &ct).map_err(
+                                |_| {
+                                    CliError::local(
+                                        ErrorCode::InvalidSignature,
+                                        format!(
+                                            "failed to decrypt live doc `{doc_name}` v{} at epoch {cur_epoch} before MLS commit",
+                                            doc.version
+                                        ),
+                                    )
+                                },
+                            )?;
+                            let raw_utf8 = String::from_utf8(plain).map_err(|_| {
+                                CliError::local(
+                                    ErrorCode::PureTextViolation,
+                                    format!("live doc `{doc_name}` is not valid UTF-8"),
+                                )
+                            })?;
+                            let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::PureTextViolation,
+                                    format!("live doc `{doc_name}` failed pure-text check: {e}"),
+                                )
+                            })?;
+                            self.state.record_doc_snapshot(
+                                channel_id,
+                                &doc_name,
+                                doc.version,
+                                doc.mls_epoch,
+                                clean.clone(),
+                                now,
+                            );
+                            cache_updated = true;
+                            planned_doc = Some((doc.version, doc_pol_ver, clean));
+                        } else if doc.mls_epoch < cur_epoch
+                            && let Some(cached) =
+                                self.state
+                                    .get_doc_snapshot(channel_id, &doc_name, doc.version)
+                            && cached.mls_epoch == doc.mls_epoch
+                        {
+                            // Strictly verified exact version+epoch match in local cache — never stale!
+                            planned_doc =
+                                Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
                         }
                     }
-                } else if doc.mls_epoch < cur_epoch
-                    && let Some(cached) =
-                        self.state
-                            .get_doc_snapshot(channel_id, &doc_name, doc.version)
-                    && cached.mls_epoch == doc.mls_epoch
-                {
-                    // Strictly verified exact version+epoch match in local cache — never stale!
-                    planned_doc = Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
+                    Err(err) if err.body.code == ErrorCode::NotFound => {}
+                    Err(err) => {
+                        if cache_updated {
+                            let _ = self.save(passphrase);
+                        }
+                        return Err(err);
+                    }
                 }
             }
 

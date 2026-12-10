@@ -189,16 +189,36 @@ impl std::fmt::Debug for CachedMlsMessage {
 /// Durable pre-dispatch intent for a staged local MLS commit persisted BEFORE `POST /mls/commit`.
 ///
 /// OpenMLS rejects merging one's own commit via `process_message` once its local pending commit
-/// state is cleared. Persisting this intent alongside OpenMLS's pending commit state lets any
-/// subsequent retry or CLI invocation reconcile an ambiguous transport error or dropped HTTP
-/// response against `GET /v1/channels/{id}/mls/commits` and promote (`merge_pending_commit`)
-/// if the server accepted our commit, or safely clear (`clear_pending_commit`) if not.
+/// state is cleared. Persisting this intent alongside OpenMLS's pending commit state and replay
+/// payload lets any subsequent retry or CLI invocation reconcile an ambiguous transport error or
+/// dropped HTTP response against `GET /v1/channels/{id}/mls/commits`:
+/// - If `target_epoch` holds our commit, promote (`merge_pending_commit`) and clear.
+/// - If `target_epoch` holds a rival commit, safely clear (`clear_pending_commit`) and catch up.
+/// - If `target_epoch` is still empty (in-flight original POST or lost pre-server request), keep
+///   staged state intact and safely replay the identical staged commit until `target_epoch` has a
+///   definitive outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingLocalMlsCommit {
     pub channel_id: String,
     pub expected_epoch: u64,
     pub target_epoch: u64,
     pub commit_sha384: Vec<u8>,
+}
+
+/// Persisted replayable wire payload for a staged local MLS commit so reconciliation can safely
+/// re-submit the exact staged commit (re-signed with a fresh v2 timestamp and nonce) whenever
+/// `GET /v1/channels/{id}/mls/commits` has not yet observed a definitive outcome at `target_epoch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCommitReplayPayload {
+    pub new_active_device_leaves: u32,
+    pub add_agent_ids: Vec<String>,
+    pub remove_agent_ids: Vec<String>,
+    pub remove_device_id: Option<String>,
+    pub remove_if_expired_only: bool,
+    pub commit_bytes: Vec<u8>,
+    pub group_info_bytes: Vec<u8>,
+    pub ratchet_tree_bytes: Vec<u8>,
+    pub welcomes: Vec<(String, Vec<u8>)>,
 }
 
 /// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
@@ -221,6 +241,51 @@ pub struct LocalMlsStateV1 {
     pub living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
     pub cached_messages: BTreeMap<String, CachedMlsMessage>,
     pub pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pub pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` without `pending_commit_payloads`,
+/// retained so existing on-disk `mls-state.enc` files upgrade seamlessly without breaking.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1 {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+}
+
+impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: BTreeMap::new(),
+        }
+    }
 }
 
 impl Drop for LocalMlsStateV1 {
@@ -559,6 +624,7 @@ impl LocalMlsStateV1 {
             living_doc_policies: BTreeMap::new(),
             cached_messages: BTreeMap::new(),
             pending_commits: BTreeMap::new(),
+            pending_commit_payloads: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -938,12 +1004,17 @@ pub fn load_or_init_mls_state(
             ),
         )
     })?);
-    let mut state: LocalMlsStateV1 = postcard::from_bytes(&plain).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InvalidInput,
-            format!("decode mls-state {}: {e}", path.display()),
-        )
-    })?;
+    let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
+        Ok(s) => s,
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain)
+            .map(LocalMlsStateV1::from)
+            .map_err(|_| {
+                MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!("decode mls-state {}: {primary_err}", path.display()),
+                )
+            })?,
+    };
     if state.schema_version != MLS_STATE_SCHEMA_VERSION {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,

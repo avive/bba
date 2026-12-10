@@ -3,7 +3,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::LocalKeystoreState;
-use crate::mls_state::PendingLocalMlsCommit;
+use crate::mls_state::{PendingCommitReplayPayload, PendingLocalMlsCommit};
 use crate::mls_sync::{
     InlinePayOpts, MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms,
 };
@@ -361,9 +361,8 @@ impl MlsSession {
                 .stage_add_members_from_key_package_bytes(&mut group, &kp_refs)
                 .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
 
-            // Persist the staged commit + SHA-384 intent BEFORE dispatching HTTP so a dropped
-            // response after server acceptance can be reconciled via `merge_pending_commit`
-            // without stranding this device!
+            // Persist the staged commit + SHA-384 intent + replay payload BEFORE dispatching HTTP
+            // so a dropped response or early empty commit-log read never strands this device!
             self.state.pending_commits.insert(
                 channel_id.to_string(),
                 PendingLocalMlsCommit {
@@ -371,6 +370,23 @@ impl MlsSession {
                     expected_epoch,
                     target_epoch: expected_epoch.saturating_add(1),
                     commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+                },
+            );
+            self.state.pending_commit_payloads.insert(
+                channel_id.to_string(),
+                PendingCommitReplayPayload {
+                    new_active_device_leaves: new_leaves,
+                    add_agent_ids: target_strs.clone(),
+                    remove_agent_ids: Vec::new(),
+                    remove_device_id: None,
+                    remove_if_expired_only: false,
+                    commit_bytes: staged.commit_bytes.clone(),
+                    group_info_bytes: staged.group_info_bytes.clone(),
+                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
+                    welcomes: pending_targets
+                        .iter()
+                        .map(|t| (t.device_id.clone(), staged.welcome_bytes.clone()))
+                        .collect(),
                 },
             );
             self.save(passphrase)?;
@@ -459,6 +475,7 @@ impl MlsSession {
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.state.pending_commits.remove(channel_id);
+                    self.state.pending_commit_payloads.remove(channel_id);
                     self.save(passphrase)?;
                     let rewrapped = if dm_peer_mode {
                         Vec::new()
@@ -521,9 +538,18 @@ impl MlsSession {
                     continue;
                 }
                 Err(err) => {
-                    // Reconcile against the server if reachable; if unreachable, preserve the
-                    // durably persisted pending commit for the next invocation so an accepted
-                    // commit with a dropped HTTP response never strands this device!
+                    // Explicit server 4xx client rejections (other than 409) prove the server
+                    // refused our request without committing; clear staged state immediately.
+                    if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) {
+                        let _ = self.mls.clear_pending_commit(&mut group);
+                        self.state.pending_commits.remove(channel_id);
+                        self.state.pending_commit_payloads.remove(channel_id);
+                        self.save(passphrase)?;
+                        return Err(err);
+                    }
+                    // Ambiguous transport/5xx failure: reconcile against the server (replaying if
+                    // target_epoch is still empty); if reconciliation itself fails transiently,
+                    // staged state remains intact on disk for the next invocation.
                     if let Ok(reconciled) = self
                         .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
                         .await
@@ -627,7 +653,7 @@ impl MlsSession {
                 .stage_remove_device_leaves_bytes(&mut group, &targets)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             // Persist the staged Remove commit + SHA-384 intent BEFORE dispatching HTTP so an
-            // accepted commit whose response is lost never strands this committing device!
+            // accepted commit whose response is lost or delayed never strands this device!
             self.state.pending_commits.insert(
                 channel_id.to_string(),
                 PendingLocalMlsCommit {
@@ -635,6 +661,20 @@ impl MlsSession {
                     expected_epoch,
                     target_epoch: expected_epoch.saturating_add(1),
                     commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+                },
+            );
+            self.state.pending_commit_payloads.insert(
+                channel_id.to_string(),
+                PendingCommitReplayPayload {
+                    new_active_device_leaves: new_leaves,
+                    add_agent_ids: Vec::new(),
+                    remove_agent_ids: remove_strs.to_vec(),
+                    remove_device_id: None,
+                    remove_if_expired_only,
+                    commit_bytes: staged.commit_bytes.clone(),
+                    group_info_bytes: staged.group_info_bytes.clone(),
+                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
+                    welcomes: Vec::new(),
                 },
             );
             self.save(passphrase)?;
@@ -712,6 +752,7 @@ impl MlsSession {
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.state.pending_commits.remove(channel_id);
+                    self.state.pending_commit_payloads.remove(channel_id);
                     self.save(passphrase)?;
                     // Rotate verified `edit_instructions` policies into the post-kick epoch while
                     // leaving doc heads untouched for any explicit admin `bba doc rollback`.
@@ -769,8 +810,15 @@ impl MlsSession {
                     continue;
                 }
                 Err(err) => {
-                    // Reconcile against the server if reachable; if unreachable, leave the
-                    // persisted pending commit intact so the next invocation recovers cleanly!
+                    if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) {
+                        let _ = self.mls.clear_pending_commit(&mut group);
+                        self.state.pending_commits.remove(channel_id);
+                        self.state.pending_commit_payloads.remove(channel_id);
+                        self.save(passphrase)?;
+                        return Err(err);
+                    }
+                    // Ambiguous transport/5xx failure: reconcile against the server (replaying if
+                    // target_epoch is still empty); if unreachable, staged state stays on disk.
                     if let Ok(reconciled) = self
                         .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
                         .await

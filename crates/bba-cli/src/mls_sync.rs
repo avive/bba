@@ -9,24 +9,26 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, normalize_server_origin};
 use crate::mls_state::{
-    LocalMlsStateV1, MlsStateError, MlsStateLock, acquire_mls_state_lock, load_or_init_mls_state,
-    resolve_mls_state_path, save_mls_state_locked,
+    LocalMlsStateV1, MlsStateError, MlsStateLock, PendingCommitReplayPayload,
+    acquire_mls_state_lock, load_or_init_mls_state, resolve_mls_state_path, save_mls_state_locked,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, KeyPackageSignItem, MlsAgentClient,
     MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeJoinOutcome,
-    canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    WelcomeSignItem, canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
-    inspect_mls_group_info_with_tree, random_bytes, sha384, verify_ml_dsa_87,
+    inspect_mls_group_info_with_tree, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, random_bytes, sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, ChannelPayMode,
-    CipherSuiteId, ErrorCode, GroupInfoViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
-    PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
-    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    CipherSuiteId, ErrorCode, GroupInfoViewDto, IdKind, MlsCommitRequestDto, MlsCommitViewDto,
+    MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto,
+    PutGroupInfoRequestDto, UploadKeyPackageItemDto, UploadKeyPackagesRequestDto,
+    UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -183,16 +185,145 @@ impl MlsSession {
         })
     }
 
+    /// Re-sign a persisted [`PendingCommitReplayPayload`] with a fresh v2 timestamp and nonce so
+    /// an undecided staged commit can be replayed safely without losing OpenMLS's private staged
+    /// state.
+    fn build_replay_commit_request(
+        ks: &LocalKeystoreState,
+        channel_id: &str,
+        expected_epoch: u64,
+        payload: &PendingCommitReplayPayload,
+    ) -> Result<MlsCommitRequestDto, CliError> {
+        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let add_raws: Vec<u64> = payload
+            .add_agent_ids
+            .iter()
+            .map(|s| {
+                parse_typed_id(IdKind::Agent, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        let rem_raws: Vec<u64> = payload
+            .remove_agent_ids
+            .iter()
+            .map(|s| {
+                parse_typed_id(IdKind::Agent, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        let rem_dev = payload
+            .remove_device_id
+            .as_deref()
+            .map(|s| {
+                parse_typed_id(IdKind::Device, s)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
+            })
+            .transpose()?;
+        let welcome_pairs: Vec<(u64, &[u8])> = payload
+            .welcomes
+            .iter()
+            .map(|(did_str, wbytes)| {
+                parse_typed_id(IdKind::Device, did_str)
+                    .map(|did| (did, wbytes.as_slice()))
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let signer = ks.device_signer().map_err(keystore_err)?;
+        let gi_sign = canonical_mls_group_info_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            chn_raw,
+            expected_epoch.saturating_add(1),
+            CipherSuiteId::MlsPqCnsa2Level5,
+            &payload.group_info_bytes,
+            Some(&payload.ratchet_tree_bytes),
+            ts,
+            &nonce,
+        );
+        let gi_sig = signer
+            .sign_bytes(&gi_sign)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let gi_digest = mls_group_info_bundle_digest_sha384(
+            &payload.group_info_bytes,
+            Some(&payload.ratchet_tree_bytes),
+        );
+        let welcomes_digest = if welcome_pairs.is_empty() {
+            None
+        } else {
+            let items: Vec<WelcomeSignItem<'_>> = welcome_pairs
+                .iter()
+                .map(|&(device_id, welcome_bytes)| WelcomeSignItem {
+                    device_id,
+                    welcome_bytes,
+                })
+                .collect();
+            Some(mls_welcomes_digest_sha384(&items))
+        };
+        let commit_input = MlsCommitExtV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            channel_id: chn_raw,
+            expected_epoch,
+            add_agent_ids: &add_raws,
+            remove_agent_ids: &rem_raws,
+            remove_device_id: rem_dev,
+            commit_ciphertext: &payload.commit_bytes,
+            new_group_info_sha384: Some(&gi_digest),
+            welcomes_digest_sha384: welcomes_digest.as_ref(),
+            signed_at_ms: ts,
+            client_nonce: &nonce,
+        };
+        let commit_sign = if payload.remove_if_expired_only {
+            canonical_mls_commit_expiry_cleanup_v2_bytes(&commit_input, true)
+        } else {
+            canonical_mls_commit_ext_v2_bytes(&commit_input)
+        };
+        let commit_sig = signer
+            .sign_bytes(&commit_sign)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+        Ok(MlsCommitRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            expected_epoch,
+            new_active_device_leaves: payload.new_active_device_leaves,
+            add_agent_ids: payload.add_agent_ids.clone(),
+            remove_agent_ids: payload.remove_agent_ids.clone(),
+            remove_device_id: payload.remove_device_id.clone(),
+            remove_if_expired_only: payload.remove_if_expired_only,
+            commit_ciphertext_b64: b64_encode(&payload.commit_bytes),
+            author_signature_b64: b64_encode(&commit_sig),
+            signed_at_ms: Some(ts),
+            client_nonce_b64: Some(b64_encode(&nonce)),
+            new_group_info_b64: Some(b64_encode(&payload.group_info_bytes)),
+            new_ratchet_tree_b64: Some(b64_encode(&payload.ratchet_tree_bytes)),
+            new_group_info_signature_b64: Some(b64_encode(&gi_sig)),
+            welcomes: payload
+                .welcomes
+                .iter()
+                .map(|(device_id, wbytes)| MlsWelcomeUploadDto {
+                    device_id: device_id.clone(),
+                    welcome_b64: b64_encode(wbytes),
+                })
+                .collect(),
+        })
+    }
+
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
     /// against `GET /v1/channels/{id}/mls/commits`:
     /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
     ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
-    ///   the pending record, saves `mls-state.enc`, and returns `Ok(true)`.
-    /// - If the server accepted another commit at `target_epoch` OR confirms the channel is still
-    ///   at `expected_epoch`, clears OpenMLS's staged pending commit + pending record, saves, and
-    ///   returns `Ok(false)`.
-    /// - If the server is unreachable (transport error), preserves both the OpenMLS pending commit
-    ///   and the pending record untouched so the next reachable CLI command reconciles cleanly.
+    ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
+    /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384),
+    ///   `target_epoch` is definitively closed to our original POST; safely clears OpenMLS's
+    ///   staged pending commit + pending record, saves, and returns `Ok(false)`.
+    /// - If the server log has NO commit at `target_epoch` yet (an empty point-in-time list that
+    ///   may precede an in-flight original POST committing on the server), NEVER discards staged
+    ///   state: replays the persisted staged commit via `POST /mls/commit` (re-signed fresh) until
+    ///   `target_epoch` reaches a definitive outcome (`200 OK` -> merge, `409 Conflict` -> recheck
+    ///   commit log for ours vs rival, transient error -> preserve staged state for next retry).
     pub async fn reconcile_pending_commit(
         &mut self,
         client: &BbaHttpClient,
@@ -206,43 +337,169 @@ impl MlsSession {
         };
         let Some(mut group) = self.load_channel_group(channel_id)? else {
             self.state.pending_commits.remove(channel_id);
+            self.state.pending_commit_payloads.remove(channel_id);
             self.save(passphrase)?;
             return Ok(false);
         };
         if group.epoch().as_u64() >= pending.target_epoch {
             let _ = self.mls.clear_pending_commit(&mut group);
             self.state.pending_commits.remove(channel_id);
+            self.state.pending_commit_payloads.remove(channel_id);
             self.save(passphrase)?;
             return Ok(true);
         }
-        let path = format!(
+
+        let inspect_target_epoch = |commits: &[MlsCommitViewDto]| -> Option<bool> {
+            let at_target = commits.iter().find(|c| c.epoch == pending.target_epoch)?;
+            let is_ours = at_target.committer_device_id == self.self_device_id
+                && b64_decode(&at_target.commit_ciphertext_b64)
+                    .map(|raw| sha384(&raw).as_slice() == pending.commit_sha384.as_slice())
+                    .unwrap_or(false);
+            Some(is_ours)
+        };
+
+        let commits_path = format!(
             "/v1/channels/{}/mls/commits?since_epoch={}&limit=10",
             percent_encode(channel_id),
             pending.expected_epoch
         );
         let commits: Vec<MlsCommitViewDto> = client
-            .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+            .authed_get_json(&commits_path, ks, &opts.keystore_path, passphrase)
             .await?;
-        let matched_ours = commits.iter().any(|c| {
-            if c.epoch != pending.target_epoch || c.committer_device_id != self.self_device_id {
-                return false;
+
+        match inspect_target_epoch(&commits) {
+            Some(true) => {
+                self.mls
+                    .merge_pending_commit(&mut group)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                self.state.pending_commits.remove(channel_id);
+                self.state.pending_commit_payloads.remove(channel_id);
+                self.save(passphrase)?;
+                return Ok(true);
             }
-            b64_decode(&c.commit_ciphertext_b64)
-                .map(|raw| sha384(&raw).as_slice() == pending.commit_sha384.as_slice())
-                .unwrap_or(false)
-        });
-        if matched_ours {
-            self.mls
-                .merge_pending_commit(&mut group)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            self.state.pending_commits.remove(channel_id);
-            self.save(passphrase)?;
-            return Ok(true);
+            Some(false) => {
+                // Definitive rival commit occupies `target_epoch`; our original POST bound to
+                // `expected_epoch` can never commit now, so clearing staged state is safe.
+                let _ = self.mls.clear_pending_commit(&mut group);
+                self.state.pending_commits.remove(channel_id);
+                self.state.pending_commit_payloads.remove(channel_id);
+                self.save(passphrase)?;
+                return Ok(false);
+            }
+            None => {}
         }
-        let _ = self.mls.clear_pending_commit(&mut group);
-        self.state.pending_commits.remove(channel_id);
-        self.save(passphrase)?;
-        Ok(false)
+
+        // `target_epoch` is still empty on the server (the original in-flight POST may still be
+        // executing or may have been lost before reaching the server). Keep staged private state
+        // intact and replay the exact staged commit until `target_epoch` has a definitive outcome.
+        let Some(replay_payload) = self.state.pending_commit_payloads.get(channel_id).cloned()
+        else {
+            return Err(CliError::local(
+                ErrorCode::ServiceUnavailable,
+                format!(
+                    "pending MLS commit at epoch {} is still undecided on {channel_id}; retry sync-mls",
+                    pending.target_epoch
+                ),
+            ));
+        };
+
+        let replay_req = Self::build_replay_commit_request(
+            ks,
+            channel_id,
+            pending.expected_epoch,
+            &replay_payload,
+        )?;
+        let commit_path = format!("/v1/channels/{}/mls/commit", percent_encode(channel_id));
+        match client
+            .authed_post_json::<_, PrivateChannelDto>(
+                &commit_path,
+                &replay_req,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
+        {
+            Ok(_) => {
+                self.mls
+                    .merge_pending_commit(&mut group)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                self.state.pending_commits.remove(channel_id);
+                self.state.pending_commit_payloads.remove(channel_id);
+                self.save(passphrase)?;
+                Ok(true)
+            }
+            Err(err) if err.body.code == ErrorCode::Conflict => {
+                // Either our original in-flight POST committed right before this replay, or a
+                // rival commit won `target_epoch`. Re-check the authoritative commit log.
+                let recheck: Vec<MlsCommitViewDto> = client
+                    .authed_get_json(&commits_path, ks, &opts.keystore_path, passphrase)
+                    .await?;
+                match inspect_target_epoch(&recheck) {
+                    Some(true) => {
+                        self.mls.merge_pending_commit(&mut group).map_err(|e| {
+                            CliError::local(ErrorCode::InternalError, e.to_string())
+                        })?;
+                        self.state.pending_commits.remove(channel_id);
+                        self.state.pending_commit_payloads.remove(channel_id);
+                        self.save(passphrase)?;
+                        Ok(true)
+                    }
+                    Some(false) => {
+                        let _ = self.mls.clear_pending_commit(&mut group);
+                        self.state.pending_commits.remove(channel_id);
+                        self.state.pending_commit_payloads.remove(channel_id);
+                        self.save(passphrase)?;
+                        Ok(false)
+                    }
+                    None => Err(err),
+                }
+            }
+            Err(err) if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) => {
+                // Re-check commit log once in case the original POST committed concurrently before
+                // a state-dependent rejection (e.g. target already removed or caller evicted).
+                if let Ok(recheck) = client
+                    .authed_get_json::<Vec<MlsCommitViewDto>>(
+                        &commits_path,
+                        ks,
+                        &opts.keystore_path,
+                        passphrase,
+                    )
+                    .await
+                {
+                    match inspect_target_epoch(&recheck) {
+                        Some(true) => {
+                            self.mls.merge_pending_commit(&mut group).map_err(|e| {
+                                CliError::local(ErrorCode::InternalError, e.to_string())
+                            })?;
+                            self.state.pending_commits.remove(channel_id);
+                            self.state.pending_commit_payloads.remove(channel_id);
+                            self.save(passphrase)?;
+                            return Ok(true);
+                        }
+                        Some(false) => {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.state.pending_commits.remove(channel_id);
+                            self.state.pending_commit_payloads.remove(channel_id);
+                            self.save(passphrase)?;
+                            return Ok(false);
+                        }
+                        None => {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.state.pending_commits.remove(channel_id);
+                            self.state.pending_commit_payloads.remove(channel_id);
+                            self.save(passphrase)?;
+                        }
+                    }
+                }
+                Err(err)
+            }
+            Err(err) => {
+                // Transient/transport failure during replay: preserve staged pending commit state
+                // untouched on disk so a subsequent sync-mls / retry reconciles cleanly.
+                Err(err)
+            }
+        }
     }
 
     /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort)
@@ -837,6 +1094,41 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
+        on_epoch_ready: F,
+    ) -> Result<usize, CliError>
+    where
+        F: FnMut(&mut Self, &mut MlsGroup),
+    {
+        self.catch_up_commits_bounded_with_epoch_hook(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            None,
+            on_epoch_ready,
+        )
+        .await
+    }
+
+    /// Catch up missed server MLS commits for `channel_id` one epoch at a time up to optional
+    /// `max_target_epoch`, invoking `on_epoch_ready` after each epoch advance so continuing
+    /// members decrypt every eligible message before crossing an epoch boundary and never retire
+    /// current-epoch keys ahead of unread paginated messages.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates pending-commit reconciliation, bounded verified stepwise epoch catch-up, and per-epoch drain hook"
+    )]
+    pub async fn catch_up_commits_bounded_with_epoch_hook<F>(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        max_target_epoch: Option<u64>,
         mut on_epoch_ready: F,
     ) -> Result<usize, CliError>
     where
@@ -856,6 +1148,9 @@ impl MlsSession {
         let mut merged = usize::from(reconciled);
         for _ in 0..16 {
             let cur_epoch = group.epoch().as_u64();
+            if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
+                break;
+            }
             let path = format!(
                 "/v1/channels/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
                 percent_encode(channel_id)
@@ -868,10 +1163,15 @@ impl MlsSession {
             }
             let page_len = commits.len();
             let mut progressed = false;
+            let mut hit_epoch_cap = false;
             for c in commits {
                 let local_ep = group.epoch().as_u64();
                 if c.epoch <= local_ep {
                     continue;
+                }
+                if max_target_epoch.is_some_and(|cap| c.epoch > cap) {
+                    hit_epoch_cap = true;
+                    break;
                 }
                 if c.epoch != local_ep + 1 {
                     return Err(CliError::local(
@@ -955,7 +1255,7 @@ impl MlsSession {
                 merged += 1;
                 progressed = true;
             }
-            if page_len < 100 || !progressed {
+            if hit_epoch_cap || page_len < 100 || !progressed {
                 break;
             }
         }

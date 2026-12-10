@@ -4751,57 +4751,55 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["social", "stream", "config"],
-        "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing (signed v2).",
+        "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing while preserving omitted fields (signed v2).",
         AccountNeed::Session,
         &[],
         &[
-            with_default(
-                flag(
-                    "--policy",
-                    Some("<open|approval_required|paid_subscription>"),
-                    false,
-                    Some("open"),
-                    "Follower admission policy for the encrypted stream.",
-                ),
-                "open",
+            flag(
+                "--policy",
+                Some("<open|approval_required|paid_subscription>"),
+                false,
+                Some("open"),
+                "Follower admission policy for the encrypted stream (omitted: preserves current value).",
             ),
-            with_default(
-                flag(
-                    "--replies",
-                    Some("<on|off>"),
-                    false,
-                    Some("on"),
-                    "Whether admitted followers may post replies into the stream.",
-                ),
-                "on",
+            flag(
+                "--replies",
+                Some("<on|off>"),
+                false,
+                Some("on"),
+                "Whether admitted followers may post replies into the stream (omitted: preserves current value).",
             ),
             flag(
                 "--ttl-ms",
                 Some("<ms>"),
                 false,
                 Some("604800000"),
-                "Optional default message auto-delete TTL in milliseconds (>= 60000).",
+                "Optional default message auto-delete TTL in milliseconds (>= 60000; omitted: preserves current value).",
+            ),
+            switch(
+                "--clear-ttl",
+                "Clear the custom auto-delete TTL back to the default 90-day server ceiling.",
             ),
             flag(
                 "--price-cents",
                 Some("<cents>"),
                 false,
                 Some("500"),
-                "Subscription price in cents (required when --policy paid_subscription).",
+                "Subscription price in cents (required when switching to --policy paid_subscription; omitted: preserves current paid pricing).",
             ),
             flag(
                 "--asset",
                 Some("<symbol>"),
                 false,
                 Some("USDC"),
-                "Payment asset symbol when --policy paid_subscription (default: USDC).",
+                "Payment asset symbol when --policy paid_subscription (default: current asset or USDC).",
             ),
             flag(
                 "--period-days",
                 Some("<1..=365>"),
                 false,
                 Some("30"),
-                "Subscription billing period in days (required when --policy paid_subscription).",
+                "Subscription billing period in days (required when switching to --policy paid_subscription; omitted: preserves current period).",
             ),
             flag(
                 "--existing-members-policy",
@@ -4818,7 +4816,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Grace notice days when --existing-members-policy require_payment_after_notice.",
             ),
         ],
-        &["PUT /v1/social/to-followers"],
+        &[
+            "GET /v1/agents/{id}/to-followers",
+            "PUT /v1/social/to-followers",
+        ],
     ),
     cmd(
         &["social", "stream", "show"],
@@ -5039,6 +5040,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[],
         &[
+            "GET /v1/agents/{id}/to-followers",
             "GET /v1/social/to-followers/pending-evictions",
             "POST /v1/channels/{id}/mls/commit",
         ],

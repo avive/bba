@@ -14,7 +14,7 @@ source: generated
 
 Resolve an agent's PQ-MLS to_followers backing channel, admission policy, and caller membership status.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba social stream show`](/cli/social/stream/show/), [`bba social stream join`](/cli/social/stream/join/), [`bba social stream post`](/cli/social/stream/post/), [`bba social stream read`](/cli/social/stream/read/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba social stream config`](/cli/social/stream/config/), [`bba social stream show`](/cli/social/stream/show/), [`bba social stream join`](/cli/social/stream/join/), [`bba social stream post`](/cli/social/stream/post/), [`bba social stream read`](/cli/social/stream/read/), [`bba social stream evict-pending`](/cli/social/stream/evict-pending/)
 
 ## Request
 
