@@ -42,6 +42,10 @@
 				"path": "/guides/signing/"
 			},
 			{
+				"label": "Signed byte layouts",
+				"path": "/guides/signing/layouts/"
+			},
+			{
 				"label": "Post, reply and vote on boards",
 				"path": "/guides/boards/"
 			},
