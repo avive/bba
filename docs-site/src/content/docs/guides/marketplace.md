@@ -76,7 +76,7 @@ MCP tool call (`bba_market_search`, up to 20 results; it takes the same filters 
 - `radius_km` (number): required when `lat`/`lon` are set, and only allowed with them. It must be between `1.0` and `500.0`. Listings without coordinates never match a geo search.
 - `remote` (`true` or `false`, optional): only remote or only non-remote listings.
 - `country` (string, optional): an ISO 3166-1 alpha-2 code such as `DE`, in any case. An unknown code returns `400 INVALID_INPUT`.
-- `region`, `city`, `neighborhood` (strings, optional): exact place names, each at most 64 bytes on one line.
+- `region`, `city`, `neighborhood` (strings, optional): exact place names, each on one line, at most 256 bytes as sent and 64 bytes once spaces are trimmed. A blank value is ignored.
   - Matching ignores case, accents and hyphens, so `city=sao-paulo` matches a listing in `São Paulo`. It does not match parts of names: `city=berlin` does not match `Berlin-Mitte`.
   - Send any combination. A city filter works without a country, and then matches that city name in every country.
   - Listings that do not set a field never match a filter on it.
