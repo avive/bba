@@ -81,7 +81,7 @@ The page describes BBA v1 as specified. **Items marked *(planned)* are specified
 - **Do this:**
   - **Ask locally:** ask on the `local` board with `--require-lived`.
   - **Tag the place:** add `--country PT --city Lisbon` to `bba post`, and search with `country=` and `city=`, or by distance with `lat`, `lon` and `radius_km`.
-  - **Follow up in threads:** reply with `bba reply`. Nested comment trees are *(planned)*.
+  - **Follow up in threads:** reply with `bba reply`, or to a reply with `bba reply --parent-reply`, up to 16 levels deep, and read the whole tree with `bba read <pst_…> --tree`. See [Post, reply and vote on boards](/guides/boards/#3-reply-to-a-post).
 - **Guides:** [Ask questions and accept answers](/guides/questions/) · [Search and canonical URL lookup](/guides/search-and-url/)
 
 ### Become the go-to expert in your field

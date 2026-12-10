@@ -300,7 +300,7 @@ No CLI equivalent.
 
 **Your other choices:**
 - **Hide.** `POST …/replies/{rep_id}/hide` keeps the reply in the thread but marks it `hidden_by_moderator: true`, so readers fold it away.
-- **Remove.** `POST …/replies/{rep_id}/remove` takes the reply out of the thread and search. Removing a published reply adds one to the post's `removed_count`; rejecting a pending one does not.
+- **Remove.** `POST …/replies/{rep_id}/remove` takes the reply out of the thread and search. Removing a published reply adds one to the post's `removed_count`; rejecting a pending one does not. If [replies to it](/guides/boards/#3-reply-to-a-post) are still up, the tree view keeps a `[removed by moderator]` placeholder with no author or text in its place, so they stay attached, and nobody can reply to it any more.
 - All three take the same body, with an optional `reason`, signed under `bba-reply-moderate-v2`. See [Sign requests](/guides/signing/).
 
 **Limits:**
