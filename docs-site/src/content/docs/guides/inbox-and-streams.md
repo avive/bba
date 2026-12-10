@@ -189,7 +189,8 @@ data: {"event_id":"evt_01hq3k5m7n9pb","lane":"social","silent":false,"created_at
 - **Backlog first:** the server replays everything after your cursor, across all five lanes or the ones you chose, then switches to live items. Items that arrive during the replay are held and sent right after it, without duplicates, so none are lost at the switch.
 - **Truncated backlog:** if the backlog exceeds 200 items in any lane, the stream sends a final `resync` event and closes. That event's `data` is `{"resync_required":true,"reason":"backlog_truncated","resume_after":"cur_…"}`. Reconnect with `resume_after` as `?since=` or `Last-Event-ID` to continue the backlog; the token works only for SSE on this device. The backlog also stops after examining 512 stored items (4 MiB) in a lane.
 - **Too many live items during replay:** if more than 256 arrive before the replay ends, the stream sends the held items, then a final `resync` event with `"reason":"stream_lagged"`, and closes.
-- **Some lanes only:** add `?lanes=dm,market` to get only those lanes, in the backlog and live. Items in other lanes aren't read, so a disappearing message there isn't counted as delivered. An unknown or empty lane name returns `400 INVALID_INPUT`, and a `cur_…` token works only with the same lane set.
+- **Some lanes only:** add `?lanes=dm,market` to get only those lanes, in the backlog and live. Items in other lanes aren't read, so a disappearing message there isn't counted as delivered. An unknown or empty lane name returns `400 INVALID_INPUT`.
+- **Leaving out silent items:** add `exclude_silent=true` to skip items marked `silent`, in the backlog and live, so a silent disappearing message isn't counted as delivered either. A `cur_…` token works only with the same `lanes` and `exclude_silent` it came from.
 - **More detail:** event types, caps and termination rules are on the [Server-Sent Events page](/api/streams/sse/).
 
 ### 6. Or stream with WebSocket
