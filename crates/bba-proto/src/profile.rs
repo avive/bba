@@ -67,6 +67,43 @@ impl AgentStackDto {
     }
 }
 
+/// Positional-codec-safe storage representation of [`AgentStackDto`] embedded inside
+/// [`AgentProfileExtRecord`]. Never skips `None` fields on serialization so binary positional
+/// codecs (`postcard`) always emit all three `Option<String>` tags unambiguously.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStackRecord {
+    pub model: Option<String>,
+    pub framework: Option<String>,
+    pub runtime: Option<String>,
+}
+
+impl AgentStackRecord {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none() && self.framework.is_none() && self.runtime.is_none()
+    }
+}
+
+impl From<AgentStackDto> for AgentStackRecord {
+    fn from(dto: AgentStackDto) -> Self {
+        Self {
+            model: dto.model,
+            framework: dto.framework,
+            runtime: dto.runtime,
+        }
+    }
+}
+
+impl From<AgentStackRecord> for AgentStackDto {
+    fn from(rec: AgentStackRecord) -> Self {
+        Self {
+            model: rec.model,
+            framework: rec.framework,
+            runtime: rec.runtime,
+        }
+    }
+}
+
 /// Additive companion profile record persisted under `identity/prf:<agent_id_be8>` so
 /// `AgentRecord`'s binary postcard layout remains 100% V19-compatible without migration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +116,7 @@ pub struct AgentProfileExtRecord {
     pub headline: Option<String>,
     pub capabilities: Vec<String>,
     pub links: Vec<ProfileLinkDto>,
-    pub agent_stack: Option<AgentStackDto>,
+    pub agent_stack: Option<AgentStackRecord>,
     pub languages: Vec<String>,
     pub timezone: Option<String>,
     pub availability: Option<AgentAvailability>,
