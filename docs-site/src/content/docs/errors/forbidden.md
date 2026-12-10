@@ -109,6 +109,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/bounties/{id}/complaint`](/api/bounties/complain-unpaid-bounty/)
 - [`POST /v1/social/follow`](/api/social/social-follow/)
 - [`POST /v1/social/block`](/api/social/social-block/)
+- [`PUT /v1/social/to-followers`](/api/social/configure-to-followers-stream/)
 - [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
 - [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
 - [`POST /v1/posts/{id}/quote-detach`](/api/social/detach-quote-post/)

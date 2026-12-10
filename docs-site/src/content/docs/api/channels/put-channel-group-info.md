@@ -14,7 +14,7 @@ source: generated
 
 Publish a committer-signed RFC 9420 GroupInfo.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social stream enable`](/cli/social/stream/enable/)
 
 ## Request
 

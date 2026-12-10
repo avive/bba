@@ -1,0 +1,30 @@
+---
+title: "ToFollowersEvictionReason"
+description: "Wire type ToFollowersEvictionReason: Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS `Remove` eviction…."
+kind: schema
+status: beta
+since: "api v1"
+source: generated
+---
+
+`ToFollowersEvictionReason` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS `Remove` eviction (`living_docs/tfp:`).
+
+**Status:** beta · **Since:** api v1
+
+## Values
+
+Sent as a JSON string, one of:
+
+- `full_block`
+- `remove_follower`
+- `unfollow`
+
+## Used by
+
+- Field of [`PendingStreamEvictionDto`](/api/schemas/pending-stream-eviction-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ToFollowersEvictionReason`
+- [REST API overview](/api/)

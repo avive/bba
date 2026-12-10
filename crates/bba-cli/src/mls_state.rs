@@ -186,6 +186,21 @@ impl std::fmt::Debug for CachedMlsMessage {
     }
 }
 
+/// Durable pre-dispatch intent for a staged local MLS commit persisted BEFORE `POST /mls/commit`.
+///
+/// OpenMLS rejects merging one's own commit via `process_message` once its local pending commit
+/// state is cleared. Persisting this intent alongside OpenMLS's pending commit state lets any
+/// subsequent retry or CLI invocation reconcile an ambiguous transport error or dropped HTTP
+/// response against `GET /v1/channels/{id}/mls/commits` and promote (`merge_pending_commit`)
+/// if the server accepted our commit, or safely clear (`clear_pending_commit`) if not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingLocalMlsCommit {
+    pub channel_id: String,
+    pub expected_epoch: u64,
+    pub target_epoch: u64,
+    pub commit_sha384: Vec<u8>,
+}
+
 /// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
@@ -205,6 +220,7 @@ pub struct LocalMlsStateV1 {
     pub living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
     pub living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
     pub cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pub pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
 }
 
 impl Drop for LocalMlsStateV1 {
@@ -542,6 +558,7 @@ impl LocalMlsStateV1 {
             living_doc_snapshots: BTreeMap::new(),
             living_doc_policies: BTreeMap::new(),
             cached_messages: BTreeMap::new(),
+            pending_commits: BTreeMap::new(),
         };
         Ok((state, client))
     }

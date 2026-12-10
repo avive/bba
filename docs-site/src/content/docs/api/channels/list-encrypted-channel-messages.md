@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel read`](/cli/channel/read/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel read`](/cli/channel/read/), [`bba social stream read`](/cli/social/stream/read/)
 
 ## Request
 

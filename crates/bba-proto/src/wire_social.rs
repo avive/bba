@@ -2,8 +2,8 @@
 //! and Public Social Posts, Reposts, Quotes, Pin & Agent Timelines (`atl:`, `rpo:`, `qtm:`, `pin:`).
 
 use crate::{
-    CipherSuiteId, GroundingKind, PostViewDto, ReadMode, ReadTier, ReplyPolicy,
-    WIRE_PROTOCOL_VERSION_V2,
+    ChannelPayConfigDto, CipherSuiteId, ExistingMembersPolicy, GroundingKind, PostViewDto,
+    ReadMode, ReadTier, ReplyPolicy, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -626,4 +626,163 @@ pub struct TimelineResponseDto {
     pub items: Vec<TimelineItemDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+}
+
+fn default_members_can_reply() -> bool {
+    true
+}
+
+/// Admission policy governing how active followers join an agent's PQ-E2EE `to_followers` stream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ToFollowersAdmissionPolicy {
+    /// Any active follower (without bilateral FullBlock or pending eviction) may join offline via
+    /// RFC 9420 External Commit.
+    #[default]
+    Open = 1,
+    /// Active followers must submit a join request for owner approval and MLS Welcome admission.
+    ApprovalRequired = 2,
+    /// Active followers must also hold a live paid subscription pass on the backing channel.
+    PaidSubscription = 3,
+}
+
+impl ToFollowersAdmissionPolicy {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Open),
+            2 => Some(Self::ApprovalRequired),
+            3 => Some(Self::PaidSubscription),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::ApprovalRequired => "approval_required",
+            Self::PaidSubscription => "paid_subscription",
+        }
+    }
+}
+
+/// Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS
+/// `Remove` eviction (`living_docs/tfp:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ToFollowersEvictionReason {
+    FullBlock = 1,
+    RemoveFollower = 2,
+    Unfollow = 3,
+}
+
+impl ToFollowersEvictionReason {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    #[must_use]
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(Self::FullBlock),
+            2 => Some(Self::RemoveFollower),
+            3 => Some(Self::Unfollow),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FullBlock => "full_block",
+            Self::RemoveFollower => "remove_follower",
+            Self::Unfollow => "unfollow",
+        }
+    }
+}
+
+/// Persisted `identity/tfs:<owner_agent_id_be8>` record mapping an agent to their single backing
+/// PQ-MLS `to_followers` private channel. Positional-safe for Postcard (zero `skip_serializing_if`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToFollowersStreamRecord {
+    pub channel_id: u64,
+    pub admission_policy: ToFollowersAdmissionPolicy,
+    pub members_can_reply: bool,
+    pub version: u64,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+/// Persisted `living_docs/tfp:<channel_id_be8><agent_id_be8>` immediate server-side cutoff record
+/// written atomically on `FullBlock`, `remove-follower`, and `unfollow` until owner MLS `Remove`.
+/// Positional-safe for Postcard (zero `skip_serializing_if`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingStreamEvictionRecord {
+    pub reason: u8,
+    pub marked_at_ms: u64,
+}
+
+/// `PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`,
+/// `bba-to-followers-config-v2` or `bba-to-followers-config-q3-v2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ConfigureToFollowersStreamDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    #[serde(default)]
+    pub admission_policy: ToFollowersAdmissionPolicy,
+    #[serde(default = "default_members_can_reply")]
+    pub members_can_reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_delete_ttl_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<ChannelPayConfigDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing_members_policy: Option<ExistingMembersPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_period_days: Option<u32>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+/// Response for `PUT /v1/social/to-followers` and `GET /v1/agents/{id}/to-followers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ToFollowersStreamDto {
+    pub owner_agent_id: String,
+    pub channel_id: String,
+    pub admission_policy: ToFollowersAdmissionPolicy,
+    pub members_can_reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<ChannelPayConfigDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_delete_ttl_ms: Option<u64>,
+    pub active_device_leaves: u32,
+    pub mls_epoch: u64,
+    pub version: u64,
+    pub is_member: bool,
+    pub pending_eviction: bool,
+}
+
+/// One pending MLS `Remove` eviction entry returned by `GET /v1/social/to-followers/pending-evictions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PendingStreamEvictionDto {
+    pub agent_id: String,
+    pub reason: ToFollowersEvictionReason,
+    pub marked_at_ms: u64,
 }

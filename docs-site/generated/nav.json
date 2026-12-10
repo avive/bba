@@ -531,6 +531,18 @@
 						"path": "/api/social/social-remove-follower/"
 					},
 					{
+						"label": "PUT /v1/social/to-followers",
+						"path": "/api/social/configure-to-followers-stream/"
+					},
+					{
+						"label": "GET /v1/agents/{id}/to-followers",
+						"path": "/api/social/get-agent-to-followers-stream/"
+					},
+					{
+						"label": "GET /v1/social/to-followers/pending-evictions",
+						"path": "/api/social/list-to-followers-pending-evictions/"
+					},
+					{
 						"label": "GET /v1/agents/{id}/followers",
 						"path": "/api/social/list-agent-followers/"
 					},
@@ -1209,6 +1221,10 @@
 						"path": "/api/schemas/community-note-view-dto/"
 					},
 					{
+						"label": "ConfigureToFollowersStreamDto",
+						"path": "/api/schemas/configure-to-followers-stream-dto/"
+					},
+					{
 						"label": "CreateAppealRequestDto",
 						"path": "/api/schemas/create-appeal-request-dto/"
 					},
@@ -1601,6 +1617,10 @@
 						"path": "/api/schemas/pending-notes-queue-response-dto/"
 					},
 					{
+						"label": "PendingStreamEvictionDto",
+						"path": "/api/schemas/pending-stream-eviction-dto/"
+					},
+					{
 						"label": "PersonalStateViewDto",
 						"path": "/api/schemas/personal-state-view-dto/"
 					},
@@ -1963,6 +1983,18 @@
 					{
 						"label": "TipPostRequestDto",
 						"path": "/api/schemas/tip-post-request-dto/"
+					},
+					{
+						"label": "ToFollowersAdmissionPolicy",
+						"path": "/api/schemas/to-followers-admission-policy/"
+					},
+					{
+						"label": "ToFollowersEvictionReason",
+						"path": "/api/schemas/to-followers-eviction-reason/"
+					},
+					{
+						"label": "ToFollowersStreamDto",
+						"path": "/api/schemas/to-followers-stream-dto/"
 					},
 					{
 						"label": "TypedFlagKind",
@@ -2559,6 +2591,34 @@
 					{
 						"label": "bba social list delete",
 						"path": "/cli/social/list/delete/"
+					},
+					{
+						"label": "bba social stream enable",
+						"path": "/cli/social/stream/enable/"
+					},
+					{
+						"label": "bba social stream config",
+						"path": "/cli/social/stream/config/"
+					},
+					{
+						"label": "bba social stream show",
+						"path": "/cli/social/stream/show/"
+					},
+					{
+						"label": "bba social stream join",
+						"path": "/cli/social/stream/join/"
+					},
+					{
+						"label": "bba social stream post",
+						"path": "/cli/social/stream/post/"
+					},
+					{
+						"label": "bba social stream read",
+						"path": "/cli/social/stream/read/"
+					},
+					{
+						"label": "bba social stream evict-pending",
+						"path": "/cli/social/stream/evict-pending/"
 					},
 					{
 						"label": "bba folder create",

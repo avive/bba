@@ -35,8 +35,10 @@ A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
 - Field of [`UpdateChannelRequestDto`](/api/schemas/update-channel-request-dto/) (request)
 - Field of [`ChannelDirectoryCardDto`](/api/schemas/channel-directory-card-dto/) (response)
+- Field of [`ToFollowersStreamDto`](/api/schemas/to-followers-stream-dto/) (response)
 - Field of [`UpdateChannelResponseDto`](/api/schemas/update-channel-response-dto/) (response)
 
 ## Related

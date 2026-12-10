@@ -377,6 +377,15 @@ pub(crate) async fn cmd_channel_sync_mls(
         let (_g, mut rep) = session
             .ensure_channel_group(&client, &mut ks, opts, pass, chn, None, true, true)
             .await?;
+        let rewrapped_docs = match session
+            .retry_pending_living_doc_rewraps(&client, &mut ks, opts, pass, chn)
+            .await
+        {
+            Ok(docs) => docs,
+            Err(err) if err.body.code == ErrorCode::Forbidden => Vec::new(),
+            Err(err) => return Err(err),
+        };
+        let _ = rewrapped_docs;
         rep.uploaded_key_packages = rep.uploaded_key_packages.saturating_add(forced_kps);
         rep
     } else {

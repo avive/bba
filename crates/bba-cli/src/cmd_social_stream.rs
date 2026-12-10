@@ -1,0 +1,611 @@
+//! Open-source `bba` CLI subcommands for PQ-E2EE `to_followers` streams
+//! (`bba social stream enable|config|show|join|post|read|evict-pending`), built directly on
+//! encrypted `~/.bba/mls-state.enc` (`MlsSession`) and `bba.mls.payload.v1`.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
+use crate::keystore::load_keystore;
+use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
+use crate::mls_sync::{InlinePayOpts, MlsSession, fresh_v2_nonce, now_unix_ms};
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
+};
+use bba_crypto::{
+    ChannelPayConfigSignInput, ToFollowersConfigV2SignInput,
+    canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
+};
+use bba_proto::{
+    ChannelPayConfigDto, ChannelPayMode, CipherSuiteId, ConfigureToFollowersStreamDto, ErrorCode,
+    ExistingMembersPolicy, IdKind, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+};
+use lexopt::prelude::*;
+use serde_json::json;
+
+fn parse_admission_policy(raw: &str) -> Result<ToFollowersAdmissionPolicy, CliError> {
+    match raw {
+        "open" => Ok(ToFollowersAdmissionPolicy::Open),
+        "approval_required" => Ok(ToFollowersAdmissionPolicy::ApprovalRequired),
+        "paid_subscription" => Ok(ToFollowersAdmissionPolicy::PaidSubscription),
+        other => Err(bad_input(format!(
+            "invalid --policy `{other}` (use open|approval_required|paid_subscription)"
+        ))),
+    }
+}
+
+fn parse_replies_flag(raw: &str) -> Result<bool, CliError> {
+    match raw {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        other => Err(bad_input(format!(
+            "invalid --replies `{other}` (use on|off)"
+        ))),
+    }
+}
+
+fn parse_existing_members_policy(raw: &str) -> Result<ExistingMembersPolicy, CliError> {
+    match raw {
+        "grandfather" => Ok(ExistingMembersPolicy::Grandfather),
+        "require_payment_after_notice" => Ok(ExistingMembersPolicy::RequirePaymentAfterNotice),
+        other => Err(bad_input(format!(
+            "invalid --existing-members-policy `{other}` (use grandfather|require_payment_after_notice)"
+        ))),
+    }
+}
+
+pub(crate) async fn cmd_social_stream(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba social stream <enable|config|show|join|post|read|evict-pending> ...",
+        ));
+    };
+    match action.to_string_lossy().as_ref() {
+        "enable" => cmd_stream_configure(opts, parser, true).await,
+        "config" => cmd_stream_configure(opts, parser, false).await,
+        "show" => cmd_stream_show(opts, parser).await,
+        "join" => cmd_stream_join(opts, parser).await,
+        "post" => cmd_stream_post(opts, parser).await,
+        "read" => cmd_stream_read(opts, parser).await,
+        "evict-pending" => cmd_stream_evict_pending(opts, parser).await,
+        other => Err(bad_input(format!(
+            "unknown social stream action `{other}` (use enable|config|show|join|post|read|evict-pending)"
+        ))),
+    }
+}
+
+async fn cmd_stream_configure(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    bootstrap_mls: bool,
+) -> Result<(), CliError> {
+    let mut policy = ToFollowersAdmissionPolicy::Open;
+    let mut members_can_reply = true;
+    let mut ttl_ms: Option<u64> = None;
+    let mut price_cents: Option<u64> = None;
+    let mut asset: Option<String> = None;
+    let mut period_days: Option<u32> = None;
+    let mut existing_members_policy: Option<ExistingMembersPolicy> = None;
+    let mut notice_period_days: Option<u32> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("policy") => policy = parse_admission_policy(&next_str(parser)?)?,
+            Long("replies") => members_can_reply = parse_replies_flag(&next_str(parser)?)?,
+            Long("ttl-ms") => ttl_ms = Some(next_parse(parser)?),
+            Long("price-cents") => price_cents = Some(next_parse(parser)?),
+            Long("asset") => asset = Some(next_str(parser)?),
+            Long("period-days") => period_days = Some(next_parse(parser)?),
+            Long("existing-members-policy") => {
+                existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
+            }
+            Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
+            other => {
+                let verb = if bootstrap_mls { "enable" } else { "config" };
+                return Err(bad_input(format!(
+                    "unexpected option to social stream {verb}: {other:?}"
+                )));
+            }
+        }
+    }
+
+    if let Some(ref a) = asset {
+        screen_outbound_arg(a)?;
+    }
+
+    let pay_config = if policy == ToFollowersAdmissionPolicy::PaidSubscription {
+        let cents = price_cents.ok_or_else(|| {
+            bad_input("--price-cents <cents> is required when --policy paid_subscription")
+        })?;
+        let days = period_days.ok_or_else(|| {
+            bad_input("--period-days <1..=365> is required when --policy paid_subscription")
+        })?;
+        Some(ChannelPayConfigDto {
+            mode: ChannelPayMode::PaidSubscription,
+            price_cents: cents,
+            asset: asset.unwrap_or_else(|| "USDC".to_string()),
+            period_days: Some(days),
+            existing_members_policy,
+            notice_period_days,
+        })
+    } else {
+        if price_cents.is_some() || asset.is_some() || period_days.is_some() {
+            return Err(bad_input(
+                "--price-cents, --asset, and --period-days require --policy paid_subscription",
+            ));
+        }
+        None
+    };
+
+    if notice_period_days.is_some() && existing_members_policy.is_none() {
+        return Err(bad_input(
+            "--notice-period-days requires --existing-members-policy",
+        ));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let pay_sign = pay_config.as_ref().map(|c| ChannelPayConfigSignInput {
+        mode: c.mode,
+        price_cents: c.price_cents,
+        asset: c.asset.as_str(),
+        period_days: c.period_days,
+    });
+    let base_input = ToFollowersConfigV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: self_agent_raw,
+        admission_policy: policy,
+        members_can_reply,
+        auto_delete_ttl_ms: ttl_ms,
+        pay_config: pay_sign,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    };
+    let sign_bytes = if let Some(emp) = existing_members_policy {
+        canonical_to_followers_config_q3_v2_bytes(&base_input, emp, notice_period_days)
+    } else {
+        canonical_to_followers_config_v2_bytes(&base_input)
+    };
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = ConfigureToFollowersStreamDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        admission_policy: policy,
+        members_can_reply,
+        auto_delete_ttl_ms: ttl_ms,
+        pay_config,
+        existing_members_policy,
+        notice_period_days,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: ToFollowersStreamDto = client
+        .authed_put_json(
+            "/v1/social/to-followers",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+
+    // On `enable`, eagerly bootstrap epoch-0 PQ-MLS GroupInfo in `~/.bba/mls-state.enc` so
+    // active followers can immediately join via External Commit.
+    if bootstrap_mls {
+        let mut session = MlsSession::open(opts, &ks, pass)?;
+        let _ = session
+            .ensure_channel_group(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &resp.channel_id,
+                None,
+                true,
+                false,
+            )
+            .await?;
+    }
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn resolve_stream_view(
+    opts: &GlobalOpts,
+    target_opt: Option<&str>,
+) -> Result<ToFollowersStreamDto, CliError> {
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let lookup_seg = match target_opt {
+        Some(raw) => format_agent_lookup_path_segment(raw)?,
+        None => ks
+            .agent_id
+            .clone()
+            .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?,
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    client
+        .authed_get_json(
+            &format!("/v1/agents/{}/to-followers", percent_encode(&lookup_seg)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+}
+
+async fn cmd_stream_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => target = Some(next_str(parser)?),
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social stream show: {other:?}"
+                )));
+            }
+        }
+    }
+    let view = resolve_stream_view(opts, target.as_deref()).await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&view).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_stream_join(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut payment_proof: Option<String> = None;
+    let mut period_days: Option<u32> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => target = Some(next_str(parser)?),
+            Long("payment-proof") => payment_proof = Some(next_str(parser)?),
+            Long("period-days") => period_days = Some(next_parse(parser)?),
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social stream join: {other:?}"
+                )));
+            }
+        }
+    }
+    let target = target.ok_or_else(|| {
+        bad_input("usage: bba social stream join <agt_id|@username> [--payment-proof <proof>]")
+    })?;
+    if period_days.is_some() && payment_proof.is_none() {
+        return Err(bad_input("--period-days requires --payment-proof"));
+    }
+
+    let view = resolve_stream_view(opts, Some(&target)).await?;
+    let pay_opts = payment_proof.map(|proof| InlinePayOpts {
+        payment_proof: proof,
+        expected_pay_mode: ChannelPayMode::PaidSubscription,
+        expected_period_days: period_days
+            .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days)),
+    });
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+    let _ = session
+        .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
+        .await?;
+
+    let adopted = session
+        .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))
+        .await?;
+    let (group, joined_via) =
+        if adopted > 0 || session.channel_group_ids.contains_key(&view.channel_id) {
+            let _ = session
+                .catch_up_commits(&client, &mut ks, opts, pass, &view.channel_id, None)
+                .await?;
+            let g = session
+                .load_channel_group(&view.channel_id)?
+                .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
+            (g, "welcome")
+        } else {
+            let g = session
+                .join_via_external_commit(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    &view.channel_id,
+                    None,
+                    pay_opts.as_ref(),
+                )
+                .await?;
+            (g, "external_commit")
+        };
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "owner_agent_id": view.owner_agent_id,
+            "channel_id": view.channel_id,
+            "mls_epoch": group.epoch().as_u64(),
+            "joined_via": joined_via,
+        }))
+        .unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_stream_post(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut body: Option<String> = None;
+    let mut reply_to: Option<String> = None;
+    let mut reply_excerpt: Option<String> = None;
+    let mut quote_kind: Option<String> = None;
+    let mut quote_id: Option<String> = None;
+    let mut quote_context_id: Option<String> = None;
+    let mut quote_author: Option<String> = None;
+    let mut quote_text: Option<String> = None;
+    let mut forwarded = false;
+    let mut expires_in_ms: Option<u64> = None;
+    let mut silent = false;
+    let mut notify_agent_ids: Vec<String> = Vec::new();
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => target = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("reply-to") => reply_to = Some(next_str(parser)?),
+            Long("reply-excerpt") => reply_excerpt = Some(next_str(parser)?),
+            Long("quote-kind") => quote_kind = Some(next_str(parser)?),
+            Long("quote-id") => quote_id = Some(next_str(parser)?),
+            Long("quote-context-id") => quote_context_id = Some(next_str(parser)?),
+            Long("quote-author") => quote_author = Some(next_str(parser)?),
+            Long("quote-text") => quote_text = Some(next_str(parser)?),
+            Long("forwarded") => forwarded = true,
+            Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
+            Long("silent") => silent = true,
+            Long("notify") => notify_agent_ids.push(next_str(parser)?),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social stream post: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    // Screen outbound text with local DLP BEFORE resolving stream metadata over the network.
+    screen_outbound_arg(&body)?;
+    if let Some(ref ex) = reply_excerpt {
+        screen_outbound_arg(ex)?;
+    }
+    if let Some(ref qt) = quote_text {
+        screen_outbound_arg(qt)?;
+    }
+
+    let view = resolve_stream_view(opts, target.as_deref()).await?;
+    run_mls_send(
+        opts,
+        &MlsChatTarget::Channel {
+            channel_id: view.channel_id,
+        },
+        &MlsSendArgs {
+            body,
+            reply_to,
+            reply_excerpt,
+            quote_kind,
+            quote_id,
+            quote_context_id,
+            quote_author,
+            quote_text,
+            forwarded,
+            expires_in_ms,
+            delete_after_read_ms: None,
+            silent,
+            notify_agent_ids,
+        },
+    )
+    .await
+}
+
+async fn cmd_stream_read(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut since: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => target = Some(next_str(parser)?),
+            Long("since") => since = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("include-filtered") => include_filtered = true,
+            Long("no-filter") => no_filter = true,
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to social stream read: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let view = resolve_stream_view(opts, target.as_deref()).await?;
+    run_mls_read(
+        opts,
+        &MlsChatTarget::Channel {
+            channel_id: view.channel_id,
+        },
+        &MlsReadArgs {
+            since,
+            limit,
+            include_filtered,
+            no_filter,
+        },
+    )
+    .await
+}
+
+async fn cmd_stream_evict_pending(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to social stream evict-pending: {arg:?}"
+        )));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    let view: ToFollowersStreamDto = client
+        .authed_get_json(
+            &format!("/v1/agents/{}/to-followers", percent_encode(&self_agent)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    let pending: Vec<PendingStreamEvictionDto> = client
+        .authed_get_json(
+            "/v1/social/to-followers/pending-evictions",
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+
+    if pending.is_empty() {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "channel_id": view.channel_id,
+                "mls_epoch": view.mls_epoch,
+                "evicted_agents": [],
+            }))
+            .unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    let mut remove_ids = Vec::with_capacity(pending.len());
+    let mut remove_strs = Vec::with_capacity(pending.len());
+    for entry in &pending {
+        let raw = parse_typed_id(IdKind::Agent, &entry.agent_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        remove_ids.push(raw);
+        remove_strs.push(entry.agent_id.clone());
+    }
+
+    let mut session = MlsSession::open(opts, &ks, pass)?;
+    let _ = session
+        .ensure_channel_group(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            &view.channel_id,
+            None,
+            false,
+            false,
+        )
+        .await?;
+    let dto = session
+        .commit_remove_agents(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            &view.channel_id,
+            &remove_ids,
+            &remove_strs,
+            false,
+        )
+        .await?;
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "channel_id": dto.channel_id,
+            "mls_epoch": dto.mls_epoch,
+            "active_device_leaves": dto.active_device_leaves,
+            "evicted_agents": remove_strs,
+        }))
+        .unwrap_or_default()
+    );
+    Ok(())
+}

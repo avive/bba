@@ -21,6 +21,7 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (request)
+- Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
 - Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (response)
 
 ## Related

@@ -3,28 +3,44 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::LocalKeystoreState;
+use crate::mls_state::PendingLocalMlsCommit;
 use crate::mls_sync::{
     InlinePayOpts, MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, MlsCommitExtV2SignInput,
-    MlsDeviceBindingCredential, MlsGroup, PROTOCOL_VERSION, WelcomeSignItem, aes256_gcm_seal,
-    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
+    MlsDeviceBindingCredential, MlsGroup, WelcomeSignItem,
     canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_external_commit_v2_bytes, canonical_mls_external_commit_with_pay_v2_bytes,
     canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
-    living_doc_aead_aad, living_doc_policy_aead_aad, mls_group_info_bundle_digest_sha384,
-    mls_welcomes_digest_sha384,
+    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
     CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto, ErrorCode,
-    ExternalCommitRequestDto, IdKind, LivingDocPolicyViewDto, LivingDocViewDto,
-    MlsCommitRequestDto, MlsWelcomeUploadDto, PrivateChannelDto, PutLivingDocPolicyRequestDto,
-    PutLivingDocRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    ExternalCommitRequestDto, IdKind, MlsCommitRequestDto, MlsWelcomeUploadDto, PrivateChannelDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::HashSet;
+
+fn reconciled_channel_dto(
+    channel_id: &str,
+    self_agent_id: &str,
+    mls_epoch: u64,
+    active_device_leaves: u32,
+) -> PrivateChannelDto {
+    PrivateChannelDto {
+        channel_id: channel_id.to_string(),
+        sysop_agent_id: self_agent_id.to_string(),
+        member_agent_ids: Vec::new(),
+        pending_invite_agent_ids: Vec::new(),
+        active_device_leaves,
+        mls_epoch,
+        doc_edit_policy: bba_proto::LivingDocEditPolicy::AdminsOnly,
+        public_directory_title: None,
+        public_directory_description: None,
+    }
+}
 
 impl MlsSession {
     /// Join `channel_id` via an isolated RFC 9420 External Commit (`POST /mls/external-commit`),
@@ -327,6 +343,14 @@ impl MlsSession {
                 ));
             }
             let expected_epoch = group.epoch().as_u64();
+            let verified_rewraps = if dm_peer_mode {
+                Vec::new()
+            } else {
+                self.prepare_verified_living_doc_rewraps(
+                    client, ks, opts, passphrase, channel_id, &group, false,
+                )
+                .await?
+            };
             let new_leaves = (existing_leaves.len() + pending_targets.len()) as u32;
             let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = pending_targets
                 .iter()
@@ -336,6 +360,20 @@ impl MlsSession {
                 .mls
                 .stage_add_members_from_key_package_bytes(&mut group, &kp_refs)
                 .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+
+            // Persist the staged commit + SHA-384 intent BEFORE dispatching HTTP so a dropped
+            // response after server acceptance can be reconciled via `merge_pending_commit`
+            // without stranding this device!
+            self.state.pending_commits.insert(
+                channel_id.to_string(),
+                PendingLocalMlsCommit {
+                    channel_id: channel_id.to_string(),
+                    expected_epoch,
+                    target_epoch: expected_epoch.saturating_add(1),
+                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+                },
+            );
+            self.save(passphrase)?;
 
             let ts = now_unix_ms();
             let nonce = fresh_v2_nonce()?;
@@ -420,12 +458,19 @@ impl MlsSession {
                     self.mls
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    self.state.pending_commits.remove(channel_id);
                     self.save(passphrase)?;
                     let rewrapped = if dm_peer_mode {
                         Vec::new()
                     } else {
-                        self.rewrap_channel_living_docs_to_current_epoch(
-                            client, ks, opts, passphrase, channel_id, &group, false,
+                        self.apply_verified_living_doc_rewraps(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            &group,
+                            &verified_rewraps,
                         )
                         .await?
                     };
@@ -435,7 +480,38 @@ impl MlsSession {
                     if err.body.code == ErrorCode::Conflict
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
-                    let _ = self.mls.clear_pending_commit(&mut group);
+                    if self
+                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .await?
+                    {
+                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok((synth, rewrapped));
+                    }
                     let _ = self
                         .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
                         .await?;
@@ -445,7 +521,42 @@ impl MlsSession {
                     continue;
                 }
                 Err(err) => {
-                    let _ = self.mls.clear_pending_commit(&mut group);
+                    // Reconcile against the server if reachable; if unreachable, preserve the
+                    // durably persisted pending commit for the next invocation so an accepted
+                    // commit with a dropped HTTP response never strands this device!
+                    if let Ok(reconciled) = self
+                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .await
+                        && reconciled
+                    {
+                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok((synth, rewrapped));
+                    }
                     return Err(err);
                 }
             }
@@ -454,205 +565,6 @@ impl MlsSession {
             ErrorCode::Conflict,
             "exceeded maximum MLS Add commit conflict retries",
         ))
-    }
-
-    /// Automatically re-wrap cached Living Doc `edit_instructions` policies (and, when
-    /// `policies_only == false`, current Living Doc heads) for `channel_id` into the newly
-    /// advanced `group.epoch()` so newly admitted or remaining members immediately read active
-    /// Living Docs under the current epoch while remaining blind to pre-join epoch chat.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "re-wraps cached Living Doc policies and optional heads under the new MLS-Exporter epoch"
-    )]
-    async fn rewrap_channel_living_docs_to_current_epoch(
-        &mut self,
-        client: &BbaHttpClient,
-        ks: &mut LocalKeystoreState,
-        opts: &GlobalOpts,
-        passphrase: &[u8],
-        channel_id: &str,
-        group: &MlsGroup,
-        policies_only: bool,
-    ) -> Result<Vec<String>, CliError> {
-        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let new_epoch = group.epoch().as_u64();
-        let doc_names = self.state.cached_doc_names_for_channel(channel_id);
-        let mut rewrapped = Vec::new();
-        for doc_name in doc_names {
-            let key = self
-                .mls
-                .derive_living_doc_key(group, chn_raw, &doc_name)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let dev_signer = ks.device_signer().map_err(keystore_err)?;
-            let mut active_policy_version = 0u64;
-            let mut touched = false;
-
-            if let Some(pol_snap) = self.state.get_doc_policy(channel_id, &doc_name).cloned() {
-                active_policy_version = pol_snap.policy_version;
-                if pol_snap.mls_epoch < new_epoch {
-                    let cur_pol: Result<LivingDocPolicyViewDto, CliError> = client
-                        .authed_get_json(
-                            &format!(
-                                "/v1/channels/{}/docs/{}/policy",
-                                percent_encode(channel_id),
-                                percent_encode(&doc_name)
-                            ),
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await;
-                    let expected_pv = cur_pol
-                        .as_ref()
-                        .map(|p| p.policy_version)
-                        .unwrap_or(pol_snap.policy_version);
-                    let next_pv = expected_pv.saturating_add(1);
-                    let aad = living_doc_policy_aead_aad(chn_raw, &doc_name, next_pv, new_epoch);
-                    let (nonce, ct) =
-                        aes256_gcm_seal(&key, &aad, pol_snap.body_markdown.as_bytes()).map_err(
-                            |e| CliError::local(ErrorCode::InternalError, e.to_string()),
-                        )?;
-                    let sign_bytes = canonical_living_doc_policy_bytes(
-                        PROTOCOL_VERSION,
-                        CipherSuiteId::MlDsa87,
-                        chn_raw,
-                        &doc_name,
-                        expected_pv,
-                        new_epoch,
-                        &nonce,
-                        &ct,
-                    );
-                    let sig = dev_signer
-                        .sign_bytes(&sign_bytes)
-                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    let req = PutLivingDocPolicyRequestDto {
-                        protocol_version: PROTOCOL_VERSION,
-                        signature_suite: CipherSuiteId::MlDsa87,
-                        expected_policy_version: expected_pv,
-                        mls_epoch: new_epoch,
-                        nonce_b64: b64_encode(&nonce),
-                        ciphertext_b64: b64_encode(&ct),
-                        admin_signature_b64: b64_encode(&sig),
-                    };
-                    if let Ok(updated_pol) = client
-                        .authed_put_json::<_, LivingDocPolicyViewDto>(
-                            &format!(
-                                "/v1/channels/{}/docs/{}/policy",
-                                percent_encode(channel_id),
-                                percent_encode(&doc_name)
-                            ),
-                            &req,
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await
-                    {
-                        active_policy_version = updated_pol.policy_version;
-                        self.state.record_doc_policy(
-                            channel_id,
-                            &doc_name,
-                            updated_pol.policy_version,
-                            new_epoch,
-                            pol_snap.body_markdown.clone(),
-                            now_unix_ms(),
-                        );
-                        touched = true;
-                    }
-                }
-            }
-
-            if !policies_only
-                && let Some(doc_snap) = self
-                    .state
-                    .latest_doc_snapshot(channel_id, &doc_name)
-                    .cloned()
-                && doc_snap.mls_epoch < new_epoch
-            {
-                let cur_doc: Result<LivingDocViewDto, CliError> = client
-                    .authed_get_json(
-                        &format!(
-                            "/v1/channels/{}/docs/{}",
-                            percent_encode(channel_id),
-                            percent_encode(&doc_name)
-                        ),
-                        ks,
-                        &opts.keystore_path,
-                        passphrase,
-                    )
-                    .await;
-                let (expected_v, pol_v) = match cur_doc {
-                    Ok(v) => (
-                        v.version,
-                        v.policy
-                            .as_ref()
-                            .map(|p| p.policy_version)
-                            .unwrap_or(active_policy_version),
-                    ),
-                    Err(_) => (doc_snap.version, active_policy_version),
-                };
-                let next_v = expected_v.saturating_add(1);
-                let aad = living_doc_aead_aad(chn_raw, &doc_name, next_v, new_epoch);
-                let (nonce, ct) = aes256_gcm_seal(&key, &aad, doc_snap.body_markdown.as_bytes())
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                let sign_bytes = canonical_living_doc_put_bytes(
-                    PROTOCOL_VERSION,
-                    CipherSuiteId::MlDsa87,
-                    chn_raw,
-                    &doc_name,
-                    expected_v,
-                    pol_v,
-                    new_epoch,
-                    &nonce,
-                    &ct,
-                );
-                let sig = dev_signer
-                    .sign_bytes(&sign_bytes)
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                let req = PutLivingDocRequestDto {
-                    protocol_version: PROTOCOL_VERSION,
-                    signature_suite: CipherSuiteId::MlDsa87,
-                    expected_version: expected_v,
-                    policy_version: pol_v,
-                    mls_epoch: new_epoch,
-                    nonce_b64: b64_encode(&nonce),
-                    ciphertext_b64: b64_encode(&ct),
-                    author_signature_b64: b64_encode(&sig),
-                };
-                if let Ok(updated_doc) = client
-                    .authed_put_json::<_, LivingDocViewDto>(
-                        &format!(
-                            "/v1/channels/{}/docs/{}",
-                            percent_encode(channel_id),
-                            percent_encode(&doc_name)
-                        ),
-                        &req,
-                        ks,
-                        &opts.keystore_path,
-                        passphrase,
-                    )
-                    .await
-                {
-                    self.state.record_doc_snapshot(
-                        channel_id,
-                        &doc_name,
-                        updated_doc.version,
-                        new_epoch,
-                        doc_snap.body_markdown.clone(),
-                        now_unix_ms(),
-                    );
-                    touched = true;
-                }
-            }
-            if touched {
-                rewrapped.push(doc_name);
-            }
-        }
-        if !rewrapped.is_empty() {
-            self.save(passphrase)?;
-        }
-        Ok(rewrapped)
     }
 
     /// Stage and submit an admin MLS `Remove` commit removing every device leaf belonging to
@@ -704,11 +616,28 @@ impl MlsSession {
                 ));
             }
             let expected_epoch = group.epoch().as_u64();
+            let verified_policy_rewraps = self
+                .prepare_verified_living_doc_rewraps(
+                    client, ks, opts, passphrase, channel_id, &group, true,
+                )
+                .await?;
             let new_leaves = total_leaves.saturating_sub(targets.len() as u32);
             let staged = self
                 .mls
                 .stage_remove_device_leaves_bytes(&mut group, &targets)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            // Persist the staged Remove commit + SHA-384 intent BEFORE dispatching HTTP so an
+            // accepted commit whose response is lost never strands this committing device!
+            self.state.pending_commits.insert(
+                channel_id.to_string(),
+                PendingLocalMlsCommit {
+                    channel_id: channel_id.to_string(),
+                    expected_epoch,
+                    target_epoch: expected_epoch.saturating_add(1),
+                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+                },
+            );
+            self.save(passphrase)?;
             let ts = now_unix_ms();
             let nonce = fresh_v2_nonce()?;
             let signer = ks.device_signer().map_err(keystore_err)?;
@@ -782,13 +711,19 @@ impl MlsSession {
                     self.mls
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    self.state.pending_commits.remove(channel_id);
                     self.save(passphrase)?;
-                    // Rotate cached `edit_instructions` policies into the post-kick epoch so
-                    // remaining members immediately read verified policies at `E+1` while leaving
-                    // doc heads untouched for any explicit admin `bba doc rollback`.
+                    // Rotate verified `edit_instructions` policies into the post-kick epoch while
+                    // leaving doc heads untouched for any explicit admin `bba doc rollback`.
                     let _ = self
-                        .rewrap_channel_living_docs_to_current_epoch(
-                            client, ks, opts, passphrase, channel_id, &group, true,
+                        .apply_verified_living_doc_rewraps(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            &group,
+                            &verified_policy_rewraps,
                         )
                         .await?;
                     return Ok(dto);
@@ -797,7 +732,34 @@ impl MlsSession {
                     if err.body.code == ErrorCode::Conflict
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
-                    let _ = self.mls.clear_pending_commit(&mut group);
+                    if self
+                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .await?
+                    {
+                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        let _ = self
+                            .apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_policy_rewraps,
+                            )
+                            .await?;
+                        return Ok(reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        ));
+                    }
                     let _ = self
                         .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
                         .await?;
@@ -807,7 +769,37 @@ impl MlsSession {
                     continue;
                 }
                 Err(err) => {
-                    let _ = self.mls.clear_pending_commit(&mut group);
+                    // Reconcile against the server if reachable; if unreachable, leave the
+                    // persisted pending commit intact so the next invocation recovers cleanly!
+                    if let Ok(reconciled) = self
+                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .await
+                        && reconciled
+                    {
+                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        let _ = self
+                            .apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_policy_rewraps,
+                            )
+                            .await?;
+                        return Ok(reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        ));
+                    }
                     return Err(err);
                 }
             }

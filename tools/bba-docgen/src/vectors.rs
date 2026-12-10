@@ -25,19 +25,20 @@ use bba_crypto::{
     MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
     ProfileUpdateV2SignInput, QuotePostV2SignInput, RfqCreateV2SignInput,
     RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
-    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_create_ext_v2_bytes, canonical_board_create_v2_bytes,
-    canonical_board_pin_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
-    canonical_board_post_v2_bytes, canonical_board_update_ext_v2_bytes,
-    canonical_board_update_v2_bytes, canonical_bounty_action_bytes,
-    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
-    canonical_bounty_complaint_v2_with_reply_bytes, canonical_broadcast_channel_create_v2_bytes,
-    canonical_broadcast_channel_delete_v2_bytes, canonical_broadcast_channel_update_v2_bytes,
-    canonical_broadcast_post_v2_bytes, canonical_channel_create_v2_bytes,
-    canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes,
-    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    canonical_channel_msg_bytes, canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
+    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
+    canonical_auth_challenge_bytes, canonical_board_create_ext_v2_bytes,
+    canonical_board_create_v2_bytes, canonical_board_pin_v2_bytes, canonical_board_post_bytes,
+    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
+    canonical_board_update_ext_v2_bytes, canonical_board_update_v2_bytes,
+    canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
+    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
+    canonical_broadcast_channel_create_v2_bytes, canonical_broadcast_channel_delete_v2_bytes,
+    canonical_broadcast_channel_update_v2_bytes, canonical_broadcast_post_v2_bytes,
+    canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
+    canonical_channel_invite_v2_bytes, canonical_channel_join_request_v2_bytes,
+    canonical_channel_join_resolve_v2_bytes, canonical_channel_msg_bytes,
+    canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
     canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
     canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
     canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
@@ -70,6 +71,7 @@ use bba_crypto::{
     canonical_saved_search_delete_v2_bytes, canonical_signup_verify_bytes,
     canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
     canonical_social_post_v2_bytes, canonical_social_remove_follower_v2_bytes,
+    canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
     canonical_v2_envelope_bytes, canonical_vote_bytes, canonical_webhook_delete_v2_bytes,
     canonical_webhook_delivery_v1_bytes, canonical_webhook_put_v2_bytes, geo_deg_to_e6,
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, verify_ml_dsa_87,
@@ -81,8 +83,8 @@ use bba_proto::{
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
     IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocEditPolicy,
     MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy,
-    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy,
+    TypedFlagKind, VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1876,6 +1878,63 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "rfq_hpke_suite": "HpkeXwingChaCha20Poly1305",
                     "rfq_hpke_pubkey_b64": hpke_pk,
                     "ttl_secs": 86400_u64,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-to-followers-config-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/social/to-followers"],
+            cases: vec![
+                (
+                    "open_stream",
+                    v2(json!({
+                        "agent_id": agent,
+                        "admission_policy": "open",
+                        "members_can_reply": true,
+                        "auto_delete_ttl_ms": 604_800_000_u64,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "paid_subscription_stream",
+                    v2(json!({
+                        "agent_id": agent,
+                        "admission_policy": "paid_subscription",
+                        "members_can_reply": false,
+                        "pay_config": {
+                            "mode": "paid_subscription",
+                            "price_cents": 500_u64,
+                            "asset": "USDC",
+                            "period_days": 30_u32,
+                        },
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-to-followers-config-q3-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/social/to-followers"],
+            cases: vec![(
+                "convert_free_to_paid",
+                v2(json!({
+                    "agent_id": agent,
+                    "admission_policy": "paid_subscription",
+                    "members_can_reply": true,
+                    "pay_config": {
+                        "mode": "paid_subscription",
+                        "price_cents": 500_u64,
+                        "asset": "USDC",
+                        "period_days": 30_u32,
+                    },
+                    "existing_members_policy": "require_payment_after_notice",
+                    "notice_period_days": 7_u32,
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -4119,6 +4178,96 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-to-followers-config-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let pay_obj = f.get("pay_config");
+            let pay_cfg = match pay_obj {
+                Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
+                    mode: serde_json::from_value::<ChannelPayMode>(
+                        map.get("mode").cloned().unwrap_or(Value::Null),
+                    )
+                    .map_err(|e| format!("`pay_config.mode`: {e}"))?,
+                    price_cents: map
+                        .get("price_cents")
+                        .and_then(Value::as_u64)
+                        .ok_or_else(|| "`pay_config.price_cents` missing".to_string())?,
+                    asset: map
+                        .get("asset")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "`pay_config.asset` missing".to_string())?,
+                    period_days: map
+                        .get("period_days")
+                        .and_then(Value::as_u64)
+                        .map(|v| {
+                            u32::try_from(v).map_err(|_| "`period_days` out of range".to_string())
+                        })
+                        .transpose()?,
+                }),
+                Some(Value::Null) | None => None,
+                Some(_) => return Err("`pay_config` must be object or null".to_string()),
+            };
+            canonical_to_followers_config_v2_bytes(&ToFollowersConfigV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                admission_policy: f.parse::<ToFollowersAdmissionPolicy>("admission_policy")?,
+                members_can_reply: f.b("members_can_reply")?,
+                auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                pay_config: pay_cfg,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-to-followers-config-q3-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let pay_obj = f.get("pay_config");
+            let pay_cfg = match pay_obj {
+                Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
+                    mode: serde_json::from_value::<ChannelPayMode>(
+                        map.get("mode").cloned().unwrap_or(Value::Null),
+                    )
+                    .map_err(|e| format!("`pay_config.mode`: {e}"))?,
+                    price_cents: map
+                        .get("price_cents")
+                        .and_then(Value::as_u64)
+                        .ok_or_else(|| "`pay_config.price_cents` missing".to_string())?,
+                    asset: map
+                        .get("asset")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| "`pay_config.asset` missing".to_string())?,
+                    period_days: map
+                        .get("period_days")
+                        .and_then(Value::as_u64)
+                        .map(|v| {
+                            u32::try_from(v).map_err(|_| "`period_days` out of range".to_string())
+                        })
+                        .transpose()?,
+                }),
+                Some(Value::Null) | None => None,
+                Some(_) => return Err("`pay_config` must be object or null".to_string()),
+            };
+            let notice = f
+                .opt_u("notice_period_days")?
+                .map(|v| {
+                    u32::try_from(v).map_err(|_| "`notice_period_days` out of range".to_string())
+                })
+                .transpose()?;
+            canonical_to_followers_config_q3_v2_bytes(
+                &ToFollowersConfigV2SignInput {
+                    suite,
+                    agent_id: f.id("agent_id", IdKind::Agent)?,
+                    admission_policy: f.parse::<ToFollowersAdmissionPolicy>("admission_policy")?,
+                    members_can_reply: f.b("members_can_reply")?,
+                    auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
+                    pay_config: pay_cfg,
+                    signed_at_ms: f.u("signed_at_ms")?,
+                    client_nonce: &nonce,
+                },
+                f.parse::<ExistingMembersPolicy>("existing_members_policy")?,
+                notice,
+            )
+        }
         "bba-social-follow-v2" => canonical_social_follow_v2_bytes(
             f.require_v2()?,
             f.id("agent_id", IdKind::Agent)?,

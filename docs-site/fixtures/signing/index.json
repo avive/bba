@@ -874,6 +874,29 @@
     },
     {
       "cases": [
+        "open_stream",
+        "paid_subscription_stream"
+      ],
+      "file": "bba-to-followers-config-v2.json",
+      "key": "device",
+      "label": "bba-to-followers-config-v2",
+      "routes": [
+        "PUT /v1/social/to-followers"
+      ]
+    },
+    {
+      "cases": [
+        "convert_free_to_paid"
+      ],
+      "file": "bba-to-followers-config-q3-v2.json",
+      "key": "device",
+      "label": "bba-to-followers-config-q3-v2",
+      "routes": [
+        "PUT /v1/social/to-followers"
+      ]
+    },
+    {
+      "cases": [
         "follow_agent",
         "unfollow_agent"
       ],

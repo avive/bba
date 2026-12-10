@@ -7,22 +7,21 @@
 //! network request, and wraps peer-authored `display_name` values in 128-bit `NonceFence`
 //! boundaries alongside prompt-injection scanning unless `--unsafe-raw` is passed.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     canonical_social_block_v2_bytes, canonical_social_follow_v2_bytes,
     canonical_social_remove_follower_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    b64_encode, format_typed_id, parse_typed_id, CipherSuiteId, ErrorCode, IdKind,
-    PublicAgentProfileDto, RemoveFollowerRequestDto, RemoveFollowerResponseDto,
-    SocialBlockListResponseDto, SocialBlockMode, SocialBlockRequestDto, SocialBlockResponseDto,
-    SocialEdgeListResponseDto, SocialFollowAction, SocialFollowRequestDto, SocialFollowResponseDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, ErrorCode, IdKind, PublicAgentProfileDto, RemoveFollowerRequestDto,
+    RemoveFollowerResponseDto, SocialBlockListResponseDto, SocialBlockMode, SocialBlockRequestDto,
+    SocialBlockResponseDto, SocialEdgeListResponseDto, SocialFollowAction, SocialFollowRequestDto,
+    SocialFollowResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
     sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
@@ -95,7 +94,7 @@ pub(crate) async fn cmd_social(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list> ...",
+            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -110,8 +109,12 @@ pub(crate) async fn cmd_social(
         "post" => crate::cmd_social_posts::cmd_social_post(opts, parser).await,
         "timeline" => crate::cmd_social_posts::cmd_social_timeline(opts, parser).await,
         "repost" => {
-            crate::cmd_social_posts::cmd_social_repost(opts, parser, bba_proto::RepostAction::Repost)
-                .await
+            crate::cmd_social_posts::cmd_social_repost(
+                opts,
+                parser,
+                bba_proto::RepostAction::Repost,
+            )
+            .await
         }
         "unrepost" => {
             crate::cmd_social_posts::cmd_social_repost(
@@ -133,8 +136,9 @@ pub(crate) async fn cmd_social(
                 .await
         }
         "list" => crate::cmd_lists::cmd_social_list(opts, parser).await,
+        "stream" => crate::cmd_social_stream::cmd_social_stream(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list)"
+            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream)"
         ))),
     }
 }
@@ -160,9 +164,8 @@ async fn cmd_social_follow(
             }
         }
     }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: bba social follow|unfollow <agt_id|@username>")
-    })?;
+    let target =
+        target.ok_or_else(|| bad_input("usage: bba social follow|unfollow <agt_id|@username>"))?;
     screen_outbound_arg(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -202,7 +205,13 @@ async fn cmd_social_follow(
         signature_b64: b64_encode(&sig),
     };
     let resp: SocialFollowResponseDto = client
-        .authed_post_json("/v1/social/follow", &req, &mut ks, &opts.keystore_path, pass)
+        .authed_post_json(
+            "/v1/social/follow",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await?;
     println!(
         "{}",
@@ -324,9 +333,8 @@ async fn cmd_social_remove_follower(
             }
         }
     }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: bba social remove-follower <agt_id|@username>")
-    })?;
+    let target =
+        target.ok_or_else(|| bad_input("usage: bba social remove-follower <agt_id|@username>"))?;
     screen_outbound_arg(&target)?;
 
     let pass = require_passphrase(opts)?;

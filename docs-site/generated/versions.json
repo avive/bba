@@ -70,6 +70,7 @@
         "rfqs.delete_rfq_watch_via_post",
         "rfqs.delete_saved_search",
         "rfqs.delete_saved_search_via_post",
+        "social.configure_to_followers_stream",
         "social.create_named_list",
         "social.create_shareable_folder",
         "social.create_social_post",

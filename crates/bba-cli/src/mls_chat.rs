@@ -221,6 +221,33 @@ async fn execute_mls_payload_send(
         )
         .await?;
 
+    // For 1:1 DMs, NEVER encrypt or post into a sender-only group: require a verified
+    // counterparty leaf in the live MLS group (attempting Add+Welcome first if missing).
+    if let (Some(peer_str), Some(peer_raw)) = (target.dm_peer(), dm_peer_raw)
+        && !MlsSession::group_has_agent_leaf(&group, peer_raw)
+    {
+        let _ = session
+            .commit_add_agents(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                channel_id,
+                &[peer_str.to_string()],
+                true,
+            )
+            .await?;
+        group = session.load_channel_group(channel_id)?.ok_or_else(|| {
+            CliError::local(ErrorCode::InternalError, "missing DM group after peer add")
+        })?;
+        if !MlsSession::group_has_agent_leaf(&group, peer_raw) {
+            return Err(CliError::local(
+                ErrorCode::Conflict,
+                "cannot send encrypted DM without a verified counterparty device leaf in the MLS group",
+            ));
+        }
+    }
+
     let mut notify_clean = Vec::with_capacity(notify_agent_ids.len());
     for n in notify_agent_ids {
         parse_typed_id(IdKind::Agent, n)
@@ -229,6 +256,14 @@ async fn execute_mls_payload_send(
     }
 
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
+        if let Some(peer_raw) = dm_peer_raw
+            && !MlsSession::group_has_agent_leaf(&group, peer_raw)
+        {
+            return Err(CliError::local(
+                ErrorCode::Conflict,
+                "cannot send encrypted DM without a verified counterparty device leaf in the MLS group",
+            ));
+        }
         let cur_epoch = group.epoch().as_u64();
         let ct = session
             .mls
@@ -442,19 +477,33 @@ pub(crate) async fn run_mls_read(
     let client = BbaHttpClient::new(&opts.server_url);
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
-    let channel_id = target.channel_id();
-    let (mut group, _sync_rep) = session
-        .ensure_channel_group(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            channel_id,
-            target.dm_peer(),
-            true,
-            true,
+    // Load `[post_decrypt]` hook config and local discreet mutes STRICTLY BEFORE issuing the
+    // consuming `GET /messages` so a hook-config error or transient `503` on `/v1/state/mutes`
+    // can never destroy a single-device burn-on-read (`delete_after_read_ms = 0`) message!
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+    let filter_engine = if args.no_filter {
+        None
+    } else {
+        Some(
+            InboxFilterEngine::load(
+                session.self_agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?,
         )
-        .await?;
+    };
+
+    let channel_id = target.channel_id();
+    let dm_peer_raw = match target.dm_peer() {
+        Some(p) => Some(
+            parse_typed_id(IdKind::Agent, p)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+        ),
+        None => None,
+    };
 
     let limit = args.limit.unwrap_or(50).clamp(1, 200);
     let base_path = match target {
@@ -475,46 +524,67 @@ pub(crate) async fn run_mls_read(
     } else {
         base_path
     };
+
+    let already_joined = session.channel_group_ids.contains_key(channel_id);
+    if !already_joined {
+        let _ = session
+            .ensure_channel_group(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                channel_id,
+                target.dm_peer(),
+                true,
+                true,
+            )
+            .await?;
+    } else {
+        let _ = session
+            .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
+            .await?;
+        let _ = session
+            .reconcile_pending_commit(&client, &mut ks, opts, pass, channel_id)
+            .await?;
+    }
+
     let wire_msgs: Vec<EncryptedChannelMessageViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    // Decrypt any unseen messages at the group's current epoch & cache non-burn-on-read payloads.
+    // Stepwise epoch drain: decrypt unread messages belonging to our CURRENT local epoch BEFORE
+    // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
+    // epoch keys retained on disk, while continuing members never lose unread current-epoch mail!).
     let now = now_unix_ms();
-    let mut decrypted_rows: Vec<(
-        EncryptedChannelMessageViewDto,
-        Option<Vec<u8>>,
-        Option<String>,
-    )> = Vec::with_capacity(wire_msgs.len());
+    let mut decrypted_by_idx: Vec<Option<(Vec<u8>, Option<String>)>> = vec![None; wire_msgs.len()];
     let mut state_mutated = false;
 
-    for msg in wire_msgs {
+    for (idx, msg) in wire_msgs.iter().enumerate() {
         if let Some(cached) = session.state.cached_messages.get(&msg.msg_id) {
-            decrypted_rows.push((
-                msg,
-                Some(cached.raw_payload_bytes.clone()),
+            decrypted_by_idx[idx] = Some((
+                cached.raw_payload_bytes.clone(),
                 cached.sender_device_id.clone(),
             ));
-            continue;
         }
-        let ct_bytes = match b64_decode(&msg.ciphertext_b64) {
-            Ok(b) => b,
-            Err(_) => {
-                decrypted_rows.push((msg, None, None));
+    }
+
+    let drain_epoch = |sess: &mut MlsSession,
+                       grp: &mut bba_crypto::MlsGroup,
+                       out: &mut [Option<(Vec<u8>, Option<String>)>],
+                       mutated: &mut bool| {
+        let ep = grp.epoch().as_u64();
+        for (idx, msg) in wire_msgs.iter().enumerate() {
+            if out[idx].is_some() || msg.mls_epoch != ep {
                 continue;
             }
-        };
-        if msg.mls_epoch != group.epoch().as_u64() {
-            // Historical epoch message (forward secrecy: old chat keys are never retained).
-            decrypted_rows.push((msg, None, None));
-            continue;
-        }
-        match session
-            .mls
-            .decrypt_application_with_sender_bytes(&mut group, &ct_bytes)
-        {
-            Ok(dec) => {
-                state_mutated = true;
+            let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
+                continue;
+            };
+            if let Ok(dec) = sess
+                .mls
+                .decrypt_application_with_sender_bytes(grp, &ct_bytes)
+            {
+                *mutated = true;
                 let mut verified_sender_dev = None;
                 let mut sender_mismatch = false;
                 if let Some((aid, did)) = dec.sender_device {
@@ -526,11 +596,10 @@ pub(crate) async fn run_mls_read(
                     }
                 }
                 if sender_mismatch {
-                    decrypted_rows.push((msg, None, None));
                     continue;
                 }
                 if msg.delete_after_read_ms != Some(0) {
-                    session.state.record_cached_message(
+                    sess.state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.to_string(),
                             event_id: msg.msg_id.clone(),
@@ -544,33 +613,49 @@ pub(crate) async fn run_mls_read(
                         now,
                     );
                 }
-                decrypted_rows.push((msg, Some(dec.plaintext), verified_sender_dev));
-            }
-            Err(_) => {
-                decrypted_rows.push((msg, None, None));
+                out[idx] = Some((dec.plaintext, verified_sender_dev));
             }
         }
+    };
+
+    if let Some(mut local_group) = session.load_channel_group(channel_id)? {
+        drain_epoch(
+            &mut session,
+            &mut local_group,
+            &mut decrypted_by_idx,
+            &mut state_mutated,
+        );
     }
+    let _ = session
+        .catch_up_commits_with_epoch_hook(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            channel_id,
+            dm_peer_raw,
+            |sess, grp| drain_epoch(sess, grp, &mut decrypted_by_idx, &mut state_mutated),
+        )
+        .await?;
+    let group = session
+        .load_channel_group(channel_id)?
+        .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing loaded group"))?;
+
+    let decrypted_rows: Vec<(
+        EncryptedChannelMessageViewDto,
+        Option<Vec<u8>>,
+        Option<String>,
+    )> = wire_msgs
+        .into_iter()
+        .zip(decrypted_by_idx)
+        .map(|(msg, dec)| match dec {
+            Some((plain, dev)) => (msg, Some(plain), dev),
+            None => (msg, None, None),
+        })
+        .collect();
     if state_mutated {
         session.save(pass)?;
     }
-
-    // Load local discreet mutes unless `--no-filter` is set.
-    let filter_engine = if args.no_filter {
-        None
-    } else {
-        Some(
-            InboxFilterEngine::load(
-                session.self_agent_id.clone(),
-                &client,
-                &mut ks,
-                &opts.keystore_path,
-                pass,
-            )
-            .await?,
-        )
-    };
-    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
 
     // Seed sanitized body lookup cache from all locally cached channel messages first so
     // `reply_to.excerpt` verification works even when the parent message is older than `--since`.
@@ -711,15 +796,38 @@ pub(crate) async fn run_mls_read(
 
         match entry.rendered {
             Some(ren) => {
+                // Evaluate `[post_decrypt]` across ALL readable fields (`body`, `reply_to.excerpt`,
+                // and `quote.quoted_text`) so quarantine triggers on ANY malicious field and
+                // suppresses ALL decrypted text fields — even under `--unsafe-raw`!
+                let mut hook_parts: Vec<&str> = Vec::new();
+                if let Some(ref clean_body) = ren.sanitized_body_for_cache {
+                    hook_parts.push(clean_body.as_str());
+                }
+                if let DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+                    reply_to: ref r_dec,
+                    quote: ref q_dec,
+                    ..
+                }) = ren.decoded
+                {
+                    if let Some(r) = r_dec
+                        && let Some(ref ex) = r.excerpt
+                    {
+                        hook_parts.push(ex.as_str());
+                    }
+                    if let Some(q) = q_dec {
+                        hook_parts.push(q.quoted_text.as_str());
+                    }
+                }
                 let mut quarantined = false;
                 let mut fenced_body_final: Option<String> = None;
-                if let Some(ref clean_body) = ren.sanitized_body_for_cache {
+                if !hook_parts.is_empty() {
+                    let combined_text = hook_parts.join("\n---\n");
                     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
                         post_decrypt_cfg.as_ref(),
                         &entry.wire.msg_id,
                         lane_label,
                         &format!("{}:{}", channel_id, entry.wire.msg_id),
-                        clean_body,
+                        &combined_text,
                         &ren.pi_warnings,
                     )
                     .await?;
@@ -744,16 +852,27 @@ pub(crate) async fn run_mls_read(
                             json!(fenced_body_final.unwrap_or(fenced_body)),
                         );
                         if let Some(r) = reply_to {
+                            let safe_excerpt = if quarantined {
+                                r.fenced_excerpt
+                                    .map(|_| "[quarantined by post_decrypt hook]".to_string())
+                            } else {
+                                r.fenced_excerpt
+                            };
                             obj.insert(
                                 "reply_to".into(),
                                 json!({
                                     "msg_id": r.msg_id,
-                                    "excerpt": r.fenced_excerpt,
-                                    "excerpt_verified": r.excerpt_verified,
+                                    "excerpt": safe_excerpt,
+                                    "excerpt_verified": if quarantined { None } else { r.excerpt_verified },
                                 }),
                             );
                         }
                         if let Some(q) = quote {
+                            let safe_quoted = if quarantined {
+                                "[quarantined by post_decrypt hook]".to_string()
+                            } else {
+                                q.fenced_quoted_text
+                            };
                             obj.insert(
                                 "quote".into(),
                                 json!({
@@ -761,7 +880,7 @@ pub(crate) async fn run_mls_read(
                                     "source_id": q.source_id,
                                     "source_context_id": q.source_context_id,
                                     "author_agent_id_unverified": q.author_agent_id_unverified,
-                                    "quoted_text": q.fenced_quoted_text,
+                                    "quoted_text": safe_quoted,
                                     "forwarded": q.forwarded,
                                 }),
                             );

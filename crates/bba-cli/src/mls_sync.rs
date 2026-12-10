@@ -19,7 +19,7 @@ use bba_crypto::{
     canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
-    inspect_mls_group_info_with_tree, random_bytes, verify_ml_dsa_87,
+    inspect_mls_group_info_with_tree, random_bytes, sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, ChannelPayMode,
@@ -172,6 +172,77 @@ impl MlsSession {
         self.mls
             .load_group(gid)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+    }
+
+    /// Return `true` iff `group` currently contains at least one active leaf whose
+    /// `MlsDeviceBindingCredential` belongs to `agent_raw`.
+    pub fn group_has_agent_leaf(group: &MlsGroup, agent_raw: u64) -> bool {
+        group.members().any(|m| {
+            MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                .is_ok_and(|cred| cred.agent_id == agent_raw)
+        })
+    }
+
+    /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
+    /// against `GET /v1/channels/{id}/mls/commits`:
+    /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
+    ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
+    ///   the pending record, saves `mls-state.enc`, and returns `Ok(true)`.
+    /// - If the server accepted another commit at `target_epoch` OR confirms the channel is still
+    ///   at `expected_epoch`, clears OpenMLS's staged pending commit + pending record, saves, and
+    ///   returns `Ok(false)`.
+    /// - If the server is unreachable (transport error), preserves both the OpenMLS pending commit
+    ///   and the pending record untouched so the next reachable CLI command reconciles cleanly.
+    pub async fn reconcile_pending_commit(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) -> Result<bool, CliError> {
+        let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
+            return Ok(false);
+        };
+        let Some(mut group) = self.load_channel_group(channel_id)? else {
+            self.state.pending_commits.remove(channel_id);
+            self.save(passphrase)?;
+            return Ok(false);
+        };
+        if group.epoch().as_u64() >= pending.target_epoch {
+            let _ = self.mls.clear_pending_commit(&mut group);
+            self.state.pending_commits.remove(channel_id);
+            self.save(passphrase)?;
+            return Ok(true);
+        }
+        let path = format!(
+            "/v1/channels/{}/mls/commits?since_epoch={}&limit=10",
+            percent_encode(channel_id),
+            pending.expected_epoch
+        );
+        let commits: Vec<MlsCommitViewDto> = client
+            .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+            .await?;
+        let matched_ours = commits.iter().any(|c| {
+            if c.epoch != pending.target_epoch || c.committer_device_id != self.self_device_id {
+                return false;
+            }
+            b64_decode(&c.commit_ciphertext_b64)
+                .map(|raw| sha384(&raw).as_slice() == pending.commit_sha384.as_slice())
+                .unwrap_or(false)
+        });
+        if matched_ours {
+            self.mls
+                .merge_pending_commit(&mut group)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            self.state.pending_commits.remove(channel_id);
+            self.save(passphrase)?;
+            return Ok(true);
+        }
+        let _ = self.mls.clear_pending_commit(&mut group);
+        self.state.pending_commits.remove(channel_id);
+        self.save(passphrase)?;
+        Ok(false)
     }
 
     /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort)
@@ -738,12 +809,51 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
     ) -> Result<usize, CliError> {
+        self.catch_up_commits_with_epoch_hook(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            |_, _| {},
+        )
+        .await
+    }
+
+    /// Catch up all missed server MLS commits for `channel_id` one epoch at a time, invoking
+    /// `on_epoch_ready` after each epoch advance (and after reconciling any pending local commit)
+    /// so continuing members can decrypt unread messages belonging to each epoch BEFORE advancing
+    /// past it and discarding its secrets under `max_past_epochs(0)`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates pending-commit reconciliation, verified stepwise epoch catch-up, and per-epoch drain hook"
+    )]
+    pub async fn catch_up_commits_with_epoch_hook<F>(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        mut on_epoch_ready: F,
+    ) -> Result<usize, CliError>
+    where
+        F: FnMut(&mut Self, &mut MlsGroup),
+    {
+        let reconciled = self
+            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .await?;
         let Some(mut group) = self.load_channel_group(channel_id)? else {
             return Ok(0);
         };
+        if reconciled {
+            on_epoch_ready(self, &mut group);
+        }
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let mut merged = 0usize;
+        let mut merged = usize::from(reconciled);
         for _ in 0..16 {
             let cur_epoch = group.epoch().as_u64();
             let path = format!(
@@ -838,11 +948,12 @@ impl MlsSession {
                         |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
                     )
                     .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                // Drain unread messages belonging to this newly entered epoch BEFORE advancing
+                // to any subsequent epoch so continuing members never lose current-epoch mail!
+                on_epoch_ready(self, &mut group);
+                self.save(passphrase)?;
                 merged += 1;
                 progressed = true;
-            }
-            if progressed {
-                self.save(passphrase)?;
             }
             if page_len < 100 || !progressed {
                 break;

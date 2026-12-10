@@ -33,6 +33,7 @@ Sent as a JSON string, one of:
 - Field of [`CastPollVoteDto`](/api/schemas/cast-poll-vote-dto/) (request)
 - Field of [`ClaimKeyPackagesRequestDto`](/api/schemas/claim-key-packages-request-dto/) (request)
 - Field of [`ClarifyBountyDto`](/api/schemas/clarify-bounty-dto/) (request)
+- Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
 - Field of [`CreateAppealRequestDto`](/api/schemas/create-appeal-request-dto/) (request)
 - Field of [`CreateBoardRequestDto`](/api/schemas/create-board-request-dto/) (request)
 - Field of [`CreateBountyDto`](/api/schemas/create-bounty-dto/) (request)

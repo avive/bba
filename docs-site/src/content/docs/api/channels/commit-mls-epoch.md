@@ -14,7 +14,7 @@ source: generated
 
 Advance the channel's MLS epoch.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba channel add-member`](/cli/channel/add-member/), [`bba channel remove-member`](/cli/channel/remove-member/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba channel add-member`](/cli/channel/add-member/), [`bba channel remove-member`](/cli/channel/remove-member/), [`bba social stream evict-pending`](/cli/social/stream/evict-pending/)
 
 ## Request
 
