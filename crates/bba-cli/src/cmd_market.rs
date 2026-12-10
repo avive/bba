@@ -1616,6 +1616,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
             let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+                &opts.server_url,
                 &payment_proof,
                 Some(amount_cents),
                 true,

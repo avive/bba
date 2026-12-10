@@ -152,14 +152,28 @@ fn extract_eip3009_authorization(
     Ok(payload_obj.get("authorization").and_then(Value::as_object))
 }
 
-fn proof_sha384_hex_key(proof: &str) -> String {
+fn origin_domain_tag(server_url: &str) -> String {
+    let norm = normalize_origin_key(server_url).to_ascii_lowercase();
+    let mut input = Vec::with_capacity(24 + norm.len());
+    input.extend_from_slice(b"bba-cli-x402-origin-v1\0");
+    input.extend_from_slice(norm.as_bytes());
+    let digest = bba_crypto::sha384(&input);
+    let mut out = String::with_capacity(32);
+    for b in &digest[..16] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn proof_sha384_hex_key(origin_tag: &str, proof: &str) -> String {
     let digest = bba_crypto::sha384(proof.trim().as_bytes());
     let mut hex = String::with_capacity(32);
     for b in &digest[..16] {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    format!("proof:{hex}")
+    format!("proof:{origin_tag}:{hex}")
 }
 
 /// Extract authoritative payment terms and a deterministic reservation key from an `x402` v2
@@ -173,12 +187,14 @@ fn proof_sha384_hex_key(proof: &str) -> String {
 /// the server), an unverified `--amount-cents` flag is NEVER used as a fallback so an
 /// under-reported CLI flag or unsigned metadata block can never bypass `[pre_pay]` caps.
 pub fn resolve_authoritative_payment_details(
+    server_url: &str,
     proof: &str,
     cli_amount_hint: Option<u64>,
     server_enforces_cli_amount: bool,
 ) -> Result<ResolvedPaymentDetails, CliError> {
     let trimmed = proof.trim();
-    let fallback_key = proof_sha384_hex_key(trimmed);
+    let origin_tag = origin_domain_tag(server_url);
+    let fallback_key = proof_sha384_hex_key(&origin_tag, trimmed);
     if trimmed.is_empty() {
         return Ok(ResolvedPaymentDetails {
             amount_cents: if server_enforces_cli_amount {
@@ -320,9 +336,13 @@ pub fn resolve_authoritative_payment_details(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    // Bind reservation keys canonically to EIP-3009 `(network, asset, payer, nonce)` when present
-    // so identical authorizations encoded in raw JSON vs Base64 JSON (or top-level vs nested)
-    // share one reservation slot.
+    // Bind reservation keys to the authoritative target server origin (which pins the server's
+    // configured EIP-712 chain/token contract across shared-ledger profiles) plus signed EIP-3009
+    // authorization fields `(from, to, value_atomic, nonce)` — with zero dependence on optional
+    // unsigned `accepted.*` aliases — so identical signed authorizations encoded in raw JSON vs
+    // Base64 JSON, top-level vs nested `payload.authorization`, or differing/omitted
+    // `accepted.network`/`accepted.asset` share one canonical slot while distinct chains/origins
+    // remain strictly domain-separated.
     let auth_key = match (
         auth_obj
             .and_then(|a| a.get("from"))
@@ -334,20 +354,13 @@ pub fn resolve_authoritative_payment_details(
         (Some(payer), Some(nonce))
             if !payer.trim().is_empty() && !nonce.trim().is_empty() =>
         {
-            let net = accepted_obj
-                .and_then(|a| a.get("network"))
-                .and_then(Value::as_str)
-                .unwrap_or("default")
-                .trim()
-                .to_ascii_lowercase();
-            let ast = asset
-                .as_deref()
-                .unwrap_or("usdc")
-                .trim()
-                .to_ascii_lowercase();
+            let to_norm = auth_to.map(str::to_ascii_lowercase).unwrap_or_default();
+            let val_norm = auth_atomic.map(|v| v.to_string()).unwrap_or_default();
             format!(
-                "eip3009:{net}:{ast}:{}:{}",
+                "eip3009:{origin_tag}:{}:{}:{}:{}",
                 payer.trim().to_ascii_lowercase(),
+                to_norm,
+                val_norm,
                 nonce.trim().to_ascii_lowercase()
             )
         }
@@ -403,7 +416,7 @@ pub fn extract_confirmed_tx_hash(
             return format_with_log_idx(s.trim(), response_json);
         }
     }
-    proof_sha384_hex_key(proof)
+    proof_sha384_hex_key("fallback", proof)
 }
 
 /// Fail-closed `[pre_pay]` guardrail enforced BEFORE signing or transmitting any `x402` payment.

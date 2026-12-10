@@ -490,6 +490,7 @@ async fn cmd_dm_payment(
 
     let pre_pay_receipt = if !effective_proof.is_empty() {
         let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+            &opts.server_url,
             effective_proof,
             amount_cents_override,
             false,

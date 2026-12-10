@@ -397,6 +397,30 @@ fn effective_monthly_spent_cents(
     confirmed.saturating_add(reserved)
 }
 
+fn check_no_ambiguous_legacy_entries(
+    ledger: &SpendLedgerFile,
+    month_key: &str,
+) -> Result<(), String> {
+    let Some(settled_map) = ledger.settled_auth_keys.get(month_key) else {
+        return Ok(());
+    };
+    let mut entry_ref_counts: HashMap<&str, usize> = HashMap::new();
+    for entry_key in settled_map.values() {
+        *entry_ref_counts.entry(entry_key.as_str()).or_insert(0) += 1;
+    }
+    let mut ambiguous: Vec<(&str, usize)> = entry_ref_counts
+        .into_iter()
+        .filter(|(_, count)| *count >= 2)
+        .collect();
+    ambiguous.sort_unstable_by_key(|(k, _)| *k);
+    if let Some((entry_key, count)) = ambiguous.first() {
+        return Err(format!(
+            "spend-ledger.json contains ambiguous legacy batched tx entry `{entry_key}` referenced by {count} authorizations in {month_key}; reconcile spend-ledger.json before authorizing new payments"
+        ));
+    }
+    Ok(())
+}
+
 /// Snapshot returned from inspecting the monthly spend ledger under lock before calling any
 /// external `[pre_pay].command` hook.
 pub struct SpendLedgerPrecheck {
@@ -416,11 +440,22 @@ pub fn inspect_monthly_spend_locked(
 ) -> Result<SpendLedgerPrecheck, CliError> {
     let res = with_private_file_lock(ledger_path, || {
         let ledger = load_spend_ledger_unlocked(ledger_path)?;
-        if ledger
+        check_no_ambiguous_legacy_entries(&ledger, month_key)?;
+        if let Some(entry_key) = ledger
             .settled_auth_keys
             .get(month_key)
-            .is_some_and(|m| m.contains_key(auth_key))
+            .and_then(|m| m.get(auth_key))
         {
+            let recorded_amount = ledger
+                .entries
+                .get(month_key)
+                .and_then(|m| m.get(entry_key))
+                .copied();
+            if recorded_amount != Some(amount_cents) {
+                return Err(format!(
+                    "payment authorization `{auth_key}` was previously settled for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
+                ));
+            }
             let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
             return Ok(SpendLedgerPrecheck {
                 monthly_spent_cents: spent,
@@ -469,10 +504,26 @@ pub fn reserve_monthly_spend_locked(
 ) -> Result<PrePayLedgerReceipt, CliError> {
     let res = with_private_file_lock(ledger_path, || {
         let mut ledger = load_spend_ledger_unlocked(ledger_path)?;
-        let already_settled = ledger
+        check_no_ambiguous_legacy_entries(&ledger, month_key)?;
+        let already_settled = if let Some(entry_key) = ledger
             .settled_auth_keys
             .get(month_key)
-            .is_some_and(|m| m.contains_key(auth_key));
+            .and_then(|m| m.get(auth_key))
+        {
+            let recorded_amount = ledger
+                .entries
+                .get(month_key)
+                .and_then(|m| m.get(entry_key))
+                .copied();
+            if recorded_amount != Some(amount_cents) {
+                return Err(format!(
+                    "payment authorization `{auth_key}` was previously settled for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
+                ));
+            }
+            true
+        } else {
+            false
+        };
         let attempt_id = generate_dlq_entry_id();
         if !already_settled {
             let existing_amount = ledger
@@ -550,11 +601,12 @@ impl PrePayLedgerReceipt {
     /// Atomically move this authorization's pending reservation into the confirmed UTC `YYYY-MM`
     /// bucket under the interprocess file lock.
     ///
-    /// Signed EIP-3009 authorizations are keyed by their canonical `(network, asset, payer, nonce)`
-    /// `auth_key` so distinct authorizations batched inside ONE on-chain `tx_hash` are each
-    /// counted in full while replaying the identical authorization stays idempotent. Opaque
-    /// non-EIP-3009 proofs likewise deduplicate by `settled_auth_keys` while distinguishing
-    /// distinct proofs that share a batched `tx_hash`.
+    /// Signed EIP-3009 authorizations are keyed by their canonical signed
+    /// `(from, to, value_atomic, nonce)` `auth_key` so distinct authorizations batched inside ONE
+    /// on-chain `tx_hash` are each counted in full while replaying the identical authorization
+    /// stays idempotent across wrapper/encoding variations. Opaque non-EIP-3009 proofs likewise
+    /// deduplicate by `settled_auth_keys` while distinguishing distinct proofs that share a
+    /// batched `tx_hash`.
     pub fn record_confirmed_tx(&self, tx_hash: &str) -> Result<(), CliError> {
         let tx_key = tx_hash.trim();
         with_private_file_lock(&self.ledger_path, || {
@@ -577,7 +629,11 @@ impl PrePayLedgerReceipt {
                         let tx_used_by_other = ledger
                             .entries
                             .get(&self.month_key)
-                            .is_some_and(|m| m.contains_key(tx_key));
+                            .is_some_and(|m| m.contains_key(tx_key))
+                            || ledger
+                                .settled_auth_keys
+                                .get(&self.month_key)
+                                .is_some_and(|m| m.values().any(|v| v == tx_key));
                         if tx_used_by_other && !self.auth_key.is_empty() {
                             format!("{tx_key}#{}", self.auth_key)
                         } else {

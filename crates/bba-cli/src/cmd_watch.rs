@@ -666,6 +666,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let mut body = resp.into_body();
         let mut sse_parser = SseStreamParser::default();
         let mut resync_immediate = false;
+        let mut stdout_broken_reason: Option<String> = None;
 
         loop {
             reap_completed_callbacks(
@@ -756,6 +757,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
             for msg in messages {
                 if msg.event.as_deref() == Some("resync") {
+                    if exit_loop {
+                        continue;
+                    }
                     if let Ok(val) = serde_json::from_str::<Value>(&msg.data)
                         && let Some(resume) = val
                             .get("resume_after")
@@ -871,11 +875,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                     .await
                             {
                                 eprintln!("bba watch: failed writing overflow DLQ: {e}");
-                                let _ = write_watch_stdout(&payload);
+                                if stdout_broken_reason.is_none() {
+                                    let _ = write_watch_stdout(&payload);
+                                }
                                 tracker.dlq_write_failed = true;
                                 tracker.record_failed_blocking(&ev_id);
                                 exit_loop = true;
-                                break;
+                                continue;
                             }
                         } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
                             let entry = dlq_entry_for_item(
@@ -890,11 +896,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                     .await
                             {
                                 eprintln!("bba watch: failed writing rate-limit DLQ: {e}");
-                                let _ = write_watch_stdout(&payload);
+                                if stdout_broken_reason.is_none() {
+                                    let _ = write_watch_stdout(&payload);
+                                }
                                 tracker.dlq_write_failed = true;
                                 tracker.record_failed_blocking(&ev_id);
                                 exit_loop = true;
-                                break;
+                                continue;
                             }
                         } else {
                             recent_window.push_back(now);
@@ -936,29 +944,42 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 (job_id, res)
                             });
                         }
-                        if force_stdout
-                            && let Err(e) = write_watch_stdout(&payload)
-                        {
-                            // Keep the registered/spawned callback active; merely stop mirroring
-                            // and record stdout failure without discarding the delivered item.
-                            eprintln!("bba watch: --stdout mirror write failed (configured callback remains active): {e}");
-                            tracker.stdout_write_failed = true;
-                            force_stdout = false;
+                        if force_stdout {
+                            if stdout_broken_reason.is_some() {
+                                force_stdout = false;
+                            } else if let Err(e) = write_watch_stdout(&payload) {
+                                // Keep the registered/spawned callback active; merely stop mirroring
+                                // and record stdout failure without discarding the delivered item.
+                                eprintln!("bba watch: --stdout mirror write failed (configured callback remains active): {e}");
+                                stdout_broken_reason = Some(e.to_string());
+                                tracker.stdout_write_failed = true;
+                                force_stdout = false;
+                            }
                         }
                     } else {
                         // Never silently discard an already-delivered non-silent event when a
                         // selected lane has no matching route or default route: emit the strictly
                         // fenced NDJSON payload to stdout, and if stdout write/flush fails (e.g.
-                        // closed pipe), durably preserve the account-bound opaque envelope in the
-                        // DLQ BEFORE stopping stream consumption so burn-on-read DMs survive!
-                        if let Err(e) = write_watch_stdout(&payload) {
-                            eprintln!("bba watch: failed writing event to stdout: {e}");
+                        // closed pipe), durably preserve THIS event AND every remaining already-
+                        // parsed event in the current coalesced SSE chunk into the DLQ before
+                        // closing the stream so burn-on-read DMs survive!
+                        let stdout_err = if let Some(ref reason) = stdout_broken_reason {
+                            Some(reason.clone())
+                        } else if let Err(e) = write_watch_stdout(&payload) {
+                            let reason = e.to_string();
+                            stdout_broken_reason = Some(reason.clone());
+                            Some(reason)
+                        } else {
+                            None
+                        };
+                        if let Some(reason) = stdout_err {
+                            eprintln!("bba watch: failed writing event to stdout: {reason}");
                             let entry = dlq_entry_for_item(
                                 &dec,
                                 &opts.server_url,
                                 &agent_id,
                                 &device_id,
-                                format!("stdout write failed: {e}"),
+                                format!("stdout write failed: {reason}"),
                             );
                             if let Err(dlq_err) =
                                 append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
@@ -972,7 +993,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             tracker.stdout_write_failed = true;
                             tracker.record_failed_blocking(&ev_id);
                             exit_loop = true;
-                            break;
+                            continue;
                         }
                     }
                 }
