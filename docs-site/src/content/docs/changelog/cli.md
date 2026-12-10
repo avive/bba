@@ -6,6 +6,14 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) private list edits from another device fail safely
+
+- **Fixed:** [`bba social list update`](/cli/social/list/update/) on a private list, run from a device that can't open the list's sealed title and description, no longer wipes them.
+  - Before, changing only `--title` from a second device silently replaced the description with nothing.
+  - Now the command exits `2` (`INVALID_INPUT`) and sends nothing whenever it would have to keep a field it can't read.
+  - To overwrite from another device, pass `--title` together with `--description` or `--clear-description`.
+  - `--add` and `--remove` member changes still work from any device and leave the sealed fields untouched.
+
 ## 2026-12-10 — 0.1.0 (beta) inbox keeps encrypted channel and DM messages whole
 
 - **Changed:** [`bba inbox`](/cli/inbox/) no longer drops the content of encrypted channel and DM message items (`mls_channel`), which it can't decrypt.
