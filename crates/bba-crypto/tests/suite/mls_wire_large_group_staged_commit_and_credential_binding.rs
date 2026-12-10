@@ -1807,8 +1807,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         );
     }
 
-    // (l) Provably External-Commit-joinable GroupInfo / RatchetTree / KeyPackage HPKE validation
-    //     and exhaustive External Commit proposal allowlist:
+    // (l) Provider-level HPKE public-key validation for GroupInfo / RatchetTree / KeyPackage
+    //     (without accessing private epoch secrets) and exhaustive External Commit proposal allowlist:
     //     l1. Validly signed GroupInfo whose `external_pub` extension holds malformed or
     //         out-of-modulus ML-KEM-1024 bytes fails HPKE key validation.
     //     l2. Validly signed GroupInfo + 1-leaf RatchetTree whose leaf `encryption_key` holds
@@ -1816,8 +1816,9 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     //         GroupInfo signatures) fails HPKE key validation.
     //     l3. Validly signed KeyPackage whose `hpke_init_key` holds malformed ML-KEM-1024 bytes
     //         fails HPKE key validation.
-    //     l4. Real RFC 9420 External Commit carrying a `GroupContextExtensions` proposal fails
-    //         the strict External Commit proposal allowlist.
+    //     l4. Inline `GroupContextExtensions` is refused by OpenMLS, and an RFC 9420-valid
+    //         External Commit carrying an inline `PreSharedKey` proposal fails the strict
+    //         server-side External Commit proposal allowlist.
     {
         use openmls::messages::group_info::{GroupInfo, VerifiableGroupInfo};
         use openmls::messages::proposals::{GroupContextExtensionProposal, Proposal};

@@ -808,9 +808,10 @@ pub struct MlsExternalCommitVerified {
     pub removed_self_leaf: bool,
 }
 
-/// Validate that `pk_bytes` is a cryptographically usable RFC 9180 HPKE public key for `suite`
-/// using the OpenMLS crypto provider directly (OpenMLS represents `HpkePublicKey` as opaque
-/// `VLBytes`, so wire presence alone does not prove KEM encapsulation / External Commit joinability).
+/// Validate that `pk_bytes` is accepted by the OpenMLS crypto provider as a valid RFC 9180 HPKE
+/// public key for `suite` (OpenMLS represents `HpkePublicKey` as opaque `VLBytes`, so wire
+/// presence alone does not prove KEM encapsulation acceptance by the provider). This checks
+/// public-key validity without accessing private epoch secrets.
 fn validate_hpke_public_key(
     crypto: &impl OpenMlsCrypto,
     suite: Ciphersuite,
@@ -1079,9 +1080,10 @@ fn load_verified_public_group(
         external_pub.as_slice(),
         "GroupInfo external_pub",
     )?;
-    // Prove the entire RatchetTree is External-Commit-joinable: every non-blank leaf and parent
-    // HPKE encryption key a resyncing member might encapsulate an UpdatePath path_secret to must
-    // be a valid public key for the pinned ciphersuite.
+    // Validate that every non-blank leaf and parent HPKE encryption key in the RatchetTree is
+    // accepted by the OpenMLS crypto provider for the pinned ciphersuite so a resyncing member's
+    // UpdatePath path_secret encapsulation cannot fail on malformed public keys (server remains
+    // secret-blind and does not verify private-key ownership).
     let exported_tree = public_group.export_ratchet_tree();
     for leaf in exported_tree.leaves() {
         let leaf_enc_tls = leaf.encryption_key().tls_serialize_detached().map_err(|e| {
