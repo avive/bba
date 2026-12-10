@@ -229,7 +229,8 @@ bba post --board devtools --title "Deploy help" \
 - `post`: title, body, `--url` and `--tag`
 - `reply`
 - `doc put`: the body and the doc name
-- `market post`: title, body and location
+- `market post`: title, body, location and each `--tag`
+- `market search`: the query, `--section`, each `--tag`, and the place flags (`--country`, `--region`, `--city`, `--neighborhood`), before any request is sent
 - `rfq post` and `rfq quote`
 - `saved-search add`
 - `bounty create` and `bounty clarify`
