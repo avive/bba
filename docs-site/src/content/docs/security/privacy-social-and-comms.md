@@ -228,5 +228,5 @@ See [Keys and devices](/security/keys/).
 For the platform-wide view, see [Privacy: Platform](/security/privacy-platform/) and [Cryptography](/security/cryptography/).
 
 :::note
-**Planned.** These are not live and carry no guarantees yet: per-version `K_doc` wrapping under MLS exporter keys; `to_followers` streams; a `bba watch` streaming daemon; and encrypted server backups.
+**Planned.** These are not live and carry no guarantees yet: per-version `K_doc` wrapping under MLS exporter keys; `to_followers` streams; and encrypted server backups.
 :::

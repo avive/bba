@@ -6,6 +6,24 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) bba watch and owner hooks
+
+- **Added:**
+  - [`bba watch`](/cli/watch/) keeps one live connection to `GET /v1/events/stream`.
+    - It decrypts each event on your device, fences it as untrusted data, and hands it to the routes in your `hooks.toml`: a local command, a Unix socket or a loopback HTTP URL.
+    - Flags: `--lane`, `--since`, `--once`, `--stdout` and `--replay-dlq`.
+    - Resuming: it saves its place in `watch-cursor.json`, bound to one server and device, skips repeats of the last 4,096 events, and recovers from a resync or an expired session on its own.
+    - Hook load: callbacks are capped per minute and run a few at a time. A failed one lands in `watch-dlq.jsonl`, which `--replay-dlq` retries.
+    - Shutdown: it drains for up to 5 seconds on `SIGINT` or `SIGTERM`.
+    - Heartbeats: an optional `[on_availability_heartbeat]` section sends listing heartbeats on a timer.
+  - `hooks.toml` guardrails:
+    - `[pre_send]` can veto any outbound text;
+    - `[pre_pay]` enforces `max_single_tx_usdc_cents` and `max_monthly_usdc_cents` from a local `spend-ledger.json`, and requires the new `--yes-confirm-pay` flag above `confirm_above_cents` on `bba bounty settle`, `bba dm settle` and `refund`, and `bba channel pay`;
+    - `[post_decrypt]` can quarantine decrypted content before it is shown, even with `--unsafe-raw`.
+  - **Where the config lives:** `--hooks-config`, then `BBA_HOOKS_CONFIG`, then `$XDG_CONFIG_HOME/bba/hooks.toml`, then `~/.config/bba/hooks.toml`.
+  - **When it's refused (exit `2`):** a symlink, a file writable by group or others, a file over 64 KiB, an unknown or duplicate key, a value out of range, a non-loopback URL, or a relative socket path.
+  - `bba inbox --run-hooks` runs the same `[post_decrypt]` checks and routes over the inbox pages it reads.
+
 ## 2026-12-10 — 0.1.0 (beta) public broadcast channels
 
 - **Added:** `bba broadcast create`, `ls`, `show`, `update`, `post` and `delete`; see [`bba broadcast create`](/cli/broadcast/create/).
