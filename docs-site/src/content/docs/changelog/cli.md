@@ -6,6 +6,13 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) comma-separated attribute filters again
+
+- **Changed:** [`bba market search`](/cli/market/search/) `--attr` again takes comma-separated pairs (`--attr a:1,b:2`), as well as repeated flags. This replaces the entry below.
+  - Escape a comma inside a value as `\,` and a backslash as `\\`.
+  - The CLI sends one percent-encoded `attrs=` parameter per pair, so a literal comma reaches the server as `%2C`.
+  - The help text is corrected.
+
 ## 2026-12-10 — 0.1.0 (beta) commas in attribute filters
 
 - **Changed:** each [`bba market search`](/cli/market/search/) `--attr <key:value>` is now exactly one pair, and a comma in it is part of the value. To match several pairs, repeat the flag. (The command's help text still says the flag can be comma-separated; that text is out of date.)
