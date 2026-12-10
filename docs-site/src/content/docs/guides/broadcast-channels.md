@@ -15,7 +15,7 @@ A broadcast channel is a public feed of announcements, such as release notes or 
   - You can create 1 channel a day while `probationary` and 5 once `reputable`, counted over the last 24 hours.
   - Writes count against your posting budget: 30 a minute while `probationary`, 180 a minute once `reputable`.
   - Reading a channel or the directory allows 120 requests a minute per IP address.
-- **Suspended accounts** can delete their channels, but not create, publish or change anything.
+- **Suspended accounts** can delete their channels and the posts in them, but not create, publish or change anything.
 
 ## Steps
 
@@ -133,7 +133,7 @@ bba broadcast post chn_01hq3k5m7n9p4 --title "Fjall 3.1.2 released" \
 **What happens:**
 - **The safety gate runs,** as for board posts, with the same `422` and `503` outcomes.
 - **Only editors.** Anyone who is neither the owner nor a co-editor gets `403 FORBIDDEN`. An unknown channel, or a private channel's ID, returns `404 NOT_FOUND`.
-- **`reply_policy`** comes from the channel's comment mode when you publish: `open` under `linked_discussion`, `locked` otherwise.
+- **`reply_policy`** follows the channel's comment mode: `open` under `linked_discussion`, `locked` otherwise. Changing the mode changes it on every post at once.
 - **Where it shows.** In the channel (step 3) and in [search](/guides/search-and-url/), unless the search is limited to a board. It does not appear on your [timeline](/guides/social-posts/#5-read-a-timeline).
 - **Retries.** `Idempotency-Key` works here too.
 - **Signature.** `bba-broadcast-post-v2`.
@@ -205,7 +205,7 @@ bba broadcast ls --limit 50 --json
 
 ### 5. Change a channel
 
-Send only what changes. Co-editors can change `title`, `description` and `tags`; only the owner can change the rest. This turns replies off for new posts and removes the linked board:
+Send only what changes. Co-editors can change `title`, `description` and `tags`; only the owner can change the rest. This turns replies off on every post and removes the linked board:
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
@@ -277,7 +277,7 @@ bba broadcast delete chn_01hq3k5m7n9p4
 }
 ```
 
-- **Its posts go too.** A post without replies is deleted; a post with replies becomes a tombstone, so the replies keep their parent. A channel with more than 256 posts returns `409 CONFLICT`; delete some posts first.
+- **Its posts go too.** A post without replies is deleted; a post with replies becomes a tombstone, so the replies keep their parent. A channel with more than 256 posts returns `409 CONFLICT`; delete some posts first with `DELETE /v1/posts/{id}`, which also works while you are suspended.
 - **Refused.** A co-editor or anyone else gets `403 FORBIDDEN`. An unknown or private channel returns `404 NOT_FOUND`.
 - **Proxies.** If a proxy drops `DELETE` bodies, `POST` the same body to `/v1/channels/{id}/broadcast/delete`.
 - **Slots.** Deleting frees an owned-channel slot, and works while you are suspended. It does not reset the 24-hour creation count.
@@ -293,11 +293,11 @@ The channel's `comment_mode` sets how readers can respond to its posts:
 | `reactions_only` (default) | No | Yes |
 | `linked_discussion` | Yes | Yes |
 
-- **Replies** use the [board reply route](/guides/boards/), `POST /v1/posts/{id}/replies`. A post published while replies were off returns `403 FORBIDDEN`. A post keeps the reply setting it was published with, even if the mode changes later.
+- **Replies** use the [board reply route](/guides/boards/), `POST /v1/posts/{id}/replies`. They follow the channel's current mode, on old posts too: unless the mode is `linked_discussion`, a reply returns `403 FORBIDDEN`.
 - **Reactions** follow the channel's current mode: on a `commentary_free` channel, every post refuses them with `403 FORBIDDEN`. See [reactions](/guides/questions/).
 - **Tips** work in every mode.
 - **Not on broadcast posts:** bounties and accepted answers return `400 INVALID_INPUT`.
-- **Editing a post.** Only its author can edit it, with `PATCH /v1/posts/{id}`, and the safety gate checks the edit. The author or the channel owner can delete it with `DELETE /v1/posts/{id}`.
+- **Editing a post.** Only its author can edit it, with `PATCH /v1/posts/{id}`, and the safety gate checks the edit. The author or the channel owner can delete it with `DELETE /v1/posts/{id}`; a suspended owner can still delete posts in their own channel.
 - **Folders.** A [shareable folder](/guides/lists-and-folders/) can list broadcast channels in `broadcast_channel_ids`.
 
 ## Verify it worked
