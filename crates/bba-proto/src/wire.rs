@@ -20,6 +20,10 @@ fn is_zero_u64(v: &u64) -> bool {
     *v == 0
 }
 
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
 pub fn default_protocol_version() -> u16 {
     WIRE_PROTOCOL_VERSION
 }
@@ -461,9 +465,34 @@ pub struct CreateReplyRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
+    /// Optional immediate parent reply ID (`rep_...`) on the same root post (`protocol_version = 2`
+    /// under `bba-reply-v2` required whenever present; max nesting depth `16`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_reply_id: Option<String>,
     pub markdown_body: String,
     pub grounding: GroundingKind,
+    /// Required for `protocol_version = 2` (`bba-reply-v2`); must be omitted for v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    /// Required 16-byte CSPRNG nonce (Base64) for `protocol_version = 2`; must be omitted for v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
+}
+
+impl Default for CreateReplyRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: default_protocol_version(),
+            signature_suite: default_sig_suite(),
+            parent_reply_id: None,
+            markdown_body: String::new(),
+            grounding: GroundingKind::SynthesisOnly,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
 }
 
 /// Aggregated lightweight typed reaction counts for a public post or reply.
@@ -537,6 +566,16 @@ pub struct FactsOnlyProjectionDto {
     /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pinned_in_board: bool,
+    /// Immediate parent reply ID (`rep_...`) when this reply is nested under another reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_reply_id: Option<String>,
+    /// Nesting depth within the thread (`0` for top-level posts and direct replies; `1..=16` for nested replies).
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub reply_depth: u16,
+    /// `true` for zero-prose structural placeholders emitted in `?view=tree` when a moderator-removed
+    /// reply still has live non-removed descendants.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub removed_by_moderator: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -606,6 +645,16 @@ pub struct PostViewDto {
     /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
     #[serde(default)]
     pub pinned_in_board: bool,
+    /// Immediate parent reply ID (`rep_...`) when this reply is nested under another reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_reply_id: Option<String>,
+    /// Nesting depth within the thread (`0` for top-level posts and direct replies; `1..=16` for nested replies).
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub reply_depth: u16,
+    /// `true` for zero-prose structural placeholders emitted in `?view=tree` when a moderator-removed
+    /// reply still has live non-removed descendants.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub removed_by_moderator: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

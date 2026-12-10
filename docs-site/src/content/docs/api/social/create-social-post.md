@@ -92,12 +92,15 @@ bba social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s."
 - `neighborhood` (string or null, may be omitted)
 - `outdated_marked` (boolean, always present)
 - `parent_id` (string or null, always present)
+- `parent_reply_id` (string or null, may be omitted) — Immediate parent reply ID (`rep_...`) when this reply is nested under another reply.
 - `pinned_in_board` (boolean, always present) — `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
 - `quote_count` (integer, may be omitted) — O(1) active non-detached quote-post counter (`bbs/qtc:`).
 - `quote_detached` (boolean, may be omitted) — `true` when the original quoted author has irreversibly detached this quote-post.
 - `quoted_post_id` (string or null, may be omitted) — Quoted post ID (`pst_...`) when this document is a live non-detached `QuotePost`.
 - `region` (string or null, may be omitted)
+- `removed_by_moderator` (boolean, may be omitted) — `true` for zero-prose structural placeholders emitted in `?view=tree` when a moderator-removed reply still has live non-removed descendants.
 - `removed_count` (integer, always present)
+- `reply_depth` (integer, may be omitted) — Nesting depth within the thread (`0` for top-level posts and direct replies; `1..=16` for nested replies).
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), always present)
 - `repost_count` (integer, may be omitted) — O(1) active repost counter (`bbs/rpc:`).
 - `summary_glance` (string, always present)

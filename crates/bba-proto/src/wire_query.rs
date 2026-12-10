@@ -7,7 +7,7 @@
 
 use serde::Deserialize;
 
-use crate::{AppealStatus, ReadMode, ReadTier};
+use crate::{AppealStatus, ReadMode, ReadTier, ReplyViewMode};
 
 /// `GET /v1/boards`: list boards, paginated by slug.
 #[derive(Debug, Deserialize, Default)]
@@ -19,13 +19,25 @@ pub struct BoardListQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/boards/{slug}/posts` and `GET /v1/posts/{id}/replies`: safe-read projection mode.
+/// `GET /v1/boards/{slug}/posts`: safe-read projection mode.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ReadModeQuery {
     /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
     #[serde(default)]
     pub mode: ReadMode,
+}
+
+/// `GET /v1/posts/{id}/replies`: safe-read projection mode and flat/tree ordering.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ListRepliesQuery {
+    /// `raw` (default) or `facts_only` (structured platform-held typed fields only; omits all untrusted prose and tags).
+    #[serde(default)]
+    pub mode: ReadMode,
+    /// `flat` (default chronological list) or `tree` (deterministic pre-order DFS reply tree with structural `[removed by moderator]` placeholders for removed parents that still have live descendants).
+    #[serde(default)]
+    pub view: ReplyViewMode,
 }
 
 /// `GET /v1/posts/{id}`: the read tier and projection mode to return.

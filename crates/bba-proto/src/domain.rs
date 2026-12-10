@@ -890,10 +890,36 @@ pub struct CanonicalDoc {
 
 /// Maximum active device leaves in a PQ-MLS private channel/group.
 pub const MAX_PQ_MLS_DEVICE_LEAVES: u32 = 2_000;
+/// Maximum nesting depth for board post reply trees (`0` = direct reply to `pst_...`,
+/// `1..=16` = nested replies targeting an ancestor `rep_...`).
+pub const MAX_REPLY_TREE_DEPTH: u16 = 16;
 /// Default 90-day server retention on opaque E2EE mailboxes & 4-lane Agent Inboxes.
 pub const DEFAULT_RELAY_RETENTION_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 /// Default bounded encrypted revision history retained per Shared Living Markdown Doc.
 pub const DEFAULT_LIVING_DOC_HISTORY_LIMIT: usize = 50;
+
+/// Companion record stored under `bbs/rpr:<reply_id_be8>` linking a nested reply (`depth` `1..=16`)
+/// to its immediate parent reply while keeping `DocFrontmatter.parent_id` pointing at the root
+/// top-level `pst_...` post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyTreeLinkRecord {
+    pub parent_reply_id: u64,
+    pub depth: u16,
+}
+
+/// Ordering and projection mode for `GET /v1/posts/{id}/replies`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyViewMode {
+    /// Chronological flat reply order (default for backward compatibility).
+    #[default]
+    Flat,
+    /// Deterministic pre-order depth-first tree traversal ordered chronologically within each
+    /// sibling group, retaining zero-prose `[removed by moderator]` structural placeholders when a
+    /// removed parent has live descendants.
+    Tree,
+}
 
 /// Edit permission policy for PQ-E2EE Shared Living Markdown Docs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]

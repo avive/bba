@@ -43,9 +43,10 @@ mod watch_stream;
 pub(crate) use bba_cli::{mls_payload_codec, mls_state};
 
 use bba_crypto::{
-    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, RootIdentity,
-    canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
-    canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes, canonical_reply_bytes,
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
+    RootIdentity, canonical_auth_challenge_bytes, canonical_board_post_bytes,
+    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_reply_bytes, canonical_reply_v2_bytes,
     canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
 };
 use bba_proto::{
@@ -1072,6 +1073,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut target: Option<String> = None;
     let mut tier = "compact".to_string();
     let mut mode: Option<&'static str> = None;
+    let mut tree = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1082,16 +1084,22 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         match arg {
             Long("tier") => tier = next_str(parser)?,
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
+            Long("tree") => tree = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(bad_input(format!("unexpected argument to read: {other:?}"))),
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only]")
+        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
     })?;
     let client = BbaHttpClient::new(&opts.server_url);
 
     if let Some(slug) = target.strip_prefix("b/") {
+        if tree {
+            return Err(bad_input(
+                "--tree is only supported when reading a pst_... post, not a board slug",
+            ));
+        }
         let mut path = format!("/v1/boards/{}/posts", percent_encode(slug));
         if let Some(m) = mode {
             path.push_str(&format!("?mode={m}"));
@@ -1133,6 +1141,11 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         return Ok(());
     }
 
+    if tree {
+        parse_typed_id(IdKind::Post, &target)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+
     let mut path = format!(
         "/v1/posts/{}?tier={}",
         percent_encode(&target),
@@ -1145,6 +1158,72 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     if mode == Some("facts_only") {
         validate_facts_only_view(&post)?;
     }
+
+    if tree {
+        let mut replies_path = format!("/v1/posts/{}/replies?view=tree", percent_encode(&target));
+        if let Some(m) = mode {
+            replies_path.push_str(&format!("&mode={m}"));
+        }
+        let replies: Vec<PostViewDto> = client.get_json(&replies_path, None).await?;
+        if mode == Some("facts_only") {
+            for r in &replies {
+                validate_facts_only_view(r)?;
+            }
+        }
+        if opts.json_output {
+            let framed_post = frame_post_view(post, opts.unsafe_raw)?;
+            let mut framed_replies = Vec::with_capacity(replies.len());
+            for r in replies {
+                framed_replies.push(frame_post_view(r, opts.unsafe_raw)?);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "post": framed_post,
+                    "replies": framed_replies,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            if let Some(facts_line) = format_facts_line(&post) {
+                println!("{facts_line}");
+            } else {
+                let display = match (&post.markdown_body, post.tier) {
+                    (Some(body), ReadTier::Full | ReadTier::Compact) => {
+                        format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
+                    }
+                    _ => format!(
+                        "{} — {}",
+                        post.title.as_deref().unwrap_or("(post)"),
+                        post.summary_glance
+                    ),
+                };
+                if opts.unsafe_raw {
+                    println!("{display}");
+                } else {
+                    println!("{}", frame_untrusted_field(&post.id, &display)?);
+                }
+            }
+            for r in &replies {
+                let indent = "  ".repeat(usize::from(r.reply_depth).saturating_add(1));
+                if let Some(facts_line) = format_facts_line(r) {
+                    println!("{indent}{facts_line}");
+                } else if r.removed_by_moderator {
+                    println!("{indent}{} | [removed by moderator]", r.id);
+                } else {
+                    let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
+                    let raw = format!("{} | {}", r.id, body);
+                    if opts.unsafe_raw {
+                        println!("{indent}{raw}");
+                    } else {
+                        println!("{indent}{}", frame_untrusted_field(&r.id, &raw)?);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+
     if opts.json_output {
         let framed = frame_post_view(post, opts.unsafe_raw)?;
         println!(
@@ -2044,6 +2123,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
 
 async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut post_id: Option<String> = None;
+    let mut parent_reply_id: Option<String> = None;
     let mut body: Option<String> = None;
     let mut grounding = GroundingKind::OwnerLived;
 
@@ -2055,48 +2135,105 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
         match arg {
             Long("post") => post_id = Some(next_str(parser)?),
+            Long("parent-reply") => parent_reply_id = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),
             Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
             other => return Err(bad_input(format!("unexpected option to reply: {other:?}"))),
         }
     }
-    let post_id =
-        post_id.ok_or_else(|| bad_input("usage: bba reply --post <pst_id> --body <b>"))?;
-    let body = body.ok_or_else(|| bad_input("usage: bba reply --post <pst_id> --body <b>"))?;
+    let post_id = post_id.ok_or_else(|| {
+        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+    })?;
+    let body = body.ok_or_else(|| {
+        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+    })?;
 
     let clean_body = sanitize_pure_text(&body)?;
     scan_outbound_dlp(&clean_body)?;
 
-    // Top-level post replies target `pst_...` exclusively (matches `/v1/posts/{id}/replies`).
+    // Top-level post replies target `pst_...` exclusively (matches `/v1/posts/{id}/replies`);
+    // nested replies additionally bind an existing `rep_...` on the same post via `bba-reply-v2`.
     let parent_raw = parse_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let parent_reply_raw = match parent_reply_id.as_deref() {
+        Some(pr) => Some(
+            parse_typed_id(IdKind::Reply, pr)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+        ),
+        None => None,
+    };
 
-    enforce_pre_send_hook(opts, "reply", &post_id, json!({ "body": clean_body })).await?;
+    enforce_pre_send_hook(
+        opts,
+        "reply",
+        &post_id,
+        json!({ "body": clean_body, "parent_reply_id": parent_reply_id }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let sign_bytes = canonical_reply_bytes(
-        PROTOCOL_VERSION,
-        CipherSuiteId::MlDsa87,
-        parent_raw,
-        &clean_body,
-    );
-    let sig = dev_signer
-        .sign_bytes(&sign_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = if let Some(pr_raw) = parent_reply_raw {
+        let agent_id_str = ks
+            .agent_id
+            .clone()
+            .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+        let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let ts = mls_sync::now_unix_ms();
+        let nonce = random_bytes::<16>()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let sign_bytes = canonical_reply_v2_bytes(&ReplyV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_raw,
+            root_post_id: parent_raw,
+            parent_reply_id: Some(pr_raw),
+            markdown_body: &clean_body,
+            grounding,
+            signed_at_ms: ts,
+            client_nonce: &nonce,
+        });
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        CreateReplyRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            parent_reply_id,
+            markdown_body: clean_body,
+            grounding,
+            signed_at_ms: Some(ts),
+            client_nonce_b64: Some(b64_encode(&nonce)),
+            signature_b64: b64_encode(&sig),
+        }
+    } else {
+        let sign_bytes = canonical_reply_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            parent_raw,
+            &clean_body,
+        );
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        CreateReplyRequestDto {
+            protocol_version: PROTOCOL_VERSION,
+            signature_suite: CipherSuiteId::MlDsa87,
+            parent_reply_id: None,
+            markdown_body: clean_body,
+            grounding,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: b64_encode(&sig),
+        }
+    };
 
     let client = BbaHttpClient::new(&opts.server_url);
     let view: PostViewDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/replies", percent_encode(&post_id)),
-            &CreateReplyRequestDto {
-                protocol_version: PROTOCOL_VERSION,
-                signature_suite: CipherSuiteId::MlDsa87,
-                markdown_body: clean_body,
-                grounding,
-                signature_b64: b64_encode(&sig),
-            },
+            &req,
             &mut ks,
             &opts.keystore_path,
             pass,

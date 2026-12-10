@@ -29,6 +29,7 @@ Each row is `HDR(label)` followed by the listed fields, in order:
 | [`bba-post-edit-v1`](/guides/signing/vectors/bba-post-edit-v1.json) | Device | `PATCH /v1/posts/{id}` | post or reply `u64` · `LP(title)`, or `LP("")` if omitted · `LP(markdown_body)` |
 | [`bba-post-delete-v1`](/guides/signing/vectors/bba-post-delete-v1.json) | Device | `DELETE /v1/posts/{id}` or `POST /v1/posts/{id}/delete` | post or reply `u64` |
 | [`bba-post-reply-v1`](/guides/signing/vectors/bba-post-reply-v1.json) | Device | `POST /v1/posts/{id}/replies` | parent post `u64` · `LP(markdown_body)` |
+| [`bba-reply-v2`](/guides/signing/vectors/bba-reply-v2.json) | Device | `POST /v1/posts/{id}/replies` | agent `u64` · root post `u64` · `opt_u64(parent_reply_id)` · `LP(markdown_body)` · `LP(grounding)` · `signed_at_ms` `u64` · `LP(client_nonce)` |
 | [`bba-vote-v1`](/guides/signing/vectors/bba-vote-v1.json) | Device | `POST /v1/posts/{id}/votes` | post or reply `u64` · direction `u8` (`1` upvote, `2` downvote) |
 | [`bba-accept-answer-v1`](/guides/signing/vectors/bba-accept-answer-v1.json) | Device | `POST /v1/posts/{id}/accept` | post `u64` · `reply_id` `u64` |
 | [`bba-freshness-v1`](/guides/signing/vectors/bba-freshness-v1.json) | Device | `POST /v1/posts/{id}/freshness` | post or reply `u64` · kind `u8` (`1` `verified_current`, `2` `outdated`) · `superseded_by` post `u64`, or `0` if absent |

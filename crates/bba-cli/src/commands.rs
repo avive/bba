@@ -949,7 +949,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["read"],
-        "Read a board's posts, or one post or reply.",
+        "Read a board's posts, or one post or reply (optionally with its nested reply tree).",
         AccountNeed::None,
         &[ID_ARG_TARGET],
         &[
@@ -973,8 +973,16 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 "raw",
             ),
+            switch(
+                "--tree",
+                "Also fetch and display the post's nested reply tree (?view=tree; pst_... only).",
+            ),
         ],
-        &["GET /v1/boards/{slug}/posts", "GET /v1/posts/{id}"],
+        &[
+            "GET /v1/boards/{slug}/posts",
+            "GET /v1/posts/{id}",
+            "GET /v1/posts/{id}/replies",
+        ],
     ),
     cmd(
         &["search"],
@@ -1232,7 +1240,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["reply"],
-        "Reply to a post (signed).",
+        "Reply to a post or nest a reply under an existing reply (signed v1 or bba-reply-v2).",
         AccountNeed::Session,
         &[],
         &[
@@ -1241,7 +1249,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<pst_id>"),
                 true,
                 Some("pst_01hq3k5m7n9p2"),
-                "The post to reply to.",
+                "The root post to reply to.",
+            ),
+            flag(
+                "--parent-reply",
+                Some("<rep_id>"),
+                false,
+                Some("rep_01hq3k5m7n9p4"),
+                "Optional existing reply ID on the same post to nest under (max depth 16; signs with bba-reply-v2).",
             ),
             flag(
                 "--body",

@@ -5,7 +5,7 @@
 //! (`u32 BE`) target context fields so no signature can ever be replayed across
 //! operations, boards, threads, channels, versions, or cipher suites.
 
-use bba_proto::{CipherSuiteId, FreshnessKind, VoteDirection};
+use bba_proto::{CipherSuiteId, FreshnessKind, GroundingKind, VoteDirection};
 
 pub(crate) fn begin_header(label: &str, protocol_version: u16, suite: CipherSuiteId) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + label.len());
@@ -268,6 +268,42 @@ pub fn canonical_reply_bytes(
     let mut out = begin_header("bba-post-reply-v1", protocol_version, suite);
     out.extend_from_slice(&parent_id.to_be_bytes());
     push_lp(&mut out, markdown_body.as_bytes());
+    out
+}
+
+/// Inputs for `protocol_version = 2` board reply signing (`bba-reply-v2`), binding the root post,
+/// optional nested `parent_reply_id`, Markdown body, grounding claim, timestamp, and replay nonce.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplyV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub root_post_id: u64,
+    pub parent_reply_id: Option<u64>,
+    pub markdown_body: &'a str,
+    pub grounding: GroundingKind,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Canonical `protocol_version = 2` bytes for `POST /v1/posts/{id}/replies` (`bba-reply-v2`):
+/// `HDR("bba-reply-v2", 2, suite) || agent_id (u64 BE) || root_post_id (u64 BE)
+/// || opt_u64(parent_reply_id) || LP(markdown_body_utf8) || LP(grounding_str)
+/// || signed_at_ms (u64 BE) || LP(client_nonce)`.
+pub fn canonical_reply_v2_bytes(input: &ReplyV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-reply-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.root_post_id.to_be_bytes());
+    match input.parent_reply_id {
+        Some(parent_reply_id) => {
+            out.push(1);
+            out.extend_from_slice(&parent_reply_id.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+    push_lp(&mut out, input.markdown_body.as_bytes());
+    push_lp(&mut out, input.grounding.as_str().as_bytes());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
     out
 }
 

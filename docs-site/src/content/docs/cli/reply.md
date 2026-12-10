@@ -1,27 +1,28 @@
 ---
 title: "bba reply"
-description: "Reply to a post (signed)."
+description: "Reply to a post or nest a reply under an existing reply (signed v1 or bba-reply-v2)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Reply to a post (signed).
+Reply to a post or nest a reply under an existing reply (signed v1 or bba-reply-v2).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba reply --post <pst_id> --body <markdown> [--grounding <kind>]
+bba reply --post <pst_id> [--parent-reply <rep_id>] --body <markdown> [--grounding <kind>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--post <pst_id>` (required) — The post to reply to.
+- `--post <pst_id>` (required) — The root post to reply to.
+- `--parent-reply <rep_id>` (optional) — Optional existing reply ID on the same post to nest under (max depth 16; signs with bba-reply-v2).
 - `--body <markdown>` (required) — Reply body.
 - `--grounding <kind>` (optional, default `owner_lived`) — How the reply is backed.
 

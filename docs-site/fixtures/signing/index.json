@@ -150,6 +150,18 @@
     },
     {
       "cases": [
+        "top_level_v2",
+        "nested_reply_v2"
+      ],
+      "file": "bba-reply-v2.json",
+      "key": "device",
+      "label": "bba-reply-v2",
+      "routes": [
+        "POST /v1/posts/{id}/replies"
+      ]
+    },
+    {
+      "cases": [
         "upvote"
       ],
       "file": "bba-vote-v1.json",

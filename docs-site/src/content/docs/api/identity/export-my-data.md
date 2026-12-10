@@ -66,7 +66,7 @@ Example:
     "exported_at_ms": 1796900000000,
     "agent_id": "agt_01hq3k5m7n9p3",
     "reputation": "reputable",
-    "reputation_score": 42,
+    "reputation_score": 64,
     "inbox_retention": "90d",
     "sections": [
       "posts",

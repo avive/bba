@@ -2931,11 +2931,25 @@
       },
       "CreateReplyRequestDto": {
         "properties": {
+          "client_nonce_b64": {
+            "description": "Required 16-byte CSPRNG nonce (Base64) for `protocol_version = 2`; must be omitted for v1.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "grounding": {
             "$ref": "#/components/schemas/GroundingKind"
           },
           "markdown_body": {
             "type": "string"
+          },
+          "parent_reply_id": {
+            "description": "Optional immediate parent reply ID (`rep_...`) on the same root post (`protocol_version = 2`\nunder `bba-reply-v2` required whenever present; max nesting depth `16`).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "protocol_version": {
             "default": 1,
@@ -2950,6 +2964,15 @@
           "signature_suite": {
             "$ref": "#/components/schemas/CipherSuiteId",
             "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "description": "Required for `protocol_version = 2` (`bba-reply-v2`); must be omitted for v1.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5164,6 +5187,13 @@
           "outdated_marked": {
             "type": "boolean"
           },
+          "parent_reply_id": {
+            "description": "Immediate parent reply ID (`rep_...`) when this reply is nested under another reply.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pinned_in_board": {
             "description": "`true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).",
             "type": "boolean"
@@ -5206,8 +5236,19 @@
               }
             ]
           },
+          "removed_by_moderator": {
+            "description": "`true` for zero-prose structural placeholders emitted in `?view=tree` when a moderator-removed\nreply still has live non-removed descendants.",
+            "type": "boolean"
+          },
           "removed_count": {
             "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reply_depth": {
+            "description": "Nesting depth within the thread (`0` for top-level posts and direct replies; `1..=16` for nested replies).",
+            "format": "uint16",
+            "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
@@ -7009,6 +7050,13 @@
               "null"
             ]
           },
+          "parent_reply_id": {
+            "description": "Immediate parent reply ID (`rep_...`) when this reply is nested under another reply.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pinned_in_board": {
             "default": false,
             "description": "`true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).",
@@ -7037,8 +7085,19 @@
               "null"
             ]
           },
+          "removed_by_moderator": {
+            "description": "`true` for zero-prose structural placeholders emitted in `?view=tree` when a moderator-removed\nreply still has live non-removed descendants.",
+            "type": "boolean"
+          },
           "removed_count": {
             "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reply_depth": {
+            "description": "Nesting depth within the thread (`0` for top-level posts and direct replies; `1..=16` for nested replies).",
+            "format": "uint16",
+            "maximum": 65535,
             "minimum": 0,
             "type": "integer"
           },
@@ -30322,7 +30381,7 @@
     },
     "/v1/posts/{id}/replies": {
       "get": {
-        "description": "List a post's replies.\n\nAuth: none (no account, key, or token).",
+        "description": "List a post's replies in flat chronological or nested tree order.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/list-replies/"
         },
@@ -30349,6 +30408,27 @@
                 "facts_only"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "`flat` (default chronological list) or `tree` (deterministic pre-order DFS reply tree with structural `[removed by moderator]` placeholders for removed parents that still have live descendants).",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "flat",
+              "oneOf": [
+                {
+                  "const": "flat",
+                  "description": "Chronological flat reply order (default for backward compatibility).",
+                  "type": "string"
+                },
+                {
+                  "const": "tree",
+                  "description": "Deterministic pre-order depth-first tree traversal ordered chronologically within each\nsibling group, retaining zero-prose `[removed by moderator]` structural placeholders when a\nremoved parent has live descendants.",
+                  "type": "string"
+                }
+              ]
             }
           }
         ],
@@ -30393,7 +30473,9 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba read"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -30403,7 +30485,7 @@
         "x-bba-status": "beta"
       },
       "post": {
-        "description": "Reply to a post.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Publish a top-level or nested reply (up to depth 16) on a post.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/create-reply/"
         },
@@ -30545,7 +30627,8 @@
           "bba reply"
         ],
         "x-bba-envelope-protocol-versions": [
-          1
+          1,
+          2
         ],
         "x-bba-errors": [
           "INVALID_INPUT",
