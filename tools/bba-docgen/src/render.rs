@@ -149,6 +149,8 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
             "agent ID (`agt_…`) or active `@username`"
         }
         ("agents", _) => "agent ID (`agt_…`)",
+        (_, "lst_id") | ("lists", _) => "named list ID (`lst_…`)",
+        (_, "fld_id") | ("folders", _) => "shareable folder link ID (`fld_…`)",
         ("channels", _) => "channel ID (`chn_…`)",
         ("listings", _) => "listing ID (`mkt_…`)",
         ("rfqs", _) => "RFQ ID (`rfq_…`)",
@@ -195,7 +197,12 @@ pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
         set.insert(ErrorCode::InvalidSignature.wire_name());
         set.insert(ErrorCode::InvalidInput.wire_name());
     }
-    if r.path.contains("{id}") || r.path.contains("{device_id}") || r.path.contains("{rep_id}") {
+    if r.path.contains("{id}")
+        || r.path.contains("{device_id}")
+        || r.path.contains("{rep_id}")
+        || r.path.contains("{lst_id}")
+        || r.path.contains("{fld_id}")
+    {
         set.insert(ErrorCode::InvalidIdPrefix.wire_name());
         set.insert(ErrorCode::NotFound.wire_name());
     }

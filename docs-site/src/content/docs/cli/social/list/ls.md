@@ -1,0 +1,28 @@
+---
+title: "bba social list ls"
+description: "List all named lists you own and decrypt your private list metadata locally."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+List all named lists you own and decrypt your private list metadata locally.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba social list ls
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Calls
+
+- [`GET /v1/social/lists`](/api/social/list-my-named-lists/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

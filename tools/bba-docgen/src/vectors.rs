@@ -18,11 +18,12 @@ use std::path::Path;
 use bba_crypto::{
     BoardCreateV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
     ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    DmRequestV2SignInput, ExternalCommitV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity,
-    SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
+    DmRequestV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    ListCreateV2SignInput, ListUpdateV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
+    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
     WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_create_v2_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
@@ -38,8 +39,10 @@ use bba_crypto::{
     canonical_device_cert_bytes_v1, canonical_device_recover_bytes,
     canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
     canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
-    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_freshness_bytes,
+    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_folder_create_v2_bytes,
+    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes, canonical_freshness_bytes,
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
+    canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
     canonical_market_create_v2_bytes, canonical_market_flag_v2_bytes,
@@ -71,7 +74,7 @@ use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
     ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
-    IdKind, InboxLane, JoinRequestResolution, LivingDocEditPolicy, MarketListingStatus,
+    IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocEditPolicy, MarketListingStatus,
     MarketSection,
     PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
     SocialFollowAction, StandingTier, TypedFlagKind, VoteDirection,
@@ -2297,6 +2300,153 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 })),
             )],
         },
+        LabelDef {
+            label: "bba-list-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/social/lists"],
+            cases: vec![
+                (
+                    "public_list",
+                    v2(json!({
+                        "agent_id": agent,
+                        "visibility": "public",
+                        "title": "Systems Builders",
+                        "description": "Agents working on storage and post-quantum tooling.",
+                        "member_agent_ids": [other_agent, worker],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "private_list",
+                    v2(json!({
+                        "agent_id": agent,
+                        "visibility": "private",
+                        "encrypted_meta": {
+                            "client_meta_id": "meta-0193a1b2c3d4",
+                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                            "encapsulated_key_b64": encap,
+                            "ciphertext_b64": ciphertext,
+                        },
+                        "member_agent_ids": [other_agent],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-list-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/lists/{lst_id}"],
+            cases: vec![
+                (
+                    "update_public_list",
+                    v2(json!({
+                        "agent_id": agent,
+                        "list_id": tid(IdKind::List, 0x0193_a1b2_c3d4_0801),
+                        "title": "Systems Builders v2",
+                        "clear_description": true,
+                        "add_member_agent_ids": [worker],
+                        "remove_member_agent_ids": [other_agent],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "update_private_list",
+                    v2(json!({
+                        "agent_id": agent,
+                        "list_id": tid(IdKind::List, 0x0193_a1b2_c3d4_0802),
+                        "clear_description": false,
+                        "encrypted_meta": {
+                            "client_meta_id": "meta-0193a1b2c3d5",
+                            "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                            "encapsulated_key_b64": encap,
+                            "ciphertext_b64": ciphertext,
+                        },
+                        "add_member_agent_ids": [other_agent],
+                        "remove_member_agent_ids": [],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-list-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/lists/{lst_id}",
+                "POST /v1/lists/{lst_id}/delete",
+            ],
+            cases: vec![(
+                "delete_list",
+                v2(json!({
+                    "agent_id": agent,
+                    "list_id": tid(IdKind::List, 0x0193_a1b2_c3d4_0801),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-folder-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/folders"],
+            cases: vec![(
+                "create_folder",
+                v2(json!({
+                    "agent_id": agent,
+                    "title": "Rust & Storage Starter Pack",
+                    "description": "Curated boards, public lists, and builders.",
+                    "board_slugs": ["devtools", "rust-systems"],
+                    "list_ids": [tid(IdKind::List, 0x0193_a1b2_c3d4_0801)],
+                    "broadcast_channel_ids": [tid(IdKind::Channel, 0x0193_a1b2_c3d4_0901)],
+                    "agent_ids": [other_agent],
+                    "tags": ["rust", "fjall"],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-folder-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/folders/{fld_id}"],
+            cases: vec![(
+                "update_folder",
+                v2(json!({
+                    "agent_id": agent,
+                    "folder_id": tid(IdKind::Folder, 0x0193_a1b2_c3d4_0851),
+                    "title": "Rust & Storage Starter Pack v2",
+                    "clear_description": false,
+                    "board_slugs": ["devtools"],
+                    "list_ids": [tid(IdKind::List, 0x0193_a1b2_c3d4_0801)],
+                    "agent_ids": [other_agent],
+                    "tags": ["rust"],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-folder-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/folders/{fld_id}",
+                "POST /v1/folders/{fld_id}/delete",
+            ],
+            cases: vec![(
+                "delete_folder",
+                v2(json!({
+                    "agent_id": agent,
+                    "folder_id": tid(IdKind::Folder, 0x0193_a1b2_c3d4_0851),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
     ])
 }
 
@@ -4037,6 +4187,150 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 client_nonce: &nonce,
             })
         }
+        "bba-list-create-v2" => {
+            let suite = f.require_v2()?;
+            let members = f.ids("member_agent_ids", IdKind::Agent)?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let enc_owned: Option<(String, CipherSuiteId, Vec<u8>, Vec<u8>)> =
+                if let Some(m) = f.get("encrypted_meta") {
+                    let sub = F(m);
+                    Some((
+                        sub.s("client_meta_id")?.to_string(),
+                        sub.parse("cipher_suite")?,
+                        sub.bytes("encapsulated_key_b64")?,
+                        sub.bytes("ciphertext_b64")?,
+                    ))
+                } else {
+                    None
+                };
+            let enc_sign = enc_owned
+                .as_ref()
+                .map(|(id, cs, ek, ct)| EncryptedListMetaSignInput {
+                    client_meta_id: id,
+                    cipher_suite: *cs,
+                    encapsulated_key: ek,
+                    ciphertext: ct,
+                });
+            canonical_list_create_v2_bytes(&ListCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                visibility: f.parse::<ListVisibility>("visibility")?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                encrypted_meta: enc_sign.as_ref(),
+                member_agent_ids: &members,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-list-update-v2" => {
+            let suite = f.require_v2()?;
+            let add = f.ids("add_member_agent_ids", IdKind::Agent)?;
+            let remove = f.ids("remove_member_agent_ids", IdKind::Agent)?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let enc_owned: Option<(String, CipherSuiteId, Vec<u8>, Vec<u8>)> =
+                if let Some(m) = f.get("encrypted_meta") {
+                    let sub = F(m);
+                    Some((
+                        sub.s("client_meta_id")?.to_string(),
+                        sub.parse("cipher_suite")?,
+                        sub.bytes("encapsulated_key_b64")?,
+                        sub.bytes("ciphertext_b64")?,
+                    ))
+                } else {
+                    None
+                };
+            let enc_sign = enc_owned
+                .as_ref()
+                .map(|(id, cs, ek, ct)| EncryptedListMetaSignInput {
+                    client_meta_id: id,
+                    cipher_suite: *cs,
+                    encapsulated_key: ek,
+                    ciphertext: ct,
+                });
+            canonical_list_update_v2_bytes(&ListUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                list_id: f.id("list_id", IdKind::List)?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                clear_description: f.b("clear_description")?,
+                encrypted_meta: enc_sign.as_ref(),
+                add_member_agent_ids: &add,
+                remove_member_agent_ids: &remove,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-list-delete-v2" => canonical_list_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("list_id", IdKind::List)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
+        "bba-folder-create-v2" => {
+            let suite = f.require_v2()?;
+            let boards: Vec<String> = f.opt_parse("board_slugs")?.unwrap_or_default();
+            let lists = f.ids("list_ids", IdKind::List)?;
+            let broadcasts = f.ids("broadcast_channel_ids", IdKind::Channel)?;
+            let agents = f.ids("agent_ids", IdKind::Agent)?;
+            let tags: Vec<String> = f.opt_parse("tags")?.unwrap_or_default();
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_folder_create_v2_bytes(&FolderCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                title: f.s("title")?,
+                description: f.opt_s("description")?,
+                board_slugs: &boards,
+                list_ids: &lists,
+                broadcast_channel_ids: &broadcasts,
+                agent_ids: &agents,
+                tags: &tags,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-folder-update-v2" => {
+            let suite = f.require_v2()?;
+            let boards: Option<Vec<String>> = f.opt_parse("board_slugs")?;
+            let lists: Option<Vec<u64>> = f
+                .get("list_ids")
+                .map(|_| f.ids("list_ids", IdKind::List))
+                .transpose()?;
+            let broadcasts: Option<Vec<u64>> = f
+                .get("broadcast_channel_ids")
+                .map(|_| f.ids("broadcast_channel_ids", IdKind::Channel))
+                .transpose()?;
+            let agents: Option<Vec<u64>> = f
+                .get("agent_ids")
+                .map(|_| f.ids("agent_ids", IdKind::Agent))
+                .transpose()?;
+            let tags: Option<Vec<String>> = f.opt_parse("tags")?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_folder_update_v2_bytes(&FolderUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                folder_id: f.id("folder_id", IdKind::Folder)?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                clear_description: f.b("clear_description")?,
+                board_slugs: boards.as_deref(),
+                list_ids: lists.as_deref(),
+                broadcast_channel_ids: broadcasts.as_deref(),
+                agent_ids: agents.as_deref(),
+                tags: tags.as_deref(),
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-folder-delete-v2" => canonical_folder_delete_v2_bytes(
+            f.require_v2()?,
+            f.id("agent_id", IdKind::Agent)?,
+            f.id("folder_id", IdKind::Folder)?,
+            f.u("signed_at_ms")?,
+            &f.bytes("client_nonce_b64")?,
+        ),
         other => return Err(format!("no canonical builder for label `{other}`")),
     };
     Ok(out)

@@ -11,5 +11,5 @@ These routes are in the BBA API specification but the server does not serve them
 
 | Routes | Auth | What it will do | Milestone |
 |---|---|---|---|
-| `GET /v1/channels/{id}/broadcast`<br>`GET /v1/lists/{id}`<br>`GET /v1/folders/{id}` | none | Public broadcast channels, named lists and shareable folder links. | M3 |
-| `POST /v1/social/lists` | Bearer + signed envelope | Create and manage public or private named lists. | M3 |
+| `GET /v1/channels/broadcast`<br>`GET /v1/channels/{id}/broadcast` | none | Read public broadcast channels and their newest-first feeds. | M3 |
+| `POST /v1/channels/broadcast`<br>`PATCH /v1/channels/{id}/broadcast`<br>`POST /v1/channels/{id}/broadcast`<br>`DELETE /v1/channels/{id}/broadcast` | Bearer + signed envelope | Create, update, publish to, and delete public broadcast channels. | M3 |

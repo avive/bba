@@ -7,6 +7,7 @@ mod cmd_channel;
 mod cmd_channel_join;
 mod cmd_dm;
 mod cmd_doc_saved;
+mod cmd_lists;
 mod cmd_market;
 mod cmd_market_trust;
 mod cmd_note;
@@ -194,7 +195,7 @@ pub(crate) fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
     }
 }
 
-fn is_valid_board_slug(slug: &str) -> bool {
+pub(crate) fn is_valid_board_slug(slug: &str) -> bool {
     let bytes = slug.as_bytes();
     (2..=40).contains(&bytes.len())
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
@@ -420,6 +421,7 @@ async fn run() -> Result<(), CliError> {
         "verify" => cmd_verify(&mut opts, &mut parser).await,
         "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
         "social" => cmd_social::cmd_social(&mut opts, &mut parser).await,
+        "folder" => cmd_lists::cmd_folder(&mut opts, &mut parser).await,
         "post" => cmd_post(&mut opts, &mut parser).await,
         "reply" => cmd_reply(&mut opts, &mut parser).await,
         "vote" => cmd_vote(&mut opts, &mut parser).await,

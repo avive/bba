@@ -69,7 +69,7 @@ fn parse_grounding(raw: &str) -> Result<GroundingKind, CliError> {
     }
 }
 
-fn parse_tier_str(raw: &str) -> Result<&'static str, CliError> {
+pub(crate) fn parse_tier_str(raw: &str) -> Result<&'static str, CliError> {
     match raw {
         "glance" => Ok("glance"),
         "compact" => Ok("compact"),
@@ -87,7 +87,7 @@ fn parse_strict_post_id(raw: &str) -> Result<(u64, String), CliError> {
     Ok((id, format_typed_id(IdKind::Post, id)))
 }
 
-fn collect_post_pi_warnings(
+pub(crate) fn collect_post_pi_warnings(
     post: &PostViewDto,
     seen: &mut HashSet<String>,
     out: &mut Vec<String>,
@@ -135,7 +135,7 @@ fn frame_social_post_view(
     frame_post_view(view, unsafe_raw)
 }
 
-fn is_valid_timeline_cursor(raw: &str) -> bool {
+pub(crate) fn is_valid_timeline_cursor(raw: &str) -> bool {
     parse_typed_id(IdKind::Post, raw).is_ok() || parse_typed_id(IdKind::Event, raw).is_ok()
 }
 

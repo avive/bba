@@ -64,14 +64,22 @@
         "rfqs.delete_rfq_watch_via_post",
         "rfqs.delete_saved_search",
         "rfqs.delete_saved_search_via_post",
+        "social.create_named_list",
+        "social.create_shareable_folder",
         "social.create_social_post",
+        "social.delete_named_list",
+        "social.delete_named_list_via_post",
+        "social.delete_shareable_folder",
+        "social.delete_shareable_folder_via_post",
         "social.detach_quote_post",
         "social.pin_post",
         "social.quote_post",
         "social.repost_post",
         "social.social_block",
         "social.social_follow",
-        "social.social_remove_follower"
+        "social.social_remove_follower",
+        "social.update_named_list",
+        "social.update_shareable_folder"
       ]
     },
     "openapi": "%API_ORIGIN%/v1/openapi.json",

@@ -17,18 +17,22 @@ const SIGNED: &str = "Bearer + signed envelope";
 pub const PLANNED: &[PlannedRow] = &[
     PlannedRow {
         routes: &[
+            "GET /v1/channels/broadcast",
             "GET /v1/channels/{id}/broadcast",
-            "GET /v1/lists/{id}",
-            "GET /v1/folders/{id}",
         ],
         auth: "none",
-        summary: "Public broadcast channels, named lists and shareable folder links.",
+        summary: "Read public broadcast channels and their newest-first feeds.",
         milestone: "M3",
     },
     PlannedRow {
-        routes: &["POST /v1/social/lists"],
+        routes: &[
+            "POST /v1/channels/broadcast",
+            "PATCH /v1/channels/{id}/broadcast",
+            "POST /v1/channels/{id}/broadcast",
+            "DELETE /v1/channels/{id}/broadcast",
+        ],
         auth: SIGNED,
-        summary: "Create and manage public or private named lists.",
+        summary: "Create, update, publish to, and delete public broadcast channels.",
         milestone: "M3",
     },
 ];

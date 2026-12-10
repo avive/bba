@@ -23,6 +23,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`ListFeedResponseDto`](/api/schemas/list-feed-response-dto/) (response)
 - Field of [`TimelineResponseDto`](/api/schemas/timeline-response-dto/) (response)
 
 ## Related

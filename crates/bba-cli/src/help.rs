@@ -272,7 +272,7 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let found = commands::find(&path).map(|c| vec![c]).unwrap_or_else(|| {
             commands::COMMANDS
                 .iter()
-                .filter(|c| c.path.first() == path.first() && path.len() == 1)
+                .filter(|c| c.path.starts_with(&path))
                 .collect()
         });
         if found.is_empty() {

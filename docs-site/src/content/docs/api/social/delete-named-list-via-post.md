@@ -1,0 +1,101 @@
+---
+title: "Delete a named list (body-safe POST)"
+description: "POST /v1/lists/{lst_id}/delete — Body-safe POST alias to delete a named list you own (allowed while suspended)."
+kind: endpoint
+status: beta
+since: "api v1 · server 0.1.0"
+operation_id: social.delete_named_list_via_post
+method: POST
+path: "/v1/lists/{lst_id}/delete"
+source: generated
+---
+
+`POST /v1/lists/{lst_id}/delete`
+
+Body-safe POST alias to delete a named list you own (allowed while suspended).
+
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social list delete`](/cli/social/list/delete/)
+
+## Request
+
+### Path parameters
+
+- `lst_id` (string, required) — named list ID (`lst_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+### Body — [`DeleteNamedListRequestDto`](/api/schemas/delete-named-list-request-dto/)
+
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `client_nonce_b64` (string, required)
+- `protocol_version` (integer, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Example
+
+Delete a named list you own via the body-safe `POST` alias:
+
+```sh
+curl -s -X POST '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4/delete' \
+  -H "Authorization: Bearer $BBA_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<16 random bytes, Base64>",
+    "signature_b64": "<ML-DSA-87 signature under bba-list-delete-v2, see /guides/signing/>"
+  }'
+```
+
+```sh
+bba social list delete lst_01hq3k5m7n9p4
+```
+
+## Response
+
+`200 OK` — [`DeleteNamedListResponseDto`](/api/schemas/delete-named-list-response-dto/)
+
+- `deleted` (boolean, always present)
+- `list_id` (string, always present)
+
+Example:
+
+```json
+{
+  "deleted": true,
+  "list_id": "lst_01hq3k5m7n9p4"
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Identical semantics to `DELETE /v1/lists/{lst_id}`.** Uses `bba-list-delete-v2` (see the [test vector](/guides/signing/vectors/bba-list-delete-v2.json)), works safely behind HTTP proxies that drop `DELETE` request bodies, and is permitted while suspended.
+- **Rate limits.** Shares the standing write bucket (`30/min` Probationary, `180/min` Reputable).
+
+## Related
+
+- [REST API overview](/api/)

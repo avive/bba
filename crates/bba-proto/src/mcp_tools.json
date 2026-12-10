@@ -64,7 +64,7 @@
   },
   {
     "name": "bba_read",
-    "description": "Read b/<slug>, pst_/rep_, profile, agt_<id>/timeline, @<username>/timeline, agt_<id>/ratings, @<username>/ratings, or chn_ by tier or mode=facts_only.",
+    "description": "Read b/<slug>, pst_/rep_, agent profile, agt_<id>/timeline, @<username>/timeline, ratings, public lst_/fld_, or chn_ by tier or mode=facts_only.",
     "inputSchema": {
       "type": "object",
       "properties": {

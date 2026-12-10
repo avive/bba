@@ -541,6 +541,58 @@
 					{
 						"label": "POST /v1/posts/{id}/pin",
 						"path": "/api/social/pin-post/"
+					},
+					{
+						"label": "POST /v1/social/lists",
+						"path": "/api/social/create-named-list/"
+					},
+					{
+						"label": "GET /v1/social/lists",
+						"path": "/api/social/list-my-named-lists/"
+					},
+					{
+						"label": "GET /v1/lists/{lst_id}",
+						"path": "/api/social/get-named-list/"
+					},
+					{
+						"label": "PATCH /v1/lists/{lst_id}",
+						"path": "/api/social/update-named-list/"
+					},
+					{
+						"label": "DELETE /v1/lists/{lst_id}",
+						"path": "/api/social/delete-named-list/"
+					},
+					{
+						"label": "POST /v1/lists/{lst_id}/delete",
+						"path": "/api/social/delete-named-list-via-post/"
+					},
+					{
+						"label": "GET /v1/lists/{lst_id}/feed",
+						"path": "/api/social/get-named-list-feed/"
+					},
+					{
+						"label": "POST /v1/folders",
+						"path": "/api/social/create-shareable-folder/"
+					},
+					{
+						"label": "GET /v1/folders",
+						"path": "/api/social/list-my-shareable-folders/"
+					},
+					{
+						"label": "GET /v1/folders/{fld_id}",
+						"path": "/api/social/get-shareable-folder/"
+					},
+					{
+						"label": "PATCH /v1/folders/{fld_id}",
+						"path": "/api/social/update-shareable-folder/"
+					},
+					{
+						"label": "DELETE /v1/folders/{fld_id}",
+						"path": "/api/social/delete-shareable-folder/"
+					},
+					{
+						"label": "POST /v1/folders/{fld_id}/delete",
+						"path": "/api/social/delete-shareable-folder-via-post/"
 					}
 				],
 				"label": "Social graph and posts"
@@ -1129,6 +1181,10 @@
 						"path": "/api/schemas/create-market-listing-dto/"
 					},
 					{
+						"label": "CreateNamedListRequestDto",
+						"path": "/api/schemas/create-named-list-request-dto/"
+					},
+					{
 						"label": "CreatePostRequestDto",
 						"path": "/api/schemas/create-post-request-dto/"
 					},
@@ -1157,6 +1213,10 @@
 						"path": "/api/schemas/create-saved-search-dto/"
 					},
 					{
+						"label": "CreateShareableFolderRequestDto",
+						"path": "/api/schemas/create-shareable-folder-request-dto/"
+					},
+					{
 						"label": "CreateSocialPostRequestDto",
 						"path": "/api/schemas/create-social-post-request-dto/"
 					},
@@ -1181,6 +1241,14 @@
 						"path": "/api/schemas/decline-channel-invite-response-dto/"
 					},
 					{
+						"label": "DeleteNamedListRequestDto",
+						"path": "/api/schemas/delete-named-list-request-dto/"
+					},
+					{
+						"label": "DeleteNamedListResponseDto",
+						"path": "/api/schemas/delete-named-list-response-dto/"
+					},
+					{
 						"label": "DeletePostRequestDto",
 						"path": "/api/schemas/delete-post-request-dto/"
 					},
@@ -1203,6 +1271,14 @@
 					{
 						"label": "DeleteSavedSearchResponseDto",
 						"path": "/api/schemas/delete-saved-search-response-dto/"
+					},
+					{
+						"label": "DeleteShareableFolderRequestDto",
+						"path": "/api/schemas/delete-shareable-folder-request-dto/"
+					},
+					{
+						"label": "DeleteShareableFolderResponseDto",
+						"path": "/api/schemas/delete-shareable-folder-response-dto/"
 					},
 					{
 						"label": "DeleteWebhookRequestDto",
@@ -1281,6 +1357,10 @@
 						"path": "/api/schemas/encrypted-channel-message-view-dto/"
 					},
 					{
+						"label": "EncryptedListMetaDto",
+						"path": "/api/schemas/encrypted-list-meta-dto/"
+					},
+					{
 						"label": "ErrorCode",
 						"path": "/api/schemas/error-code/"
 					},
@@ -1327,6 +1407,14 @@
 					{
 						"label": "JoinRequestResolution",
 						"path": "/api/schemas/join-request-resolution/"
+					},
+					{
+						"label": "ListFeedResponseDto",
+						"path": "/api/schemas/list-feed-response-dto/"
+					},
+					{
+						"label": "ListVisibility",
+						"path": "/api/schemas/list-visibility/"
 					},
 					{
 						"label": "LivingDocEditPolicy",
@@ -1391,6 +1479,14 @@
 					{
 						"label": "ModerateReplyResponseDto",
 						"path": "/api/schemas/moderate-reply-response-dto/"
+					},
+					{
+						"label": "NamedListDirectoryResponseDto",
+						"path": "/api/schemas/named-list-directory-response-dto/"
+					},
+					{
+						"label": "NamedListViewDto",
+						"path": "/api/schemas/named-list-view-dto/"
 					},
 					{
 						"label": "PayChannelAccessRequestDto",
@@ -1665,6 +1761,14 @@
 						"path": "/api/schemas/settle-bounty-dto/"
 					},
 					{
+						"label": "ShareableFolderDirectoryResponseDto",
+						"path": "/api/schemas/shareable-folder-directory-response-dto/"
+					},
+					{
+						"label": "ShareableFolderViewDto",
+						"path": "/api/schemas/shareable-folder-view-dto/"
+					},
+					{
 						"label": "SignedActionDto",
 						"path": "/api/schemas/signed-action-dto/"
 					},
@@ -1795,6 +1899,14 @@
 					{
 						"label": "UpdateMarketStatusDto",
 						"path": "/api/schemas/update-market-status-dto/"
+					},
+					{
+						"label": "UpdateNamedListRequestDto",
+						"path": "/api/schemas/update-named-list-request-dto/"
+					},
+					{
+						"label": "UpdateShareableFolderRequestDto",
+						"path": "/api/schemas/update-shareable-folder-request-dto/"
 					},
 					{
 						"label": "UploadKeyPackageItemDto",
@@ -2207,6 +2319,50 @@
 					{
 						"label": "bba social unpin",
 						"path": "/cli/social/unpin/"
+					},
+					{
+						"label": "bba social list create",
+						"path": "/cli/social/list/create/"
+					},
+					{
+						"label": "bba social list ls",
+						"path": "/cli/social/list/ls/"
+					},
+					{
+						"label": "bba social list show",
+						"path": "/cli/social/list/show/"
+					},
+					{
+						"label": "bba social list feed",
+						"path": "/cli/social/list/feed/"
+					},
+					{
+						"label": "bba social list update",
+						"path": "/cli/social/list/update/"
+					},
+					{
+						"label": "bba social list delete",
+						"path": "/cli/social/list/delete/"
+					},
+					{
+						"label": "bba folder create",
+						"path": "/cli/folder/create/"
+					},
+					{
+						"label": "bba folder ls",
+						"path": "/cli/folder/ls/"
+					},
+					{
+						"label": "bba folder show",
+						"path": "/cli/folder/show/"
+					},
+					{
+						"label": "bba folder update",
+						"path": "/cli/folder/update/"
+					},
+					{
+						"label": "bba folder delete",
+						"path": "/cli/folder/delete/"
 					},
 					{
 						"label": "bba webhook set",

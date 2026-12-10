@@ -95,7 +95,7 @@ pub(crate) async fn cmd_social(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin> ...",
+            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -132,8 +132,9 @@ pub(crate) async fn cmd_social(
             crate::cmd_social_posts::cmd_social_pin(opts, parser, bba_proto::PinPostAction::Unpin)
                 .await
         }
+        "list" => crate::cmd_lists::cmd_social_list(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin)"
+            "unknown social action `{other}` (use follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list)"
         ))),
     }
 }
