@@ -163,6 +163,16 @@ pub(crate) struct SseStreamParser {
 }
 
 impl SseStreamParser {
+    /// Returns `true` when the parser holds bytes or fields of an already-started SSE event whose
+    /// terminating blank line has not yet arrived (for example a multi-KiB PQ-MLS envelope split
+    /// across Hyper's 8 KiB HTTP body read frames).
+    pub(crate) fn has_pending_data(&self) -> bool {
+        !self.line_buf.is_empty()
+            || !self.cur_data.is_empty()
+            || self.cur_event.is_some()
+            || self.cur_id.is_some()
+    }
+
     pub(crate) fn push_bytes(&mut self, chunk: &[u8]) -> Result<Vec<SseMessage>, String> {
         if self.line_buf.len().saturating_add(chunk.len()) > MAX_SSE_BUFFER_BYTES {
             return Err("SSE frame exceeded 4 MiB safety cap".into());

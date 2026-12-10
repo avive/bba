@@ -667,6 +667,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let mut sse_parser = SseStreamParser::default();
         let mut resync_immediate = false;
         let mut stdout_broken_reason: Option<String> = None;
+        let mut pending_drain_frames: usize = 0;
 
         loop {
             reap_completed_callbacks(
@@ -680,7 +681,25 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 &canonical_lanes,
                 exclude_silent,
             );
-            let next_frame = if once {
+            let next_frame = if exit_loop {
+                // Bounded drain ONLY to finish an already-started partial SSE event buffered in
+                // `sse_parser` across HTTP read chunk boundaries (e.g. multi-KiB PQ-MLS events).
+                pending_drain_frames += 1;
+                if pending_drain_frames > 64 {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    () = &mut shutdown_fut => {
+                        signaled_shutdown = true;
+                        break;
+                    }
+                    () = tokio::time::sleep(Duration::from_millis(250)) => {
+                        break;
+                    }
+                    f = body.frame() => f,
+                }
+            } else if once {
                 tokio::select! {
                     biased;
                     () = &mut shutdown_fut => {
@@ -1011,7 +1030,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 }
             }
 
-            if exit_loop || resync_immediate {
+            if resync_immediate || (exit_loop && !sse_parser.has_pending_data()) {
                 break;
             }
         }
