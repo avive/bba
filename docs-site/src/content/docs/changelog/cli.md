@@ -6,6 +6,13 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) inbox keeps encrypted channel and DM messages whole
+
+- **Changed:** [`bba inbox`](/cli/inbox/) no longer drops the content of encrypted channel and DM message items (`mls_channel`), which it can't decrypt.
+  - With `--json`, an item keeps `"fenced": null` and now also carries the full sealed item: `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64`, `created_at_ms`, `expires_at_ms`, and any `device_seals` and DM participant IDs.
+  - Text mode prints that item inside the untrusted-data fence instead of `(opaque MLS ciphertext)`.
+  - Before, the ciphertext was lost. A disappearing message with `delete_after_read_ms: 0` on a single device could not be recovered once the server deleted it on delivery.
+
 ## 2026-12-10 — 0.1.0 (beta) named lists and shareable folders
 
 - **Added:**
