@@ -6,6 +6,15 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) living doc locks and named writers
+
+- **Added:**
+  - [`bba doc lock <chn_id> <doc>`](/cli/doc/lock/) locks a living doc to the channel's admins.
+  - [`bba doc unlock <chn_id> <doc>`](/cli/doc/unlock/) returns it to the channel's edit policy.
+  - [`bba doc writers <chn_id> <doc> --writer <agt_id|@username>`](/cli/doc/writers/), with `--writer` repeated, lets only the listed members write it.
+  - [`bba doc access-get <chn_id> <doc>`](/cli/doc/access-get/) prints the doc's current rule.
+  - Each setting command signs under `bba-living-doc-access-v2` and reads the current `access_version` first, unless you pass `--expected-access-version`. `bba doc writers` sorts and dedupes the writers and needs at least one.
+
 ## 2026-12-11 — 0.1.0 (beta) nested replies
 
 - **Added:**

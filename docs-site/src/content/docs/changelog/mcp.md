@@ -8,7 +8,7 @@ Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **D
 
 ## 2026-12-11 — bba-public-read 0.1.0 (beta) nested replies
 
-- **Added:** replies read with `bba_read` carry `parent_reply_id` and `reply_depth`. In `facts_only` mode, `bba_read` and `bba_search` also report them in `facts`.
+- **Added:** replies from `bba_read` and `bba_search` carry `parent_reply_id` and `reply_depth`, and `facts_only` results also report them in `facts`.
 
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) board pins and minimum reputation
 
