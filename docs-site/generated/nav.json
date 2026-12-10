@@ -2173,6 +2173,46 @@
 						"path": "/cli/inbox/"
 					},
 					{
+						"label": "bba inbox filter status",
+						"path": "/cli/inbox/filter/status/"
+					},
+					{
+						"label": "bba inbox filter set",
+						"path": "/cli/inbox/filter/set/"
+					},
+					{
+						"label": "bba mute account",
+						"path": "/cli/mute/account/"
+					},
+					{
+						"label": "bba mute keyword",
+						"path": "/cli/mute/keyword/"
+					},
+					{
+						"label": "bba mute tag",
+						"path": "/cli/mute/tag/"
+					},
+					{
+						"label": "bba mute ls",
+						"path": "/cli/mute/ls/"
+					},
+					{
+						"label": "bba mute sync",
+						"path": "/cli/mute/sync/"
+					},
+					{
+						"label": "bba unmute account",
+						"path": "/cli/unmute/account/"
+					},
+					{
+						"label": "bba unmute keyword",
+						"path": "/cli/unmute/keyword/"
+					},
+					{
+						"label": "bba unmute tag",
+						"path": "/cli/unmute/tag/"
+					},
+					{
 						"label": "bba save",
 						"path": "/cli/save/"
 					},

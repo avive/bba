@@ -1,0 +1,37 @@
+---
+title: "bba inbox filter set"
+description: "Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba inbox filter set [--enable] [--disable] [--min-rep <1..100>] [--lanes <social,dm[,market]>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--enable` (optional) — Enable the client-side X-style inbox Quality Filter (mutually exclusive with --disable).
+- `--disable` (optional) — Disable the client-side X-style inbox Quality Filter (mutually exclusive with --enable).
+- `--min-rep <1..100>` (optional) — Minimum 0-100 reputation score required for unknown strangers (1..=100; default 50).
+- `--lanes <social,dm[,market]>` (optional) — Comma-separated inbox lanes filtered by Quality Filter (subset of social,dm,market; admin and saved are never filtered).
+
+## Calls
+
+- [`GET /v1/state/{slot}`](/api/inbox/get-personal-state/)
+- [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
+- [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

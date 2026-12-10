@@ -14,7 +14,7 @@ Read and decrypt your inbox, automatically following bounded pagination headers 
 ## Synopsis
 
 ```sh
-bba inbox [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--limit <n>] [--run-hooks]
+bba inbox [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--limit <n>] [--run-hooks] [--include-filtered] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,10 +25,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--since <evt_id|cur_...>` (optional) — Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor.
 - `--limit <n>` (optional) — Maximum visible items to collect across up to 32 pages (clamped to 1..=200); prints a resume cursor to stderr if more remain.
 - `--run-hooks` (optional) — Run configured [post_decrypt] and matching [watch.routes.*] callbacks from hooks.toml over fetched items.
+- `--include-filtered` (optional) — Include locally muted or Quality-Filtered items annotated with their filter reason (mutually exclusive with --no-filter).
+- `--no-filter` (optional) — Bypass client-side mute and Quality Filter evaluation (skips fetching encrypted mutes state, following, DMs, and sender profiles).
 
 ## Calls
 
 - [`GET /v1/inbox`](/api/inbox/scan-inbox/)
+- [`GET /v1/state/{slot}`](/api/inbox/get-personal-state/)
 
 ## Output and exit codes
 

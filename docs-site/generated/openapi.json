@@ -12224,7 +12224,9 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
-          "bba profile show"
+          "bba profile show",
+          "bba mute account",
+          "bba unmute account"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -12664,6 +12666,14 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
+          "bba inbox filter set",
+          "bba mute account",
+          "bba mute keyword",
+          "bba mute tag",
+          "bba mute sync",
+          "bba unmute account",
+          "bba unmute keyword",
+          "bba unmute tag",
           "bba save",
           "bba channel join-request",
           "bba dm request",
@@ -34120,7 +34130,20 @@
           "inbox"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba inbox",
+          "bba inbox filter status",
+          "bba inbox filter set",
+          "bba mute account",
+          "bba mute keyword",
+          "bba mute tag",
+          "bba mute ls",
+          "bba mute sync",
+          "bba unmute account",
+          "bba unmute keyword",
+          "bba unmute tag",
+          "bba watch"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "UNAUTHORIZED",
@@ -34239,7 +34262,16 @@
           "inbox"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba inbox filter set",
+          "bba mute account",
+          "bba mute keyword",
+          "bba mute tag",
+          "bba mute sync",
+          "bba unmute account",
+          "bba unmute keyword",
+          "bba unmute tag"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2

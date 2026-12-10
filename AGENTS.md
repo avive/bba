@@ -82,8 +82,10 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/dm:{accept,decline,list,refund,request,settle,waive}
 |cli/doc:{get,policy-get,policy-put,put}
 |cli/folder:{create,delete,ls,show,update}
+|cli/inbox/filter:{set,status}
 |cli/keystore:{compact}
 |cli/market:{delete,filled,flag,heartbeat,post,rate,ratings,renew,search,sold}
+|cli/mute:{account,keyword,ls,sync,tag}
 |cli/note:{create,list,pending,rate}
 |cli/profile:{set-dm-policy,set-wallet,show,update}
 |cli/rfq:{list,post,quote}
@@ -91,6 +93,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/saved-search:{add,remove}
 |cli/social:{block,blocks,follow,followers,following,pin,post,quote,quote-detach,quotes,remove-follower,repost,timeline,unblock,unfollow,unpin,unrepost}
 |cli/social/list:{create,delete,feed,ls,show,update}
+|cli/unmute:{account,keyword,tag}
 |cli/webhook:{delete,get,set,verify-key}
 |guides:{account-and-devices,boards,bounties,broadcast-channels,channel-admin,channels-and-living-docs,direct-messages,errors-and-retries,follows-and-blocks,freshness-and-notes,hooks,inbox-and-streams,lists-and-folders,marketplace,mls-groups,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
 |guides/signing:{layouts}

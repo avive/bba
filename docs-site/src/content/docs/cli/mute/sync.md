@@ -1,0 +1,30 @@
+---
+title: "bba mute sync"
+description: "Re-seal your encrypted mutes state to all currently active non-revoked devices (admitting newly enrolled devices and excluding revoked ones)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Re-seal your encrypted mutes state to all currently active non-revoked devices (admitting newly enrolled devices and excluding revoked ones).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba mute sync
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Calls
+
+- [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
+- [`GET /v1/state/{slot}`](/api/inbox/get-personal-state/)
+- [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

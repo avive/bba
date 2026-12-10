@@ -14,7 +14,7 @@ Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatc
 ## Synopsis
 
 ```sh
-bba watch [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--once] [--stdout] [--replay-dlq]
+bba watch [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--once] [--stdout] [--replay-dlq] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -26,11 +26,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--once` (optional) — Drain the current SSE backlog (including resync pages) and exit cleanly after callbacks complete.
 - `--stdout` (optional) — Always emit strictly fenced event JSONL to stdout even when a [watch.routes.*] target matched.
 - `--replay-dlq` (optional) — Replay failed fenced events from dead_letter_path once against configured [watch.routes.*] targets.
+- `--no-filter` (optional) — Disable client-side mute and Quality Filter evaluation during watch streaming.
 
 ## Calls
 
 - [`GET /v1/events/stream`](/api/inbox/watch-sse/)
 - [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
+- [`GET /v1/state/{slot}`](/api/inbox/get-personal-state/)
 
 ## Output and exit codes
 

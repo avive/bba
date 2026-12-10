@@ -12,6 +12,7 @@ mod cmd_doc_saved;
 mod cmd_lists;
 mod cmd_market;
 mod cmd_market_trust;
+mod cmd_mutes;
 mod cmd_note;
 mod cmd_profile;
 mod cmd_rfq_watch;
@@ -26,6 +27,7 @@ mod hooks_config;
 mod hooks_runtime;
 mod hooks_state;
 mod inbox_decrypt;
+mod inbox_filter;
 mod keystore;
 mod watch;
 mod watch_stream;
@@ -454,6 +456,8 @@ async fn run() -> Result<(), CliError> {
         "vote" => cmd_vote(&mut opts, &mut parser).await,
         "note" => cmd_note::cmd_note(&mut opts, &mut parser).await,
         "inbox" => cmd_inbox(&mut opts, &mut parser).await,
+        "mute" => cmd_mutes::cmd_mute(&mut opts, &mut parser).await,
+        "unmute" => cmd_mutes::cmd_unmute(&mut opts, &mut parser).await,
         "save" => cmd_doc_saved::cmd_save(&mut opts, &mut parser).await,
         "channel" => cmd_channel::cmd_channel(&mut opts, &mut parser).await,
         "dm" => cmd_dm::cmd_dm(&mut opts, &mut parser).await,
@@ -1910,6 +1914,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut since: Option<String> = None;
     let mut limit: Option<usize> = None;
     let mut run_hooks = false;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+    let mut saw_inbox_flag = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1917,12 +1924,40 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             continue;
         }
         match arg {
-            Long("lane") => lane = next_str(parser)?,
-            Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
-            Long("run-hooks") => run_hooks = true,
+            Value(v) if !saw_inbox_flag && v.to_string_lossy() == "filter" => {
+                return cmd_mutes::cmd_inbox_filter(opts, parser).await;
+            }
+            Long("lane") => {
+                saw_inbox_flag = true;
+                lane = next_str(parser)?;
+            }
+            Long("since") => {
+                saw_inbox_flag = true;
+                since = Some(next_str(parser)?);
+            }
+            Long("limit") => {
+                saw_inbox_flag = true;
+                limit = Some(next_parse(parser)?);
+            }
+            Long("run-hooks") => {
+                saw_inbox_flag = true;
+                run_hooks = true;
+            }
+            Long("include-filtered") => {
+                saw_inbox_flag = true;
+                include_filtered = true;
+            }
+            Long("no-filter") => {
+                saw_inbox_flag = true;
+                no_filter = true;
+            }
             other => return Err(bad_input(format!("unexpected option to inbox: {other:?}"))),
         }
+    }
+    if include_filtered && no_filter {
+        return Err(bad_input(
+            "--include-filtered and --no-filter are mutually exclusive",
+        ));
     }
     let hooks_cfg_opt = load_hooks_config(opts.hooks_config.as_deref())?;
     let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
@@ -1935,6 +1970,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
 
     let client = BbaHttpClient::new(&opts.server_url);
+    let mut filter_engine = if no_filter {
+        None
+    } else {
+        Some(
+            inbox_filter::InboxFilterEngine::load(
+                agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?,
+        )
+    };
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_INBOX_FOLLOW_PAGES: usize = 32;
     let mut cur_since = since;
@@ -2011,9 +2060,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     let self_agent_id = agent_id.clone();
     let self_device_id = ks.device_id.clone().unwrap_or_default();
+    let eval_now_ms = hooks_runtime::now_unix_ms();
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
-    let mut decrypted_items = Vec::with_capacity(items.len());
+    let mut hook_eligible_items = Vec::with_capacity(items.len());
+    let mut visible_text_items: Vec<(Option<&'static str>, String)> =
+        Vec::with_capacity(items.len());
     let mut decoded_views = Vec::with_capacity(items.len());
+    let mut suppressed_muted = 0usize;
+    let mut suppressed_quality = 0usize;
+
     for item in &items {
         let dec = decrypt_ctx
             .decrypt_and_frame(
@@ -2026,14 +2081,73 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 false,
             )
             .await?;
-        decoded_views.push(decrypted_item_to_inbox_json(&dec, item, opts));
-        decrypted_items.push(dec);
+        let decision = if let Some(ref mut engine) = filter_engine {
+            engine
+                .evaluate(
+                    &dec,
+                    item,
+                    &client,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                    eval_now_ms,
+                )
+                .await
+        } else {
+            inbox_filter::FilterDecision::Pass {
+                quality_filter_status: None,
+            }
+        };
+
+        match decision {
+            inbox_filter::FilterDecision::Pass {
+                quality_filter_status,
+            } => {
+                let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                if let Some(status) = quality_filter_status
+                    && let Some(obj) = view.as_object_mut()
+                {
+                    obj.insert("quality_filter_status".into(), json!(status));
+                }
+                decoded_views.push(view);
+                visible_text_items.push((None, dec.fenced_body.clone()));
+                hook_eligible_items.push(dec);
+            }
+            inbox_filter::FilterDecision::Suppress { reason } => {
+                if reason == "quality_filter" {
+                    suppressed_quality += 1;
+                } else {
+                    suppressed_muted += 1;
+                }
+                if include_filtered {
+                    let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                    if let Some(obj) = view.as_object_mut() {
+                        obj.insert(
+                            "filtered".into(),
+                            json!({
+                                "suppressed": true,
+                                "reason": reason,
+                            }),
+                        );
+                    }
+                    decoded_views.push(view);
+                    visible_text_items.push((Some(reason), dec.fenced_body.clone()));
+                }
+            }
+        }
+    }
+
+    let total_suppressed = suppressed_muted + suppressed_quality;
+    if !include_filtered && total_suppressed > 0 {
+        eprintln!(
+            "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter to inspect"
+        );
     }
 
     if run_hooks && let Some(ref cfg) = hooks_cfg_opt {
         let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
             &cfg.watch,
-            &decrypted_items,
+            &hook_eligible_items,
             &opts.server_url,
             &self_agent_id,
             &self_device_id,
@@ -2050,8 +2164,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
         );
     } else {
-        for dec in &decrypted_items {
-            println!("{}", dec.fenced_body);
+        for (filtered_reason, fenced_body) in &visible_text_items {
+            if let Some(reason) = filtered_reason {
+                println!("[filtered: {reason}]");
+            }
+            println!("{fenced_body}");
         }
     }
     Ok(())

@@ -1,40 +1,41 @@
 //! `bba watch` SSE daemon, `--replay-dlq`, `[on_availability_heartbeat]` background loop,
 //! and shared `[watch.routes.*]` dispatch pipeline for `bba inbox --run-hooks`.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_config::{
-    load_hooks_config, AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig,
+    AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig, load_hooks_config,
 };
 use crate::hooks_runtime::{
-    acquire_dlq_replay_lock, append_watch_dlq_entry, claim_watch_dlq_batch,
+    WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry, claim_watch_dlq_batch,
     commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id, normalize_origin_key,
-    now_unix_ms, WatchDlqEntry,
+    now_unix_ms,
 };
 use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
-use crate::keystore::{load_keystore, LocalKeystoreState};
+use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
+use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::watch::run_json_hook_command;
 use crate::watch_stream::{
-    build_sse_stream_path, canonicalize_lane_selection, load_watch_cursor, DedupRing,
-    SseStreamParser, WatchAckTracker,
+    DedupRing, SseStreamParser, WatchAckTracker, build_sse_stream_path,
+    canonicalize_lane_selection, load_watch_cursor,
 };
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str, parse_arg_err,
-    require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
-use bba_crypto::{canonical_market_action_bytes, random_bytes, PROTOCOL_VERSION};
+use bba_crypto::{PROTOCOL_VERSION, canonical_market_action_bytes, random_bytes};
 use bba_proto::{
-    b64_encode, parse_typed_id, CipherSuiteId, ErrorCode, IdKind, InboxLane, MarketListingViewDto,
-    SealedInboxItemDto, SignedActionDto,
+    CipherSuiteId, ErrorCode, IdKind, InboxLane, MarketListingViewDto, SealedInboxItemDto,
+    SignedActionDto, b64_encode, parse_typed_id,
 };
 use http_body_util::BodyExt as _;
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{watch as tokio_watch, Semaphore};
+use tokio::sync::{Semaphore, watch as tokio_watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
@@ -78,16 +79,14 @@ fn dlq_entry_for_item(
 }
 
 fn backoff_with_jitter(base_ms: u64) -> Duration {
-    let jitter = random_bytes::<1>()
-        .map(|b| u64::from(b[0]))
-        .unwrap_or(0);
+    let jitter = random_bytes::<1>().map(|b| u64::from(b[0])).unwrap_or(0);
     Duration::from_millis(base_ms.saturating_add(jitter))
 }
 
 async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {
-        use tokio::signal::unix::{signal, SignalKind};
+        use tokio::signal::unix::{SignalKind, signal};
         if let Ok(mut sigterm) = signal(SignalKind::terminate()) {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}
@@ -252,10 +251,16 @@ async fn run_replay_dlq(
     // `bba watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
     // while keeping the short-lived `.<dlq>.lock` free for live `bba watch` appends.
     let replay_lock_path = watch_cfg.dead_letter_path.clone();
-    let _replay_lock = tokio::task::spawn_blocking(move || acquire_dlq_replay_lock(&replay_lock_path))
-        .await
-        .map_err(|e| CliError::local(ErrorCode::InternalError, format!("replay lock join error: {e}")))?
-        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+    let _replay_lock =
+        tokio::task::spawn_blocking(move || acquire_dlq_replay_lock(&replay_lock_path))
+            .await
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("replay lock join error: {e}"),
+                )
+            })?
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
 
     let claim = claim_watch_dlq_batch(&watch_cfg.dead_letter_path, server_url, agent_id, device_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
@@ -357,9 +362,7 @@ async fn execute_heartbeat_pass(
                     continue;
                 }
                 Err(e) => {
-                    eprintln!(
-                        "bba watch: on_availability_heartbeat hook error for {mkt_id}: {e}"
-                    );
+                    eprintln!("bba watch: on_availability_heartbeat hook error for {mkt_id}: {e}");
                     continue;
                 }
             }
@@ -420,6 +423,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut once = false;
     let mut force_stdout = false;
     let mut replay_dlq = false;
+    let mut no_filter = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -441,6 +445,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             Long("once") => once = true,
             Long("stdout") => force_stdout = true,
             Long("replay-dlq") => replay_dlq = true,
+            Long("no-filter") => no_filter = true,
             other => return Err(bad_input(format!("unexpected option to watch: {other:?}"))),
         }
     }
@@ -450,7 +455,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     // Always load the selected keystore BEFORE replaying any DLQ or connecting to SSE so DLQ
     // replay is strictly bound to this keystore's `(server_url, agent_id, device_id)`.
     let pass = require_passphrase(opts)?.to_vec();
-    let mut ks: LocalKeystoreState = load_keystore(&opts.keystore_path, &pass).map_err(keystore_err)?;
+    let mut ks: LocalKeystoreState =
+        load_keystore(&opts.keystore_path, &pass).map_err(keystore_err)?;
     let agent_id = ks
         .agent_id
         .clone()
@@ -501,6 +507,21 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .ensure_session_token(&mut ks, &opts.keystore_path, &pass)
         .await?;
 
+    let mut filter_engine = if no_filter {
+        None
+    } else {
+        Some(
+            InboxFilterEngine::load(
+                agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                &pass,
+            )
+            .await?,
+        )
+    };
+
     let (stop_tx, stop_rx) = tokio_watch::channel(false);
     let mut hb_set: JoinSet<()> = JoinSet::new();
     if let Some(hb) = heartbeat_cfg
@@ -512,8 +533,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let mut stop_rx_hb = stop_rx.clone();
         hb_set.spawn(async move {
             let mut active_listings = hb.listing_ids.clone();
-            execute_heartbeat_pass(&hb, &mut active_listings, &server_url, &ks_path, &pass_z)
-                .await;
+            execute_heartbeat_pass(&hb, &mut active_listings, &server_url, &ks_path, &pass_z).await;
             if once || active_listings.is_empty() {
                 return;
             }
@@ -855,20 +875,55 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 {
                     Ok(d) => d,
                     Err(e) => {
-                        eprintln!("bba watch: decrypt error on {}: {}", item.event_id, e.body.message);
+                        eprintln!(
+                            "bba watch: decrypt error on {}: {}",
+                            item.event_id, e.body.message
+                        );
                         tracker.record_failed_blocking(&ev_id);
                         continue;
                     }
                 };
 
+                let filter_decision = if let Some(ref mut engine) = filter_engine {
+                    engine
+                        .maybe_refresh_for_watch(&client, &mut ks, &opts.keystore_path, &pass)
+                        .await;
+                    engine
+                        .evaluate(
+                            &dec,
+                            &item,
+                            &client,
+                            &mut ks,
+                            &opts.keystore_path,
+                            &pass,
+                            now_unix_ms(),
+                        )
+                        .await
+                } else {
+                    FilterDecision::Pass {
+                        quality_filter_status: None,
+                    }
+                };
+                let (suppressed_by_filter, qf_status) = match filter_decision {
+                    FilterDecision::Suppress { .. } => (true, None),
+                    FilterDecision::Pass {
+                        quality_filter_status,
+                    } => (false, quality_filter_status),
+                };
+
                 let mut spawned_job = false;
-                if !(dec.silent && watch_cfg.suppress_silent) {
+                if !suppressed_by_filter && !(dec.silent && watch_cfg.suppress_silent) {
                     let matched_route = watch_cfg
                         .routes
                         .get(dec.route)
                         .or_else(|| watch_cfg.routes.get("default"))
                         .cloned();
-                    let payload = build_callback_payload(&dec);
+                    let mut payload = build_callback_payload(&dec);
+                    if let Some(status) = qf_status
+                        && let Some(obj) = payload.as_object_mut()
+                    {
+                        obj.insert("quality_filter_status".into(), json!(status));
+                    }
 
                     if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken
@@ -969,7 +1024,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             } else if let Err(e) = write_watch_stdout(&payload) {
                                 // Keep the registered/spawned callback active; merely stop mirroring
                                 // and record stdout failure without discarding the delivered item.
-                                eprintln!("bba watch: --stdout mirror write failed (configured callback remains active): {e}");
+                                eprintln!(
+                                    "bba watch: --stdout mirror write failed (configured callback remains active): {e}"
+                                );
                                 stdout_broken_reason = Some(e.to_string());
                                 tracker.stdout_write_failed = true;
                                 force_stdout = false;

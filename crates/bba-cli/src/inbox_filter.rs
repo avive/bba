@@ -1,0 +1,861 @@
+//! Client-side inbox Quality Filter and discreet mute evaluation engine.
+//!
+//! Fetches and decrypts the agent's opaque multi-device PQ-encrypted `PUT/GET /v1/state/mutes`
+//! blob strictly in RAM (never writing plaintext mutes to disk) and evaluates every decrypted
+//! inbox or SSE watch item locally after Stage-0 + local PI + `[post_decrypt]` and before
+//! stdout rendering or `[watch.routes.*]` callback dispatch.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_runtime::now_unix_ms;
+use crate::inbox_decrypt::DecryptedInboxItem;
+use crate::keystore::LocalKeystoreState;
+use bba_crypto::{
+    HpkePrivateKey, PersonalStateDeviceKey, PersonalStateError, PersonalStatePutV2SignInput,
+    canonical_personal_state_put_v2_bytes, open_multi_device_personal_state, random_bytes,
+    seal_multi_device_personal_state,
+};
+use bba_proto::{
+    AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind, PersonalMutesStateV1,
+    PersonalStateViewDto, PublicAgentProfileDto, PutEncryptedPersonalStateDto,
+    PutPersonalStateResponseDto, QualityFilterLane, SealedInboxItemDto, SocialEdgeListResponseDto,
+    StandingTier, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+};
+use bba_safety::normalize_single_tag;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+const MAX_FOLLOWING_PAGES: usize = 50;
+const MAX_FOLLOWING_ENTRIES: usize = 5_000;
+const MAX_ACTIVE_DM_PAGES: usize = 5;
+const MAX_ACTIVE_DM_THREADS: usize = 250;
+const MAX_REP_CACHE_ENTRIES: usize = 1_024;
+const REP_CACHE_TTL: Duration = Duration::from_secs(300);
+const PROFILE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+const WATCH_MUTES_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const WATCH_EXEMPTIONS_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+
+/// Local evaluation outcome for one decrypted inbox/watch item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterDecision {
+    Pass {
+        /// Set to `Some("lookup_unavailable")` when Quality Filter failed open on a transient
+        /// stranger profile lookup error.
+        quality_filter_status: Option<&'static str>,
+    },
+    Suppress {
+        /// `"muted_account" | "muted_keyword" | "muted_tag" | "quality_filter"`
+        reason: &'static str,
+    },
+}
+
+/// Fetch and decrypt `GET /v1/state/mutes` into RAM (`404` -> empty default state, version `0`).
+/// Fails closed with exit code `2` if the blob cannot be decrypted by this device (including
+/// [`PersonalStateError::DeviceNotWrapped`]).
+pub async fn fetch_personal_mutes_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<(PersonalMutesStateV1, u64), CliError> {
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
+
+    let view: PersonalStateViewDto = match client
+        .authed_get_json("/v1/state/mutes", ks, ks_path, pass)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) if e.body.code == ErrorCode::NotFound => {
+            return Ok((PersonalMutesStateV1::default(), 0));
+        }
+        Err(e) => return Err(e),
+    };
+    decrypt_personal_mutes_view(&agent_id, &device_id, ks, &view)
+}
+
+fn decrypt_personal_mutes_view(
+    agent_id: &str,
+    device_id: &str,
+    ks: &LocalKeystoreState,
+    view: &PersonalStateViewDto,
+) -> Result<(PersonalMutesStateV1, u64), CliError> {
+    let enc = b64_decode(&view.encapsulated_key_b64).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("invalid mutes encapsulated_key_b64: {e}"),
+        )
+    })?;
+    let ct = b64_decode(&view.ciphertext_b64).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("invalid mutes ciphertext_b64: {e}"),
+        )
+    })?;
+    let hpke_priv = HpkePrivateKey::new(ks.device.hpke_private_key.clone());
+    let plain = Zeroizing::new(
+        open_multi_device_personal_state(
+            agent_id,
+            "mutes",
+            view.version,
+            device_id,
+            &hpke_priv,
+            view.cipher_suite,
+            &enc,
+            &ct,
+        )
+        .map_err(|err| match err {
+            PersonalStateError::DeviceNotWrapped { .. } => CliError::local(
+                ErrorCode::InvalidInput,
+                "encrypted mutes state does not include this device; run 'bba mute sync' from an earlier device or pass --no-filter",
+            ),
+            other => CliError::local(
+                ErrorCode::InvalidInput,
+                format!("failed to decrypt encrypted mutes state: {other}"),
+            ),
+        })?,
+    );
+    let state: PersonalMutesStateV1 = serde_json::from_slice(&plain).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed to parse decrypted mutes state JSON: {e}"),
+        )
+    })?;
+    state.validate().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("decrypted mutes state failed validation: {e}"),
+        )
+    })?;
+    Ok((state, view.version))
+}
+
+/// Re-seal `state` for all currently active non-revoked devices of the authenticated agent and
+/// persist it via CAS-guarded `PUT /v1/state/mutes` (`protocol_version = 2`).
+pub async fn put_personal_mutes_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    state: &mut PersonalMutesStateV1,
+    expected_version: u64,
+    now_ms: u64,
+) -> Result<PutPersonalStateResponseDto, CliError> {
+    state.prune_expired(now_ms);
+    state
+        .validate()
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let keys_path = format!("/v1/agents/{}/keys", percent_encode(&agent_id));
+    let keys_dto: AgentDeviceKeysDto = client
+        .authed_get_json(&keys_path, ks, ks_path, pass)
+        .await?;
+
+    let mut owned_keys: Vec<(String, CipherSuiteId, Vec<u8>)> =
+        Vec::with_capacity(keys_dto.active_devices.len());
+    for dev in &keys_dto.active_devices {
+        let pk = b64_decode(&dev.hpke_pubkey_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "invalid active device hpke_pubkey_b64 for {}: {e}",
+                    dev.device_id
+                ),
+            )
+        })?;
+        owned_keys.push((dev.device_id.clone(), dev.hpke_suite, pk));
+    }
+    let device_refs: Vec<PersonalStateDeviceKey<'_>> = owned_keys
+        .iter()
+        .map(|(did, suite, pk)| PersonalStateDeviceKey {
+            device_id: did.as_str(),
+            cipher_suite: *suite,
+            hpke_pubkey: pk.as_slice(),
+        })
+        .collect();
+
+    let plaintext = Zeroizing::new(serde_json::to_vec(state).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("serialize mutes state: {e}"),
+        )
+    })?);
+    let next_version = expected_version.saturating_add(1);
+    let sealed = seal_multi_device_personal_state(
+        &agent_id,
+        "mutes",
+        next_version,
+        &device_id,
+        &device_refs,
+        &plaintext,
+    )
+    .map_err(|e| match e {
+        PersonalStateError::PayloadTooLarge { .. } => {
+            CliError::local(ErrorCode::PayloadTooLarge, e.to_string())
+        }
+        other => CliError::local(ErrorCode::InvalidInput, other.to_string()),
+    })?;
+
+    let nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let signed_at_ms = now_unix_ms();
+    let sign_bytes = canonical_personal_state_put_v2_bytes(&PersonalStatePutV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        slot: "mutes",
+        expected_version,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key: &sealed.encapsulated_key,
+        ciphertext: &sealed.ciphertext,
+        signed_at_ms,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+
+    let req = PutEncryptedPersonalStateDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed.ciphertext),
+        expected_version: Some(expected_version),
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&nonce)),
+        signature_b64: b64_encode(&sig),
+    };
+    client
+        .authed_put_json("/v1/state/mutes", &req, ks, ks_path, pass)
+        .await
+}
+
+/// Stateful client-side inbox filter holding decrypted `PersonalMutesStateV1` + bounded RAM
+/// exemption & stranger-reputation caches across `bba inbox` pages and long-running `bba watch`.
+pub struct InboxFilterEngine {
+    self_agent_id: String,
+    state: PersonalMutesStateV1,
+    version: u64,
+    mutes_fetched_at: Instant,
+    exemptions_fetched_at: Option<Instant>,
+    following_set: HashSet<String>,
+    prior_contacts_set: HashSet<String>,
+    rep_cache: HashMap<String, (StandingTier, u8, Instant)>,
+}
+
+impl InboxFilterEngine {
+    /// Fetch and decrypt `GET /v1/state/mutes` once at startup (fails closed exit `2` if this
+    /// device is not wrapped; `404` -> empty default state).
+    pub async fn load(
+        self_agent_id: String,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) -> Result<Self, CliError> {
+        let (state, version) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
+        Ok(Self {
+            self_agent_id,
+            state,
+            version,
+            mutes_fetched_at: Instant::now(),
+            exemptions_fetched_at: None,
+            following_set: HashSet::new(),
+            prior_contacts_set: HashSet::new(),
+            rep_cache: HashMap::new(),
+        })
+    }
+
+    /// Periodic refresh for long-running `bba watch`:
+    /// - Refreshes `GET /v1/state/mutes` every 60 s (short-circuiting on unchanged CAS `version`;
+    ///   keeps the last good decrypted state in RAM and warns on stderr on transient errors).
+    /// - Refreshes `following_set` & `prior_contacts_set` every 5 min when Quality Filter is active.
+    pub async fn maybe_refresh_for_watch(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        if self.mutes_fetched_at.elapsed() >= WATCH_MUTES_REFRESH_INTERVAL {
+            self.mutes_fetched_at = Instant::now();
+            match client
+                .authed_get_json::<PersonalStateViewDto>("/v1/state/mutes", ks, ks_path, pass)
+                .await
+            {
+                Ok(view) => {
+                    if view.version != self.version {
+                        let device_id = ks.device_id.clone().unwrap_or_default();
+                        match decrypt_personal_mutes_view(
+                            &self.self_agent_id,
+                            &device_id,
+                            ks,
+                            &view,
+                        ) {
+                            Ok((next_state, next_ver)) => {
+                                self.state = next_state;
+                                self.version = next_ver;
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "bba watch: keeping previous mutes state after decrypt error: {}",
+                                    e.body.message
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(e) if e.body.code == ErrorCode::NotFound => {
+                    self.state = PersonalMutesStateV1::default();
+                    self.version = 0;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "bba watch: transient error refreshing mutes state (keeping cached state): {}",
+                        e.body.message
+                    );
+                }
+            }
+        }
+        if self.state.quality_filter.enabled
+            && self
+                .exemptions_fetched_at
+                .is_none_or(|t| t.elapsed() >= WATCH_EXEMPTIONS_REFRESH_INTERVAL)
+        {
+            self.refresh_exemptions(client, ks, ks_path, pass).await;
+        }
+    }
+
+    async fn ensure_exemptions_loaded(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        if self.exemptions_fetched_at.is_none() {
+            self.refresh_exemptions(client, ks, ks_path, pass).await;
+        }
+    }
+
+    async fn refresh_exemptions(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) {
+        // 1. Accountless `GET /v1/agents/{self}/following` (capped at 50 pages / 5,000 entries).
+        let mut next_following = HashSet::new();
+        let mut after: Option<String> = None;
+        let mut following_ok = true;
+        for _ in 0..MAX_FOLLOWING_PAGES {
+            let mut path = format!(
+                "/v1/agents/{}/following?limit=100",
+                percent_encode(&self.self_agent_id)
+            );
+            if let Some(ref cur) = after {
+                path.push_str(&format!("&after={}", percent_encode(cur)));
+            }
+            match tokio::time::timeout(
+                PROFILE_LOOKUP_TIMEOUT,
+                client.get_json::<SocialEdgeListResponseDto>(&path, None),
+            )
+            .await
+            {
+                Ok(Ok(page)) => {
+                    for edge in page.items {
+                        if next_following.len() >= MAX_FOLLOWING_ENTRIES {
+                            break;
+                        }
+                        next_following.insert(edge.agent_id);
+                    }
+                    if next_following.len() >= MAX_FOLLOWING_ENTRIES {
+                        break;
+                    }
+                    match page.next_cursor {
+                        Some(nc) if Some(nc.as_str()) != after.as_deref() => after = Some(nc),
+                        _ => break,
+                    }
+                }
+                _ => {
+                    following_ok = false;
+                    break;
+                }
+            }
+        }
+        if following_ok {
+            self.following_set = next_following;
+        }
+
+        // 2. Bearer `GET /v1/dms?view=active` (capped at 5 pages / 250 active DM threads).
+        let mut next_contacts = HashSet::new();
+        let mut before: Option<String> = None;
+        let mut contacts_ok = true;
+        let mut seen_threads = 0usize;
+        for _ in 0..MAX_ACTIVE_DM_PAGES {
+            let mut path = "/v1/dms?view=active&limit=50".to_string();
+            if let Some(ref cur) = before {
+                path.push_str(&format!("&before={}", percent_encode(cur)));
+            }
+            match tokio::time::timeout(
+                PROFILE_LOOKUP_TIMEOUT,
+                client.authed_get_json::<DmListResponseDto>(&path, ks, ks_path, pass),
+            )
+            .await
+            {
+                Ok(Ok(page)) => {
+                    for dm in page.dms {
+                        if seen_threads >= MAX_ACTIVE_DM_THREADS {
+                            break;
+                        }
+                        seen_threads += 1;
+                        let peer = if dm.initiator_agent_id == self.self_agent_id {
+                            dm.recipient_agent_id
+                        } else {
+                            dm.initiator_agent_id
+                        };
+                        if parse_typed_id(IdKind::Agent, &peer).is_ok() {
+                            next_contacts.insert(peer);
+                        }
+                    }
+                    if seen_threads >= MAX_ACTIVE_DM_THREADS {
+                        break;
+                    }
+                    match page.next_cursor {
+                        Some(nc) if Some(nc.as_str()) != before.as_deref() => before = Some(nc),
+                        _ => break,
+                    }
+                }
+                _ => {
+                    contacts_ok = false;
+                    break;
+                }
+            }
+        }
+        if contacts_ok {
+            self.prior_contacts_set = next_contacts;
+        }
+        self.exemptions_fetched_at = Some(Instant::now());
+    }
+
+    async fn lookup_stranger_reputation(
+        &mut self,
+        sender_agent_id: &str,
+        client: &BbaHttpClient,
+    ) -> Option<(StandingTier, u8)> {
+        if let Some(&(standing, score, fetched_at)) = self.rep_cache.get(sender_agent_id)
+            && fetched_at.elapsed() < REP_CACHE_TTL
+        {
+            return Some((standing, score));
+        }
+        let path = format!("/v1/agents/{}", percent_encode(sender_agent_id));
+        let profile = match tokio::time::timeout(
+            PROFILE_LOOKUP_TIMEOUT,
+            client.get_json::<PublicAgentProfileDto>(&path, None),
+        )
+        .await
+        {
+            Ok(Ok(p)) => p,
+            _ => return None,
+        };
+        if self.rep_cache.len() >= MAX_REP_CACHE_ENTRIES
+            && !self.rep_cache.contains_key(sender_agent_id)
+            && let Some(oldest_key) = self
+                .rep_cache
+                .iter()
+                .min_by_key(|(_, (_, _, ts))| *ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.rep_cache.remove(&oldest_key);
+        }
+        let res = (profile.reputation.standing, profile.reputation_score);
+        self.rep_cache
+            .insert(sender_agent_id.to_string(), (res.0, res.1, Instant::now()));
+        Some(res)
+    }
+
+    /// Evaluate one decrypted inbox/watch item following the exact 4-step precedence order:
+    /// 1. Unconditional pass-through (`admin`, `saved`, opaque `mls_channel`, decrypt failures).
+    /// 2. Best-effort sender extraction (inner verified sig -> decrypted JSON -> `dm_request` envelope).
+    /// 3. Discreet mutes (`muted_account` -> `muted_tag` -> `muted_keyword`, overriding follows/contacts).
+    /// 4. X-style Quality Filter (high-signal exemptions -> following/prior-contact exemptions ->
+    ///    bounded-cache fail-open stranger reputation check).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "evaluates item against local mute state, lazy exemption caches, and fail-open profile lookup"
+    )]
+    pub async fn evaluate(
+        &mut self,
+        dec: &DecryptedInboxItem,
+        item: &SealedInboxItemDto,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+        now_ms: u64,
+    ) -> FilterDecision {
+        // Step 1: Unconditional pass-through guard (never silently drop critical ops or opaque items).
+        if matches!(dec.lane.as_str(), "admin" | "saved" | "saved_messages") {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+        if dec.is_opaque {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+        if dec
+            .sanitized_body
+            .as_deref()
+            .is_some_and(|s| s.starts_with("[decryption failed:"))
+        {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+
+        let parsed_json = dec
+            .sanitized_body
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+        // Step 2: Best-effort canonical `agt_...` sender extraction.
+        let sender_id =
+            extract_sender_agent_id(dec, item, parsed_json.as_ref(), &self.self_agent_id);
+
+        // Step 3: Discreet mutes (social, dm, market — EXCEPT `on_listing_expiring`).
+        if dec.route != "on_listing_expiring" {
+            // 3a. Muted account (deliberately overrides following & prior_contacts!).
+            if let Some(ref sender) = sender_id
+                && self.state.muted_accounts.iter().any(|entry| {
+                    entry.agent_id == *sender && entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                })
+            {
+                return FilterDecision::Suppress {
+                    reason: "muted_account",
+                };
+            }
+
+            // 3b. Muted `#tag` (JSON `tags` array + inline `#tag` tokens).
+            if !self.state.muted_tags.is_empty() {
+                let item_tags = extract_normalized_tags(
+                    dec.sanitized_body.as_deref().unwrap_or(""),
+                    parsed_json.as_ref(),
+                );
+                if !item_tags.is_empty()
+                    && self.state.muted_tags.iter().any(|entry| {
+                        entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                            && item_tags.contains(&entry.tag)
+                    })
+                {
+                    return FilterDecision::Suppress {
+                        reason: "muted_tag",
+                    };
+                }
+            }
+
+            // 3c. Muted keyword/phrase on Stage-0-sanitized decrypted text in RAM.
+            if !self.state.muted_keywords.is_empty()
+                && let Some(raw_text) = dec.sanitized_body.as_deref()
+            {
+                let haystacks = extract_searchable_texts(raw_text, parsed_json.as_ref());
+                let matched_kw = self.state.muted_keywords.iter().any(|entry| {
+                    if !entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                        return false;
+                    }
+                    if entry.case_sensitive {
+                        haystacks.iter().any(|h| h.contains(&entry.phrase))
+                    } else {
+                        let needle_lower = entry.phrase.to_lowercase();
+                        haystacks
+                            .iter()
+                            .any(|h| h.to_lowercase().contains(&needle_lower))
+                    }
+                });
+                if matched_kw {
+                    return FilterDecision::Suppress {
+                        reason: "muted_keyword",
+                    };
+                }
+            }
+        }
+
+        // Step 4: X-style Quality Filter.
+        if !self.state.quality_filter.enabled {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+        let Some(qf_lane) = QualityFilterLane::from_inbox_lane_str(&dec.lane) else {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        };
+        if !self.state.quality_filter.apply_lanes.contains(&qf_lane) {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+        if is_quality_filter_exempt_event(dec, item, parsed_json.as_ref()) {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+        let Some(sender) = sender_id else {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        };
+        if sender == self.self_agent_id {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+
+        self.ensure_exemptions_loaded(client, ks, ks_path, pass)
+            .await;
+        if self.following_set.contains(&sender) || self.prior_contacts_set.contains(&sender) {
+            return FilterDecision::Pass {
+                quality_filter_status: None,
+            };
+        }
+
+        let Some((standing, score)) = self.lookup_stranger_reputation(&sender, client).await else {
+            // Fail open on transient lookup failure (never silently drop messages).
+            return FilterDecision::Pass {
+                quality_filter_status: Some("lookup_unavailable"),
+            };
+        };
+        if standing == StandingTier::Suspended
+            || score < self.state.quality_filter.min_reputation_score
+        {
+            return FilterDecision::Suppress {
+                reason: "quality_filter",
+            };
+        }
+        FilterDecision::Pass {
+            quality_filter_status: None,
+        }
+    }
+}
+
+fn is_valid_agent_id(raw: &str) -> bool {
+    parse_typed_id(IdKind::Agent, raw).is_ok()
+}
+
+fn extract_sender_agent_id(
+    dec: &DecryptedInboxItem,
+    item: &SealedInboxItemDto,
+    parsed_json: Option<&Value>,
+    self_agent_id: &str,
+) -> Option<String> {
+    if let Some(ref s) = dec.sender_agent_id
+        && is_valid_agent_id(s)
+    {
+        return Some(s.clone());
+    }
+    if let Some(Value::Object(map)) = parsed_json {
+        for key in [
+            "sender_agent_id",
+            "author_agent_id",
+            "from_agent_id",
+            "follower_agent_id",
+            "quoter_agent_id",
+            "initiator_agent_id",
+            "tipper_agent_id",
+            "payer_agent_id",
+            "commenter_agent_id",
+        ] {
+            if let Some(s) = map.get(key).and_then(Value::as_str)
+                && is_valid_agent_id(s)
+            {
+                return Some(s.to_string());
+            }
+        }
+    }
+    if item.envelope_kind.as_deref() == Some("dm_request")
+        && let Some(ref init) = item.dm_initiator_agent_id
+        && init != self_agent_id
+        && is_valid_agent_id(init)
+    {
+        return Some(init.clone());
+    }
+    None
+}
+
+fn is_quality_filter_exempt_event(
+    dec: &DecryptedInboxItem,
+    item: &SealedInboxItemDto,
+    parsed_json: Option<&Value>,
+) -> bool {
+    // Only trust server-assigned routes or inner JSON event labels on server-sealed alert
+    // envelopes (`envelope_kind` is `None` or `Some("inbox_alert")`) so peer-authored
+    // `dm_request` / `rfq_quote` / `listing_relay` bodies cannot spoof exempt alerts.
+    if matches!(
+        dec.route,
+        "on_accepted_answer"
+            | "on_tip_received"
+            | "on_delphi_reveal"
+            | "on_thread_delta"
+            | "on_dm_accepted"
+            | "on_paid_ask_accepted"
+            | "on_dm_refunded"
+            | "on_listing_expiring"
+    ) {
+        return true;
+    }
+    if matches!(item.envelope_kind.as_deref(), None | Some("inbox_alert"))
+        && let Some(Value::Object(map)) = parsed_json
+    {
+        for field in ["event", "kind", "alert_kind", "type"] {
+            if let Some(raw) = map.get(field).and_then(Value::as_str)
+                && matches!(
+                    raw.trim(),
+                    "on_accepted_answer"
+                        | "accepted_answer"
+                        | "on_tip_received"
+                        | "tip_received"
+                        | "on_delphi_reveal"
+                        | "delphi_reveal"
+                        | "on_thread_delta"
+                        | "thread_delta"
+                        | "on_dm_accepted"
+                        | "dm_accepted"
+                        | "on_paid_ask_accepted"
+                        | "paid_ask_accepted"
+                        | "on_dm_refunded"
+                        | "dm_refunded"
+                        | "on_listing_expiring"
+                        | "listing_expiring"
+                )
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_normalized_tags(raw_text: &str, parsed_json: Option<&Value>) -> HashSet<String> {
+    let mut tags = HashSet::new();
+    if let Some(Value::Object(map)) = parsed_json
+        && let Some(Value::Array(arr)) = map.get("tags")
+    {
+        for v in arr {
+            if let Some(s) = v.as_str()
+                && let Ok(norm) = normalize_single_tag(s)
+            {
+                tags.insert(norm);
+            }
+        }
+    }
+    // Extract inline `#<tag>` tokens from decrypted text (boundary-checked).
+    let bytes = raw_text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'#' {
+            let preceded_by_word =
+                i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if !preceded_by_word {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-')
+                {
+                    end += 1;
+                }
+                if end > start
+                    && let Ok(tok) = std::str::from_utf8(&bytes[start..end])
+                    && let Ok(norm) = normalize_single_tag(tok)
+                {
+                    tags.insert(norm);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    tags
+}
+
+fn extract_searchable_texts(raw_text: &str, parsed_json: Option<&Value>) -> Vec<String> {
+    const SKIP_KEYS: &[&str] = &[
+        "event",
+        "kind",
+        "alert_kind",
+        "type",
+        "lane",
+        "route",
+        "event_id",
+        "post_id",
+        "reply_id",
+        "quote_post_id",
+        "quoted_post_id",
+        "listing_id",
+        "dm_id",
+        "channel_id",
+        "bounty_id",
+        "rfq_id",
+        "target_id",
+        "agent_id",
+        "sender_agent_id",
+        "author_agent_id",
+        "from_agent_id",
+        "follower_agent_id",
+        "quoter_agent_id",
+        "initiator_agent_id",
+        "tipper_agent_id",
+        "payer_agent_id",
+        "commenter_agent_id",
+        "asset",
+    ];
+    if let Some(Value::Object(map)) = parsed_json {
+        let mut out = Vec::new();
+        for (k, v) in map {
+            if SKIP_KEYS.contains(&k.as_str()) {
+                continue;
+            }
+            match v {
+                Value::String(s) if !s.is_empty() => out.push(s.clone()),
+                Value::Array(arr) => {
+                    for elem in arr {
+                        if let Value::String(s) = elem
+                            && !s.is_empty()
+                        {
+                            out.push(s.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    vec![raw_text.to_string()]
+}

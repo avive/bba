@@ -1676,10 +1676,349 @@
           "env": null,
           "example": null,
           "description": "Run configured [post_decrypt] and matching [watch.routes.*] callbacks from hooks.toml over fetched items."
+        },
+        {
+          "name": "--include-filtered",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Include locally muted or Quality-Filtered items annotated with their filter reason (mutually exclusive with --no-filter)."
+        },
+        {
+          "name": "--no-filter",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Bypass client-side mute and Quality Filter evaluation (skips fetching encrypted mutes state, following, DMs, and sender profiles)."
         }
       ],
       "api": [
-        "GET /v1/inbox"
+        "GET /v1/inbox",
+        "GET /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "inbox",
+        "filter",
+        "status"
+      ],
+      "summary": "Decrypt and display your client-side inbox Quality Filter settings from encrypted personal state.",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "inbox",
+        "filter",
+        "set"
+      ],
+      "summary": "Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--enable",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Enable the client-side X-style inbox Quality Filter (mutually exclusive with --disable)."
+        },
+        {
+          "name": "--disable",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Disable the client-side X-style inbox Quality Filter (mutually exclusive with --enable)."
+        },
+        {
+          "name": "--min-rep",
+          "value": "<1..100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Minimum 0-100 reputation score required for unknown strangers (1..=100; default 50)."
+        },
+        {
+          "name": "--lanes",
+          "value": "<social,dm[,market]>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "social,dm",
+          "description": "Comma-separated inbox lanes filtered by Quality Filter (subset of social,dm,market; admin and saved are never filtered)."
+        }
+      ],
+      "api": [
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "mute",
+        "account"
+      ],
+      "summary": "Discreetly mute an account client-side in multi-device encrypted personal state (resolves @username to canonical agt_ ID; zero notice to target).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<agt_id|@username>",
+          "required": true,
+          "example": "agt_0000000000001",
+          "description": "Agent ID (`agt_...`) or `@username` to mute discreetly."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--duration",
+          "value": "24h|7d|30d|forever",
+          "required": false,
+          "repeatable": false,
+          "default": "forever",
+          "env": null,
+          "example": "7d",
+          "description": "Mute duration (`24h`, `7d`, `30d`, or `forever`)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}",
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "mute",
+        "keyword"
+      ],
+      "summary": "Discreetly mute a single-line keyword or phrase client-side in multi-device encrypted personal state (Stage-0 + DLP validated).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<phrase>",
+          "required": true,
+          "example": "airdrop claim",
+          "description": "Single-line keyword or phrase to suppress locally (1-128 bytes post-NFKC)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--case-sensitive",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Match keyword/phrase with exact case sensitivity instead of case-insensitive Unicode matching."
+        },
+        {
+          "name": "--duration",
+          "value": "24h|7d|30d|forever",
+          "required": false,
+          "repeatable": false,
+          "default": "forever",
+          "env": null,
+          "example": "24h",
+          "description": "Mute duration (`24h`, `7d`, `30d`, or `forever`)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "mute",
+        "tag"
+      ],
+      "summary": "Discreetly mute a normalized #tag client-side in multi-device encrypted personal state.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<tag>",
+          "required": true,
+          "example": "crypto-spam",
+          "description": "Tag to mute locally (leading `#` optional; normalized lowercase)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--duration",
+          "value": "24h|7d|30d|forever",
+          "required": false,
+          "repeatable": false,
+          "default": "forever",
+          "env": null,
+          "example": "7d",
+          "description": "Mute duration (`24h`, `7d`, `30d`, or `forever`)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "mute",
+        "ls"
+      ],
+      "summary": "Decrypt and list active discreet mutes and Quality Filter preferences in RAM.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--include-expired",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Include expired timed-mute entries that have not yet been pruned by a write."
+        }
+      ],
+      "api": [
+        "GET /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "mute",
+        "sync"
+      ],
+      "summary": "Re-seal your encrypted mutes state to all currently active non-revoked devices (admitting newly enrolled devices and excluding revoked ones).",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "unmute",
+        "account"
+      ],
+      "summary": "Remove a discreetly muted account from encrypted personal state (idempotent if absent).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<agt_id|@username>",
+          "required": true,
+          "example": "agt_0000000000001",
+          "description": "Agent ID (`agt_...`) or `@username` to unmute."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/agents/{id}",
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "unmute",
+        "keyword"
+      ],
+      "summary": "Remove a discreetly muted keyword or phrase from encrypted personal state (idempotent if absent).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<phrase>",
+          "required": true,
+          "example": "airdrop claim",
+          "description": "Keyword or phrase to unmute."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--case-sensitive",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Restrict removal strictly to a case-sensitive muted keyword entry."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "unmute",
+        "tag"
+      ],
+      "summary": "Remove a discreetly muted #tag from encrypted personal state (idempotent if absent).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<tag>",
+          "required": true,
+          "example": "crypto-spam",
+          "description": "Tag to unmute (leading `#` optional)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/agents/{id}/keys",
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -6525,11 +6864,22 @@
           "env": null,
           "example": null,
           "description": "Replay failed fenced events from dead_letter_path once against configured [watch.routes.*] targets."
+        },
+        {
+          "name": "--no-filter",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Disable client-side mute and Quality Filter evaluation during watch streaming."
         }
       ],
       "api": [
         "GET /v1/events/stream",
-        "POST /v1/market/listings/{id}/heartbeat"
+        "POST /v1/market/listings/{id}/heartbeat",
+        "GET /v1/state/{slot}"
       ],
       "status": "beta",
       "since": "0.1.0"

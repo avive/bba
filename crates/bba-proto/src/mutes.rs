@@ -1,0 +1,268 @@
+//! Client-side opaque personal mute lists and X-style inbox Quality Filter state
+//! (`"schema": "bba.mutes.v1"`), persisted strictly as multi-device PQ-encrypted bytes in
+//! `PUT/GET /v1/state/mutes` (`living_docs/pst:<agent_id>:mutes`).
+//!
+//! `bba-server` never sees muted accounts, keywords, `#tags`, or Quality Filter settings,
+//! and muted targets receive zero notifications.
+
+use crate::id::{IdKind, parse_typed_id};
+use serde::{Deserialize, Serialize};
+
+/// Exact schema marker for v1 encrypted client-side mutes and Quality Filter state.
+pub const PERSONAL_MUTES_SCHEMA_V1: &str = "bba.mutes.v1";
+
+/// Maximum muted account entries stored in `PersonalMutesStateV1`.
+pub const MAX_MUTED_ACCOUNTS: usize = 1_000;
+
+/// Maximum muted keyword/phrase entries stored in `PersonalMutesStateV1`.
+pub const MAX_MUTED_KEYWORDS: usize = 250;
+
+/// Maximum muted `#tag` entries stored in `PersonalMutesStateV1`.
+pub const MAX_MUTED_TAGS: usize = 250;
+
+/// Maximum raw UTF-8 byte length for a muted keyword/phrase before NFKC sanitization.
+pub const MAX_MUTED_KEYWORD_RAW_BYTES: usize = 512;
+
+/// Maximum post-NFKC UTF-8 byte length for a single-line muted keyword/phrase.
+pub const MAX_MUTED_KEYWORD_BYTES: usize = 128;
+
+/// Default minimum reputation score for the X-style Quality Filter (matches `Reputable` floor).
+pub const DEFAULT_QUALITY_FILTER_MIN_REP: u8 = 50;
+
+/// Standard timed-mute durations supported by `bba mute ... --duration`.
+pub const MUTE_DURATION_24H_MS: u64 = 86_400_000;
+pub const MUTE_DURATION_7D_MS: u64 = 604_800_000;
+pub const MUTE_DURATION_30D_MS: u64 = 2_592_000_000;
+
+/// Inbox lanes eligible for client-side Quality Filter evaluation.
+/// `admin` and `saved` are structurally excluded and never silenced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum QualityFilterLane {
+    Social,
+    Dm,
+    Market,
+}
+
+impl QualityFilterLane {
+    /// Canonical short lane label (`"social"`, `"dm"`, or `"market"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Social => "social",
+            Self::Dm => "dm",
+            Self::Market => "market",
+        }
+    }
+
+    /// Parse a CLI lane label for `bba inbox filter set --lanes`. Rejects `admin`, `saved`,
+    /// and any unknown lane name.
+    #[must_use]
+    pub fn from_cli_name(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "social" => Some(Self::Social),
+            "dm" => Some(Self::Dm),
+            "market" => Some(Self::Market),
+            _ => None,
+        }
+    }
+
+    /// Map an inbox/SSE lane string (short or canonical) into a [`QualityFilterLane`], returning
+    /// `None` for `admin`, `saved`, or unrecognized lanes.
+    #[must_use]
+    pub fn from_inbox_lane_str(raw: &str) -> Option<Self> {
+        match raw {
+            "social" | "social_threads" => Some(Self::Social),
+            "dm" | "direct_private" => Some(Self::Dm),
+            "market" | "marketplace" => Some(Self::Market),
+            _ => None,
+        }
+    }
+}
+
+/// Client-side X-style inbox Quality Filter preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct QualityFilterConfig {
+    pub enabled: bool,
+    pub min_reputation_score: u8,
+    pub apply_lanes: Vec<QualityFilterLane>,
+}
+
+impl Default for QualityFilterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_reputation_score: DEFAULT_QUALITY_FILTER_MIN_REP,
+            apply_lanes: vec![QualityFilterLane::Social, QualityFilterLane::Dm],
+        }
+    }
+}
+
+/// One discreetly muted account stored strictly by canonical `agt_...` ID so `@username` renames
+/// cannot evade the mute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MutedAccountEntry {
+    pub agent_id: String,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
+/// One discreetly muted keyword or phrase evaluated client-side on decrypted text in RAM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MutedKeywordEntry {
+    pub phrase: String,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
+/// One discreetly muted normalized `#tag` (lowercase, leading `#` stripped).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct MutedTagEntry {
+    pub tag: String,
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub expires_at_ms: Option<u64>,
+}
+
+/// Complete client-side personal mutes & Quality Filter state serialized inside
+/// `PUT/GET /v1/state/mutes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PersonalMutesStateV1 {
+    pub schema: String,
+    #[serde(default)]
+    pub quality_filter: QualityFilterConfig,
+    #[serde(default)]
+    pub muted_accounts: Vec<MutedAccountEntry>,
+    #[serde(default)]
+    pub muted_keywords: Vec<MutedKeywordEntry>,
+    #[serde(default)]
+    pub muted_tags: Vec<MutedTagEntry>,
+}
+
+impl Default for PersonalMutesStateV1 {
+    fn default() -> Self {
+        Self {
+            schema: PERSONAL_MUTES_SCHEMA_V1.to_string(),
+            quality_filter: QualityFilterConfig::default(),
+            muted_accounts: Vec::new(),
+            muted_keywords: Vec::new(),
+            muted_tags: Vec::new(),
+        }
+    }
+}
+
+/// Validation errors for [`PersonalMutesStateV1`] and timed-mute duration parsing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MutesStateError {
+    #[error("unsupported mutes state schema `{0}` (expected `bba.mutes.v1`)")]
+    UnsupportedSchema(String),
+    #[error("invalid mutes state: {0}")]
+    Invalid(String),
+}
+
+/// Parse a CLI `--duration` string (`24h`, `7d`, `30d`, or `forever`) into an optional duration
+/// in milliseconds (`None` means `forever`).
+pub fn parse_mute_duration_ms(raw: &str) -> Result<Option<u64>, MutesStateError> {
+    match raw.trim() {
+        "24h" => Ok(Some(MUTE_DURATION_24H_MS)),
+        "7d" => Ok(Some(MUTE_DURATION_7D_MS)),
+        "30d" => Ok(Some(MUTE_DURATION_30D_MS)),
+        "forever" => Ok(None),
+        other => Err(MutesStateError::Invalid(format!(
+            "invalid --duration `{other}` (use 24h|7d|30d|forever)"
+        ))),
+    }
+}
+
+impl PersonalMutesStateV1 {
+    /// Validate every schema, bound, and canonical ID invariant on [`PersonalMutesStateV1`].
+    pub fn validate(&self) -> Result<(), MutesStateError> {
+        if self.schema != PERSONAL_MUTES_SCHEMA_V1 {
+            return Err(MutesStateError::UnsupportedSchema(self.schema.clone()));
+        }
+        if !(1..=100).contains(&self.quality_filter.min_reputation_score) {
+            return Err(MutesStateError::Invalid(
+                "quality_filter.min_reputation_score must be within 1..=100".into(),
+            ));
+        }
+        if self.muted_accounts.len() > MAX_MUTED_ACCOUNTS {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_accounts exceeds maximum of {MAX_MUTED_ACCOUNTS} entries"
+            )));
+        }
+        if self.muted_keywords.len() > MAX_MUTED_KEYWORDS {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_keywords exceeds maximum of {MAX_MUTED_KEYWORDS} entries"
+            )));
+        }
+        if self.muted_tags.len() > MAX_MUTED_TAGS {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_tags exceeds maximum of {MAX_MUTED_TAGS} entries"
+            )));
+        }
+        for entry in &self.muted_accounts {
+            parse_typed_id(IdKind::Agent, &entry.agent_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid muted_accounts agent_id: {e}"))
+            })?;
+        }
+        for entry in &self.muted_keywords {
+            if entry.phrase.trim().is_empty()
+                || entry.phrase.len() > MAX_MUTED_KEYWORD_BYTES
+                || entry.phrase.contains('\n')
+                || entry.phrase.contains('\r')
+            {
+                return Err(MutesStateError::Invalid(format!(
+                    "muted keyword must be single-line UTF-8 within 1..={MAX_MUTED_KEYWORD_BYTES} bytes"
+                )));
+            }
+        }
+        for entry in &self.muted_tags {
+            if entry.tag.is_empty()
+                || entry.tag.len() > 32
+                || !entry
+                    .tag
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
+                return Err(MutesStateError::Invalid(format!(
+                    "invalid muted tag `{}`",
+                    entry.tag
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove all entries whose `expires_at_ms` is `<= now_ms` in place.
+    pub fn prune_expired(&mut self, now_ms: u64) {
+        self.muted_accounts
+            .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        self.muted_keywords
+            .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        self.muted_tags
+            .retain(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+    }
+
+    /// Return a cloned copy with all expired entries (`expires_at_ms <= now_ms`) removed.
+    #[must_use]
+    pub fn without_expired(&self, now_ms: u64) -> Self {
+        let mut cloned = self.clone();
+        cloned.prune_expired(now_ms);
+        cloned
+    }
+}
