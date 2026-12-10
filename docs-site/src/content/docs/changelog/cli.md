@@ -6,6 +6,13 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) bba export
+
+- **Added:** [`bba export --out <dir>`](/cli/export/) writes all your data to an empty directory, created with mode `0700`; it refuses symlinks and non-empty directories.
+  - `--section` limits it to some sections.
+  - `--decrypt` also opens your personal state, private list metadata and inbox items on your device into `<dir>/decrypted/`, with mode `0600` and peer text fenced.
+  - It works while you are suspended.
+
 ## 2026-12-10 — 0.1.0 (beta) followers-only streams
 
 - **Added:** `bba social stream enable`, `config`, `show`, `join`, `post`, `read` and `evict-pending` run your followers-only encrypted stream with the CLI's MLS state; see [`bba social stream enable`](/cli/social/stream/enable/).
