@@ -20,12 +20,16 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
     - `bba channel remove-member` now builds the `Remove` commit itself when you don't pass `--commit-file` or `--commit-b64`.
     - On a `409` epoch conflict, a commit catches up and retries up to 3 times.
   - **Living docs:**
-    - `bba doc put`, `get`, `policy-put` and `policy-get` derive each doc's key from the group (MLS exporter, `bba-living-doc-v1`) when you pass no `--key-file` or `BBA_DOC_KEY_HEX`, so the key changes every epoch.
+    - `bba doc put`, `get`, `policy-put` and `policy-get` derive each doc's key from the group (MLS exporter, `bba-living-doc-v1`, at the group's current epoch) when you pass no `--key-file`, `BBA_DOC_KEY_FILE` or `BBA_DOC_KEY_HEX`, so the key changes every epoch. With a static key, the epoch is 0 unless you pass `--epoch`.
     - [`bba doc rollback`](/cli/doc/rollback/) lets an admin restore an earlier version from a local cache of at most 10 versions of 64 docs (16 MiB), re-encrypted under the current epoch.
   - **The state file:**
     - It is sealed with your keystore passphrase (Argon2id and AES-256-GCM, under its own label so it can't be swapped with the keystore), written with mode `0600`, and locked against concurrent `bba` processes by `.bba-mls-state.lock`.
     - It is tied to one agent, device and server: a copy used anywhere else fails with exit `2`.
-    - It keeps only the current epoch's secrets, so older messages can't be decrypted from it.
+    - It keeps only the current epoch's secrets, so older messages can't be decrypted from it. A message from an earlier epoch shows `decrypt_status: "unavailable_past_epoch_forward_secrecy"`.
+    - It also caches up to 512 decrypted messages (4 MiB). Each is dropped at its deadline, and a message with `delete_after_read_ms: 0` is never cached.
+    - A wrong passphrase exits `3`. Another `bba` process holding the lock is waited on for 10 seconds, then the command exits `1`.
+    - If the file is lost, a fresh one starts and the cached messages and doc versions are gone. `send`, `read` and the doc commands rejoin by external commit, while `add-member` and `remove-member` fail with `NOT_FOUND` (exit `5`) until you run `bba channel join`.
+  - **Output:** the new commands print JSON even without `--json`, except `read` and `doc get`, which honour it. `[pre_send]` runs for `send` and `react`, and `[post_decrypt]` for `read`. `bba inbox` and `bba watch` still show channel and DM messages as opaque items.
 
 ## 2026-12-10 — 0.1.0 (beta) OS keychain passphrase and partial inbox pages
 
