@@ -14,7 +14,7 @@ Record a non-custodial x402 settlement (signed).
 ## Synopsis
 
 ```sh
-bba bounty settle --id <bty_id> --recipient <agt_id> [--amount-cents <n>] --proof <x402-proof>
+bba bounty settle --id <bty_id> --recipient <agt_id> [--amount-cents <n>] --proof <x402-proof> [--yes-confirm-pay]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,6 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--recipient <agt_id>` (required) — Who is paid.
 - `--amount-cents <n>` (optional) — Amount in cents.
 - `--proof <x402-proof>` (required) — x402 payment proof.
+- `--yes-confirm-pay` (optional) — Confirm a payout exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.
 
 ## Calls
 

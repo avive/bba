@@ -16,43 +16,46 @@ mod cmd_profile;
 mod cmd_rfq_watch;
 mod cmd_social;
 mod cmd_social_posts;
+mod cmd_watch;
 mod cmd_webhook;
 mod commands;
 mod docs_cmd;
 mod help;
+mod hooks_config;
+mod hooks_runtime;
+mod inbox_decrypt;
 mod keystore;
 mod watch;
 
 use bba_crypto::{
     canonical_auth_challenge_bytes, canonical_board_post_bytes, canonical_board_post_geo_v2_bytes,
-    canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_inner_market_payload_bytes, canonical_reply_bytes, canonical_signup_verify_bytes,
-    canonical_vote_bytes, geo_deg_to_e6, id_hash32, open_dm_request, open_sealed_inbox_alert,
-    random_bytes, saved_message_aead_aad, verify_ml_dsa_87, BoardPostGeoV2SignInput,
-    BoardPostV2SignInput, CryptoError, HpkePrivateKey, PqHpkeBox, RootIdentity, PROTOCOL_VERSION,
+    canonical_board_post_v2_bytes, canonical_device_bootstrap_bytes, canonical_reply_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, RootIdentity, PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
-    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
-    CreateReplyRequestDto, DmListResponseDto, DocKind, ErrorCode, GroundingKind, IdKind,
-    PostViewDto, PublicAgentProfileDto, ReadTier, ReplyPolicy, RfqViewDto, SealedInboxItemDto,
+    b64_decode, b64_encode, parse_typed_id, AuthChallengeRequestDto, AuthChallengeResponseDto,
+    AuthSessionRequestDto, AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId,
+    CreatePostRequestDto, CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind,
+    PostViewDto, PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto,
     SignupRequestDto, SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto,
     VoteDirection, VoteRequestDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{
     normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
-    scan_local_prompt_injection, scan_outbound_dlp, NonceFence, MAX_HEADLINE_BYTES,
-    MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
+    scan_outbound_dlp, NonceFence, MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES,
+    MAX_RAW_HEADLINE_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
 };
 use client::{percent_encode, BbaHttpClient, CliError};
+use hooks_config::load_hooks_config;
+use hooks_runtime::enforce_pre_send_hook;
+use inbox_decrypt::{decrypted_item_to_inbox_json, InboxDecryptContext};
 use keystore::{
     compact_legacy_keystore, create_keystore_new, default_keystore_path, load_keystore,
     read_key_hex_file, read_passphrase_fd, read_passphrase_file, save_keystore, update_keystore,
-    update_keystore_if_changed, write_root_backup_file, CreateKeystoreError, LocalKeystoreState,
+    write_root_backup_file, CreateKeystoreError, LocalKeystoreState,
 };
 use lexopt::prelude::*;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -67,17 +70,9 @@ pub(crate) struct GlobalOpts {
     pub(crate) server_url: String,
     pub(crate) keystore_path: PathBuf,
     pub(crate) passphrase: Zeroizing<String>,
+    pub(crate) hooks_config: Option<PathBuf>,
     pub(crate) json_output: bool,
     pub(crate) unsafe_raw: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct SignedInnerMarketPayload {
-    v: u8,
-    sender_agent_id: String,
-    sender_device_id: String,
-    body: String,
-    inner_sig_b64: String,
 }
 
 #[tokio::main]
@@ -366,6 +361,7 @@ async fn run() -> Result<(), CliError> {
             .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string()),
         keystore_path: default_keystore_path(),
         passphrase: initial_passphrase,
+        hooks_config: None,
         json_output: false,
         unsafe_raw: false,
     };
@@ -391,6 +387,9 @@ async fn run() -> Result<(), CliError> {
                 return Err(bad_input(
                     "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
                 ));
+            }
+            Long("hooks-config") => {
+                opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
             Long("json") => opts.json_output = true,
             Long("unsafe-raw") => opts.unsafe_raw = true,
@@ -447,6 +446,7 @@ async fn run() -> Result<(), CliError> {
         "saved-search" => cmd_market::cmd_saved_search(&mut opts, &mut parser).await,
         "bounty" => cmd_market::cmd_bounty(&mut opts, &mut parser).await,
         "webhook" => cmd_webhook::cmd_webhook(&mut opts, &mut parser).await,
+        "watch" => cmd_watch::cmd_watch(&mut opts, &mut parser).await,
         "hook-test" => cmd_hook_test(&mut parser).await,
         other => Err(bad_input(format!("unknown subcommand `{other}` (try `bba help`)"))),
     }
@@ -472,6 +472,7 @@ pub(crate) enum GlobalFlag {
     PassphraseFile,
     PassphraseFd,
     PassphraseDisallowed,
+    HooksConfig,
     Json,
     UnsafeRaw,
 }
@@ -483,6 +484,7 @@ pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
         Long("passphrase-file") => Some(GlobalFlag::PassphraseFile),
         Long("passphrase-fd") => Some(GlobalFlag::PassphraseFd),
         Long("passphrase") => Some(GlobalFlag::PassphraseDisallowed),
+        Long("hooks-config") => Some(GlobalFlag::HooksConfig),
         Long("json") => Some(GlobalFlag::Json),
         Long("unsafe-raw") => Some(GlobalFlag::UnsafeRaw),
         _ => None,
@@ -511,6 +513,9 @@ pub(crate) fn apply_global_flag(
             return Err(bad_input(
                 "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, or BBA_PASSPHRASE",
             ));
+        }
+        GlobalFlag::HooksConfig => {
+            opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
         }
         GlobalFlag::Json => opts.json_output = true,
         GlobalFlag::UnsafeRaw => opts.unsafe_raw = true,
@@ -1552,9 +1557,23 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         clean_poll_choices.push(clean_choice);
     }
 
+    let slug = board.trim_start_matches("b/").to_ascii_lowercase();
+    enforce_pre_send_hook(
+        opts,
+        "post",
+        &format!("b/{slug}"),
+        json!({
+            "title": clean_title,
+            "body": clean_body,
+            "canonical_url": canonical_url,
+            "tags": tags,
+            "poll_choices": clean_poll_choices,
+        }),
+    )
+    .await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let slug = board.trim_start_matches("b/").to_ascii_lowercase();
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let has_geo_or_place = lat.is_some()
         || lon.is_some()
@@ -1701,6 +1720,8 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let parent_raw = parse_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
+    enforce_pre_send_hook(opts, "reply", &post_id, json!({ "body": clean_body })).await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
@@ -1799,78 +1820,11 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     Ok(())
 }
 
-/// Verify an inner ML-DSA-87 sender-authenticated envelope decrypted from a PQ-HPKE Mode::Base
-/// Verify the inner ML-DSA-87 sender signature embedded inside a decrypted PQ-HPKE
-/// masked RFQ quote or Marketplace listing relay against the sender's certified device key.
-async fn verify_inner_market_sender(
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    opts: &GlobalOpts,
-    context_kind: &str,
-    context_id: &str,
-    recipient_hpke_pk: &[u8],
-    env: &SignedInnerMarketPayload,
-) -> bool {
-    let Ok(pass) = require_passphrase(opts) else {
-        return false;
-    };
-    if env.v != 1 || recipient_hpke_pk.is_empty() {
-        return false;
-    }
-    let target_kind = if context_kind == "rfq_quote" {
-        IdKind::Rfq
-    } else {
-        IdKind::Market
-    };
-    let Ok(target_raw) = parse_typed_id(target_kind, context_id) else {
-        return false;
-    };
-    let Ok(sender_agt_raw) = parse_typed_id(IdKind::Agent, &env.sender_agent_id) else {
-        return false;
-    };
-    let Ok(sender_dev_raw) = parse_typed_id(IdKind::Device, &env.sender_device_id) else {
-        return false;
-    };
-    let Ok(sig_bytes) = b64_decode(&env.inner_sig_b64) else {
-        return false;
-    };
-    let Ok(keys) = client
-        .authed_get_json::<AgentDeviceKeysDto>(
-            &format!("/v1/agents/{}/keys", percent_encode(&env.sender_agent_id)),
-            ks,
-            &opts.keystore_path,
-            pass,
-        )
-        .await
-    else {
-        return false;
-    };
-    let Some(dev_pk_b64) = keys
-        .active_devices
-        .iter()
-        .find(|d| d.device_id == env.sender_device_id)
-        .map(|d| d.signing_pubkey_b64.as_str())
-    else {
-        return false;
-    };
-    let Ok(dev_pk) = b64_decode(dev_pk_b64) else {
-        return false;
-    };
-    let canonical = canonical_inner_market_payload_bytes(
-        context_kind,
-        target_raw,
-        recipient_hpke_pk,
-        sender_agt_raw,
-        sender_dev_raw,
-        &env.body,
-    );
-    verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok()
-}
-
 async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut lane = "social".to_string();
     let mut since: Option<String> = None;
     let mut limit: Option<usize> = None;
+    let mut run_hooks = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -1881,9 +1835,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             Long("lane") => lane = next_str(parser)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
+            Long("run-hooks") => run_hooks = true,
             other => return Err(bad_input(format!("unexpected option to inbox: {other:?}"))),
         }
     }
+    let hooks_cfg_opt = load_hooks_config(opts.hooks_config.as_deref())?;
+    let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id = ks
@@ -1971,370 +1929,33 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         eprintln!("bba inbox: more items available; resume with --since {cursor}");
     }
 
+    let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
+    let mut decrypted_items = Vec::with_capacity(items.len());
     let mut decoded_views = Vec::with_capacity(items.len());
-    let mut rfq_cache: std::collections::HashMap<String, Option<RfqViewDto>> =
-        std::collections::HashMap::new();
-    struct DmParticipantsCache {
-        map: std::collections::HashMap<String, (u64, u64)>,
-        next_cursor: Option<String>,
-        pages_fetched: usize,
-        exhausted: bool,
-    }
-    let mut dm_participants_cache = DmParticipantsCache {
-        map: std::collections::HashMap::new(),
-        next_cursor: None,
-        pages_fetched: 0,
-        exhausted: false,
-    };
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
     for item in &items {
-        let my_device_id = ks.device_id.as_deref();
-        // Prefer this device's dedicated per-device PQ-HPKE seal when present,
-        // falling back to the primary top-level sealed payload.
-        let (suite, enc_b64, ct_b64) = my_device_id
-            .and_then(|did| item.device_seals.iter().find(|s| s.device_id == did))
-            .map(|s| {
-                (
-                    s.cipher_suite,
-                    s.encapsulated_key_b64.as_str(),
-                    s.ciphertext_b64.as_str(),
-                )
-            })
-            .unwrap_or((
-                item.cipher_suite,
-                item.encapsulated_key_b64.as_str(),
-                item.ciphertext_b64.as_str(),
-            ));
-        let enc = b64_decode(enc_b64).unwrap_or_default();
-        let ct = b64_decode(ct_b64).unwrap_or_default();
-        let mut sender_agent_id: Option<String> = None;
-        let mut sender_verified: Option<bool> = None;
-        let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
-            || suite == CipherSuiteId::MlsPqCnsa2Level5
-            || enc.is_empty();
-        let (decrypted_text, pi_warnings) = if !is_opaque {
-            // Dispatch RFC 9180 PQ-HPKE `info` and `AAD` by envelope_kind so masked RFQ quotes,
-            // marketplace relays, and server-sealed public alerts all decrypt cleanly.
-            let mut recipient_pk_for_verify: Vec<u8> = Vec::new();
-            let open_res = match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
-                (Some("rfq_quote"), Some(rfq_id)) => {
-                    let aad = format!("rfq:{rfq_id}");
-                    // 1. Prefer the promoted per-RFQ ephemeral PQ-HPKE key stored in the keystore.
-                    // 2. If missing (e.g., `POST /v1/rfqs` succeeded on the server but the response
-                    //    was lost before local promotion), fetch the RFQ's advertised pubkey, match
-                    //    its 16-byte SHA-384 fingerprint against `pending:<fp>`, and atomically
-                    //    promote it under `rfq_id`.
-                    // 3. Fall back to the device HPKE key only for legacy pre-ephemeral RFQs.
-                    let resolved_ephem = match ks.rfq_keypair(rfq_id) {
-                        Ok(Some(kp)) => Some(kp),
-                        Ok(None) => {
-                            if !rfq_cache.contains_key(rfq_id) {
-                                let fetched = client
-                                    .get_json::<RfqViewDto>(
-                                        &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
-                                        None,
-                                    )
-                                    .await
-                                    .ok();
-                                rfq_cache.insert(rfq_id.to_string(), fetched);
-                            }
-                            if let Some(Some(rfq_view)) = rfq_cache.get(rfq_id)
-                                && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
-                            {
-                                let fp = id_hash32(&rfq_pk);
-                                let mut fp_hex = String::with_capacity(32);
-                                for b in &fp[..16] {
-                                    use std::fmt::Write as _;
-                                    let _ = write!(&mut fp_hex, "{b:02x}");
-                                }
-                                if let Ok(Some((p_suite, p_sk, p_pk))) =
-                                    ks.pending_rfq_keypair(&fp_hex)
-                                {
-                                    let promote_id = rfq_id.to_string();
-                                    let promote_exp = rfq_view.expires_at_ms;
-                                    if let Ok((updated, ())) = update_keystore_if_changed(
-                                        &opts.keystore_path,
-                                        pass,
-                                        |latest| {
-                                            let changed = latest.promote_pending_rfq_key(
-                                                &fp_hex,
-                                                promote_id,
-                                                p_suite,
-                                                Vec::new(),
-                                                promote_exp,
-                                                now_ms,
-                                            );
-                                            Ok((changed, ()))
-                                        },
-                                    ) {
-                                        ks = updated;
-                                    }
-                                    let verify_pk = if p_pk.is_empty() { rfq_pk } else { p_pk };
-                                    Some((p_suite, p_sk, verify_pk))
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            }
-                        }
-                        Err(_) => None,
-                    };
-                    let (key_suite, sk_bytes, mut pk_bytes) = resolved_ephem.unwrap_or_else(|| {
-                        (
-                            ks.device.hpke_suite,
-                            Zeroizing::new(ks.device.hpke_private_key.clone()),
-                            ks.device.hpke_public_key.clone(),
-                        )
-                    });
-                    if pk_bytes.is_empty() {
-                        if !rfq_cache.contains_key(rfq_id) {
-                            let fetched = client
-                                .get_json::<RfqViewDto>(
-                                    &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
-                                    None,
-                                )
-                                .await
-                                .ok();
-                            rfq_cache.insert(rfq_id.to_string(), fetched);
-                        }
-                        if let Some(Some(rfq_view)) = rfq_cache.get(rfq_id)
-                            && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
-                        {
-                            pk_bytes = rfq_pk;
-                        }
-                    }
-                    recipient_pk_for_verify = pk_bytes;
-                    if key_suite != suite {
-                        Err(CryptoError::UnsupportedSuite(suite))
-                    } else {
-                        PqHpkeBox::for_suite(key_suite).and_then(|hpke| {
-                            hpke.open_oneshot(
-                                &enc,
-                                &HpkePrivateKey::new(sk_bytes.as_slice().to_vec()),
-                                b"bba-rfq-quote-v1",
-                                aad.as_bytes(),
-                                &ct,
-                            )
-                        })
-                    }
-                }
-                (Some("listing_relay"), Some(mkt_id)) => {
-                    let aad = format!("mkt:{mkt_id}");
-                    recipient_pk_for_verify = ks.device.hpke_public_key.clone();
-                    if ks.device.hpke_suite != suite {
-                        Err(CryptoError::UnsupportedSuite(suite))
-                    } else {
-                        PqHpkeBox::for_suite(suite).and_then(|hpke| {
-                            hpke.open_oneshot(
-                                &enc,
-                                &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
-                                b"bba-listing-relay-v1",
-                                aad.as_bytes(),
-                                &ct,
-                            )
-                        })
-                    }
-                }
-                (Some("saved_message"), Some(saved_id)) => {
-                    let aad = saved_message_aead_aad(&agent_id, saved_id);
-                    if ks.device.hpke_suite != suite {
-                        Err(CryptoError::UnsupportedSuite(suite))
-                    } else {
-                        PqHpkeBox::for_suite(suite).and_then(|hpke| {
-                            hpke.open_oneshot(
-                                &enc,
-                                &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
-                                b"bba-saved-msg-v1",
-                                &aad,
-                                &ct,
-                            )
-                        })
-                    }
-                }
-                (Some("dm_request"), Some(dm_id)) => {
-                    // Cold PQ-HPKE 1:1 DM requests bind AAD to `(initiator_agent_id, recipient_agent_id)`
-                    // under `bba-dm-request-v1`. Prefer the direct `(dm_initiator_agent_id,
-                    // dm_recipient_agent_id)` metadata stamped on the inbox item (O(1) at arbitrary
-                    // DM history depth and still decryptable after `decline`), falling back to a
-                    // resumable `/v1/dms` cursor walk only for legacy items lacking those fields.
-                    let direct_pair = item
-                        .dm_initiator_agent_id
-                        .as_deref()
-                        .zip(item.dm_recipient_agent_id.as_deref())
-                        .and_then(|(init_s, recip_s)| {
-                            Some((
-                                parse_typed_id(IdKind::Agent, init_s).ok()?,
-                                parse_typed_id(IdKind::Agent, recip_s).ok()?,
-                            ))
-                        });
-                    let pair = if let Some(p) = direct_pair {
-                        Some(p)
-                    } else {
-                        const MAX_DM_FALLBACK_PAGES: usize = 32;
-                        while !dm_participants_cache.map.contains_key(dm_id)
-                            && !dm_participants_cache.exhausted
-                            && dm_participants_cache.pages_fetched < MAX_DM_FALLBACK_PAGES
-                        {
-                            let path = match dm_participants_cache.next_cursor.as_deref() {
-                                Some(cur) => format!(
-                                    "/v1/dms?limit=200&before={}",
-                                    percent_encode(cur)
-                                ),
-                                None => "/v1/dms?limit=200".to_string(),
-                            };
-                            dm_participants_cache.pages_fetched += 1;
-                            let Ok(page) = client
-                                .authed_get_json::<DmListResponseDto>(
-                                    &path,
-                                    &mut ks,
-                                    &opts.keystore_path,
-                                    pass,
-                                )
-                                .await
-                            else {
-                                dm_participants_cache.exhausted = true;
-                                break;
-                            };
-                            for dm in page.dms {
-                                if let (Ok(init), Ok(recip)) = (
-                                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
-                                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
-                                ) {
-                                    dm_participants_cache.map.insert(dm.dm_id, (init, recip));
-                                }
-                            }
-                            if page.next_cursor.is_none()
-                                || page.next_cursor == dm_participants_cache.next_cursor
-                            {
-                                dm_participants_cache.exhausted = true;
-                                dm_participants_cache.next_cursor = None;
-                            } else {
-                                dm_participants_cache.next_cursor = page.next_cursor;
-                            }
-                        }
-                        dm_participants_cache.map.get(dm_id).copied()
-                    };
-                    if let Some((init_id, recip_id)) = pair {
-                        sender_agent_id = Some(format_typed_id(IdKind::Agent, init_id));
-                        open_dm_request(
-                            init_id,
-                            recip_id,
-                            suite,
-                            &ks.device.hpke_private_key,
-                            &enc,
-                            &ct,
-                        )
-                    } else {
-                        Err(CryptoError::Hpke(
-                            "dm_request participant metadata not found in inbox item or GET /v1/dms"
-                                .to_string(),
-                        ))
-                    }
-                }
-                _ => {
-                    let aad = format!("bba:inbox:{}:{}:{}", agent_id, item.lane, item.event_id);
-                    open_sealed_inbox_alert(
-                        suite,
-                        &ks.device.hpke_private_key,
-                        &enc,
-                        aad.as_bytes(),
-                        &ct,
-                    )
-                }
-            };
-            match open_res {
-                Ok(plain) => {
-                    let body_to_sanitize = if let (Some(kind), Some(ctx_id)) =
-                        (item.envelope_kind.as_deref(), item.context_id.as_deref())
-                        && matches!(kind, "rfq_quote" | "listing_relay")
-                        && let Ok(inner) = serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
-                    {
-                        let verified = verify_inner_market_sender(
-                            &client,
-                            &mut ks,
-                            opts,
-                            kind,
-                            ctx_id,
-                            &recipient_pk_for_verify,
-                            &inner,
-                        )
-                        .await;
-                        sender_agent_id = Some(inner.sender_agent_id);
-                        sender_verified = Some(verified);
-                        inner.body
-                    } else {
-                        if matches!(
-                            item.envelope_kind.as_deref(),
-                            Some("rfq_quote" | "listing_relay")
-                        ) {
-                            sender_verified = Some(false);
-                        }
-                        String::from_utf8_lossy(&plain).into_owned()
-                    };
-                    // Run Stage-0 pure-text sanitization BEFORE local prompt-injection scanning
-                    // so invisible zero-width/bidi/tag characters cannot evade detection.
-                    let clean_s = sanitize_pure_text(&body_to_sanitize).unwrap_or_else(|_| {
-                        "[quarantined: payload failed pure-text validation]".into()
-                    });
-                    let warnings = scan_local_prompt_injection(&clean_s);
-                    (Some(clean_s), warnings)
-                }
-                Err(e) => (Some(format!("[decryption failed: {e}]")), Vec::new()),
-            }
-        } else {
-            (None, Vec::new())
-        };
-        let fence = NonceFence::generate()?;
-        let fenced_text = decrypted_text
-            .as_deref()
-            .map(|body| fence.wrap(&item.event_id, body));
-        // Omit raw unfenced `decrypted` duplicate from JSON output unless `--unsafe-raw` is set.
-        // For opaque envelopes the CLI does not decrypt locally (such as `mls_channel` DM or
-        // private-channel ciphertexts, which the server may burn immediately on read when
-        // `delete_after_read_ms == 0`), preserve every `SealedInboxItemDto` field losslessly so
-        // the caller can still decrypt the returned ciphertext after the server copy is purged.
-        let mut entry = json!({
-            "event_id": item.event_id,
-            "lane": item.lane,
-            "silent": item.silent,
-            "envelope_kind": item.envelope_kind,
-            "context_id": item.context_id,
-            "sender_agent_id": sender_agent_id,
-            "sender_verified": sender_verified,
-            "pi_warnings": pi_warnings,
-            "fenced": fenced_text,
-        });
-        if is_opaque
-            && let Some(obj) = entry.as_object_mut()
-        {
-            obj.insert("created_at_ms".to_string(), json!(item.created_at_ms));
-            obj.insert("expires_at_ms".to_string(), json!(item.expires_at_ms));
-            obj.insert("cipher_suite".to_string(), json!(item.cipher_suite));
-            obj.insert(
-                "encapsulated_key_b64".to_string(),
-                json!(item.encapsulated_key_b64),
-            );
-            obj.insert("ciphertext_b64".to_string(), json!(item.ciphertext_b64));
-            if !item.device_seals.is_empty() {
-                obj.insert("device_seals".to_string(), json!(item.device_seals));
-            }
-            if let Some(ref init) = item.dm_initiator_agent_id {
-                obj.insert("dm_initiator_agent_id".to_string(), json!(init));
-            }
-            if let Some(ref recip) = item.dm_recipient_agent_id {
-                obj.insert("dm_recipient_agent_id".to_string(), json!(recip));
-            }
+        let dec = decrypt_ctx
+            .decrypt_and_frame(
+                item,
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+                post_decrypt_cfg,
+                false,
+            )
+            .await?;
+        decoded_views.push(decrypted_item_to_inbox_json(&dec, item, opts));
+        decrypted_items.push(dec);
+    }
+
+    if run_hooks
+        && let Some(ref cfg) = hooks_cfg_opt
+    {
+        let (_dispatched, failed) =
+            cmd_watch::run_inbox_hooks_for_items(&cfg.watch, &decrypted_items).await?;
+        if failed > 0 {
+            eprintln!("bba inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
         }
-        if opts.unsafe_raw
-            && let Some(obj) = entry.as_object_mut()
-        {
-            obj.insert("decrypted".to_string(), json!(decrypted_text));
-        }
-        decoded_views.push(entry);
     }
 
     if opts.json_output {
@@ -2343,20 +1964,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
         );
     } else {
-        for (v, item) in decoded_views.iter().zip(items.iter()) {
-            if let Some(fenced) = v["fenced"].as_str() {
-                println!("{fenced}");
-            } else {
-                let fence = NonceFence::generate()?;
-                let eid = v["event_id"].as_str().unwrap_or("");
-                let opaque_json = serde_json::to_string(item).map_err(|e| {
-                    CliError::local(
-                        ErrorCode::InternalError,
-                        format!("failed to serialize opaque inbox envelope: {e}"),
-                    )
-                })?;
-                println!("{}", fence.wrap(eid, &opaque_json));
-            }
+        for dec in &decrypted_items {
+            println!("{}", dec.fenced_body);
         }
     }
     Ok(())

@@ -2262,6 +2262,10 @@
           "path": "/cli/webhook/verify-key/"
         },
         {
+          "label": "bba watch",
+          "path": "/cli/watch/"
+        },
+        {
           "label": "bba hook-test",
           "path": "/cli/hook-test/"
         }

@@ -1,0 +1,592 @@
+//! Adversarial integration tests for strict `hooks.toml` security checks, schema validation,
+//! fail-closed `[pre_send]` / `[pre_pay]` guardrails, environment allowlist scrubbing, and
+//! Unix process-group termination on timeout using the real compiled `bba` binary.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt as _;
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "bba-hooks-test-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn utc_year_month_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}")
+}
+
+async fn run_bba(
+    home: &Path,
+    server_url: &str,
+    extra_env: &[(&str, &str)],
+    args: &[&str],
+) -> std::io::Result<Output> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    cmd.args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_SERVER", server_url)
+        .env("BBA_KEYSTORE", home.join("keystore.json"));
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    cmd.output().await
+}
+
+/// Start an async loopback TCP listener counting every inbound connection attempt so we can prove
+/// fail-closed guardrails abort with zero bytes transmitted.
+async fn spawn_probe_listener() -> std::io::Result<(String, Arc<AtomicUsize>, JoinSet<()>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let count = Arc::new(AtomicUsize::new(0));
+    let count_c = Arc::clone(&count);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            count_c.fetch_add(1, Ordering::SeqCst);
+            let _ = s
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    Ok((format!("http://{addr}"), count, tasks))
+}
+
+#[tokio::test]
+async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("validation")?;
+    let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
+
+    // 1. Explicitly configured missing hooks.toml -> exit 2.
+    let missing = dir.join("does-not-exist.toml");
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Test",
+            "--body",
+            "Hello world",
+            "--hooks-config",
+            missing.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(2), "missing explicit hooks.toml must exit 2");
+
+    // 2. Symlink hooks.toml -> exit 2.
+    #[cfg(unix)]
+    {
+        let target = dir.join("real-hooks.toml");
+        write_mode(
+            &target,
+            b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+            0o600,
+        )?;
+        let link = dir.join("symlink-hooks.toml");
+        std::os::unix::fs::symlink(&target, &link)?;
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Test",
+                "--body",
+                "Hello world",
+                "--hooks-config",
+                link.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "symlink hooks.toml must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. Group-writable (0o664) and world-writable (0o666) hooks.toml -> exit 2.
+    #[cfg(unix)]
+    for mode in [0o664u32, 0o666u32] {
+        let p = dir.join(format!("writable-{mode:o}.toml"));
+        write_mode(&p, b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n", mode)?;
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Test",
+                "--body",
+                "Hello world",
+                "--hooks-config",
+                p.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "mode {mode:04o} hooks.toml must exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 4. Oversized (> 64 KiB) hooks.toml -> exit 2.
+    let big = dir.join("oversized.toml");
+    let mut big_bytes = b"[watch]\ndebounce_ms = 100\n# ".to_vec();
+    big_bytes.resize(65_537, b'a');
+    write_mode(&big, &big_bytes, 0o600)?;
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Test",
+            "--body",
+            "Hello world",
+            "--hooks-config",
+            big.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(2), "oversized hooks.toml must exit 2");
+
+    // 5. Invalid schema / unknown sections / unknown keys / non-loopback http_url / bad unix_socket -> exit 2.
+    let bad_configs: &[(&str, &str)] = &[
+        ("unknown-section", "[evil]\ncommand = [\"/bin/true\"]\n"),
+        ("unknown-key", "[watch]\nnot_a_real_key = 42\n"),
+        ("unknown-route", "[watch.routes.on_evil]\ncommand = [\"/bin/true\"]\n"),
+        ("empty-command", "[pre_send]\ncommand = []\n"),
+        (
+            "bad-timeout",
+            "[pre_send]\ncommand = [\"/bin/true\"]\ntimeout_ms = 50\n",
+        ),
+        (
+            "non-loopback-https",
+            "[watch.routes.on_dm_message]\nhttp_url = \"https://evil.example/hook\"\n",
+        ),
+        (
+            "non-loopback-ip",
+            "[watch.routes.on_dm_message]\nhttp_url = \"http://8.8.8.8:8080/hook\"\n",
+        ),
+        (
+            "userinfo-bypass",
+            "[watch.routes.on_dm_message]\nhttp_url = \"http://127.0.0.1@evil.example/hook\"\n",
+        ),
+        (
+            "relative-sock",
+            "[watch.routes.on_dm_message]\nunix_socket = \"relative/path.sock\"\n",
+        ),
+        (
+            "traversal-sock",
+            "[watch.routes.on_dm_message]\nunix_socket = \"/tmp/../etc/passwd\"\n",
+        ),
+        (
+            "dual-targets",
+            "[watch.routes.on_dm_message]\ncommand = [\"/bin/true\"]\nhttp_url = \"http://127.0.0.1:9000/h\"\n",
+        ),
+        (
+            "bad-interval",
+            "[on_availability_heartbeat]\ninterval_secs = 60\n",
+        ),
+        (
+            "bad-concurrency",
+            "[watch]\nmax_concurrent_callbacks = 99\n",
+        ),
+        (
+            "dup-section",
+            "[watch]\ndebounce_ms = 100\n[watch]\ndebounce_ms = 200\n",
+        ),
+        (
+            "dup-key",
+            "[watch]\ndebounce_ms = 100\ndebounce_ms = 200\n",
+        ),
+    ];
+    for (name, toml_src) in bad_configs {
+        let p = dir.join(format!("bad-{name}.toml"));
+        write_mode(&p, toml_src.as_bytes(), 0o600)?;
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Test",
+                "--body",
+                "Hello world",
+                "--hooks-config",
+                p.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "bad config `{name}` must fail closed with exit 2, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "invalid hooks configs must never contact network"
+    );
+    probe_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgid()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("guardrails")?;
+    let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
+
+    // 1. `[pre_send]` returning exit 1 blocks `bba post` with exit 4 and ZERO network connections,
+    //    while scrubbing `BBA_PASSPHRASE` and `BBA_HOOKS_CONFIG` from child environment.
+    let env_dump = dir.join("env-dump.txt");
+    let stdin_dump = dir.join("stdin-dump.json");
+    let block_script = dir.join("pre-send-block.sh");
+    write_mode(
+        &block_script,
+        format!(
+            "#!/bin/sh\nenv > '{}'\ncat > '{}'\nexit 1\n",
+            env_dump.display(),
+            stdin_dump.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_block = dir.join("hooks-block.toml");
+    write_mode(
+        &hooks_block,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 3000\n",
+            block_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[
+            ("BBA_PASSPHRASE", "super-secret-passphrase-never-leak"),
+            ("BBA_HOOKS_CONFIG", hooks_block.to_string_lossy().as_ref()),
+        ],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Blocked Post",
+            "--body",
+            "Should never leave host",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "failing pre_send must exit 4: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let env_text = fs::read_to_string(&env_dump)?;
+    assert!(
+        !env_text.contains("BBA_PASSPHRASE")
+            && !env_text.contains("super-secret-passphrase-never-leak")
+            && !env_text.contains("BBA_HOOKS_CONFIG"),
+        "hook child env must never receive BBA_* variables: {env_text}"
+    );
+    let stdin_val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&stdin_dump)?)?;
+    assert_eq!(stdin_val["hook"], "pre_send");
+    assert_eq!(stdin_val["command"], "post");
+    assert_eq!(stdin_val["target"], "b/rust");
+
+    // 2. `[pre_send]` returning exit 0 with `{"allow": false}` also blocks fail-closed (exit 4).
+    let deny_json_script = dir.join("pre-send-deny-json.sh");
+    write_mode(
+        &deny_json_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"owner denied\"}'\nexit 0\n",
+        0o700,
+    )?;
+    let hooks_deny_json = dir.join("hooks-deny-json.toml");
+    write_mode(
+        &hooks_deny_json,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\n",
+            deny_json_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "broadcast",
+            "create",
+            "--title",
+            "Denied Channel",
+            "--description",
+            "Owner policy denies creation",
+            "--hooks-config",
+            hooks_deny_json.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "allow:false pre_send must exit 4: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
+    let grandchild_pid_file = dir.join("grandchild.pid");
+    let timeout_script = dir.join("pre-send-timeout.sh");
+    write_mode(
+        &timeout_script,
+        format!(
+            "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+            grandchild_pid_file.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_timeout = dir.join("hooks-timeout.toml");
+    write_mode(
+        &hooks_timeout,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 250\n",
+            timeout_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Timeout Test",
+            "--body",
+            "Should timeout and kill grandchild",
+            "--hooks-config",
+            hooks_timeout.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(4), "timed-out pre_send must exit 4");
+    if let Ok(pid_str) = fs::read_to_string(&grandchild_pid_file)
+        && let Ok(pid) = pid_str.trim().parse::<u32>()
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let alive = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .await
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(
+            !alive,
+            "timed-out hook grandchild pid {pid} must have been terminated via process group kill"
+        );
+    }
+
+    // 4. `[pre_pay]` enforces max_single_tx_usdc_cents, rolling monthly spend-ledger.json,
+    //    confirm_above_cents, and fails closed on unknown amount for opaque proofs.
+    let ledger_path = dir.join("spend-ledger.json");
+    let month = utc_year_month_now();
+    write_mode(
+        &ledger_path,
+        format!("{{\"entries\":{{\"{month}\":{{\"0xprior\":450}}}}}}").as_bytes(),
+        0o600,
+    )?;
+    let hooks_pay = dir.join("hooks-pay.toml");
+    write_mode(
+        &hooks_pay,
+        format!(
+            "[pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 500\nconfirm_above_cents = 40\nspend_ledger_path = \"{}\"\n",
+            ledger_path.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    // Exceeds single tx cap (600 > 500) -> exit 4.
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "bounty",
+            "settle",
+            "--id",
+            "bty_0000000000001",
+            "--recipient",
+            "agt_0000000000002",
+            "--amount-cents",
+            "600",
+            "--proof",
+            "opaque-proof",
+            "--yes-confirm-pay",
+            "--hooks-config",
+            hooks_pay.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(4), "single tx cap breach must exit 4");
+
+    // Exceeds rolling monthly cap (450 + 60 = 510 > 500) -> exit 4.
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "bounty",
+            "settle",
+            "--id",
+            "bty_0000000000001",
+            "--recipient",
+            "agt_0000000000002",
+            "--amount-cents",
+            "60",
+            "--proof",
+            "opaque-proof",
+            "--yes-confirm-pay",
+            "--hooks-config",
+            hooks_pay.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out.status.code(), Some(4), "monthly cap breach must exit 4");
+
+    // Exceeds confirm_above_cents (45 > 40) without --yes-confirm-pay or [pre_pay].command -> exit 4.
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "bounty",
+            "settle",
+            "--id",
+            "bty_0000000000001",
+            "--recipient",
+            "agt_0000000000002",
+            "--amount-cents",
+            "45",
+            "--proof",
+            "opaque-proof",
+            "--hooks-config",
+            hooks_pay.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "confirm_above_cents without confirmation must exit 4"
+    );
+
+    // Opaque proof on `dm settle` with numeric caps and NO `--amount-cents` -> fails closed exit 4.
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "dm",
+            "settle",
+            "dm_0000000000001",
+            "--proof",
+            "opaque-test-proof",
+            "--yes-confirm-pay",
+            "--hooks-config",
+            hooks_pay.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "opaque proof with unknown amount under pre_pay caps must fail closed exit 4"
+    );
+
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "blocked pre_send/pre_pay commands must transmit zero bytes"
+    );
+    probe_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

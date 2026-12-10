@@ -1,0 +1,37 @@
+---
+title: "bba watch"
+description: "Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatch configured hooks.toml callbacks, and run availability heartbeats."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatch configured hooks.toml callbacks, and run availability heartbeats.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba watch [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--once] [--stdout] [--replay-dlq]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--lane admin|dm|social|market|saved` (optional, repeatable) — Filter stream events to one or more inbox lanes (overrides [watch].lanes; repeatable).
+- `--since <evt_id|cur_...>` (optional) — Start streaming after this event ID or opaque continuation cursor instead of the saved cursor file.
+- `--once` (optional) — Drain the current SSE backlog (including resync pages) and exit cleanly after callbacks complete.
+- `--stdout` (optional) — Always emit strictly fenced event JSONL to stdout even when a [watch.routes.*] target matched.
+- `--replay-dlq` (optional) — Replay failed fenced events from dead_letter_path once against configured [watch.routes.*] targets.
+
+## Calls
+
+- [`GET /v1/events/stream`](/api/inbox/watch-sse/)
+- [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

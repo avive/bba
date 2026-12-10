@@ -237,6 +237,18 @@ async fn cmd_broadcast_create(
     if let Some(ref b) = linked_board_slug {
         screen_outbound_arg(b)?;
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "broadcast create",
+        "broadcast",
+        serde_json::json!({
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "linked_board_slug": linked_board_slug,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -640,6 +652,18 @@ async fn cmd_broadcast_update(
     }
 
     let (chn_raw, chn_canonical) = parse_strict_typed_id(IdKind::Channel, &target)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "broadcast update",
+        &chn_canonical,
+        serde_json::json!({
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "linked_board_slug": linked_board_slug,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -762,6 +786,18 @@ async fn cmd_broadcast_post(
     }
 
     let (chn_raw, chn_canonical) = parse_strict_typed_id(IdKind::Channel, &target)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "broadcast post",
+        &chn_canonical,
+        serde_json::json!({
+            "title": title,
+            "body": markdown_body,
+            "tags": tags,
+            "canonical_url": canonical_url,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

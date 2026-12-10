@@ -183,6 +183,17 @@ pub(crate) async fn cmd_social_post(
     if body.trim().is_empty() || body.len() > 65_536 {
         return Err(bad_input("--body must be 1..=65536 bytes"));
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "social post",
+        "social",
+        serde_json::json!({
+            "body": body,
+            "tags": tags,
+            "canonical_url": canonical_url,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -356,6 +367,17 @@ pub(crate) async fn cmd_social_quote(
     if body.trim().is_empty() || body.len() > 65_536 {
         return Err(bad_input("--body must be 1..=65536 bytes"));
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "social quote",
+        &quoted_canonical,
+        serde_json::json!({
+            "body": body,
+            "tags": tags,
+            "canonical_url": canonical_url,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

@@ -315,6 +315,16 @@ pub(crate) async fn cmd_doc(
             let plain = body.ok_or_else(|| bad_input("--body <markdown> required for doc put"))?;
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "doc put",
+                &channel,
+                json!({
+                    "name": clean_name,
+                    "body": clean,
+                }),
+            )
+            .await?;
             let next_version = expected_version.saturating_add(1);
             let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, epoch);
             let (nonce, ct) = aes256_gcm_seal(&key, &aad, clean.as_bytes())

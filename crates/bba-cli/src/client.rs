@@ -332,6 +332,85 @@ impl BbaHttpClient {
     /// Return a valid origin-bound Bearer token for `self.base_url`, automatically
     /// re-authenticating via Device ML-DSA-87 challenge if the cached session is missing,
     /// expired, or lacks origin binding (while refusing cross-origin token reuse).
+    pub async fn ensure_session_token(
+        &self,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<String, CliError> {
+        self.ensure_session(ks, ks_path, passphrase).await
+    }
+
+    /// Open a streaming Server-Sent Events (`text/event-stream`) connection over the configured
+    /// PQ TLS 1.3 (or loopback HTTP) client without following redirects.
+    pub async fn open_sse_stream(
+        &self,
+        path_and_query: &str,
+        last_event_id: Option<&str>,
+        bearer: &str,
+    ) -> Result<hyper::Response<hyper::body::Incoming>, CliError> {
+        self.validate_transport_policy()?;
+        let url = format!("{}{}", self.base_url, path_and_query);
+        let mut builder = Request::builder()
+            .method(Method::GET)
+            .uri(&url)
+            .header("accept", "text/event-stream")
+            .header("cache-control", "no-cache")
+            .header("authorization", format!("Bearer {bearer}"));
+        if let Some(id) = last_event_id
+            && !id.trim().is_empty()
+        {
+            builder = builder.header("last-event-id", id.trim());
+        }
+        let req = builder
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, format!("build SSE request: {e}")))?;
+
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
+        let resp = tokio::time::timeout(self.timeout, client.request(req))
+            .await
+            .map_err(|_| {
+                CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("SSE connect timed out after {}s", self.timeout.as_secs()),
+                )
+            })?
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!("SSE transport error ({url}): {e}"),
+                )
+            })?;
+
+        let status = resp.status();
+        if status.is_redirection() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing HTTP redirect ({}) from `{url}` so credentials never leave the bound origin",
+                    status.as_u16()
+                ),
+            ));
+        }
+        if !status.is_success() {
+            let bytes = read_bounded_body(resp.into_body(), self.timeout).await?;
+            if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
+                return Err(CliError::from_api_with_payment_required(err, None));
+            }
+            return Err(CliError::local(
+                fallback_error_code_for_status(status),
+                format!("HTTP {}: {}", status.as_u16(), String::from_utf8_lossy(&bytes)),
+            ));
+        }
+        Ok(resp)
+    }
+
+    /// Return a valid origin-bound Bearer token for `self.base_url`, automatically
+    /// re-authenticating via Device ML-DSA-87 challenge if the cached session is missing,
+    /// expired, or lacks origin binding (while refusing cross-origin token reuse).
     async fn ensure_session(
         &self,
         ks: &mut LocalKeystoreState,

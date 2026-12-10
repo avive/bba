@@ -641,6 +641,8 @@ async fn cmd_channel_pay(
     let mut invite_token: Option<String> = None;
     let mut expected_pay_mode: Option<ChannelPayMode> = None;
     let mut expected_period_days: Option<u32> = None;
+    let mut amount_cents_override: Option<u64> = None;
+    let mut yes_confirm_pay = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -651,6 +653,8 @@ async fn cmd_channel_pay(
             Long("channel") => channel = Some(next_str(parser)?),
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
+            Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
+            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Long("pay-mode") => {
                 expected_pay_mode = Some(match next_str(parser)?.as_str() {
                     "pay_to_join" => ChannelPayMode::PayToJoin,
@@ -708,6 +712,23 @@ async fn cmd_channel_pay(
         ));
     }
 
+    let pre_pay_receipt = if !effective_proof.is_empty() {
+        let (proof_cents, proof_asset, proof_pay_to) =
+            crate::hooks_runtime::extract_x402_proof_details(effective_proof);
+        crate::hooks_runtime::check_pre_pay_guardrail(
+            opts,
+            "channel pay",
+            &channel,
+            amount_cents_override.or(proof_cents),
+            proof_asset.as_deref().unwrap_or("USDC-BASE"),
+            proof_pay_to.as_deref().unwrap_or(&channel),
+            yes_confirm_pay,
+        )
+        .await?
+    } else {
+        None
+    };
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let signed_at_ms = now_unix_ms();
@@ -752,11 +773,17 @@ async fn cmd_channel_pay(
         )
         .await?;
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
-    if let Some(pr) = resp_headers
+    let pr_hdr = resp_headers
         .get("payment-response")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty());
+    if let Some(ref receipt) = pre_pay_receipt {
+        let tx_hash =
+            crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
+        receipt.record_confirmed_tx(&tx_hash)?;
+    }
+    if let Some(pr) = pr_hdr
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("payment_response".into(), Value::String(pr.to_string()));

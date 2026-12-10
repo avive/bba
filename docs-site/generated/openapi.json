@@ -22631,7 +22631,9 @@
           "inbox"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba watch"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -25342,7 +25344,8 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
-          "bba market heartbeat"
+          "bba market heartbeat",
+          "bba watch"
         ],
         "x-bba-envelope-protocol-versions": [
           1

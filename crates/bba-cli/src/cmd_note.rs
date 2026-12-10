@@ -88,6 +88,13 @@ async fn cmd_note_create(
         .map_err(|e| CliError::local(ErrorCode::PureTextViolation, e.to_string()))?;
     scan_outbound_dlp(&clean_body)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "note create",
+        &post_id,
+        json!({ "body": clean_body }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

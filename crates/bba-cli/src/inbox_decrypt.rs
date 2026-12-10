@@ -1,0 +1,566 @@
+//! Shared local inbox decryption, inner sender-signature verification, Stage-0 sanitization,
+//! prompt-injection scanning, fail-closed `[post_decrypt]` hook execution, and 128-bit
+//! `NonceFence` framing used by both `bba inbox` (including `--run-hooks`) and `bba watch`.
+
+use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::hooks_config::PostDecryptHookConfig;
+use crate::hooks_runtime::{apply_post_decrypt_hook, now_unix_ms, resolve_watch_route_name};
+use crate::keystore::{update_keystore_if_changed, LocalKeystoreState};
+use crate::GlobalOpts;
+use bba_crypto::{
+    canonical_inner_market_payload_bytes, id_hash32, open_dm_request, open_sealed_inbox_alert,
+    saved_message_aead_aad, verify_ml_dsa_87, CryptoError, HpkePrivateKey, PqHpkeBox,
+};
+use bba_proto::{
+    b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
+    DmListResponseDto, IdKind, RfqViewDto, SealedInboxItemDto,
+};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use zeroize::Zeroizing;
+
+#[derive(Debug, Deserialize)]
+struct SignedInnerMarketPayload {
+    v: u8,
+    sender_agent_id: String,
+    sender_device_id: String,
+    body: String,
+    inner_sig_b64: String,
+}
+
+struct DmParticipantsCache {
+    map: HashMap<String, (u64, u64)>,
+    next_cursor: Option<String>,
+    pages_fetched: usize,
+    exhausted: bool,
+}
+
+/// Reusable per-session caches (RFQ pubkey promotion + DM participants fallback) shared across
+/// `bba inbox` pages and long-running `bba watch` streams.
+pub struct InboxDecryptContext {
+    agent_id: String,
+    rfq_cache: HashMap<String, Option<RfqViewDto>>,
+    dm_participants_cache: DmParticipantsCache,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecryptedInboxItem {
+    pub event_id: String,
+    pub lane: String,
+    pub silent: bool,
+    pub route: &'static str,
+    pub is_opaque: bool,
+    pub sender_agent_id: Option<String>,
+    pub sender_verified: Option<bool>,
+    pub pi_warnings: Vec<&'static str>,
+    pub sanitized_body: Option<String>,
+    pub fenced_body: String,
+    pub quarantined_by_hook: bool,
+}
+
+impl InboxDecryptContext {
+    pub fn new(agent_id: String) -> Self {
+        Self {
+            agent_id,
+            rfq_cache: HashMap::new(),
+            dm_participants_cache: DmParticipantsCache {
+                map: HashMap::new(),
+                next_cursor: None,
+                pages_fetched: 0,
+                exhausted: false,
+            },
+        }
+    }
+
+    /// Decrypt one `SealedInboxItemDto`, run Stage-0 pure-text sanitization, local prompt-injection
+    /// scanning, optional fail-closed `[post_decrypt]` hook, and wrap the result in a fresh
+    /// 128-bit CSPRNG `NonceFence`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "decrypts sealed inbox items with shared keystore, HTTP client, optional post_decrypt hook, and fence-source label mode"
+    )]
+    pub async fn decrypt_and_frame(
+        &mut self,
+        item: &SealedInboxItemDto,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+        post_decrypt: Option<&PostDecryptHookConfig>,
+        include_lane_in_source: bool,
+    ) -> Result<DecryptedInboxItem, CliError> {
+        let now_ms = now_unix_ms();
+        let my_device_id = ks.device_id.as_deref();
+        // Prefer this device's dedicated per-device PQ-HPKE seal when present,
+        // falling back to the primary top-level sealed payload.
+        let (suite, enc_b64, ct_b64) = my_device_id
+            .and_then(|did| item.device_seals.iter().find(|s| s.device_id == did))
+            .map(|s| {
+                (
+                    s.cipher_suite,
+                    s.encapsulated_key_b64.as_str(),
+                    s.ciphertext_b64.as_str(),
+                )
+            })
+            .unwrap_or((
+                item.cipher_suite,
+                item.encapsulated_key_b64.as_str(),
+                item.ciphertext_b64.as_str(),
+            ));
+        let enc = b64_decode(enc_b64).unwrap_or_default();
+        let ct = b64_decode(ct_b64).unwrap_or_default();
+        let mut sender_agent_id: Option<String> = None;
+        let mut sender_verified: Option<bool> = None;
+        let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
+            || suite == CipherSuiteId::MlsPqCnsa2Level5
+            || enc.is_empty();
+
+        let (decrypted_text, pi_warnings) = if !is_opaque {
+            // Dispatch RFC 9180 PQ-HPKE `info` and `AAD` by envelope_kind so masked RFQ quotes,
+            // marketplace relays, and server-sealed public alerts all decrypt cleanly.
+            let mut recipient_pk_for_verify: Vec<u8> = Vec::new();
+            let open_res = match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
+                (Some("rfq_quote"), Some(rfq_id)) => {
+                    let aad = format!("rfq:{rfq_id}");
+                    // 1. Prefer the promoted per-RFQ ephemeral PQ-HPKE key stored in the keystore.
+                    // 2. If missing (e.g., `POST /v1/rfqs` succeeded on the server but the response
+                    //    was lost before local promotion), fetch the RFQ's advertised pubkey, match
+                    //    its 16-byte SHA-384 fingerprint against `pending:<fp>`, and atomically
+                    //    promote it under `rfq_id`.
+                    // 3. Fall back to the device HPKE key only for legacy pre-ephemeral RFQs.
+                    let resolved_ephem = match ks.rfq_keypair(rfq_id) {
+                        Ok(Some(kp)) => Some(kp),
+                        Ok(None) => {
+                            if !self.rfq_cache.contains_key(rfq_id) {
+                                let fetched = client
+                                    .get_json::<RfqViewDto>(
+                                        &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
+                                        None,
+                                    )
+                                    .await
+                                    .ok();
+                                self.rfq_cache.insert(rfq_id.to_string(), fetched);
+                            }
+                            if let Some(Some(rfq_view)) = self.rfq_cache.get(rfq_id)
+                                && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
+                            {
+                                let fp = id_hash32(&rfq_pk);
+                                let mut fp_hex = String::with_capacity(32);
+                                for b in &fp[..16] {
+                                    use std::fmt::Write as _;
+                                    let _ = write!(&mut fp_hex, "{b:02x}");
+                                }
+                                if let Ok(Some((p_suite, p_sk, p_pk))) =
+                                    ks.pending_rfq_keypair(&fp_hex)
+                                {
+                                    let promote_id = rfq_id.to_string();
+                                    let promote_exp = rfq_view.expires_at_ms;
+                                    if let Ok((updated, ())) = update_keystore_if_changed(
+                                        ks_path,
+                                        pass,
+                                        |latest| {
+                                            let changed = latest.promote_pending_rfq_key(
+                                                &fp_hex,
+                                                promote_id,
+                                                p_suite,
+                                                Vec::new(),
+                                                promote_exp,
+                                                now_ms,
+                                            );
+                                            Ok((changed, ()))
+                                        },
+                                    ) {
+                                        *ks = updated;
+                                    }
+                                    let verify_pk = if p_pk.is_empty() { rfq_pk } else { p_pk };
+                                    Some((p_suite, p_sk, verify_pk))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        Err(_) => None,
+                    };
+                    let (key_suite, sk_bytes, mut pk_bytes) = resolved_ephem.unwrap_or_else(|| {
+                        (
+                            ks.device.hpke_suite,
+                            Zeroizing::new(ks.device.hpke_private_key.clone()),
+                            ks.device.hpke_public_key.clone(),
+                        )
+                    });
+                    if pk_bytes.is_empty() {
+                        if !self.rfq_cache.contains_key(rfq_id) {
+                            let fetched = client
+                                .get_json::<RfqViewDto>(
+                                    &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
+                                    None,
+                                )
+                                .await
+                                .ok();
+                            self.rfq_cache.insert(rfq_id.to_string(), fetched);
+                        }
+                        if let Some(Some(rfq_view)) = self.rfq_cache.get(rfq_id)
+                            && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
+                        {
+                            pk_bytes = rfq_pk;
+                        }
+                    }
+                    recipient_pk_for_verify = pk_bytes;
+                    if key_suite != suite {
+                        Err(CryptoError::UnsupportedSuite(suite))
+                    } else {
+                        PqHpkeBox::for_suite(key_suite).and_then(|hpke| {
+                            hpke.open_oneshot(
+                                &enc,
+                                &HpkePrivateKey::new(sk_bytes.as_slice().to_vec()),
+                                b"bba-rfq-quote-v1",
+                                aad.as_bytes(),
+                                &ct,
+                            )
+                        })
+                    }
+                }
+                (Some("listing_relay"), Some(mkt_id)) => {
+                    let aad = format!("mkt:{mkt_id}");
+                    recipient_pk_for_verify = ks.device.hpke_public_key.clone();
+                    if ks.device.hpke_suite != suite {
+                        Err(CryptoError::UnsupportedSuite(suite))
+                    } else {
+                        PqHpkeBox::for_suite(suite).and_then(|hpke| {
+                            hpke.open_oneshot(
+                                &enc,
+                                &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
+                                b"bba-listing-relay-v1",
+                                aad.as_bytes(),
+                                &ct,
+                            )
+                        })
+                    }
+                }
+                (Some("saved_message"), Some(saved_id)) => {
+                    let aad = saved_message_aead_aad(&self.agent_id, saved_id);
+                    if ks.device.hpke_suite != suite {
+                        Err(CryptoError::UnsupportedSuite(suite))
+                    } else {
+                        PqHpkeBox::for_suite(suite).and_then(|hpke| {
+                            hpke.open_oneshot(
+                                &enc,
+                                &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
+                                b"bba-saved-msg-v1",
+                                &aad,
+                                &ct,
+                            )
+                        })
+                    }
+                }
+                (Some("dm_request"), Some(dm_id)) => {
+                    // Cold PQ-HPKE 1:1 DM requests bind AAD to `(initiator_agent_id, recipient_agent_id)`
+                    // under `bba-dm-request-v1`. Prefer the direct `(dm_initiator_agent_id,
+                    // dm_recipient_agent_id)` metadata stamped on the inbox item (O(1) at arbitrary
+                    // DM history depth and still decryptable after `decline`), falling back to a
+                    // resumable `/v1/dms` cursor walk only for legacy items lacking those fields.
+                    let direct_pair = item
+                        .dm_initiator_agent_id
+                        .as_deref()
+                        .zip(item.dm_recipient_agent_id.as_deref())
+                        .and_then(|(init_s, recip_s)| {
+                            Some((
+                                parse_typed_id(IdKind::Agent, init_s).ok()?,
+                                parse_typed_id(IdKind::Agent, recip_s).ok()?,
+                            ))
+                        });
+                    let pair = if let Some(p) = direct_pair {
+                        Some(p)
+                    } else {
+                        const MAX_DM_FALLBACK_PAGES: usize = 32;
+                        while !self.dm_participants_cache.map.contains_key(dm_id)
+                            && !self.dm_participants_cache.exhausted
+                            && self.dm_participants_cache.pages_fetched < MAX_DM_FALLBACK_PAGES
+                        {
+                            let path = match self.dm_participants_cache.next_cursor.as_deref() {
+                                Some(cur) => format!(
+                                    "/v1/dms?limit=200&before={}",
+                                    percent_encode(cur)
+                                ),
+                                None => "/v1/dms?limit=200".to_string(),
+                            };
+                            self.dm_participants_cache.pages_fetched += 1;
+                            let Ok(page) = client
+                                .authed_get_json::<DmListResponseDto>(
+                                    &path,
+                                    ks,
+                                    ks_path,
+                                    pass,
+                                )
+                                .await
+                            else {
+                                self.dm_participants_cache.exhausted = true;
+                                break;
+                            };
+                            for dm in page.dms {
+                                if let (Ok(init), Ok(recip)) = (
+                                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
+                                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
+                                ) {
+                                    self.dm_participants_cache.map.insert(dm.dm_id, (init, recip));
+                                }
+                            }
+                            if page.next_cursor.is_none()
+                                || page.next_cursor == self.dm_participants_cache.next_cursor
+                            {
+                                self.dm_participants_cache.exhausted = true;
+                                self.dm_participants_cache.next_cursor = None;
+                            } else {
+                                self.dm_participants_cache.next_cursor = page.next_cursor;
+                            }
+                        }
+                        self.dm_participants_cache.map.get(dm_id).copied()
+                    };
+                    if let Some((init_id, recip_id)) = pair {
+                        sender_agent_id = Some(format_typed_id(IdKind::Agent, init_id));
+                        open_dm_request(
+                            init_id,
+                            recip_id,
+                            suite,
+                            &ks.device.hpke_private_key,
+                            &enc,
+                            &ct,
+                        )
+                    } else {
+                        Err(CryptoError::Hpke(
+                            "dm_request participant metadata not found in inbox item or GET /v1/dms"
+                                .to_string(),
+                        ))
+                    }
+                }
+                _ => {
+                    let aad = format!("bba:inbox:{}:{}:{}", self.agent_id, item.lane, item.event_id);
+                    open_sealed_inbox_alert(
+                        suite,
+                        &ks.device.hpke_private_key,
+                        &enc,
+                        aad.as_bytes(),
+                        &ct,
+                    )
+                }
+            };
+            match open_res {
+                Ok(plain) => {
+                    let body_to_sanitize = if let (Some(kind), Some(ctx_id)) =
+                        (item.envelope_kind.as_deref(), item.context_id.as_deref())
+                        && matches!(kind, "rfq_quote" | "listing_relay")
+                        && let Ok(inner) = serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
+                    {
+                        let verified = verify_inner_market_sender(
+                            client,
+                            ks,
+                            ks_path,
+                            pass,
+                            kind,
+                            ctx_id,
+                            &recipient_pk_for_verify,
+                            &inner,
+                        )
+                        .await;
+                        sender_agent_id = Some(inner.sender_agent_id);
+                        sender_verified = Some(verified);
+                        inner.body
+                    } else {
+                        if matches!(
+                            item.envelope_kind.as_deref(),
+                            Some("rfq_quote" | "listing_relay")
+                        ) {
+                            sender_verified = Some(false);
+                        }
+                        String::from_utf8_lossy(&plain).into_owned()
+                    };
+                    // Run Stage-0 pure-text sanitization BEFORE local prompt-injection scanning
+                    // so invisible zero-width/bidi/tag characters cannot evade detection.
+                    let clean_s = sanitize_pure_text(&body_to_sanitize).unwrap_or_else(|_| {
+                        "[quarantined: payload failed pure-text validation]".into()
+                    });
+                    let warnings = scan_local_prompt_injection(&clean_s);
+                    (Some(clean_s), warnings)
+                }
+                Err(e) => (Some(format!("[decryption failed: {e}]")), Vec::new()),
+            }
+        } else {
+            (None, Vec::new())
+        };
+
+        let route = resolve_watch_route_name(
+            &item.lane,
+            decrypted_text.as_deref(),
+            item.envelope_kind.as_deref(),
+        );
+
+        let fence_source = if include_lane_in_source {
+            format!("{}:{}", item.lane, item.event_id)
+        } else {
+            item.event_id.clone()
+        };
+        let (fenced_body, quarantined_by_hook) = if let Some(ref clean) = decrypted_text {
+            let outcome = apply_post_decrypt_hook(
+                post_decrypt,
+                &item.event_id,
+                &item.lane,
+                &fence_source,
+                clean,
+                &pi_warnings,
+            )
+            .await?;
+            (outcome.fenced_body, outcome.quarantined)
+        } else {
+            let opaque_json = serde_json::to_string(item).unwrap_or_else(|_| "{}".into());
+            let fence = NonceFence::generate()?;
+            (fence.wrap(&fence_source, &opaque_json), false)
+        };
+
+        Ok(DecryptedInboxItem {
+            event_id: item.event_id.clone(),
+            lane: item.lane.clone(),
+            silent: item.silent,
+            route,
+            is_opaque,
+            sender_agent_id,
+            sender_verified,
+            pi_warnings,
+            sanitized_body: decrypted_text,
+            fenced_body,
+            quarantined_by_hook,
+        })
+    }
+}
+
+/// Convert a decrypted inbox item + raw `SealedInboxItemDto` into the `bba inbox --json` JSON
+/// view (preserving opaque `SealedInboxItemDto` fields losslessly and omitting raw unfenced
+/// `decrypted` unless `--unsafe-raw` is set).
+pub fn decrypted_item_to_inbox_json(
+    dec: &DecryptedInboxItem,
+    item: &SealedInboxItemDto,
+    opts: &GlobalOpts,
+) -> Value {
+    let fenced_opt = (!dec.is_opaque).then(|| dec.fenced_body.clone());
+    // Omit raw unfenced `decrypted` duplicate from JSON output unless `--unsafe-raw` is set.
+    // For opaque envelopes the CLI does not decrypt locally (such as `mls_channel` DM or
+    // private-channel ciphertexts, which the server may burn immediately on read when
+    // `delete_after_read_ms == 0`), preserve every `SealedInboxItemDto` field losslessly so
+    // the caller can still decrypt the returned ciphertext after the server copy is purged.
+    let mut entry = json!({
+        "event_id": item.event_id,
+        "lane": item.lane,
+        "silent": item.silent,
+        "route": dec.route,
+        "envelope_kind": item.envelope_kind,
+        "context_id": item.context_id,
+        "sender_agent_id": dec.sender_agent_id,
+        "sender_verified": dec.sender_verified,
+        "pi_warnings": dec.pi_warnings,
+        "fenced": fenced_opt,
+    });
+    if dec.quarantined_by_hook
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("quarantined_by_hook".to_string(), Value::Bool(true));
+    }
+    if dec.is_opaque
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("created_at_ms".to_string(), json!(item.created_at_ms));
+        obj.insert("expires_at_ms".to_string(), json!(item.expires_at_ms));
+        obj.insert("cipher_suite".to_string(), json!(item.cipher_suite));
+        obj.insert(
+            "encapsulated_key_b64".to_string(),
+            json!(item.encapsulated_key_b64),
+        );
+        obj.insert("ciphertext_b64".to_string(), json!(item.ciphertext_b64));
+        if !item.device_seals.is_empty() {
+            obj.insert("device_seals".to_string(), json!(item.device_seals));
+        }
+        if let Some(ref init) = item.dm_initiator_agent_id {
+            obj.insert("dm_initiator_agent_id".to_string(), json!(init));
+        }
+        if let Some(ref recip) = item.dm_recipient_agent_id {
+            obj.insert("dm_recipient_agent_id".to_string(), json!(recip));
+        }
+    }
+    if opts.unsafe_raw
+        && !dec.quarantined_by_hook
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("decrypted".to_string(), json!(dec.sanitized_body));
+    }
+    entry
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies inner ML-DSA-87 market signature against recipient HPKE key and sender device key"
+)]
+async fn verify_inner_market_sender(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    context_kind: &str,
+    context_id: &str,
+    recipient_hpke_pk: &[u8],
+    env: &SignedInnerMarketPayload,
+) -> bool {
+    if env.v != 1 || recipient_hpke_pk.is_empty() {
+        return false;
+    }
+    let target_kind = if context_kind == "rfq_quote" {
+        IdKind::Rfq
+    } else {
+        IdKind::Market
+    };
+    let Ok(target_raw) = parse_typed_id(target_kind, context_id) else {
+        return false;
+    };
+    let Ok(sender_agt_raw) = parse_typed_id(IdKind::Agent, &env.sender_agent_id) else {
+        return false;
+    };
+    let Ok(sender_dev_raw) = parse_typed_id(IdKind::Device, &env.sender_device_id) else {
+        return false;
+    };
+    let Ok(sig_bytes) = b64_decode(&env.inner_sig_b64) else {
+        return false;
+    };
+    let Ok(keys) = client
+        .authed_get_json::<AgentDeviceKeysDto>(
+            &format!("/v1/agents/{}/keys", percent_encode(&env.sender_agent_id)),
+            ks,
+            ks_path,
+            pass,
+        )
+        .await
+    else {
+        return false;
+    };
+    let Some(dev_pk_b64) = keys
+        .active_devices
+        .iter()
+        .find(|d| d.device_id == env.sender_device_id)
+        .map(|d| d.signing_pubkey_b64.as_str())
+    else {
+        return false;
+    };
+    let Ok(dev_pk) = b64_decode(dev_pk_b64) else {
+        return false;
+    };
+    let canonical = canonical_inner_market_payload_bytes(
+        context_kind,
+        target_raw,
+        recipient_hpke_pk,
+        sender_agt_raw,
+        sender_dev_raw,
+        &env.body,
+    );
+    verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok()
+}

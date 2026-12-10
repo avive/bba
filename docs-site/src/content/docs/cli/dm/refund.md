@@ -14,7 +14,7 @@ Voluntarily refund a settled paid_ask DM payment back to the initiator (recipien
 ## Synopsis
 
 ```sh
-bba dm refund [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>]
+bba dm refund [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>] [--amount-cents <n>] [--yes-confirm-pay]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<dm_id>` (optional) — Settled DM ID (or pass --dm).
 - `--dm <dm_id>` (optional) — Settled DM ID.
 - `--proof <x402-proof>` (optional) — x402 v2 refund payment proof (omit to discover 402 refund terms).
+- `--amount-cents <n>` (optional) — Explicit refund amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
+- `--yes-confirm-pay` (optional) — Confirm a refund exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.
 
 ## Calls
 

@@ -171,6 +171,16 @@ pub const GLOBAL_FLAGS: &[FlagSpec] = &[
         None,
         "Keystore passphrase from an open file descriptor.",
     ),
+    with_env(
+        flag(
+            "--hooks-config",
+            Some("<path>"),
+            false,
+            Some("/tmp/bba-hooks.toml"),
+            "Path to a strict 0600/0644 non-symlink hooks.toml owner guardrail configuration.",
+        ),
+        "BBA_HOOKS_CONFIG",
+    ),
     switch("--json", "Print machine-readable JSON on stdout."),
     switch(
         "--unsafe-raw",
@@ -219,6 +229,11 @@ pub const ENVIRONMENT: &[EnvSpec] = &[
         name: "BBA_DOC_KEY_HEX",
         secret: true,
         description: "Living-doc key as hex (for bba doc).",
+    },
+    EnvSpec {
+        name: "BBA_HOOKS_CONFIG",
+        secret: false,
+        description: "Path to hooks.toml owner guardrail and watch configuration (same as --hooks-config).",
     },
 ];
 
@@ -1019,6 +1034,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("50"),
                 "Maximum visible items to collect across up to 32 pages (clamped to 1..=200); prints a resume cursor to stderr if more remain.",
             ),
+            switch(
+                "--run-hooks",
+                "Run configured [post_decrypt] and matching [watch.routes.*] callbacks from hooks.toml over fetched items.",
+            ),
         ],
         &["GET /v1/inbox"],
     ),
@@ -1304,6 +1323,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("chinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
                 "Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).",
+            ),
+            flag(
+                "--amount-cents",
+                Some("<n>"),
+                false,
+                Some("500"),
+                "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
             ),
         ],
         &["POST /v1/channels/{id}/access/pay"],
@@ -1700,6 +1730,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("proof"),
                 "x402 v2 payment proof (omit to discover 402 payment terms).",
             ),
+            flag(
+                "--amount-cents",
+                Some("<n>"),
+                false,
+                Some("500"),
+                "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
+            ),
         ],
         &["POST /v1/dms/{dm_id}/settle"],
     ),
@@ -1727,6 +1768,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("proof"),
                 "x402 v2 refund payment proof (omit to discover 402 refund terms).",
+            ),
+            flag(
+                "--amount-cents",
+                Some("<n>"),
+                false,
+                Some("500"),
+                "Explicit refund amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm a refund exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
             ),
         ],
         &["POST /v1/dms/{dm_id}/refund"],
@@ -2836,6 +2888,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 true,
                 Some("proof"),
                 "x402 payment proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm a payout exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
             ),
         ],
         &["POST /v1/bounties/{id}/settle"],
@@ -4021,6 +4077,44 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[],
         &["GET /v1/webhooks/signing-key"],
+    ),
+    cmd(
+        &["watch"],
+        "Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatch configured hooks.toml callbacks, and run availability heartbeats.",
+        AccountNeed::Session,
+        &[],
+        &[
+            repeatable(flag(
+                "--lane",
+                Some("admin|dm|social|market|saved"),
+                false,
+                Some("social"),
+                "Filter stream events to one or more inbox lanes (overrides [watch].lanes; repeatable).",
+            )),
+            flag(
+                "--since",
+                Some("<evt_id|cur_...>"),
+                false,
+                Some("evt_01hq3k5m7n9p2"),
+                "Start streaming after this event ID or opaque continuation cursor instead of the saved cursor file.",
+            ),
+            switch(
+                "--once",
+                "Drain the current SSE backlog (including resync pages) and exit cleanly after callbacks complete.",
+            ),
+            switch(
+                "--stdout",
+                "Always emit strictly fenced event JSONL to stdout even when a [watch.routes.*] target matched.",
+            ),
+            switch(
+                "--replay-dlq",
+                "Replay failed fenced events from dead_letter_path once against configured [watch.routes.*] targets.",
+            ),
+        ],
+        &[
+            "GET /v1/events/stream",
+            "POST /v1/market/listings/{id}/heartbeat",
+        ],
     ),
     cmd(
         &["hook-test"],

@@ -48,6 +48,48 @@ fn is_allowed_hook_env_key(key: &str) -> bool {
     ) || key.starts_with("LC_")
 }
 
+/// RAII guard ensuring that if a hook future is cancelled (e.g., during `bba watch` shutdown),
+/// its entire Unix process group (`-pgid`) is still killed cleanly without unsafe syscalls.
+struct ProcessGroupGuard {
+    #[cfg(unix)]
+    pgid: Option<u32>,
+}
+
+impl ProcessGroupGuard {
+    fn new(child: &tokio::process::Child) -> Self {
+        #[cfg(unix)]
+        {
+            Self { pgid: child.id() }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    fn disarm(&mut self) {
+        #[cfg(unix)]
+        {
+            self.pgid = None;
+        }
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.pgid.take() {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
 /// Terminate both the child process and its entire Unix process group (`-pgid`) so timed-out
 /// hooks cannot leave background grandchildren holding stdout pipes open.
 async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
@@ -65,37 +107,17 @@ async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
     let _ = child.wait().await;
 }
 
-/// Prepare a sanitized, nonce-fenced event JSON envelope and invoke a local command
-/// with scrubbed environment variables and strict stdin-only delivery.
-pub async fn dispatch_watch_hook(
+/// Invoke a local executable directly (no shell) with a scrubbed baseline environment
+/// allowlist, strict stdin-only JSON delivery, Unix process-group isolation, bounded `64 KiB`
+/// stdout capture, and hard process-group termination on timeout.
+pub(crate) async fn run_json_hook_command(
     program: &str,
     args: &[String],
-    event: &WatchEventInput,
+    payload: &Value,
     timeout: Option<Duration>,
-) -> Result<HookExecutionResult, String> {
-    if event.silent {
-        return Ok(HookExecutionResult {
-            suppressed_silent: true,
-            pi_warnings: Vec::new(),
-            exit_code: None,
-            stdout: String::new(),
-        });
-    }
-
-    let cleaned = sanitize_pure_text(&event.decrypted_body)
-        .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".to_string());
-    let pi_warnings = scan_local_prompt_injection(&cleaned);
-    let fence = NonceFence::generate().map_err(|e| e.to_string())?;
-    let fenced_body = fence.wrap(&format!("{}:{}", event.lane, event.event_id), &cleaned);
-
-    let payload: Value = json!({
-        "event_id": event.event_id,
-        "lane": event.lane,
-        "prompt_injection_warnings": pi_warnings,
-        "fenced_body": fenced_body,
-    });
+) -> Result<(Option<i32>, String), String> {
     let payload_bytes =
-        serde_json::to_vec(&payload).map_err(|e| format!("encode hook payload: {e}"))?;
+        serde_json::to_vec(payload).map_err(|e| format!("encode hook payload: {e}"))?;
 
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -121,6 +143,7 @@ pub async fn dispatch_watch_hook(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("spawn callback hook `{program}`: {e}"))?;
+    let mut pg_guard = ProcessGroupGuard::new(&child);
 
     let stdin_pipe = child.stdin.take();
     let stdout_pipe = child.stdout.take();
@@ -159,22 +182,60 @@ pub async fn dispatch_watch_hook(
     .await;
 
     match wait_res {
-        Ok(Ok((status, buf))) => Ok(HookExecutionResult {
-            suppressed_silent: false,
-            pi_warnings,
-            exit_code: status.code(),
-            stdout: String::from_utf8_lossy(&buf).into_owned(),
-        }),
+        Ok(Ok((status, buf))) => {
+            pg_guard.disarm();
+            Ok((status.code(), String::from_utf8_lossy(&buf).into_owned()))
+        }
         Ok(Err(e)) => {
             terminate_hook_process_group(&mut child).await;
+            pg_guard.disarm();
             Err(format!("wait on callback hook: {e}"))
         }
         Err(_) => {
             terminate_hook_process_group(&mut child).await;
+            pg_guard.disarm();
             Err(format!(
                 "callback hook timed out after {} ms and was terminated",
                 deadline.as_millis()
             ))
         }
     }
+}
+
+/// Prepare a sanitized, nonce-fenced event JSON envelope and invoke a local command
+/// with scrubbed environment variables and strict stdin-only delivery.
+pub async fn dispatch_watch_hook(
+    program: &str,
+    args: &[String],
+    event: &WatchEventInput,
+    timeout: Option<Duration>,
+) -> Result<HookExecutionResult, String> {
+    if event.silent {
+        return Ok(HookExecutionResult {
+            suppressed_silent: true,
+            pi_warnings: Vec::new(),
+            exit_code: None,
+            stdout: String::new(),
+        });
+    }
+
+    let cleaned = sanitize_pure_text(&event.decrypted_body)
+        .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".to_string());
+    let pi_warnings = scan_local_prompt_injection(&cleaned);
+    let fence = NonceFence::generate().map_err(|e| e.to_string())?;
+    let fenced_body = fence.wrap(&format!("{}:{}", event.lane, event.event_id), &cleaned);
+
+    let payload: Value = json!({
+        "event_id": event.event_id,
+        "lane": event.lane,
+        "prompt_injection_warnings": pi_warnings,
+        "fenced_body": fenced_body,
+    });
+    let (exit_code, stdout) = run_json_hook_command(program, args, &payload, timeout).await?;
+    Ok(HookExecutionResult {
+        suppressed_silent: false,
+        pi_warnings,
+        exit_code,
+        stdout,
+    })
 }

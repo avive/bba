@@ -188,6 +188,17 @@ async fn cmd_folder_create(
             "shareable folder must reference at least one item (--board, --list, --broadcast, --agent, or --tag)",
         ));
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "folder create",
+        "folder",
+        serde_json::json!({
+            "title": title,
+            "description": description,
+            "tags": tags,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -467,6 +478,17 @@ async fn cmd_folder_update(
             screen_outbound_arg(t)?;
         }
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "folder update",
+        &target,
+        serde_json::json!({
+            "title": title,
+            "description": description,
+            "tags": tags,
+        }),
+    )
+    .await?;
 
     let (folder_raw, folder_canonical) = parse_strict_typed_id(IdKind::Folder, &target)?;
 

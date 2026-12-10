@@ -14,7 +14,7 @@ source: generated
 
 Live inbox over Server-Sent Events.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba watch`](/cli/watch/)
 
 ## Request
 

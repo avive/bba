@@ -224,6 +224,18 @@ async fn cmd_market_post(
         scan_outbound_dlp(&clean_tag)?;
         clean_tags.push(clean_tag);
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "market post",
+        &format!("{section:?}"),
+        json!({
+            "title": clean_title,
+            "body": clean_body,
+            "tags": clean_tags,
+            "location_label": clean_location,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -755,6 +767,16 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let clean_region = sanitize_and_dlp_opt_place(region)?;
             let clean_city = sanitize_and_dlp_opt_place(city)?;
             let clean_neighborhood = sanitize_and_dlp_opt_place(neighborhood)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "rfq post",
+                &format!("{section:?}"),
+                json!({
+                    "title": title,
+                    "body": body,
+                }),
+            )
+            .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let rfq_suite = suite_override.unwrap_or(ks.device.hpke_suite);
@@ -1398,6 +1420,16 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let clean_criteria =
                 sanitize_pure_text(&criteria.ok_or_else(|| bad_input("--criteria required"))?)?;
             scan_outbound_dlp(&clean_criteria)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "bounty create",
+                &target_id,
+                json!({
+                    "acceptance_criteria": clean_criteria,
+                    "amount_cents": amount_cents,
+                }),
+            )
+            .await?;
             let (surface, target_raw) = if target_id.starts_with("mkt_") {
                 (
                     BountySurface::MarketLocalVerify,
@@ -1472,6 +1504,13 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let clean_note =
                 sanitize_pure_text(&note.ok_or_else(|| bad_input("--note required"))?)?;
             scan_outbound_dlp(&clean_note)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "bounty clarify",
+                &bid,
+                json!({ "note": clean_note }),
+            )
+            .await?;
             let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let pass = require_passphrase(opts)?;
@@ -1511,6 +1550,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let mut recipient: Option<String> = None;
             let mut amount_cents: u64 = 0;
             let mut proof: Option<String> = None;
+            let mut yes_confirm_pay = false;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -1522,6 +1562,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Long("recipient") => recipient = Some(next_str(parser)?),
                     Long("amount-cents") => amount_cents = next_parse(parser)?,
                     Long("proof") => proof = Some(next_str(parser)?),
+                    Long("yes-confirm-pay") => yes_confirm_pay = true,
                     other => {
                         return Err(bad_input(format!(
                             "unexpected option to bounty settle: {other:?}"
@@ -1534,6 +1575,20 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let payment_proof = proof.ok_or_else(|| bad_input("--proof <x402-proof> required"))?;
             let bid_raw = parse_typed_id(IdKind::Bounty, &bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+            let (_proof_cents, proof_asset, proof_pay_to) =
+                crate::hooks_runtime::extract_x402_proof_details(&payment_proof);
+            let pre_pay_receipt = crate::hooks_runtime::check_pre_pay_guardrail(
+                opts,
+                "bounty settle",
+                &bid,
+                Some(amount_cents),
+                proof_asset.as_deref().unwrap_or("USDC-BASE"),
+                proof_pay_to.as_deref().unwrap_or(&rec),
+                yes_confirm_pay,
+            )
+            .await?;
+
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::new(&opts.server_url);
@@ -1550,8 +1605,8 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 .map_err(keystore_err)?
                 .sign_bytes(&sign_bytes)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let view: BountyViewDto = client
-                .authed_post_json(
+            let (view, resp_headers): (BountyViewDto, _) = client
+                .authed_post_json_with_headers_and_response(
                     &format!("/v1/bounties/{}/settle", percent_encode(&bid)),
                     &SettleBountyDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -1559,15 +1614,37 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         recipient_agent_id: rec,
                         amount_cents,
                         asset: "USDC-BASE".into(),
-                        payment_proof,
+                        payment_proof: payment_proof.clone(),
                         signature_b64: b64_encode(&sig),
                     },
+                    &[],
                     &mut ks,
                     &opts.keystore_path,
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            let mut out = serde_json::to_value(&view).unwrap_or_else(|_| json!({}));
+            let pr_hdr = resp_headers
+                .get("payment-response")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(ref receipt) = pre_pay_receipt {
+                let tx_hash =
+                    crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, &payment_proof);
+                receipt.record_confirmed_tx(&tx_hash)?;
+            }
+            if let Some(pr) = pr_hdr
+                && let Some(obj) = out.as_object_mut()
+            {
+                obj.insert("payment_response".into(), Value::String(pr.to_string()));
+                if let Ok(raw) = bba_proto::b64_decode(pr)
+                    && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                {
+                    obj.insert("payment_response_decoded".into(), decoded);
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
             Ok(())
         }
         other => Err(bad_input(format!("unknown bounty action `{other}`"))),

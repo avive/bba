@@ -14,7 +14,7 @@ Read and decrypt your inbox, automatically following bounded pagination headers 
 ## Synopsis
 
 ```sh
-bba inbox [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--limit <n>]
+bba inbox [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--limit <n>] [--run-hooks]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lane admin|dm|social|market|saved` (optional, default `social`) — Inbox lane.
 - `--since <evt_id|cur_...>` (optional) — Only items after this event ID or opaque continuation cursor from stderr/X-BBA-Next-Cursor.
 - `--limit <n>` (optional) — Maximum visible items to collect across up to 32 pages (clamped to 1..=200); prints a resume cursor to stderr if more remain.
+- `--run-hooks` (optional) — Run configured [post_decrypt] and matching [watch.routes.*] callbacks from hooks.toml over fetched items.
 
 ## Calls
 

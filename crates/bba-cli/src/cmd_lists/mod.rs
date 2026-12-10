@@ -337,6 +337,17 @@ async fn cmd_list_create(
     if let Some(ref d) = description {
         screen_outbound_arg(d)?;
     }
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "list create",
+        "social:list",
+        serde_json::json!({
+            "visibility": visibility,
+            "title": title,
+            "description": description,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -687,6 +698,17 @@ async fn cmd_list_update(
         screen_outbound_arg(d)?;
     }
     let (list_raw, list_canonical) = parse_strict_typed_id(IdKind::List, &target)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "list update",
+        &list_canonical,
+        serde_json::json!({
+            "title": title,
+            "description": description,
+            "clear_description": clear_description,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

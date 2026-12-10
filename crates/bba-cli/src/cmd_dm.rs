@@ -94,6 +94,13 @@ async fn cmd_dm_request(
     let raw_body = body.ok_or_else(|| bad_input("--body <text> required"))?;
     let clean_body = sanitize_pure_text(&raw_body)?;
     scan_outbound_dlp(&clean_body)?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "dm request",
+        &to,
+        json!({ "body": clean_body }),
+    )
+    .await?;
 
     let clean_asset = match asset {
         Some(raw) => {
@@ -436,6 +443,8 @@ async fn cmd_dm_payment(
     let label = if is_refund { "refund" } else { "settle" };
     let mut dm_id_str: Option<String> = None;
     let mut proof: Option<String> = None;
+    let mut amount_cents_override: Option<u64> = None;
+    let mut yes_confirm_pay = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -445,6 +454,8 @@ async fn cmd_dm_payment(
         match arg {
             Long("dm") | Long("id") => dm_id_str = Some(next_str(parser)?),
             Long("proof") => proof = Some(next_str(parser)?),
+            Long("amount-cents") => amount_cents_override = Some(crate::next_parse(parser)?),
+            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Value(v) if dm_id_str.is_none() => dm_id_str = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -453,11 +464,31 @@ async fn cmd_dm_payment(
             }
         }
     }
-    let dm_id_str = dm_id_str
-        .ok_or_else(|| bad_input(format!("usage: bba dm {label} <dm_id> [--proof <x402-proof>]")))?;
+    let dm_id_str = dm_id_str.ok_or_else(|| {
+        bad_input(format!(
+            "usage: bba dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>] [--yes-confirm-pay]"
+        ))
+    })?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
+
+    let pre_pay_receipt = if !effective_proof.is_empty() {
+        let (proof_cents, proof_asset, proof_pay_to) =
+            crate::hooks_runtime::extract_x402_proof_details(effective_proof);
+        crate::hooks_runtime::check_pre_pay_guardrail(
+            opts,
+            &format!("dm {label}"),
+            &dm_id_str,
+            amount_cents_override.or(proof_cents),
+            proof_asset.as_deref().unwrap_or("USDC-BASE"),
+            proof_pay_to.as_deref().unwrap_or(&dm_id_str),
+            yes_confirm_pay,
+        )
+        .await?
+    } else {
+        None
+    };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -506,11 +537,17 @@ async fn cmd_dm_payment(
         )
         .await?;
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
-    if let Some(pr) = resp_headers
+    let pr_hdr = resp_headers
         .get("payment-response")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty());
+    if let Some(ref receipt) = pre_pay_receipt {
+        let tx_hash =
+            crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
+        receipt.record_confirmed_tx(&tx_hash)?;
+    }
+    if let Some(pr) = pr_hdr
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("payment_response".into(), Value::String(pr.to_string()));
