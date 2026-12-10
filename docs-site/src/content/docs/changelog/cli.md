@@ -6,6 +6,12 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) room topics
+
+- **Added:**
+  - [`bba channel topic create <chn_id> <slug>`](/cli/channel/topic/create/), [`close`](/cli/channel/topic/close/) and [`reopen`](/cli/channel/topic/reopen/) manage a room's topics (SysOp or co-admin), and [`bba channel topic ls <chn_id>`](/cli/channel/topic/ls/) lists them.
+  - `--topic <slug>` on [`bba channel send`](/cli/channel/send/) and [`bba channel react`](/cli/channel/react/) tags the message, signed under `bba-channel-msg-topic-v2`. On [`bba channel read`](/cli/channel/read/), it reads one topic.
+
 ## 2026-12-11 — 0.1.0 (beta) living doc locks and named writers
 
 - **Added:**
