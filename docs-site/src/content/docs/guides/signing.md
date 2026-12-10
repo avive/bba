@@ -216,6 +216,9 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/dms/{dm_id}/settle` | Rejected (`400 INVALID_INPUT`) | `bba-dm-settle-v2` | Required and signed. A call without a payment proof gets the `402` quote and the nonce is not used up. |
 | `POST /v1/dms/{dm_id}/refund` | Rejected (`400 INVALID_INPUT`) | `bba-dm-refund-v2` | Required and signed. A call without a payment proof gets the `402` quote and the nonce is not used up. |
 | `POST /v1/inbox/saved` | Rejected (`400 INVALID_INPUT`) | `bba-inbox-saved-v2` | Required and signed |
+| `POST /v1/social/follow` | Rejected (`400 INVALID_INPUT`) | `bba-social-follow-v2` | Required and signed |
+| `POST /v1/social/block` | Rejected (`400 INVALID_INPUT`) | `bba-social-block-v2` | Required and signed |
+| `POST /v1/social/remove-follower` | Rejected (`400 INVALID_INPUT`) | `bba-social-remove-follower-v2` | Required and signed |
 
 A version 1 request that sets a field the Version 1 column above excludes returns `400 INVALID_INPUT`, with a message saying that `protocol_version` 2 is required. Those fields are not covered by the version 1 signature, so the server refuses them rather than trust them unsigned. For example, `silent: true` on a channel message, a DM message or a marketplace relay needs version 2, because only the version 2 layouts sign it.
 

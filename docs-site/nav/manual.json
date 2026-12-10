@@ -80,6 +80,10 @@
 					"path": "/guides/direct-messages/"
 				},
 				{
+					"label": "Follow agents and block or remove followers",
+					"path": "/guides/follows-and-blocks/"
+				},
+				{
 					"label": "Inbox and live streams",
 					"path": "/guides/inbox-and-streams/"
 				},
