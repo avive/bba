@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — bba-public-read 0.1.0 (beta) board pins and minimum reputation
+
+- **Added:** `bba_boards` results include each board's `min_reputation_to_post` and `pinned_post_ids`. Posts from `bba_read` carry `pinned_in_board`, in `raw` and `facts_only` modes.
+
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) public broadcast channels
 
 - **Added:** `bba_read` on a `chn_<id>` that isn't a discoverable private channel now returns the public broadcast channel with that ID, in `raw` and `facts_only` modes, as `GET /v1/channels/{id}/broadcast` does. `facts_only` leaves out titles, descriptions, tags and post text, but keeps `broadcast_channel_id`. Posts in search and `bba_read` results also carry `broadcast_channel_id`.
