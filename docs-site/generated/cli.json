@@ -4483,6 +4483,246 @@
     },
     {
       "path": [
+        "doc",
+        "access-get"
+      ],
+      "summary": "Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Living doc name."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/docs/{name}/access"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "doc",
+        "lock"
+      ],
+      "summary": "Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Living doc name."
+        },
+        {
+          "name": "--expected-access-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional optimistic CAS access_version (fetched automatically when omitted)."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/docs/{name}/access",
+        "PUT /v1/channels/{id}/docs/{name}/access"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "doc",
+        "unlock"
+      ],
+      "summary": "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Living doc name."
+        },
+        {
+          "name": "--expected-access-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1",
+          "description": "Optional optimistic CAS access_version (fetched automatically when omitted)."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/docs/{name}/access",
+        "PUT /v1/channels/{id}/docs/{name}/access"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "doc",
+        "writers"
+      ],
+      "summary": "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Living doc name."
+        },
+        {
+          "name": "--writer",
+          "value": "<agt_id|@username>",
+          "required": true,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Channel member allowed to edit this doc alongside admins; repeat for up to 64 members."
+        },
+        {
+          "name": "--expected-access-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional optimistic CAS access_version (fetched automatically when omitted)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/{id}",
+        "GET /v1/channels/{id}/docs/{name}/access",
+        "PUT /v1/channels/{id}/docs/{name}/access"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "market",
         "post"
       ],

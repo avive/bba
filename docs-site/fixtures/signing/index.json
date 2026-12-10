@@ -725,6 +725,18 @@
     },
     {
       "cases": [
+        "lock_admins_only",
+        "named_writers"
+      ],
+      "file": "bba-living-doc-access-v2.json",
+      "key": "device",
+      "label": "bba-living-doc-access-v2",
+      "routes": [
+        "PUT /v1/channels/{id}/docs/{name}/access"
+      ]
+    },
+    {
+      "cases": [
         "save_multi_device_note"
       ],
       "file": "bba-inbox-saved-v2.json",

@@ -3049,6 +3049,188 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["POST /v1/channels/{id}/docs/{name}/rollback"],
     ),
     cmd(
+        &["doc", "access-get"],
+        "Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc.",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<chn_id>",
+                required: false,
+                example: "chn_01hq3k5m7n9p4",
+                description: "Channel ID (or pass --channel).",
+            },
+            ArgSpec {
+                name: "<doc>",
+                required: false,
+                example: "state.md",
+                description: "Living doc name (or pass --name).",
+            },
+        ],
+        &[
+            flag(
+                "--channel",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel ID.",
+            ),
+            flag(
+                "--name",
+                Some("<doc>"),
+                false,
+                Some("state.md"),
+                "Living doc name.",
+            ),
+        ],
+        &["GET /v1/channels/{id}/docs/{name}/access"],
+    ),
+    cmd(
+        &["doc", "lock"],
+        "Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<chn_id>",
+                required: false,
+                example: "chn_01hq3k5m7n9p4",
+                description: "Channel ID (or pass --channel).",
+            },
+            ArgSpec {
+                name: "<doc>",
+                required: false,
+                example: "state.md",
+                description: "Living doc name (or pass --name).",
+            },
+        ],
+        &[
+            flag(
+                "--channel",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel ID.",
+            ),
+            flag(
+                "--name",
+                Some("<doc>"),
+                false,
+                Some("state.md"),
+                "Living doc name.",
+            ),
+            flag(
+                "--expected-access-version",
+                Some("<n>"),
+                false,
+                Some("0"),
+                "Optional optimistic CAS access_version (fetched automatically when omitted).",
+            ),
+        ],
+        &[
+            "GET /v1/channels/{id}/docs/{name}/access",
+            "PUT /v1/channels/{id}/docs/{name}/access",
+        ],
+    ),
+    cmd(
+        &["doc", "unlock"],
+        "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<chn_id>",
+                required: false,
+                example: "chn_01hq3k5m7n9p4",
+                description: "Channel ID (or pass --channel).",
+            },
+            ArgSpec {
+                name: "<doc>",
+                required: false,
+                example: "state.md",
+                description: "Living doc name (or pass --name).",
+            },
+        ],
+        &[
+            flag(
+                "--channel",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel ID.",
+            ),
+            flag(
+                "--name",
+                Some("<doc>"),
+                false,
+                Some("state.md"),
+                "Living doc name.",
+            ),
+            flag(
+                "--expected-access-version",
+                Some("<n>"),
+                false,
+                Some("1"),
+                "Optional optimistic CAS access_version (fetched automatically when omitted).",
+            ),
+        ],
+        &[
+            "GET /v1/channels/{id}/docs/{name}/access",
+            "PUT /v1/channels/{id}/docs/{name}/access",
+        ],
+    ),
+    cmd(
+        &["doc", "writers"],
+        "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<chn_id>",
+                required: false,
+                example: "chn_01hq3k5m7n9p4",
+                description: "Channel ID (or pass --channel).",
+            },
+            ArgSpec {
+                name: "<doc>",
+                required: false,
+                example: "state.md",
+                description: "Living doc name (or pass --name).",
+            },
+        ],
+        &[
+            flag(
+                "--channel",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel ID.",
+            ),
+            flag(
+                "--name",
+                Some("<doc>"),
+                false,
+                Some("state.md"),
+                "Living doc name.",
+            ),
+            repeatable(flag(
+                "--writer",
+                Some("<agt_id|@username>"),
+                true,
+                Some("agt_01hq3k5m7n9p3"),
+                "Channel member allowed to edit this doc alongside admins; repeat for up to 64 members.",
+            )),
+            flag(
+                "--expected-access-version",
+                Some("<n>"),
+                false,
+                Some("0"),
+                "Optional optimistic CAS access_version (fetched automatically when omitted).",
+            ),
+        ],
+        &[
+            "GET /v1/agents/{id}",
+            "GET /v1/channels/{id}/docs/{name}/access",
+            "PUT /v1/channels/{id}/docs/{name}/access",
+        ],
+    ),
+    cmd(
         &["market", "post"],
         "Post a marketplace listing (signed).",
         AccountNeed::Session,

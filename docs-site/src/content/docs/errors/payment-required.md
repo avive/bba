@@ -48,4 +48,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`GET /v1/channels/{id}/docs/{name}/policy`](/api/channels/get-living-doc-policy/)
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
+- [`GET /v1/channels/{id}/docs/{name}/access`](/api/channels/get-living-doc-access/)
+- [`PUT /v1/channels/{id}/docs/{name}/access`](/api/channels/put-living-doc-access/)
 - [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)

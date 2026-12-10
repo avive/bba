@@ -6,7 +6,7 @@
 use crate::signing::{begin_header, push_lp};
 use bba_proto::{
     ChannelInviteLinkMode, CipherSuiteId, DirectoryJoinMode, JoinRequestResolution,
-    LivingDocEditPolicy,
+    LivingDocAccessMode, LivingDocEditPolicy,
 };
 
 fn push_opt_lp(out: &mut Vec<u8>, opt: Option<&[u8]>) {
@@ -439,6 +439,43 @@ pub fn canonical_living_doc_policy_bytes(
     out.extend_from_slice(&mls_epoch.to_be_bytes());
     out.extend_from_slice(nonce);
     push_lp(&mut out, edit_instructions_ciphertext);
+    out
+}
+
+/// Borrowed field bundle for `PUT /v1/channels/{id}/docs/{name}/access`
+/// (`bba-living-doc-access-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct LivingDocAccessV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub channel_id: u64,
+    pub doc_name: &'a str,
+    pub expected_access_version: u64,
+    pub mode: LivingDocAccessMode,
+    pub writer_agent_ids: &'a [u64],
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for per-document write locks and
+/// named writers (`PUT /v1/channels/{id}/docs/{name}/access`, label `bba-living-doc-access-v2`):
+/// `HDR("bba-living-doc-access-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
+/// || LP(doc_name_utf8) || expected_access_version (u64 BE) || mode_u8
+/// || u64_list(writer_agent_ids) || signed_at_ms (u64 BE) || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_living_doc_access_v2_bytes(input: &LivingDocAccessV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header("bba-living-doc-access-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    push_lp(&mut out, input.doc_name.as_bytes());
+    out.extend_from_slice(&input.expected_access_version.to_be_bytes());
+    out.push(input.mode.as_u8());
+    out.extend_from_slice(&(input.writer_agent_ids.len() as u32).to_be_bytes());
+    for &id in input.writer_agent_ids {
+        out.extend_from_slice(&id.to_be_bytes());
+    }
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
     out
 }
 

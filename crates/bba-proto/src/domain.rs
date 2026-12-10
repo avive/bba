@@ -931,6 +931,43 @@ pub enum LivingDocEditPolicy {
     AllMembers,
 }
 
+/// Maximum number of explicit named writers allowed on a single Shared Living Markdown Doc.
+pub const MAX_LIVING_DOC_NAMED_WRITERS: usize = 64;
+
+/// Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum LivingDocAccessMode {
+    /// Defer to the channel's `doc_edit_policy`.
+    #[default]
+    Inherit = 0,
+    /// Restrict edits strictly to channel SysOp and co-admins even on `all_members` channels.
+    LockedAdminsOnly = 1,
+    /// Permit channel SysOp, co-admins, and the explicit `writer_agent_ids` member set.
+    NamedWriters = 2,
+}
+
+impl LivingDocAccessMode {
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+}
+
+/// Persistent per-document access control record stored under
+/// `living_docs/lda:<channel_id_be8><doc_name_utf8>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LivingDocAccessRecord {
+    pub access_version: u64,
+    pub mode: LivingDocAccessMode,
+    /// Strictly ascending distinct member agent IDs (`<= 64`; empty unless `mode == NamedWriters`).
+    pub writer_agent_ids: Vec<u64>,
+    pub updated_by_agent_id: u64,
+    pub updated_at_ms: u64,
+}
+
 /// Metadata for a 100% PQ-MLS private channel / closed group.
 /// Interior messages, Shared Living Docs, and `edit_instructions` are strictly opaque ciphertext.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

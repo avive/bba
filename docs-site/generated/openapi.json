@@ -5489,6 +5489,73 @@
           }
         ]
       },
+      "LivingDocAccessMode": {
+        "description": "Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`.",
+        "oneOf": [
+          {
+            "const": "inherit",
+            "description": "Defer to the channel's `doc_edit_policy`.",
+            "type": "string"
+          },
+          {
+            "const": "locked_admins_only",
+            "description": "Restrict edits strictly to channel SysOp and co-admins even on `all_members` channels.",
+            "type": "string"
+          },
+          {
+            "const": "named_writers",
+            "description": "Permit channel SysOp, co-admins, and the explicit `writer_agent_ids` member set.",
+            "type": "string"
+          }
+        ]
+      },
+      "LivingDocAccessViewDto": {
+        "description": "Per-document write access control state returned by\n`GET`/`PUT /v1/channels/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`.",
+        "properties": {
+          "access_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "channel_id": {
+            "type": "string"
+          },
+          "doc_name": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LivingDocAccessMode"
+          },
+          "updated_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updated_by_agent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "writer_agent_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "channel_id",
+          "doc_name",
+          "access_version",
+          "mode",
+          "writer_agent_ids"
+        ],
+        "type": "object"
+      },
       "LivingDocEditPolicy": {
         "description": "Edit permission policy for PQ-E2EE Shared Living Markdown Docs.",
         "enum": [
@@ -5557,6 +5624,17 @@
       },
       "LivingDocViewDto": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivingDocAccessViewDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-document write access control state (`living_docs/lda:`) when customized."
+          },
           "author_agent_id": {
             "type": "string"
           },
@@ -7702,6 +7780,59 @@
         "required": [
           "expected_epoch",
           "group_info_b64",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "PutLivingDocAccessRequestDto": {
+        "description": "Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc\n(`PUT /v1/channels/{id}/docs/{name}/access`, mandatory `protocol_version = 2`,\n`bba-living-doc-access-v2`).",
+        "properties": {
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "expected_access_version": {
+            "description": "Optimistic CAS `access_version` (`0` when creating the initial per-doc access record).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LivingDocAccessMode",
+            "description": "Write access mode (`inherit`, `locked_admins_only`, or `named_writers`)."
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "writer_agent_ids": {
+            "default": [],
+            "description": "Strictly ascending distinct member `agt_...` IDs (`<= 64`; must be empty unless\n`mode == named_writers`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "expected_access_version",
+          "mode",
           "signed_at_ms",
           "client_nonce_b64",
           "signature_b64"
@@ -12712,7 +12843,8 @@
         "x-bba-cli": [
           "bba profile show",
           "bba mute account",
-          "bba unmute account"
+          "bba unmute account",
+          "bba doc writers"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -18617,6 +18749,297 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "FORBIDDEN",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/channels/{id}/docs/{name}/access": {
+      "get": {
+        "description": "Inspect per-document lock mode and named writers on a Shared Living Markdown Doc.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/get-living-doc-access/"
+        },
+        "operationId": "channels.get_living_doc_access",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivingDocAccessViewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read per-document write access control on a living doc",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "bba doc access-get",
+          "bba doc lock",
+          "bba doc unlock",
+          "bba doc writers"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
+      "put": {
+        "description": "Lock a living doc to channel admins, grant named member writers, or inherit channel policy.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/put-living-doc-access/"
+        },
+        "operationId": "channels.put_living_doc_access",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutLivingDocAccessRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivingDocAccessViewDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Set per-document lock or named writers on a living doc",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba doc lock",
+          "bba doc unlock",
+          "bba doc writers"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",

@@ -9,6 +9,7 @@ mod cmd_channel;
 mod cmd_channel_join;
 mod cmd_channel_mls;
 mod cmd_dm;
+mod cmd_doc_access;
 mod cmd_doc_mls;
 mod cmd_doc_saved;
 mod cmd_export;

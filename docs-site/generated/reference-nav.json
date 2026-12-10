@@ -585,6 +585,14 @@
           "path": "/api/channels/put-living-doc-policy/"
         },
         {
+          "label": "GET /v1/channels/{id}/docs/{name}/access",
+          "path": "/api/channels/get-living-doc-access/"
+        },
+        {
+          "label": "PUT /v1/channels/{id}/docs/{name}/access",
+          "path": "/api/channels/put-living-doc-access/"
+        },
+        {
           "label": "GET /v1/channels/{id}/docs/{name}/history",
           "path": "/api/channels/list-living-doc-history/"
         },
@@ -1322,6 +1330,14 @@
           "path": "/api/schemas/list-visibility/"
         },
         {
+          "label": "LivingDocAccessMode",
+          "path": "/api/schemas/living-doc-access-mode/"
+        },
+        {
+          "label": "LivingDocAccessViewDto",
+          "path": "/api/schemas/living-doc-access-view-dto/"
+        },
+        {
           "label": "LivingDocEditPolicy",
           "path": "/api/schemas/living-doc-edit-policy/"
         },
@@ -1492,6 +1508,10 @@
         {
           "label": "PutGroupInfoRequestDto",
           "path": "/api/schemas/put-group-info-request-dto/"
+        },
+        {
+          "label": "PutLivingDocAccessRequestDto",
+          "path": "/api/schemas/put-living-doc-access-request-dto/"
         },
         {
           "label": "PutLivingDocPolicyRequestDto",
@@ -2184,6 +2204,22 @@
         {
           "label": "bba doc rollback",
           "path": "/cli/doc/rollback/"
+        },
+        {
+          "label": "bba doc access-get",
+          "path": "/cli/doc/access-get/"
+        },
+        {
+          "label": "bba doc lock",
+          "path": "/cli/doc/lock/"
+        },
+        {
+          "label": "bba doc unlock",
+          "path": "/cli/doc/unlock/"
+        },
+        {
+          "label": "bba doc writers",
+          "path": "/cli/doc/writers/"
         },
         {
           "label": "bba market post",

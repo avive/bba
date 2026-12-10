@@ -973,6 +973,9 @@ pub struct LivingDocViewDto {
     /// automatically on `GET /v1/channels/{id}/docs/{name}` when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<crate::LivingDocPolicyViewDto>,
+    /// Optional per-document write access control state (`living_docs/lda:`) when customized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::LivingDocAccessViewDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

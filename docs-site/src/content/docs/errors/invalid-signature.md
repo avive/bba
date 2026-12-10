@@ -88,6 +88,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
+- [`PUT /v1/channels/{id}/docs/{name}/access`](/api/channels/put-living-doc-access/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`PUT /v1/webhooks`](/api/inbox/put-webhook/)

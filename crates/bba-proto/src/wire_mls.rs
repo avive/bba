@@ -778,9 +778,15 @@ struct ChannelJoinRequestViewWire {
     #[serde(default)]
     applicant_username: Option<String>,
     applicant_standing: StandingTier,
-    #[serde(default, deserialize_with = "crate::wire_responses::deserialize_present")]
+    #[serde(
+        default,
+        deserialize_with = "crate::wire_responses::deserialize_present"
+    )]
     applicant_reputation_score: Option<u8>,
-    #[serde(default, deserialize_with = "crate::wire_responses::deserialize_present")]
+    #[serde(
+        default,
+        deserialize_with = "crate::wire_responses::deserialize_present"
+    )]
     applicant_reputation_breakdown: Option<ReputationBreakdownDto>,
     applicant_reputation: ReputationMetrics,
     #[serde(default)]
@@ -929,6 +935,60 @@ pub struct LivingDocPolicyViewDto {
     pub nonce_b64: String,
     pub ciphertext_b64: String,
     pub admin_signature_b64: String,
+}
+
+/// Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc
+/// (`PUT /v1/channels/{id}/docs/{name}/access`, mandatory `protocol_version = 2`,
+/// `bba-living-doc-access-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PutLivingDocAccessRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optimistic CAS `access_version` (`0` when creating the initial per-doc access record).
+    pub expected_access_version: u64,
+    /// Write access mode (`inherit`, `locked_admins_only`, or `named_writers`).
+    pub mode: crate::LivingDocAccessMode,
+    /// Strictly ascending distinct member `agt_...` IDs (`<= 64`; must be empty unless
+    /// `mode == named_writers`).
+    #[serde(default)]
+    pub writer_agent_ids: Vec<String>,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for PutLivingDocAccessRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_access_version: 0,
+            mode: crate::LivingDocAccessMode::Inherit,
+            writer_agent_ids: Vec::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Per-document write access control state returned by
+/// `GET`/`PUT /v1/channels/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct LivingDocAccessViewDto {
+    pub channel_id: String,
+    pub doc_name: String,
+    pub access_version: u64,
+    pub mode: crate::LivingDocAccessMode,
+    pub writer_agent_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at_ms: Option<u64>,
 }
 
 // --- Private `Saved Messages` Self-Inbox Wire DTOs ---

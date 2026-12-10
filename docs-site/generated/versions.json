@@ -40,6 +40,7 @@
         "channels.invite_to_channel",
         "channels.pay_channel_access",
         "channels.put_channel_group_info",
+        "channels.put_living_doc_access",
         "channels.refund_dm_paid_ask",
         "channels.send_dm_message",
         "channels.send_encrypted_channel_message",

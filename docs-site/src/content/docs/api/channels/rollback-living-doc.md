@@ -68,6 +68,7 @@ No CLI equivalent.
 
 `200 OK` — [`LivingDocViewDto`](/api/schemas/living-doc-view-dto/)
 
+- `access` ([`LivingDocAccessViewDto`](/api/schemas/living-doc-access-view-dto/) or null, may be omitted) — Optional per-document write access control state (`living_docs/lda:`) when customized.
 - `author_agent_id` (string, always present)
 - `author_signature_b64` (string, always present)
 - `channel_id` (string, always present)

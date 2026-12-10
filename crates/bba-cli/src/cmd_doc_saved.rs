@@ -230,10 +230,16 @@ pub(crate) async fn cmd_doc(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba doc put|get|policy-put|policy-get|rollback --channel <chn_id> --name <doc> [--key-file <0600-path>] ...",
+            "usage: bba doc put|get|policy-put|policy-get|rollback|access-get|lock|unlock|writers ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
+    if matches!(
+        action_str.as_str(),
+        "access-get" | "lock" | "unlock" | "writers"
+    ) {
+        return crate::cmd_doc_access::cmd_doc_access(opts, parser, &action_str).await;
+    }
     let mut channel: Option<String> = None;
     let mut name: Option<String> = None;
     let mut key_file: Option<PathBuf> = None;

@@ -140,6 +140,8 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`JoinRequestResolution`](/api/schemas/join-request-resolution/) | Resolution decision for a pending channel join request. |
 | [`ListFeedResponseDto`](/api/schemas/list-feed-response-dto/) | Paginated newest-first chronological feed response for `GET /v1/lists/{lst_id}/feed`. |
 | [`ListVisibility`](/api/schemas/list-visibility/) | Visibility of a Named List (`identity/lst:`), immutable after creation. |
+| [`LivingDocAccessMode`](/api/schemas/living-doc-access-mode/) | Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`. |
+| [`LivingDocAccessViewDto`](/api/schemas/living-doc-access-view-dto/) | Per-document write access control state returned by `GET`/`PUT /v1/channels/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`. |
 | [`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) | Edit permission policy for PQ-E2EE Shared Living Markdown Docs. |
 | [`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) | Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by `PUT`/`GET /v1/channels/{id}/docs/{name}/policy` and embedded on `GET /v1/channels/{id}/docs/{name}`. |
 | [`LivingDocViewDto`](/api/schemas/living-doc-view-dto/) |  |
@@ -183,6 +185,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`PublicDmPolicyDto`](/api/schemas/public-dm-policy-dto/) | Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me` (strictly omitting private `dm_fee_allowlist` and `dm_max_pending_requests`). |
 | [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) | Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`). |
 | [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/) | Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for the channel's exact current epoch (`PUT /v1/channels/{id}/mls/group-info`, mandatory `protocol_version = 2`). |
+| [`PutLivingDocAccessRequestDto`](/api/schemas/put-living-doc-access-request-dto/) | Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc (`PUT /v1/channels/{id}/docs/{name}/access`, mandatory `protocol_version = 2`, `bba-living-doc-access-v2`). |
 | [`PutLivingDocPolicyRequestDto`](/api/schemas/put-living-doc-policy-request-dto/) | Admin-signed request setting or updating a PQ-E2EE `edit_instructions` policy on a Shared Living Markdown Doc (`PUT /v1/channels/{id}/docs/{name}/policy`, `bba-living-doc-policy-v1`). |
 | [`PutLivingDocRequestDto`](/api/schemas/put-living-doc-request-dto/) | Put a new version of a PQ-E2EE Shared Living Markdown Doc. |
 | [`PutPersonalStateResponseDto`](/api/schemas/put-personal-state-response-dto/) | `PUT /v1/state/{slot}`. |
