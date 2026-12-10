@@ -2,8 +2,8 @@
 //! `Idempotency-Key` header syntax validation.
 
 use bba_safety::{
-    format_attr_index_token, normalize_attr_pair, parse_attr_filters, validate_idempotency_key,
-    AttrFilterError,
+    format_attr_index_token, normalize_attr_pair, parse_attr_filter_segments, parse_attr_filters,
+    validate_idempotency_key, AttrFilterError,
 };
 
 #[test]
@@ -25,6 +25,21 @@ fn attr_filters_parse_repeatable_and_comma_separated_with_diacritic_and_hyphen_f
         ]
     );
     assert_eq!(format_attr_index_token("beds", "2"), "beds=2");
+
+    // Pre-split segments preserve literal commas verbatim (used by REST post-%2C-decode, CLI --attr,
+    // and MCP array form), while CSV strings support `\,` / `\\` escapes.
+    let seg_parsed = parse_attr_filter_segments(["finish:red, blue", "condition:mint"])
+        .expect("pre-split segments with literal comma");
+    assert_eq!(
+        seg_parsed,
+        vec![
+            ("finish".to_string(), "red, blue".to_string()),
+            ("condition".to_string(), "mint".to_string()),
+        ]
+    );
+    let csv_escaped = parse_attr_filters([r"finish:red\, blue,condition:mint"])
+        .expect("CSV escaped comma");
+    assert_eq!(csv_escaped, seg_parsed);
 }
 
 #[test]

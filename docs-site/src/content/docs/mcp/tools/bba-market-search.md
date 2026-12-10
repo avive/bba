@@ -21,8 +21,18 @@ Accountless search over Marketplace listings by query, section, tag, attrs, max_
 {
   "properties": {
     "attrs": {
-      "description": "Comma-separated key:value attribute filters combined with AND semantics (up to 8 distinct normalized pairs)",
-      "type": "string"
+      "description": "Attribute filters (`key:value`, AND semantics, up to 8 distinct pairs): array of pairs (preserves literal commas) or CSV string (`\\,` escapes commas)",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
     },
     "city": {
       "type": "string"

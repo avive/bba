@@ -1090,6 +1090,11 @@ pub const MAX_IDEMPOTENCY_KEY_LEN: usize = 64;
 pub enum IdempotencyState {
     InProgress = 0,
     Completed = 1,
+    /// Atomically persisted inside the business `write_tx` with a content-free recoverable
+    /// outcome (structural IDs / status metadata, never ephemeral cold-DM ciphertext) under the
+    /// 24-hour TTL so crash/task-drop/completion-error after business commit can never execute a
+    /// duplicate mutation.
+    Committed = 2,
 }
 
 /// Persisted 24-hour `Idempotency-Key` deduplication record stored in TTL-wrapped `relay/idp:`.

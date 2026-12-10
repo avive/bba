@@ -33,7 +33,7 @@ use bba_proto::{
     SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
     WIRE_PROTOCOL_VERSION_V2,
 };
-use bba_safety::{parse_attr_filters, sanitize_pure_text, scan_outbound_dlp};
+use bba_safety::{parse_attr_filter_segments, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -394,7 +394,7 @@ async fn cmd_market_search(
         screen_search_input(a)?;
     }
     if !attrs.is_empty() {
-        parse_attr_filters(attrs.iter().map(String::as_str))
+        parse_attr_filter_segments(attrs.iter().map(String::as_str))
             .map_err(|e| bad_input(format!("invalid --attr filter: {e}")))?;
     }
     if let Some(ref cc) = country {

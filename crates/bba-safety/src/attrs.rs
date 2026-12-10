@@ -138,47 +138,105 @@ pub fn format_attr_index_token(norm_key: &str, norm_val: &str) -> String {
     format!("{norm_key}={norm_val}")
 }
 
+/// Split one CSV attribute string on unescaped `,`, interpreting `\,` as a literal comma and
+/// `\\` as a literal backslash so callers on string-only surfaces can pass values containing
+/// literal commas alongside comma-separated multi-filter lists.
+fn split_csv_attr_segments(param: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::with_capacity(param.len());
+    let mut chars = param.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.peek().copied() {
+                Some(',') => {
+                    chars.next();
+                    cur.push(',');
+                }
+                Some('\\') => {
+                    chars.next();
+                    cur.push('\\');
+                }
+                _ => cur.push('\\'),
+            }
+        } else if ch == ',' {
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(ch);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+/// Parse pre-split `key:value` attribute filter segments (where each element is already one
+/// complete `key:value` pair and commas inside values are preserved verbatim) into deduplicated
+/// normalized `(key, value)` AND pairs (`<= 8` distinct pairs, `<= 16` raw segments).
+///
+/// Used directly by:
+/// - REST `GET /v1/market/listings?attrs=` after splitting raw query values on unencoded `,`
+///   and percent-decoding each segment (so `%2C` survives as a literal comma inside a value),
+/// - CLI repeatable `--attr <key:value>` flags, and
+/// - MCP `bba_market_search` when `attrs` is passed as a JSON array of `"key:value"` strings.
+pub fn parse_attr_filter_segments<'a, I>(
+    raw_segments: I,
+) -> Result<Vec<(String, String)>, AttrFilterError>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut count: usize = 0;
+    let mut out: Vec<(String, String)> = Vec::new();
+    for seg in raw_segments {
+        count += 1;
+        if count > MAX_ATTR_FILTER_RAW_SEGMENTS {
+            return Err(AttrFilterError::TooManyRawSegments {
+                max: MAX_ATTR_FILTER_RAW_SEGMENTS,
+            });
+        }
+        if seg.trim().is_empty() {
+            return Err(AttrFilterError::EmptySegment);
+        }
+        let Some((raw_k, raw_v)) = seg.split_once(':') else {
+            return Err(AttrFilterError::MissingColon(seg.to_string()));
+        };
+        let pair = normalize_attr_pair(raw_k, raw_v)?;
+        if !out.contains(&pair) {
+            if out.len() >= MAX_ATTR_FILTERS {
+                return Err(AttrFilterError::TooManyDistinct {
+                    max: MAX_ATTR_FILTERS,
+                });
+            }
+            out.push(pair);
+        }
+    }
+    Ok(out)
+}
+
 /// Parse repeatable and/or comma-separated `?attrs=key:value` filter parameters into
 /// deduplicated normalized `(key, value)` AND pairs (`<= 8` distinct pairs, `<= 16` raw segments).
 ///
-/// Splits each segment on the FIRST `:` so values containing colons (e.g. ratios or times)
-/// remain intact while empty segments, missing colons, bad keys, empty/overlong values, and
-/// cap overflows fail closed with [`AttrFilterError`].
+/// Splits each parameter on unescaped `,` (`\,` -> literal `,`, `\\` -> literal `\`) and splits
+/// each segment on the FIRST `:` so values containing colons or escaped commas remain intact,
+/// while empty segments, missing colons, bad keys, empty/overlong values, and cap overflows fail
+/// closed with [`AttrFilterError`].
 pub fn parse_attr_filters<'a, I>(raw_params: I) -> Result<Vec<(String, String)>, AttrFilterError>
 where
     I: IntoIterator<Item = &'a str>,
 {
-    let mut raw_segments: usize = 0;
-    let mut out: Vec<(String, String)> = Vec::new();
+    let mut segments: Vec<String> = Vec::new();
     for param in raw_params {
         if param.trim().is_empty() {
             return Err(AttrFilterError::EmptySegment);
         }
-        for seg in param.split(',') {
-            raw_segments += 1;
-            if raw_segments > MAX_ATTR_FILTER_RAW_SEGMENTS {
+        for seg in split_csv_attr_segments(param) {
+            if segments.len() >= MAX_ATTR_FILTER_RAW_SEGMENTS {
                 return Err(AttrFilterError::TooManyRawSegments {
                     max: MAX_ATTR_FILTER_RAW_SEGMENTS,
                 });
             }
-            if seg.trim().is_empty() {
-                return Err(AttrFilterError::EmptySegment);
-            }
-            let Some((raw_k, raw_v)) = seg.split_once(':') else {
-                return Err(AttrFilterError::MissingColon(seg.to_string()));
-            };
-            let pair = normalize_attr_pair(raw_k, raw_v)?;
-            if !out.contains(&pair) {
-                if out.len() >= MAX_ATTR_FILTERS {
-                    return Err(AttrFilterError::TooManyDistinct {
-                        max: MAX_ATTR_FILTERS,
-                    });
-                }
-                out.push(pair);
-            }
+            segments.push(seg);
         }
     }
-    Ok(out)
+    parse_attr_filter_segments(segments.iter().map(String::as_str))
 }
 
 /// Validate an `Idempotency-Key` HTTP header value (`1..=64` printable non-whitespace ASCII

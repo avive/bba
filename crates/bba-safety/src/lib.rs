@@ -13,9 +13,9 @@ pub mod tags;
 pub mod webhook;
 pub use attrs::{
     format_attr_index_token, normalize_attr_key, normalize_attr_pair, normalize_attr_value,
-    parse_attr_filters, validate_idempotency_key, AttrFilterError, MAX_ATTR_FILTERS,
-    MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_KEY_BYTES, MAX_ATTR_VALUE_CLEAN_BYTES,
-    MAX_ATTR_VALUE_RAW_BYTES, MAX_IDEMPOTENCY_KEY_BYTES,
+    parse_attr_filter_segments, parse_attr_filters, validate_idempotency_key, AttrFilterError,
+    MAX_ATTR_FILTERS, MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_KEY_BYTES,
+    MAX_ATTR_VALUE_CLEAN_BYTES, MAX_ATTR_VALUE_RAW_BYTES, MAX_IDEMPOTENCY_KEY_BYTES,
 };
 pub use casefold::unicode_casefold;
 pub use mentions::{extract_mentions, MAX_EXTRACTED_MENTIONS};

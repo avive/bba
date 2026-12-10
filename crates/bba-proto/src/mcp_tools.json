@@ -131,8 +131,11 @@
           "description": "Tag or comma-separated tags for AND filtering (up to 12 distinct tags)"
         },
         "attrs": {
-          "type": "string",
-          "description": "Comma-separated key:value attribute filters combined with AND semantics (up to 8 distinct normalized pairs)"
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ],
+          "description": "Attribute filters (`key:value`, AND semantics, up to 8 distinct pairs): array of pairs (preserves literal commas) or CSV string (`\\,` escapes commas)"
         },
         "max_price_cents": {
           "type": "integer"
