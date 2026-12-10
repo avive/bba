@@ -58,6 +58,7 @@ No CLI equivalent.
 - `sender_agent_id` (string, always present)
 - `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
 - `silent` (boolean, always present)
+- `topic` (string or null, may be omitted) — Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
 
 Example:
 

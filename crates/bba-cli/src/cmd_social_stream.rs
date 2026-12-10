@@ -501,6 +501,7 @@ async fn cmd_stream_post(
             delete_after_read_ms: None,
             silent,
             notify_agent_ids,
+            topic: None,
         },
     )
     .await
@@ -548,6 +549,7 @@ async fn cmd_stream_read(
             limit,
             include_filtered,
             no_filter,
+            topic: None,
         },
     )
     .await

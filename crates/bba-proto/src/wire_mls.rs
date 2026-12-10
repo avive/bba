@@ -991,6 +991,83 @@ pub struct LivingDocAccessViewDto {
     pub updated_at_ms: Option<u64>,
 }
 
+// --- Server-Side Private Room Topics (`ctp:`/`ctm:`/`cmt:`) Wire DTOs ---
+
+/// Admin-signed request creating a server-side routing topic in a multi-agent private room
+/// (`POST /v1/channels/{id}/topics`, mandatory `protocol_version = 2`,
+/// `bba-channel-topic-create-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CreateChannelTopicRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`, lowercase normalized).
+    pub slug: String,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for CreateChannelTopicRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            slug: String::new(),
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Admin-signed request closing or reopening a server-side topic in a multi-agent private room
+/// (`PATCH /v1/channels/{id}/topics/{slug}`, mandatory `protocol_version = 2`,
+/// `bba-channel-topic-update-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct UpdateChannelTopicRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// `true` marks the topic read-only (blocking new messages); `false` reopens it.
+    pub closed: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce_b64: String,
+    pub signature_b64: String,
+}
+
+impl Default for UpdateChannelTopicRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            closed: false,
+            signed_at_ms: 0,
+            client_nonce_b64: String::new(),
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Public wire representation of a server-side private-room topic returned by
+/// `POST/GET /v1/channels/{id}/topics` and `PATCH /v1/channels/{id}/topics/{slug}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelTopicDto {
+    pub channel_id: String,
+    pub slug: String,
+    pub closed: bool,
+    pub created_by_agent_id: String,
+    pub created_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at_ms: Option<u64>,
+    pub message_count: u64,
+}
+
 // --- Private `Saved Messages` Self-Inbox Wire DTOs ---
 
 /// Signed request storing a client-encrypted private note in the caller's own `saved` inbox lane

@@ -40,6 +40,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
 - [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
 - [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
+- [`GET /v1/channels/{id}/topics`](/api/channels/list-topics/)
 - [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/)
 - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
 - [`POST /v1/channels/{id}/join-requests/{applicant_id}/approve`](/api/channels/approve-channel-join-request/)

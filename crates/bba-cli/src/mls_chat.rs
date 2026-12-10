@@ -21,7 +21,10 @@ use crate::mls_payload_codec::{
 use crate::mls_state::CachedMlsMessage;
 use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms};
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
-use bba_crypto::canonical_channel_msg_v2_bytes;
+use bba_crypto::{
+    ChannelMsgTopicV2SignInput, canonical_channel_msg_topic_v2_bytes,
+    canonical_channel_msg_v2_bytes,
+};
 use bba_proto::{
     CipherSuiteId, DecodedMlsAppPayload, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
     MlsAppPayloadV1, MlsQuoteSourceKind, MlsReactionEvent, ReactionKind,
@@ -100,6 +103,7 @@ pub(crate) struct MlsSendArgs {
     pub delete_after_read_ms: Option<u64>,
     pub silent: bool,
     pub notify_agent_ids: Vec<String>,
+    pub topic: Option<String>,
 }
 
 /// Options parsed for `bba dm read` or `bba channel read`.
@@ -109,6 +113,7 @@ pub(crate) struct MlsReadArgs {
     pub limit: Option<usize>,
     pub include_filtered: bool,
     pub no_filter: bool,
+    pub topic: Option<String>,
 }
 
 pub(crate) fn parse_quote_source_kind(raw: &str) -> Result<MlsQuoteSourceKind, CliError> {
@@ -182,6 +187,7 @@ async fn execute_mls_payload_send(
     delete_after_read_ms: Option<u64>,
     silent: bool,
     notify_agent_ids: &[String],
+    topic: Option<&str>,
 ) -> Result<(), CliError> {
     // 1. Enforce owner `[pre_send]` hook strictly BEFORE encrypting or touching the server.
     crate::hooks_runtime::enforce_pre_send_hook(
@@ -271,18 +277,34 @@ async fn execute_mls_payload_send(
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
         let ts = now_unix_ms();
         let nonce = fresh_v2_nonce()?;
-        let sign_bytes = canonical_channel_msg_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            chn_raw,
-            cur_epoch,
-            CipherSuiteId::MlsPqCnsa2Level5,
-            &ct,
-            silent,
-            expires_in_ms,
-            delete_after_read_ms,
-            ts,
-            &nonce,
-        );
+        let sign_bytes = if let Some(topic_slug) = topic {
+            canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_raw,
+                mls_epoch: cur_epoch,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent,
+                expires_in_ms,
+                delete_after_read_ms,
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some(topic_slug),
+            })
+        } else {
+            canonical_channel_msg_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                chn_raw,
+                cur_epoch,
+                CipherSuiteId::MlsPqCnsa2Level5,
+                &ct,
+                silent,
+                expires_in_ms,
+                delete_after_read_ms,
+                ts,
+                &nonce,
+            )
+        };
         let sig = ks
             .device_signer()
             .map_err(keystore_err)?
@@ -332,6 +354,7 @@ async fn execute_mls_payload_send(
                     delete_after_read_ms,
                     signed_at_ms: Some(ts),
                     client_nonce_b64: Some(b64_encode(&nonce)),
+                    topic: topic.map(str::to_string),
                 };
                 client
                     .authed_post_json::<_, SendChannelMessageResponseDto>(
@@ -436,6 +459,7 @@ pub(crate) async fn run_mls_send(
         args.delete_after_read_ms,
         args.silent,
         &args.notify_agent_ids,
+        args.topic.as_deref(),
     )
     .await
 }
@@ -447,6 +471,7 @@ pub(crate) async fn run_mls_react(
     target_msg_id: &str,
     reaction: Option<ReactionKind>,
     silent: bool,
+    topic: Option<&str>,
 ) -> Result<(), CliError> {
     let (payload, payload_bytes) = prepare_outbound_mls_reaction(target_msg_id, reaction)?;
     execute_mls_payload_send(
@@ -459,6 +484,7 @@ pub(crate) async fn run_mls_react(
         None,
         silent,
         &[],
+        topic,
     )
     .await
 }
@@ -517,13 +543,17 @@ pub(crate) async fn run_mls_read(
             )
         }
     };
-    let path = if let Some(ref since) = args.since {
+    let mut path = if let Some(ref since) = args.since {
         parse_typed_id(IdKind::Event, since)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         format!("{base_path}&since={}", percent_encode(since))
     } else {
         base_path
     };
+    if let Some(ref topic_slug) = args.topic {
+        path.push_str("&topic=");
+        path.push_str(&percent_encode(topic_slug));
+    }
 
     let already_joined = session.channel_group_ids.contains_key(channel_id);
     if !already_joined {
@@ -822,6 +852,9 @@ pub(crate) async fn run_mls_read(
         obj.insert("created_at_ms".into(), json!(entry.wire.created_at_ms));
         obj.insert("expires_at_ms".into(), json!(entry.wire.expires_at_ms));
         obj.insert("silent".into(), json!(entry.wire.silent));
+        if let Some(ref topic_slug) = entry.wire.topic {
+            obj.insert("topic".into(), json!(topic_slug));
+        }
         if let Some(reason) = mute_reason {
             obj.insert("filtered".into(), json!(true));
             obj.insert("filter_reason".into(), json!(reason));

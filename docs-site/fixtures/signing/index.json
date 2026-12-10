@@ -737,6 +737,40 @@
     },
     {
       "cases": [
+        "create_topic"
+      ],
+      "file": "bba-channel-topic-create-v2.json",
+      "key": "device",
+      "label": "bba-channel-topic-create-v2",
+      "routes": [
+        "POST /v1/channels/{id}/topics"
+      ]
+    },
+    {
+      "cases": [
+        "close_topic",
+        "reopen_topic"
+      ],
+      "file": "bba-channel-topic-update-v2.json",
+      "key": "device",
+      "label": "bba-channel-topic-update-v2",
+      "routes": [
+        "PATCH /v1/channels/{id}/topics/{slug}"
+      ]
+    },
+    {
+      "cases": [
+        "topic_channel_message"
+      ],
+      "file": "bba-channel-msg-topic-v2.json",
+      "key": "device",
+      "label": "bba-channel-msg-topic-v2",
+      "routes": [
+        "POST /v1/channels/{id}/messages"
+      ]
+    },
+    {
+      "cases": [
         "save_multi_device_note"
       ],
       "file": "bba-inbox-saved-v2.json",

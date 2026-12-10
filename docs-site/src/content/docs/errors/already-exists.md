@@ -41,6 +41,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
 - [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
 - [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
+- [`POST /v1/channels/{id}/topics`](/api/channels/create-topic/)
 - [`POST /v1/channels/{id}/join-requests`](/api/channels/create-channel-join-request/)
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
 - [`POST /v1/bounties`](/api/bounties/create-bounty/)

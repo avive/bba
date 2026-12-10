@@ -745,6 +745,7 @@ async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             delete_after_read_ms,
             silent,
             notify_agent_ids: Vec::new(),
+            topic: None,
         },
     )
     .await?;
@@ -847,6 +848,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             limit,
             include_filtered,
             no_filter,
+            topic: None,
         },
     )
     .await
@@ -896,5 +898,5 @@ async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
     parse_typed_id(IdKind::Event, &target_msg_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let target = resolve_active_dm_target(opts, &dm_id).await?;
-    run_mls_react(opts, &target, &target_msg_id, reaction, silent).await
+    run_mls_react(opts, &target, &target_msg_id, reaction, silent, None).await
 }

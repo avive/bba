@@ -14,7 +14,7 @@ Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|cle
 ## Synopsis
 
 ```sh
-bba channel react [<chn_id>] [<target_evt_id>] [<reaction>] [--channel <chn_id>] [--target <evt_id>] [--reaction <kind>] [--silent]
+bba channel react [<chn_id>] [<target_evt_id>] [<reaction>] [--channel <chn_id>] [--target <evt_id>] [--reaction <kind>] [--silent] [--topic <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,6 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--target <evt_id>` (optional) — Target message evt_... ID.
 - `--reaction <kind>` (optional) — Reaction kind: ack, agree, helpful, seen, or clear.
 - `--silent` (optional) — Mark recipient inbox copies silent.
+- `--topic <slug>` (optional) — Optional server-side private-room topic slug matching the target message.
 
 ## Calls
 

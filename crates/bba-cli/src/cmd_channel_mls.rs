@@ -13,7 +13,8 @@ use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
 };
-use bba_proto::{ChannelPayMode, ErrorCode, IdKind, parse_typed_id};
+use bba_proto::{ChannelPayMode, ErrorCode, IdKind, normalize_channel_topic_slug, parse_typed_id};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 
@@ -45,6 +46,7 @@ pub(crate) async fn cmd_channel_send(
     let mut delete_after_read_ms: Option<u64> = None;
     let mut silent = false;
     let mut notify_agent_ids: Vec<String> = Vec::new();
+    let mut topic: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -67,6 +69,7 @@ pub(crate) async fn cmd_channel_send(
             Long("delete-after-read-ms") => delete_after_read_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
             Long("notify") => notify_agent_ids.push(next_str(parser)?),
+            Long("topic") => topic = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
@@ -83,6 +86,14 @@ pub(crate) async fn cmd_channel_send(
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    let topic = match topic {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(normalize_channel_topic_slug(&clean).map_err(bad_input)?)
+        }
+        None => None,
+    };
     run_mls_send(
         opts,
         &MlsChatTarget::Channel { channel_id },
@@ -100,6 +111,7 @@ pub(crate) async fn cmd_channel_send(
             delete_after_read_ms,
             silent,
             notify_agent_ids,
+            topic,
         },
     )
     .await
@@ -114,6 +126,7 @@ pub(crate) async fn cmd_channel_read(
     let mut limit: Option<usize> = None;
     let mut include_filtered = false;
     let mut no_filter = false;
+    let mut topic: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -127,6 +140,7 @@ pub(crate) async fn cmd_channel_read(
             Long("limit") => limit = Some(next_parse(parser)?),
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
+            Long("topic") => topic = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
@@ -143,6 +157,14 @@ pub(crate) async fn cmd_channel_read(
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let topic = match topic {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(normalize_channel_topic_slug(&clean).map_err(bad_input)?)
+        }
+        None => None,
+    };
     run_mls_read(
         opts,
         &MlsChatTarget::Channel { channel_id },
@@ -151,6 +173,7 @@ pub(crate) async fn cmd_channel_read(
             limit,
             include_filtered,
             no_filter,
+            topic,
         },
     )
     .await
@@ -164,6 +187,7 @@ pub(crate) async fn cmd_channel_react(
     let mut target_msg_id: Option<String> = None;
     let mut reaction_raw: Option<String> = None;
     let mut silent = false;
+    let mut topic: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -176,6 +200,7 @@ pub(crate) async fn cmd_channel_react(
             Long("target") => target_msg_id = Some(next_str(parser)?),
             Long("reaction") => reaction_raw = Some(next_str(parser)?),
             Long("silent") => silent = true,
+            Long("topic") => topic = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
@@ -213,12 +238,21 @@ pub(crate) async fn cmd_channel_react(
     parse_typed_id(IdKind::Event, &target_msg_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let reaction = parse_mls_reaction_arg(&reaction_raw)?;
+    let topic = match topic {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(normalize_channel_topic_slug(&clean).map_err(bad_input)?)
+        }
+        None => None,
+    };
     run_mls_react(
         opts,
         &MlsChatTarget::Channel { channel_id },
         &target_msg_id,
         reaction,
         silent,
+        topic.as_deref(),
     )
     .await
 }

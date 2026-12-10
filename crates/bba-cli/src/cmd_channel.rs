@@ -154,7 +154,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: bba channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -168,6 +168,7 @@ pub(crate) async fn cmd_channel(
         "send" => cmd_channel_send(opts, parser).await,
         "read" => cmd_channel_read(opts, parser).await,
         "react" => cmd_channel_react(opts, parser).await,
+        "topic" => crate::cmd_channel_topics::cmd_channel_topic(opts, parser).await,
         "join" => cmd_channel_join(opts, parser).await,
         "sync-mls" => cmd_channel_sync_mls(opts, parser).await,
         "audit" => cmd_channel_audit(opts, parser).await,
@@ -180,7 +181,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown channel action `{other}` (use create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }

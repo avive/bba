@@ -479,6 +479,107 @@ pub fn canonical_living_doc_access_v2_bytes(input: &LivingDocAccessV2SignInput<'
     out
 }
 
+/// Borrowed field bundle for `POST /v1/channels/{id}/topics` (`bba-channel-topic-create-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelTopicCreateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub channel_id: u64,
+    pub slug: &'a str,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for creating a server-side private
+/// room topic (`POST /v1/channels/{id}/topics`, label `bba-channel-topic-create-v2`):
+/// `HDR("bba-channel-topic-create-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
+/// || LP(slug_utf8) || signed_at_ms (u64 BE) || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_channel_topic_create_v2_bytes(
+    input: &ChannelTopicCreateV2SignInput<'_>,
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-topic-create-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    push_lp(&mut out, input.slug.as_bytes());
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `PATCH /v1/channels/{id}/topics/{slug}`
+/// (`bba-channel-topic-update-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelTopicUpdateV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub channel_id: u64,
+    pub slug: &'a str,
+    pub closed: bool,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for closing or reopening a
+/// server-side private room topic (`PATCH /v1/channels/{id}/topics/{slug}`,
+/// label `bba-channel-topic-update-v2`):
+/// `HDR("bba-channel-topic-update-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
+/// || LP(slug_utf8) || closed_u8 (0|1) || signed_at_ms (u64 BE) || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_channel_topic_update_v2_bytes(
+    input: &ChannelTopicUpdateV2SignInput<'_>,
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-topic-update-v2", 2, input.suite);
+    out.extend_from_slice(&input.agent_id.to_be_bytes());
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    push_lp(&mut out, input.slug.as_bytes());
+    out.push(u8::from(input.closed));
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for topic-tagged encrypted private-channel messages
+/// (`POST /v1/channels/{id}/messages`, label `bba-channel-msg-topic-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelMsgTopicV2SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub channel_id: u64,
+    pub mls_epoch: u64,
+    pub msg_suite: CipherSuiteId,
+    pub ciphertext: &'a [u8],
+    pub silent: bool,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+    pub topic: Option<&'a str>,
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for a topic-tagged encrypted channel
+/// message (`POST /v1/channels/{id}/messages`, label `bba-channel-msg-topic-v2`):
+/// `HDR("bba-channel-msg-topic-v2", 2, suite) || LP(canonical_channel_msg_v2_bytes(base))
+/// || opt_lp(topic)`.
+#[must_use]
+pub fn canonical_channel_msg_topic_v2_bytes(input: &ChannelMsgTopicV2SignInput<'_>) -> Vec<u8> {
+    let base = crate::signing::canonical_channel_msg_v2_bytes(
+        input.suite,
+        input.channel_id,
+        input.mls_epoch,
+        input.msg_suite,
+        input.ciphertext,
+        input.silent,
+        input.expires_in_ms,
+        input.delete_after_read_ms,
+        input.signed_at_ms,
+        input.client_nonce,
+    );
+    let mut out = begin_header("bba-channel-msg-topic-v2", 2, input.suite);
+    push_lp(&mut out, &base);
+    push_opt_lp(&mut out, input.topic.map(str::as_bytes));
+    out
+}
+
 /// Borrowed per-device seal item for `canonical_inbox_saved_v2_bytes`.
 #[derive(Debug, Clone, Copy)]
 pub struct SavedDeviceSealSignItem<'a> {

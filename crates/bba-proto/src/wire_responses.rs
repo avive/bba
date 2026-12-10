@@ -540,6 +540,9 @@ pub struct EncryptedChannelMessageViewDto {
     /// Signed 16-byte client nonce (Base64) when sent under `bba-channel-msg-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
+    /// Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 /// `PUT /v1/state/{slot}`.

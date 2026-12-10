@@ -8,6 +8,7 @@ mod cmd_broadcast;
 mod cmd_channel;
 mod cmd_channel_join;
 mod cmd_channel_mls;
+mod cmd_channel_topics;
 mod cmd_dm;
 mod cmd_doc_access;
 mod cmd_doc_mls;

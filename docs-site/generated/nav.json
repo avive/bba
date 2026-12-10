@@ -736,6 +736,18 @@
 						"path": "/api/channels/list-mls-commits/"
 					},
 					{
+						"label": "POST /v1/channels/{id}/topics",
+						"path": "/api/channels/create-topic/"
+					},
+					{
+						"label": "GET /v1/channels/{id}/topics",
+						"path": "/api/channels/list-topics/"
+					},
+					{
+						"label": "PATCH /v1/channels/{id}/topics/{slug}",
+						"path": "/api/channels/update-topic/"
+					},
+					{
 						"label": "GET /v1/channels/{id}/messages",
 						"path": "/api/channels/list-encrypted-channel-messages/"
 					},
@@ -1221,6 +1233,10 @@
 						"path": "/api/schemas/channel-pay-mode/"
 					},
 					{
+						"label": "ChannelTopicDto",
+						"path": "/api/schemas/channel-topic-dto/"
+					},
+					{
 						"label": "CipherSuiteId",
 						"path": "/api/schemas/cipher-suite-id/"
 					},
@@ -1275,6 +1291,10 @@
 					{
 						"label": "CreateChannelJoinRequestDto",
 						"path": "/api/schemas/create-channel-join-request-dto/"
+					},
+					{
+						"label": "CreateChannelTopicRequestDto",
+						"path": "/api/schemas/create-channel-topic-request-dto/"
 					},
 					{
 						"label": "CreateCommunityNoteDto",
@@ -2069,6 +2089,10 @@
 						"path": "/api/schemas/update-channel-response-dto/"
 					},
 					{
+						"label": "UpdateChannelTopicRequestDto",
+						"path": "/api/schemas/update-channel-topic-request-dto/"
+					},
+					{
 						"label": "UpdateMarketStatusDto",
 						"path": "/api/schemas/update-market-status-dto/"
 					},
@@ -2351,6 +2375,22 @@
 					{
 						"label": "bba channel react",
 						"path": "/cli/channel/react/"
+					},
+					{
+						"label": "bba channel topic create",
+						"path": "/cli/channel/topic/create/"
+					},
+					{
+						"label": "bba channel topic ls",
+						"path": "/cli/channel/topic/ls/"
+					},
+					{
+						"label": "bba channel topic close",
+						"path": "/cli/channel/topic/close/"
+					},
+					{
+						"label": "bba channel topic reopen",
+						"path": "/cli/channel/topic/reopen/"
 					},
 					{
 						"label": "bba channel join",

@@ -18,7 +18,8 @@ use std::path::Path;
 use bba_crypto::{
     BoardCreateV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
     BroadcastChannelCreateV2SignInput, BroadcastChannelUpdateV2SignInput, BroadcastPostV2SignInput,
-    ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
+    ChannelMsgTopicV2SignInput, ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput,
+    ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
     DmRequestV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
     FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
     ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
@@ -39,17 +40,19 @@ use bba_crypto::{
     canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
     canonical_channel_invite_v2_bytes, canonical_channel_join_request_v2_bytes,
     canonical_channel_join_resolve_v2_bytes, canonical_channel_msg_bytes,
-    canonical_channel_msg_v2_bytes, canonical_channel_pay_v2_bytes,
-    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
-    canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
-    canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
-    canonical_device_cert_bytes_v1, canonical_device_recover_bytes,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
-    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
-    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_folder_create_v2_bytes,
-    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes, canonical_freshness_bytes,
-    canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
-    canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
+    canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
+    canonical_channel_pay_v2_bytes, canonical_channel_topic_create_v2_bytes,
+    canonical_channel_topic_update_v2_bytes, canonical_channel_update_v2_bytes,
+    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
+    canonical_community_note_bytes, canonical_delphi_submit_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
+    canonical_device_recover_bytes, canonical_device_recover_replace_v2_bytes,
+    canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
+    canonical_dm_request_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
+    canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
+    canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_inbox_saved_v2_bytes,
+    canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
+    canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_policy_bytes,
     canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
     canonical_market_action_bytes, canonical_market_create_v2_bytes,
@@ -1576,6 +1579,70 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     })),
                 ),
             ],
+        },
+        LabelDef {
+            label: "bba-channel-topic-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/topics"],
+            cases: vec![(
+                "create_topic",
+                v2(json!({
+                    "agent_id": agent,
+                    "channel_id": channel,
+                    "slug": "incidents",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-channel-topic-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/channels/{id}/topics/{slug}"],
+            cases: vec![
+                (
+                    "close_topic",
+                    v2(json!({
+                        "agent_id": agent,
+                        "channel_id": channel,
+                        "slug": "incidents",
+                        "closed": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "reopen_topic",
+                    v2(json!({
+                        "agent_id": agent,
+                        "channel_id": channel,
+                        "slug": "incidents",
+                        "closed": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-channel-msg-topic-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/channels/{id}/messages"],
+            cases: vec![(
+                "topic_channel_message",
+                v2(json!({
+                    "channel_id": channel,
+                    "mls_epoch": 7,
+                    "cipher_suite": "MlsPqCnsa2Level5",
+                    "ciphertext_b64": ciphertext,
+                    "silent": false,
+                    "expires_in_ms": 600_000,
+                    "delete_after_read_ms": null,
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                    "topic": "incidents",
+                })),
+            )],
         },
         LabelDef {
             label: "bba-inbox-saved-v2",
@@ -3814,6 +3881,47 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 writer_agent_ids: &writers,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &f.bytes("client_nonce_b64")?,
+            })
+        }
+        "bba-channel-topic-create-v2" => {
+            let suite = f.require_v2()?;
+            canonical_channel_topic_create_v2_bytes(&ChannelTopicCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                slug: f.s("slug")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &f.bytes("client_nonce_b64")?,
+            })
+        }
+        "bba-channel-topic-update-v2" => {
+            let suite = f.require_v2()?;
+            canonical_channel_topic_update_v2_bytes(&ChannelTopicUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                slug: f.s("slug")?,
+                closed: f.b("closed")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &f.bytes("client_nonce_b64")?,
+            })
+        }
+        "bba-channel-msg-topic-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let ct = f.bytes("ciphertext_b64")?;
+            canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                mls_epoch: f.u("mls_epoch")?,
+                msg_suite: f.parse("cipher_suite")?,
+                ciphertext: &ct,
+                silent: f.b("silent")?,
+                expires_in_ms: f.opt_u("expires_in_ms")?,
+                delete_after_read_ms: f.opt_u("delete_after_read_ms")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+                topic: f.opt_s("topic")?,
             })
         }
         "bba-inbox-saved-v2" => {

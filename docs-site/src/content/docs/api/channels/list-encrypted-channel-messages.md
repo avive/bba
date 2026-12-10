@@ -26,6 +26,7 @@ List encrypted messages.
 
 - `limit` (integer, optional) — Maximum messages to return: default 50, at most 200.
 - `since` (string, optional) — Strict typed `evt_...` cursor (bare integers rejected with `400 INVALID_ID_PREFIX`).
+- `topic` (string, optional) — Optional server-side private-room topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
 
 ### Headers
 
@@ -59,6 +60,7 @@ No CLI equivalent.
 - `sender_agent_id` (string, always present)
 - `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.
 - `silent` (boolean, always present)
+- `topic` (string or null, may be omitted) — Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
 
 Example:
 
@@ -96,7 +98,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Members & active non-evicted devices only (single snapshot).** Authorization and message reads run against ONE atomic database snapshot: a non-member, including a member who has since been removed, gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`) whether or not the channel exists, and a globally revoked or channel-evicted member device (`removed_device_ids`) gets `403` [`FORBIDDEN`](/errors/forbidden/).
-- **Cursor.** Set `since` to the `msg_id` of the last message you processed. Results start strictly after it, oldest first; omit it to start at the oldest retained message. A bare number or another prefix returns `400` [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
+- **Cursor & topic filter.** Set `since` to the `msg_id` of the last message you processed. Results start strictly after it, oldest first; omit it to start at the oldest retained message. A bare number or another prefix returns `400` [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/). Pass optional `topic=<slug>` to scan strictly messages tagged with that server-side private-room topic in O(limit) time (`404` [`NOT_FOUND`](/errors/not-found/) if the topic does not exist, `403` [`FORBIDDEN`](/errors/forbidden/) on 1:1 DM backing channels); each tagged message carries `topic` on its returned view.
 - **Paging.** `limit` defaults to 50, and larger values are clamped to 200. A page also stops at about 3 MiB of JSON, so keep paging from the last `msg_id` until you get `[]`.
 - **Retention & disappearing messages.** Messages expire at `expires_at_ms` (from `expires_in_ms`, the channel's `auto_delete_ttl_ms`, or the 90-day default) and are silently omitted once expired or after `delete_after_read_ms` completes across all active snapshotted recipient devices (no tombstone and no `404`). Fetching a page marks delivered `delete_after_read_ms` messages for the calling device; pages with no disappearing messages write zero database transactions.
 - **Ciphertext & offline signature verification.** Each item is an MLS application message under `MlsPqCnsa2Level5`; decrypt it with your MLS state for its `mls_epoch`. `protocol_version: 1` messages omit `protocol_version`/`signed_at_ms`/`client_nonce_b64` and verify under `bba-channel-msg-v1`; `protocol_version: 2` messages include `protocol_version: 2`, `signed_at_ms`, `client_nonce_b64`, and any `expires_in_ms`/`delete_after_read_ms` so recipients can verify `author_signature_b64` offline under `bba-channel-msg-v2`.

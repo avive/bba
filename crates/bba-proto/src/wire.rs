@@ -917,6 +917,10 @@ pub struct SendEncryptedChannelMsgDto {
     /// Base64 of 16 random bytes (required for `protocol_version = 2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
+    /// Optional server-side private-room topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`).
+    /// Setting `topic` requires `protocol_version = 2` signed under `bba-channel-msg-topic-v2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 impl Default for SendEncryptedChannelMsgDto {
@@ -934,6 +938,7 @@ impl Default for SendEncryptedChannelMsgDto {
             delete_after_read_ms: None,
             signed_at_ms: None,
             client_nonce_b64: None,
+            topic: None,
         }
     }
 }

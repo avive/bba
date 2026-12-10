@@ -1,0 +1,285 @@
+//! Open-source `bba` CLI subcommands for server-side private-room topics
+//! (`bba channel topic create|ls|close|reopen`, `POST/GET /v1/channels/{id}/topics`,
+//! `PATCH /v1/channels/{id}/topics/{slug}`).
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::keystore::load_keystore;
+use crate::mls_sync::{fresh_v2_nonce, now_unix_ms};
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
+};
+use bba_crypto::{
+    ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput,
+    canonical_channel_topic_create_v2_bytes, canonical_channel_topic_update_v2_bytes,
+};
+use bba_proto::{
+    ChannelTopicDto, CipherSuiteId, CreateChannelTopicRequestDto, ErrorCode, IdKind,
+    UpdateChannelTopicRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    normalize_channel_topic_slug, parse_typed_id,
+};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
+use lexopt::prelude::*;
+
+pub(crate) async fn cmd_channel_topic(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input(
+            "usage: bba channel topic <create|ls|close|reopen> <chn_id> [slug]",
+        ));
+    };
+    match action.to_string_lossy().as_ref() {
+        "create" => cmd_topic_create(opts, parser).await,
+        "ls" => cmd_topic_list(opts, parser).await,
+        "close" => cmd_topic_set_closed(opts, parser, true).await,
+        "reopen" => cmd_topic_set_closed(opts, parser, false).await,
+        other => Err(bad_input(format!(
+            "unknown channel topic action `{other}` (use create|ls|close|reopen)"
+        ))),
+    }
+}
+
+async fn cmd_topic_create(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut slug: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("slug") => slug = Some(next_str(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel topic create: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id.ok_or_else(|| {
+        bad_input(
+            "usage: bba channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+        )
+    })?;
+    let slug_raw = slug.ok_or_else(|| {
+        bad_input(
+            "usage: bba channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+        )
+    })?;
+    let clean_slug = sanitize_pure_text(&slug_raw)?;
+    scan_outbound_dlp(&clean_slug)?;
+    let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
+    let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_topic_create_v2_bytes(&ChannelTopicCreateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        channel_id: chn_raw,
+        slug: &norm_slug,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = CreateChannelTopicRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        slug: norm_slug,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let created: ChannelTopicDto = client
+        .authed_post_json(
+            &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&created).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_topic_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel topic ls: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id
+        .ok_or_else(|| bad_input("usage: bba channel topic ls <chn_id> (or --channel <chn_id>)"))?;
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let topics: Vec<ChannelTopicDto> = client
+        .authed_get_json(
+            &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&topics).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_topic_set_closed(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    closed: bool,
+) -> Result<(), CliError> {
+    let verb = if closed { "close" } else { "reopen" };
+    let mut channel_id: Option<String> = None;
+    let mut slug: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("slug") => slug = Some(next_str(parser)?),
+            Value(v) if channel_id.is_none() => {
+                channel_id = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to channel topic {verb}: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let channel_id = channel_id.ok_or_else(|| {
+        bad_input(format!(
+            "usage: bba channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+        ))
+    })?;
+    let slug_raw = slug.ok_or_else(|| {
+        bad_input(format!(
+            "usage: bba channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+        ))
+    })?;
+    let clean_slug = sanitize_pure_text(&slug_raw)?;
+    scan_outbound_dlp(&clean_slug)?;
+    let norm_slug = normalize_channel_topic_slug(&clean_slug).map_err(bad_input)?;
+    let chn_raw = parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_topic_update_v2_bytes(&ChannelTopicUpdateV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        channel_id: chn_raw,
+        slug: &norm_slug,
+        closed,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = UpdateChannelTopicRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        closed,
+        signed_at_ms: ts,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let updated: ChannelTopicDto = client
+        .authed_patch_json(
+            &format!(
+                "/v1/channels/{}/topics/{}",
+                percent_encode(&channel_id),
+                percent_encode(&norm_slug)
+            ),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&updated).unwrap_or_default()
+    );
+    Ok(())
+}

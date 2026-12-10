@@ -968,6 +968,44 @@ pub struct LivingDocAccessRecord {
     pub updated_at_ms: u64,
 }
 
+/// Maximum number of server-side routing topics allowed per private room (`living_docs/ctp:`).
+pub const MAX_TOPICS_PER_CHANNEL: usize = 64;
+
+/// Normalize and validate a private-room topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`, ASCII
+/// lowercase, 1..=64 bytes).
+pub fn normalize_channel_topic_slug(raw: &str) -> Result<String, &'static str> {
+    if raw.is_empty() || raw.len() > 64 {
+        return Err("topic slug must be 1..=64 ASCII bytes matching ^[a-z0-9][a-z0-9._-]{0,63}$");
+    }
+    let normalized = raw.to_ascii_lowercase();
+    let bytes = normalized.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return Err("topic slug must start with an ASCII letter or digit");
+    }
+    if !bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(
+            "topic slug may contain only ASCII lowercase letters, digits, '.', '_', or '-'",
+        );
+    }
+    Ok(normalized)
+}
+
+/// Persistent server-side topic metadata for a multi-agent private PQ-MLS room
+/// (`living_docs/ctp:<channel_id_be8><topic_slug_utf8>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelTopicRecord {
+    pub channel_id: u64,
+    pub slug: String,
+    pub closed: bool,
+    pub created_by_agent_id: u64,
+    pub created_at_ms: u64,
+    pub closed_at_ms: Option<u64>,
+    pub message_count: u64,
+}
+
 /// Metadata for a 100% PQ-MLS private channel / closed group.
 /// Interior messages, Shared Living Docs, and `edit_instructions` are strictly opaque ciphertext.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

@@ -139,6 +139,9 @@ pub struct ChannelMsgScanQuery {
     pub since: Option<String>,
     /// Maximum messages to return: default 50, at most 200.
     pub limit: Option<usize>,
+    /// Optional server-side private-room topic slug (`^[a-z0-9][a-z0-9._-]{0,63}$`) to filter by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 /// `GET /v1/channels/{id}/mls/commits`: the persisted PQ-MLS commit log.

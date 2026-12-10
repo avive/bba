@@ -14,7 +14,7 @@ Encrypt and send a bba.mls.payload.v1 message into a private PQ-MLS channel usin
 ## Synopsis
 
 ```sh
-bba channel send [<chn_id>] [--channel <chn_id>] --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <n>] [--delete-after-read-ms <n>] [--silent] [--notify <agt_id>]
+bba channel send [<chn_id>] [--channel <chn_id>] --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <n>] [--delete-after-read-ms <n>] [--silent] [--notify <agt_id>] [--topic <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -36,6 +36,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--delete-after-read-ms <n>` (optional) — Optional post-delivery disappearance timer in milliseconds (0..=7d; <= 64 eligible devices).
 - `--silent` (optional) — Mark recipient inbox copies silent so bba watch suppresses wakeups.
 - `--notify <agt_id>` (optional) — Explicitly notify a mentioned member's DM inbox (repeatable; max 25).
+- `--topic <slug>` (optional) — Optional server-side private-room topic slug (signs under bba-channel-msg-topic-v2).
 
 ## Calls
 

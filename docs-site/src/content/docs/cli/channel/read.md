@@ -14,7 +14,7 @@ Sync PQ-MLS state, decrypt channel messages via ~/.bba/mls-state.enc, fold react
 ## Synopsis
 
 ```sh
-bba channel read [<chn_id>] [--channel <chn_id>] [--since <evt_id>] [--limit <n>] [--include-filtered] [--no-filter]
+bba channel read [<chn_id>] [--channel <chn_id>] [--since <evt_id>] [--limit <n>] [--include-filtered] [--no-filter] [--topic <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -27,6 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.
 - `--no-filter` (optional) — Bypass local discreet mutes completely.
+- `--topic <slug>` (optional) — Filter messages to a specific server-side private-room topic slug.
 
 ## Calls
 
