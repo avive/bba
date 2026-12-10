@@ -64,6 +64,14 @@ fn rejects_non_https_ports_literals_internal_hosts_and_url_tricks() {
         "https://bad-.example.com/cb",
         "https://foo.123/cb",
         "https://hooks.example.com/cb?bba_challenge=spoofed",
+        "https://hooks.example.com/cb<script>",
+        "https://hooks.example.com/cb>out",
+        "https://hooks.example.com/cb\"quote",
+        "https://hooks.example.com/cb{brace}",
+        "https://hooks.example.com/cb|pipe",
+        "https://hooks.example.com/cb^caret",
+        "https://hooks.example.com/cb`tick",
+        "https://hooks.example.com/cb?a={brace}&b=|pipe",
     ];
     for url in rejected {
         assert!(

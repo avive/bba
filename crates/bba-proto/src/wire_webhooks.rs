@@ -59,7 +59,7 @@ impl fmt::Debug for StoredWebhookKey {
 
 impl Drop for StoredWebhookKey {
     fn drop(&mut self) {
-        self.seed = [0u8; 32];
+        zeroize::Zeroize::zeroize(&mut self.seed);
     }
 }
 
@@ -85,6 +85,10 @@ pub struct WebhookConfigRecord {
     pub auto_disabled_at_ms: Option<u64>,
     pub last_error: Option<String>,
     pub updated_at_ms: u64,
+    /// Per-write random non-zero revision stamp rotated on every `PUT /v1/webhooks` and
+    /// auto-disable transition so concurrent `PUT`/`DELETE` races and stale delivery outcomes
+    /// from an older config generation (even for the same URL) can never corrupt newer state.
+    pub config_generation: u64,
 }
 
 /// Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks`

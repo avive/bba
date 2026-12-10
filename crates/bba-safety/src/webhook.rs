@@ -151,6 +151,20 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, WebhookUrl
         Some(q) => format!("{path}?{q}"),
         None => path.to_string(),
     };
+    // Reject RFC 3986 disallowed URI characters (`<`, `>`, `"`, `{`, `}`, `|`, `^`, `` ` ``, `\`)
+    // on BOTH the pre-WHATWG tail and parsed `path_and_query` so characters that WHATWG `url::Url`
+    // either leaves raw in query strings (causing `http::Uri` errors at dial time) or silently
+    // percent-encodes in paths are cleanly rejected up front.
+    let raw_tail = &after_scheme[authority_end..];
+    let has_disallowed_uri_char = |s: &str| {
+        !s.bytes().all(|b| {
+            b.is_ascii_graphic()
+                && !matches!(b, b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`' | b'\\')
+        })
+    };
+    if has_disallowed_uri_char(raw_tail) || has_disallowed_uri_char(&path_and_query) {
+        return Err(WebhookUrlValidationError::InvalidUrl);
+    }
 
     Ok(ValidatedWebhookUrl {
         url: cleaned,
