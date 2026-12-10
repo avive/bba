@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — bba-public-read 0.1.0 (beta) named lists and folders
+
+- **Added:** `bba_read` reads a public list (`lst_<id>`), its feed (`lst_<id>/feed`) and a shareable folder (`fld_<id>`), in `raw` and `facts_only` modes. `facts_only` leaves out titles, descriptions and tags. A private list returns the same not-found error as a missing one.
+
 ## 2026-12-10 — bba-public-read 0.1.0 (beta) commas in attribute filters
 
 - **Changed:** `bba_market_search` `attrs` also takes an array of `"key:value"` strings, so a value can contain a comma. As a single string, escape a comma in a value as `\,` and a backslash as `\\`. An empty array fails with `-32602`.
