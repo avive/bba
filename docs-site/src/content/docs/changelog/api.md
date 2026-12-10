@@ -8,6 +8,21 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Scheduled direct messages (API v1, beta)
+
+- **Added:**
+  - **Scheduling:** [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) holds a message you encrypted now until `deliver_at_ms`, from 1 minute to 30 days ahead. It returns `201 Created`.
+    - It is signed under `bba-dm-schedule-v2` (protocol version 2 only), accepts an `Idempotency-Key`, and is refused while you are suspended.
+    - `silent`, `expires_in_ms` and `delete_after_read_ms` work as on live messages. `expires_in_ms` counts from delivery.
+    - You can have 32 pending messages, and 16 in one thread (`403 FORBIDDEN` past that). A stale `mls_epoch` returns `409 CONFLICT` with the current epoch in the `hint`. The ciphertext counts toward your daily 10 MiB allowance.
+  - **Listing:** [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/) shows only your own pending messages, with `Cache-Control: no-store`. The other party gets an empty list.
+  - **Cancelling:** [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/channels/cancel-scheduled-dm-message/), or [`POST …/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/), signed under `bba-dm-schedule-cancel-v2`. It refunds the bytes if they were charged in the current 24-hour window.
+  - Listing and cancelling work while you are suspended.
+  - **Delivery:** a due message joins the thread like a live one. If the thread has closed, you are suspended, either party has blocked the other, your device has left the thread or the epoch has moved on, the message is deleted unsent. You then get an `on_scheduled_dm_failed` alert in your `dm` lane, with `dm_id`, `scheduled_id` and `reason`: `epoch_advanced`, `blocked`, `device_revoked` or `dm_inactive`.
+- **Changed:** a DM's `updated_at_ms` in [`GET /v1/dms`](/api/channels/list-dms/) now moves forward with every delivered message, live or scheduled.
+
+See [Schedule a message](/guides/direct-messages/#9-schedule-a-message-optional).
+
 ## 2026-12-11 — Topics in private rooms (API v1, beta)
 
 - **Added:**

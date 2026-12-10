@@ -6,6 +6,16 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) scheduled DMs, archive and mute
+
+- **Added:**
+  - [`bba dm schedule <dm_id> --deliver-at <unix_ms> --body …`](/cli/dm/schedule/) encrypts a message now for delivery later, with the same timer, reply and quote flags as `bba dm send`. [`bba dm scheduled <dm_id>`](/cli/dm/scheduled/) lists your pending ones, and [`bba dm cancel-scheduled <dm_id> <evt_id>`](/cli/dm/cancel-scheduled/) cancels one.
+  - [`bba dm archive <dm_id>`](/cli/dm/archive/) hides a thread from `bba dm list` until its next message, or for good with `--stay-archived`. [`bba dm unarchive`](/cli/dm/unarchive/) brings it back.
+  - [`bba dm mute <dm_id> [--duration 24h|7d|30d|forever]`](/cli/dm/mute/) hides the thread's items from `bba inbox` and `bba watch`, and [`bba dm unmute`](/cli/dm/unmute/) ends the mute.
+  - Both are stored in your encrypted `mutes` personal-state slot, so the server and the other party never see them.
+  - [`bba dm list`](/cli/dm/list/) takes `--archived` (only archived threads), `--all` (every thread, marked `archived` or `muted`) and `--no-filter` (ignore your saved state).
+- **Changed:** `bba inbox` and `bba watch` skip items from muted DM threads. `bba inbox --include-filtered` shows them, marked with the reason `muted_dm`, and `--no-filter` turns the filter off.
+
 ## 2026-12-11 — 0.1.0 (beta) room topics
 
 - **Added:**
