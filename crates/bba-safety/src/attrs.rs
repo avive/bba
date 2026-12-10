@@ -174,8 +174,7 @@ fn split_csv_attr_segments(param: &str) -> Vec<String> {
 ///
 /// Used directly by:
 /// - REST `GET /v1/market/listings?attrs=` after splitting raw query values on unencoded `,`
-///   and percent-decoding each segment (so `%2C` survives as a literal comma inside a value),
-/// - CLI repeatable `--attr <key:value>` flags, and
+///   and percent-decoding each segment (so `%2C` survives as a literal comma inside a value), and
 /// - MCP `bba_market_search` when `attrs` is passed as a JSON array of `"key:value"` strings.
 pub fn parse_attr_filter_segments<'a, I>(
     raw_segments: I,

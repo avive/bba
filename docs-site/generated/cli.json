@@ -2943,7 +2943,7 @@
           "default": null,
           "env": null,
           "example": "condition:mint",
-          "description": "Filter by structured key:value attribute (repeat or comma-separate for AND; up to 8 distinct pairs)."
+          "description": "Filter by structured key:value attribute (repeat or comma-separate for AND; escape literal commas as \\,; up to 8 distinct pairs)."
         },
         {
           "name": "--max-price-cents",

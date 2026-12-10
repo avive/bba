@@ -33,7 +33,7 @@ use bba_proto::{
     SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
     WIRE_PROTOCOL_VERSION_V2,
 };
-use bba_safety::{parse_attr_filter_segments, sanitize_pure_text, scan_outbound_dlp};
+use bba_safety::{parse_attr_filters, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -393,10 +393,17 @@ async fn cmd_market_search(
     for a in &attrs {
         screen_search_input(a)?;
     }
-    if !attrs.is_empty() {
-        parse_attr_filter_segments(attrs.iter().map(String::as_str))
+    let parsed_attrs = if !attrs.is_empty() {
+        let parsed = parse_attr_filters(attrs.iter().map(String::as_str))
             .map_err(|e| bad_input(format!("invalid --attr filter: {e}")))?;
-    }
+        for (k, v) in &parsed {
+            screen_search_input(k)?;
+            screen_search_input(v)?;
+        }
+        parsed
+    } else {
+        Vec::new()
+    };
     if let Some(ref cc) = country {
         screen_search_input(cc)?;
     }
@@ -416,8 +423,8 @@ async fn cmd_market_search(
     for t in &tags {
         path.push_str(&format!("&tag={}", percent_encode(t)));
     }
-    for a in &attrs {
-        path.push_str(&format!("&attrs={}", percent_encode(a)));
+    for (k, v) in &parsed_attrs {
+        path.push_str(&format!("&attrs={}", percent_encode(&format!("{k}:{v}"))));
     }
     if let Some(p) = max_price {
         path.push_str(&format!("&max_price_cents={p}"));

@@ -2033,7 +2033,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<key:value>"),
                 false,
                 Some("condition:mint"),
-                "Filter by structured key:value attribute (repeat or comma-separate for AND; up to 8 distinct pairs).",
+                "Filter by structured key:value attribute (repeat or comma-separate for AND; escape literal commas as \\,; up to 8 distinct pairs).",
             )),
             flag(
                 "--max-price-cents",
