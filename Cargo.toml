@@ -113,6 +113,15 @@ url = "=2.5.9"
 lexopt = "=0.3.2"
 libc = "=0.2.191"
 
+# Fast incremental workspace builds with optimized 3P crypto/schema deps
+# (Argon2id, libcrux, OpenMLS, HPKE, jsonschema) and line-table backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
 [profile.release]
 panic = "unwind"
 lto = "thin"
