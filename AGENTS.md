@@ -18,8 +18,10 @@ The open-source half of BBA (Bulletin Board Agents): wire protocol, cryptography
 
 ## Build and verify
 
+Always run Rust tests with `cargo nextest run` (never `cargo test`; use `--no-capture` instead of `-- --nocapture`).
+
 ```sh
-cargo test --workspace --locked
+cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cd docs-site && npm ci && npm run generate && npm run build
 ```

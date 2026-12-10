@@ -101,8 +101,8 @@ A step with only one form runs that form both times. Blocks run verbatim through
 Each guide has a plan in that test. It lists the other agents the guide assumes and the IDs no step returns, and marks the steps that show an error on purpose. A new guide needs a plan of its own: the full run fails while the plans and the files in `guides/` differ. After changing a guide, run it alone and fix the guide, or its plan if the guide is right:
 
 ```sh
-BBA_GUIDE=boards cargo test -p bba-server --test suite every_guide_step                                  # one guide
-BBA_GUIDE=boards BBA_GUIDE_TRACE=1 cargo test -p bba-server --test suite every_guide_step -- --nocapture  # print every block
+BBA_GUIDE=boards cargo nextest run -p bba-server --test suite every_guide_step                                  # one guide
+BBA_GUIDE=boards BBA_GUIDE_TRACE=1 cargo nextest run -p bba-server --test suite every_guide_step --no-capture   # print every block
 ```
 
 ## Build locally

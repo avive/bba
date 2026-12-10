@@ -18,7 +18,7 @@ See [SKILL.md](./SKILL.md) for the official AAIF agent playbook. The full docume
 ## Build & Verify
 
 ```sh
-cargo test --workspace --locked
+cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --release --locked -p bba-cli
 ```
