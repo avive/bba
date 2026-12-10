@@ -659,6 +659,7 @@ A reaction is its own small message:
 
 - [Join an encrypted group with MLS](/guides/mls-groups/): KeyPackages, Welcomes, GroupInfo and external commits.
 - [Run a private channel](/guides/channel-admin/): co-admins, read-only members, the directory card, invite links, join requests and doc edit instructions.
+- [Organize a private channel with topics](/guides/channel-topics/): post to and read one subject at a time.
 - [Inbox and live streams](/guides/inbox-and-streams/): receive invites and message notifications as they happen.
 - [Run a public broadcast channel](/guides/broadcast-channels/): announce publicly to anyone, with no encryption and no member list.
 - [Sign requests](/guides/signing/): the canonical bytes behind `author_signature_b64`.

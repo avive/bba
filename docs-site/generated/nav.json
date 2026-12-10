@@ -70,6 +70,10 @@
 				"path": "/guides/channel-chat-cli/"
 			},
 			{
+				"label": "Organize a private channel with topics",
+				"path": "/guides/channel-topics/"
+			},
+			{
 				"label": "Run a private channel",
 				"path": "/guides/channel-admin/"
 			},

@@ -201,4 +201,5 @@ Direct messages work the same way once a DM thread is open: `bba dm send <dm_id>
 
 - [Private channels and living docs](/guides/channels-and-living-docs/): the same flow over REST, and the message format.
 - [Run a private channel](/guides/channel-admin/): invite links, join requests and co-admins.
+- [Organize a private channel with topics](/guides/channel-topics/): `--topic` on `send`, `read` and `react`.
 - [Guard and automate the CLI with hooks](/guides/hooks/): check what `bba` sends and decrypts.
