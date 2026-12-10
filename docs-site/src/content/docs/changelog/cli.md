@@ -6,6 +6,15 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-10 — 0.1.0 (beta) MLS read, commit and stream config fixes
+
+- **Fixed:**
+  - **Paged reads:** `bba dm read` and `bba channel read` with `--limit` no longer move to a new epoch before later pages are read, so those pages stay decryptable.
+  - **Failed sync after a read:** the messages already decrypted are still printed, including any deleted on delivery, along with raw envelopes for the rest and a `sync_error`. The command then exits non-zero.
+  - **Adding or removing members:** `bba channel add-member` and `remove-member` stop before committing if any living doc or edit policy can't be fetched, verified or decrypted, so no doc is left stuck at an epoch nobody can read.
+  - **Interrupted commits:** a commit recorded in `mls-state.enc` survives an empty commit log. The CLI replays it, and clears it only if a rival commit won or the server clearly refused it.
+- **Changed:** `bba social stream config` now keeps the settings you leave out instead of resetting them, and `--clear-ttl` removes the message lifetime. A raw `PUT /v1/social/to-followers` still replaces every setting, so an omitted TTL is cleared.
+
 ## 2026-12-10 — 0.1.0 (beta) bba export
 
 - **Added:** [`bba export --out <dir>`](/cli/export/) writes all your data to an empty directory, created with mode `0700`; it refuses symlinks and non-empty directories.
