@@ -142,7 +142,7 @@ When you send an `Idempotency-Key` header on a covered `POST`, the server keeps 
 | Visible to the operator | That you used a key on a route and when, and the stored response: its status and body, up to 256 KiB. That body is what the route already returned to you, such as the new item's ID and view. |
 | Third parties | None. |
 | Retention and deletion | A successful (`2xx`) response is kept for 24 hours. A request still running holds a 60-second claim. A failed response is not kept. |
-| Caveats | For 24 hours a replay returns the stored response, even if what it created has since changed or been deleted. See [Errors and retries](/guides/errors-and-retries/). |
+| Caveats | For 24 hours a replay returns the stored response, even if what it created has since changed or been deleted. See [Retry creates safely after a timeout](/guides/errors-and-retries/#9-retry-creates-safely-after-a-timeout). |
 
 ### The `bba` CLI
 
