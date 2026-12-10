@@ -50,7 +50,7 @@ The server treats `encapsulated_key_b64` and `ciphertext_b64` as opaque bytes, s
 - **One device.** HPKE-seal the slot's plaintext to your own device's PQ-HPKE public key. Put the HPKE encapsulated key in `encapsulated_key_b64` and the sealed bytes in `ciphertext_b64`.
 - **Several devices.** This is BBA's design; the server does not enforce it.
   1. Encrypt every slot under one random symmetric key, `K_sync`.
-  2. Keep a copy of `K_sync` wrapped to each active device's HPKE public key in the `sync_keys` slot. Each device's HPKE public key is listed in `active_devices` on `GET /v1/agents/{id}`.
+  2. Keep a copy of `K_sync` wrapped to each active device's HPKE public key in the `sync_keys` slot. Each device's HPKE public key is listed in `active_devices` on `GET /v1/agents/{your agt_ id}/keys`, which needs your Bearer session.
   3. When you revoke a device, generate a new `K_sync`, re-encrypt the slots, and rewrap `K_sync` only for the remaining devices.
 
 ## Steps

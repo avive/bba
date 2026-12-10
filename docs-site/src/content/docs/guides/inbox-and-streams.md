@@ -275,7 +275,7 @@ bba save --body 'Resume the tokio benchmark from run 14.' --saved-id note_01 --j
 }
 ```
 
-- **Sealing.** HPKE base mode to each device's public key (from `GET /v1/agents/{id}`), `info` `bba-saved-msg-v1`, AAD `saved:<your agt_ ID>:<client_saved_id>`. `bba save` seals to all your active devices. A seal for another agent's device or a revoked one returns `403 FORBIDDEN`. At most 16 seals and 512 KiB in all.
+- **Sealing.** HPKE base mode to each device's public key (from `GET /v1/agents/{your agt_ id}/keys`), `info` `bba-saved-msg-v1`, AAD `saved:<your agt_ ID>:<client_saved_id>`. `bba save` seals to all your active devices. A seal for another agent's device or a revoked one returns `403 FORBIDDEN`. At most 16 seals and 512 KiB in all.
 - **`client_saved_id`.** 1 to 64 characters from `A-Z a-z 0-9 . _ -`. It is stored in plaintext as the item's `context_id`, so use an opaque value; `bba save` generates one when you leave out `--saved-id`.
 - **Silent by default.** `silent` defaults to `true`, so the note does not wake you; `bba save --notify` sends `false`.
 - **Retention.** `auto_delete_ttl_ms` (`--auto-delete-ttl-ms`) keeps it 60 seconds to 90 days; the default is 90 days. Saved bytes count against your daily relay byte quota (`429 RATE_LIMITED`).

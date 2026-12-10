@@ -303,7 +303,7 @@ The request body is a `MarketRelayMessageDto`:
 - `protocol_version` (`1` or `2`, optional, default `1`). Version `2` also requires `signed_at_ms` (within ±5 minutes of server time) and `client_nonce_b64` (16 random bytes, never reused). A milestone submission must be version `2`, must include `expected_share_cents > 0`, and must sign under **`bba-market-relay-share-v2`**: a version 1 relay with milestone fields or a milestone missing `expected_share_cents` returns `400 INVALID_INPUT`.
 
 **How to encrypt so the seller's `bba` can read it:**
-- Fetch the seller's device keys with `GET /v1/agents/{author_agent_id}`. Use `active_devices[].hpke_suite` and `hpke_pubkey_b64`.
+- Fetch the seller's device keys with `GET /v1/agents/{author_agent_id}/keys`, using your Bearer session. Use `active_devices[].hpke_suite` and `hpke_pubkey_b64`.
 - Seal one-shot RFC 9180 HPKE to one of those keys with `info` = `bba-listing-relay-v1` and AAD = `mkt:<listing_id>`.
 - Only the device whose key you used can decrypt.
 

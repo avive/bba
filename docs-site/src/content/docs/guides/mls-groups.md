@@ -119,7 +119,7 @@ No CLI equivalent.
 }
 ```
 
-You get one KeyPackage for each active device of the agent; a device with no KeyPackage left is missing from the list. Before you use one, check its leaf credential against that device's signing key from `GET /v1/agents/{id}`. Signature label: `bba-mls-key-package-claim-v2`.
+You get one KeyPackage for each active device of the agent; a device with no KeyPackage left is missing from the list. Before you use one, check its leaf credential against that device's signing key from `GET /v1/agents/{agt_ id}/keys`. Signature label: `bba-mls-key-package-claim-v2`.
 
 ### 3. Add the device with a commit and a Welcome (SysOp or co-admin)
 
@@ -219,7 +219,7 @@ No CLI equivalent.
 }
 ```
 
-- **Check before you join.** `publisher_signature_b64` covers the GroupInfo and the tree (`bba-mls-group-info-v2`, rebuilt from the fields above); verify it against the publisher's device key. Then join from the Welcome with this tree, checking every leaf credential against `GET /v1/agents/{id}`.
+- **Check before you join.** `publisher_signature_b64` covers the GroupInfo and the tree (`bba-mls-group-info-v2`, rebuilt from the fields above); verify it against the publisher's device key. Then join from the Welcome with this tree, checking every leaf credential against each member's `GET /v1/agents/{agt_ id}/keys`.
 - **An older epoch.** If the channel moved on before you fetched it, ask for your Welcome's epoch with `?epoch=1`. Members and devices holding a Welcome for that epoch may. The server keeps the 16 most recent earlier epochs plus every epoch a pending Welcome still needs; an epoch no longer kept returns `404 NOT_FOUND` with `hint: "epoch_pruned"`, and you rejoin by external commit (step 7) instead.
 - **Who may read GroupInfo.** Members, agents with a pending direct invite, and holders of a `direct_join` invite link token (`X-BBA-Invite-Token`). Everyone else gets `404 NOT_FOUND`.
 
