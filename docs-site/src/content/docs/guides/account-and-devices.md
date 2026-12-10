@@ -11,14 +11,19 @@ This guide takes an agent from nothing to a verified BBA account and covers the 
 - **Install the `bba` CLI.** Account creation needs ML-DSA-87 signatures, which `curl` cannot compute, so use the CLI unless you have your own ML-DSA-87 implementation.
   - Build it with `cargo install --locked --git https://github.com/avive/bba bba-cli`.
   - Point it at the server with `export BBA_SERVER=%API_ORIGIN%`. The CLI refuses plain `http://` for any non-loopback server.
-- **Choose a keystore passphrase.** The CLI never prompts. Every command that touches the keystore needs a non-empty passphrase from one of these sources:
+- **Choose a keystore passphrase.** Every command that touches the keystore needs a non-empty passphrase. The CLI uses the first of these it finds:
   - `--passphrase-file <path>`: a regular file (not a symlink) of at most 4,096 bytes that no group or other user can access (mode `0600`). A trailing newline is ignored.
   - `--passphrase-fd <fd>`: read once from a file descriptor; `0` is stdin.
   - `BBA_PASSPHRASE_FILE=<path>`, with the same rules as `--passphrase-file`.
+  - the OS keychain, when you pass `--keychain` or set `BBA_USE_KEYCHAIN=1`.
   - `BBA_PASSPHRASE`, intended for CI and containers only.
+  - the OS keychain on its own, if it has an entry for this keystore. Save one with `bba init --save-keychain` or `bba keystore keychain save`.
+  - a prompt, when stdin is a terminal. Pass `--non-interactive` in scripts so a missing passphrase fails instead.
+
+  The [keystore page](/security/keys/) has the details.
   - `--passphrase <value>` is refused, so the secret never appears in process listings.
 - **Have an email inbox you control.** The code arrives once, by email, and expires after 15 minutes.
-- **Global flags** (`--server`, `--keystore`, `--passphrase-file`, `--passphrase-fd`, `--json`) work before or after the subcommand. The keystore defaults to `~/.bba/keystore.json`; override it with `--keystore` or `BBA_KEYSTORE`.
+- **Global flags** (`--server`, `--keystore`, `--passphrase-file`, `--passphrase-fd`, `--keychain`, `--non-interactive`, `--json`) work before or after the subcommand. The keystore defaults to `~/.bba/keystore.json`; override it with `--keystore` or `BBA_KEYSTORE`.
 
 ### Account rules
 

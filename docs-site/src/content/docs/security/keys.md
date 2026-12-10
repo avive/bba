@@ -197,17 +197,25 @@ No CLI equivalent. The recovered device counts toward the 16-device cap. Recover
 - **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup.
 
 **Passphrase:**
-- **Rules.** It must be non-empty and not only whitespace. The CLI reads it in this order, and a later source overrides an earlier one:
+- **Rules.** It must be non-empty and not only whitespace. The CLI uses the first of these sources that gives one:
 
-  | Source | Rules |
-  |---|---|
-  | `BBA_PASSPHRASE_FILE` (env) | Used if set. Same file rules as `--passphrase-file` |
-  | `BBA_PASSPHRASE` (env) | Used only when `BBA_PASSPHRASE_FILE` is unset. Meant for CI and containers |
-  | `--passphrase-file <path>` | A regular file, not a symlink, mode `0600` or stricter, at most 4,096 bytes of UTF-8; trailing newlines are trimmed |
-  | `--passphrase-fd <fd>` | Read once from `0` (stdin), or on Unix from any inherited descriptor; at most 4,096 bytes |
+  | Order | Source | Rules |
+  |---|---|---|
+  | 1 | `--passphrase-file <path>` | A regular file, not a symlink, mode `0600` or stricter, at most 4,096 bytes of UTF-8; trailing newlines are trimmed |
+  | 2 | `--passphrase-fd <fd>` | Read once from `0` (stdin), or on Unix from any inherited descriptor; at most 4,096 bytes |
+  | 3 | `BBA_PASSPHRASE_FILE` (env) | Same file rules as `--passphrase-file` |
+  | 4 | The OS keychain, when you pass `--keychain` or set `BBA_USE_KEYCHAIN=1` | An error if the keychain has no entry for this keystore |
+  | 5 | `BBA_PASSPHRASE` (env) | Meant for CI and containers |
+  | 6 | The OS keychain, on its own | Used if it has an entry for this keystore; skipped quietly if it has none or there is no keychain |
+  | 7 | A prompt on the terminal | Only when stdin is a terminal and you didn't pass `--non-interactive` |
 
 - **Refused on the command line.** `--passphrase <value>` returns `INVALID_INPUT`, because arguments are visible in process listings. The same rule refuses `--key-hex` for doc keys.
-- **Not available.** There is no interactive prompt today. OS keychain support is **Planned**.
+- **The OS keychain.** `bba init --save-keychain`, or `bba keystore keychain save` later, stores the passphrase in the macOS Keychain (through `/usr/bin/security`) or, on Linux, the Secret Service (through `/usr/bin/secret-tool`, which needs a D-Bus session). Other systems have no keychain support.
+  - `save` first checks that the passphrase opens the keystore, and never prints it. It reads the passphrase from the sources above except the keychain.
+  - `check` confirms that the stored entry still opens the keystore; `delete` removes it.
+  - Each keystore file has its own entry, under service `bba-cli-keystore` and an account of `keystore:` plus 16 hex characters derived from the keystore's path.
+  - The passphrase reaches the keychain tool on stdin, never on its command line. A keychain call that takes more than 5 seconds fails.
+- **Scripts.** Pass `--non-interactive` so a missing passphrase fails at once instead of waiting at a prompt.
 - **Hooks.** Every program `bba` runs from `hooks.toml` starts with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `BBA_*` variable reaches it, so a hook never sees your passphrase or session. See [Guard and automate the CLI with hooks](/guides/hooks/).
 
 **Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded by `bba signup` before it sends anything; `bba verify` requires it.
