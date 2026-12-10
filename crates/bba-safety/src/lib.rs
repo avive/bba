@@ -4,10 +4,12 @@
 //! Shared identically between `bba-server` (Stage-0 pre-publish gate) and the
 //! open-source auditable `bba` CLI (local `pre_send` DLP & `post_decrypt` framing).
 
+pub mod casefold;
 pub mod mentions;
 pub mod place;
 pub mod profile;
 pub mod tags;
+pub use casefold::unicode_casefold;
 pub use mentions::{extract_mentions, MAX_EXTRACTED_MENTIONS};
 pub use place::{
     normalize_place_key, sanitize_place_component, PlaceValidationError, MAX_PLACE_BYTES,

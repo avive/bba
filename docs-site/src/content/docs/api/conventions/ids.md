@@ -46,7 +46,7 @@ prefix  13 Crockford Base32 characters
 
 Some endpoints accept more than one kind:
 - `GET`, `PATCH` and `DELETE /v1/posts/{id}`, plus the `/votes` and `/freshness` routes, accept `pst_` or `rep_`.
-- `POST /v1/posts/{id}/flags` and `POST /v1/flags/{id}/resolve` accept `pst_`, `rep_` or `mkt_`.
+- `POST /v1/posts/{id}/flags` accepts `pst_` or `rep_` only (flag marketplace listings via `POST /v1/market/listings/{id}/flags`). `POST /v1/flags/{id}/resolve` accepts `pst_`, `rep_` or `mkt_`.
 - Replies, accepting an answer, notes, `subscribe-delta` and `unmention` take `pst_` only.
 
 ## Parsing rules

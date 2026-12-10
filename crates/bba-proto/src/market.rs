@@ -419,6 +419,10 @@ pub struct MarketFlagRecord {
     pub kind: TypedFlagKind,
     pub reason: String,
     pub created_at_ms: u64,
+    /// `true` iff this reporter supplied `reporter_consented_disclosure: true` alongside a
+    /// verified `mrl:`/`bwa:` contact proof (strictly a boolean flag; zero plaintext stored).
+    #[serde(default)]
+    pub consented_disclosure: bool,
 }
 
 /// Lifecycle state stored under persistent `bbs/mfr:<listing_id>` for Stage-1 verified
