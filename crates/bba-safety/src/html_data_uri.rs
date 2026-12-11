@@ -22,19 +22,66 @@
 use crate::{is_deceptive_control, MAX_TEXT_BYTES};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-/// Maximum recursion depth for nested `<noscript>`, `srcdoc`, JS-string HTML, or foreign-content
-/// raw-text tag inner scans (keeps worst-case runtime strictly O(N)).
+/// Maximum recursion depth for nested `srcdoc` or JS-string HTML inner scans (keeps worst-case
+/// runtime strictly O(N)).
 const MAX_HTML_SCAN_DEPTH: usize = 4;
 
+/// Maximum rendered HTML byte length accepted for scanning (`8 * MAX_TEXT_BYTES = 512 KiB`,
+/// exceeding the worst-case 6x `&quot;` expansion of a 64 KiB pure-text input). Inputs exceeding
+/// this bound fail closed (`true`) rather than bypassing scanning.
+const MAX_SCANNED_HTML_BYTES: usize = MAX_TEXT_BYTES.saturating_mul(8);
+
+fn push_escaped_html_text(out: &mut String, text: &str, escape_quotes: bool) {
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' if escape_quotes => out.push_str("&quot;"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// Render `pulldown_cmark` events into an HTML stream without requiring the optional `html` Cargo
+/// feature. With `escape_quotes = false`, prose and code spans keep `"` unescaped (matching
+/// `pulldown-cmark::html::push_html`); with `escape_quotes = true`, `"` is escaped to `&quot;`
+/// (matching `cmark` / `markdown-it`).
+fn render_markdown_events_to_html(s: &str, options: Options, escape_quotes: bool) -> String {
+    let mut out = String::with_capacity(s.len().saturating_add(64));
+    for ev in Parser::new_ext(s, options) {
+        match ev {
+            Event::Html(html) | Event::InlineHtml(html) => out.push_str(&html),
+            Event::Text(text) => push_escaped_html_text(&mut out, &text, escape_quotes),
+            Event::Code(code) => {
+                out.push_str("<code>");
+                push_escaped_html_text(&mut out, &code, escape_quotes);
+                out.push_str("</code>");
+            }
+            Event::Start(Tag::Paragraph) => out.push_str("<p>"),
+            Event::End(TagEnd::Paragraph) => out.push_str("</p>\n"),
+            Event::Start(Tag::CodeBlock(_)) => out.push_str("<pre><code>"),
+            Event::End(TagEnd::CodeBlock) => out.push_str("</code></pre>\n"),
+            Event::Start(Tag::Table(_)) => out.push_str("<table>"),
+            Event::End(TagEnd::Table) => out.push_str("</table>\n"),
+            Event::Start(Tag::TableHead | Tag::TableRow) => out.push_str("<tr>"),
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => out.push_str("</tr>\n"),
+            Event::Start(Tag::TableCell) => out.push_str("<td>"),
+            Event::End(TagEnd::TableCell) => out.push_str("</td>"),
+            Event::SoftBreak | Event::HardBreak => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Detect RFC 2397 `data:` URIs inside parsed CommonMark link destinations AND inside the
-/// rendered HTML stream (`Event::Html`, `Event::InlineHtml`, and non-code `Event::Text` with
-/// `<` escaped to `&lt;` so prose cannot forge tags while inline `<style>`/`<script>` bodies and
-/// cross-block tag/quote/foreign-content state stay continuous across the document).
+/// rendered HTML stream (both `pulldown-cmark`-style unescaped `"` in prose/code spans and
+/// `cmark`/`markdown-it`-style `&quot;`-escaped rendering, plus an optional GFM-table pass when
+/// `|` is present and independent per-HTML-block fallback for block-isolating renderers).
 pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
-    let mut rendered_html = String::with_capacity(s.len());
     let mut raw_fragments: Vec<String> = Vec::new();
     let mut html_block_buf: Option<String> = None;
-    let mut code_block_depth: usize = 0;
     let mut saw_html = false;
 
     for ev in Parser::new_ext(s, Options::empty()) {
@@ -57,25 +104,11 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
                     return true;
                 }
             }
-            Event::Start(Tag::CodeBlock(_)) => {
-                code_block_depth = code_block_depth.saturating_add(1);
-                rendered_html.push(' ');
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                code_block_depth = code_block_depth.saturating_sub(1);
-                rendered_html.push(' ');
-            }
-            Event::Code(_) => {
-                // CommonMark HTML-escapes inline code spans (`<` -> `&lt;`, `"` -> `&quot;`), so
-                // code spans never open live HTML tags or quote states in rendered output.
-                rendered_html.push(' ');
-            }
             Event::Start(Tag::HtmlBlock) => {
                 html_block_buf = Some(String::new());
             }
             Event::Html(html) => {
                 saw_html = true;
-                rendered_html.push_str(&html);
                 if let Some(buf) = html_block_buf.as_mut() {
                     buf.push_str(&html);
                 } else {
@@ -89,27 +122,7 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
             }
             Event::InlineHtml(html) => {
                 saw_html = true;
-                rendered_html.push_str(&html);
                 raw_fragments.push(html.into_string());
-            }
-            Event::Text(text) if code_block_depth == 0 => {
-                // Escape `<` to `&lt;` so ordinary prose (e.g. Rust generics `fn map<K, V>`)
-                // cannot forge HTML tags, while keeping body text intact for inline `<style>` /
-                // `<script>` elements and cross-block closing quotes (`">`).
-                if text.contains('<') {
-                    for ch in text.chars() {
-                        if ch == '<' {
-                            rendered_html.push_str("&lt;");
-                        } else {
-                            rendered_html.push(ch);
-                        }
-                    }
-                } else {
-                    rendered_html.push_str(&text);
-                }
-            }
-            Event::SoftBreak | Event::HardBreak if code_block_depth == 0 => {
-                rendered_html.push('\n');
             }
             _ => {}
         }
@@ -118,18 +131,55 @@ pub(crate) fn contains_markdown_or_html_data_uri(s: &str) -> bool {
         raw_fragments.push(buf);
     }
 
+    // Also inspect GFM-table parsing when `|` is present because a GFM table cell boundary can
+    // split a backtick code span and expose raw inline HTML that standard CommonMark kept in code.
+    let mut gfm_html: Option<String> = None;
+    if s.contains('|') {
+        let mut saw_gfm_html = false;
+        for ev in Parser::new_ext(s, Options::ENABLE_TABLES) {
+            if matches!(ev, Event::Html(_) | Event::InlineHtml(_)) {
+                saw_gfm_html = true;
+                break;
+            }
+        }
+        if saw_gfm_html {
+            saw_html = true;
+            gfm_html = Some(render_markdown_events_to_html(
+                s,
+                Options::ENABLE_TABLES,
+                false,
+            ));
+        }
+    }
+
     if !saw_html {
         return false;
     }
 
-    // 1. Scan the continuous rendered HTML stream with persistent tokenizer state (catching
-    //    cross-block `<math>`/`<svg>` foreign content, cross-block open quotes, and inline
-    //    `<style>`/`<script>` text).
-    if scan_html_for_data_uri(&rendered_html.to_ascii_lowercase(), 0) {
+    // 1. Scan `pulldown-cmark`-equivalent rendered HTML (unescaped `"` in prose and code spans).
+    let rendered_exact = render_markdown_events_to_html(s, Options::empty(), false);
+    if scan_html_for_data_uri(&rendered_exact.to_ascii_lowercase(), 0) {
         return true;
     }
 
-    // 2. Also scan each standalone HTML block/fragment cleanly in case an earlier block left an
+    // 2. Scan quote-escaped rendered output matching CommonMark renderers (`cmark`, `markdown-it`)
+    //    that escape `"` in text and code spans as `&quot;`.
+    let rendered_escaped = render_markdown_events_to_html(s, Options::empty(), true);
+    if rendered_escaped != rendered_exact
+        && scan_html_for_data_uri(&rendered_escaped.to_ascii_lowercase(), 0)
+    {
+        return true;
+    }
+
+    // 3. Scan GFM-table rendered HTML when tables exposed raw HTML.
+    if let Some(table_html) = gfm_html
+        && table_html != rendered_exact
+        && scan_html_for_data_uri(&table_html.to_ascii_lowercase(), 0)
+    {
+        return true;
+    }
+
+    // 4. Also scan each standalone HTML block/fragment cleanly in case an earlier block left an
     //    unclosed quote, comment, or raw-text element that a block-isolating renderer closes at
     //    the Markdown block boundary.
     if raw_fragments.len() > 1 {
@@ -391,17 +441,20 @@ fn consume_html_tag_attributes(
     let bytes = lower.as_bytes();
     let mut i = start;
     let mut closed_tag = false;
-    let mut saw_trailing_slash = false;
+    let mut is_self_closing = false;
 
     while i < bytes.len() {
-        saw_trailing_slash = false;
+        let mut saw_slash_immediately_before_gt = false;
         while i < bytes.len()
             && matches!(
                 bytes[i],
                 b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
             )
         {
-            saw_trailing_slash = bytes[i] == b'/';
+            // HTML5 §13.2.5.40: self-closing start-tag flag applies ONLY when `/` is immediately
+            // followed by `>` (any whitespace or subsequent attribute reconsumes cleanly and does
+            // NOT mark the tag self-closing).
+            saw_slash_immediately_before_gt = bytes[i] == b'/';
             i += 1;
         }
         if i >= bytes.len() {
@@ -410,6 +463,7 @@ fn consume_html_tag_attributes(
         if bytes[i] == b'>' {
             i += 1;
             closed_tag = true;
+            is_self_closing = saw_slash_immediately_before_gt;
             break;
         }
         // HTML5 §13.2.5.32 (Before attribute name state): the FIRST character of an attribute
@@ -483,7 +537,7 @@ fn consume_html_tag_attributes(
         }
     }
 
-    (i, closed_tag, closed_tag && saw_trailing_slash, false)
+    (i, closed_tag, closed_tag && is_self_closing, false)
 }
 
 /// Find the byte offsets `(body_end, after_close)` of the matching HTML5 closing tag `</tag`
@@ -548,14 +602,42 @@ fn find_html5_comment_end(lower: &str, start: usize) -> usize {
 /// Scan ASCII-lowercased HTML for RFC 2397 `data:` URIs hidden inside tag attributes, `<style>`
 /// CSS rules, `<script>` string literals, `<noscript>` bodies, and foreign `<math>`/`<svg>`
 /// elements using HTML5 tokenization rules in strict O(N) time.
+///
+/// Runs up to two non-recursive linear passes:
+/// 1. Inline pass (`raw_text_for_dual = false`): tokenizes `<noscript>` and raw-text tags inside
+///    `<math>`/`<svg>` inline while preserving the exact foreign-element stack, so quoted
+///    `</style>` / `</noscript>` inside attribute values and nested foreign tags (`<math><style>
+///    <title><a href="data:...">`) are always tokenized accurately in O(N).
+/// 2. Raw-text pass (`raw_text_for_dual = true`, run only when `<noscript`, `<math`, or `<svg`
+///    appears): treats `<noscript>` and raw-text tags inside HTML integration points as opaque
+///    raw-text spans jumping to their closing tag so an unclosed quote inside the raw-text span
+///    cannot mask live HTML that follows `</noscript>` or `</style>`.
 fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
-    if !lower.contains('<') || lower.len() > MAX_TEXT_BYTES.saturating_mul(2) {
+    if lower.len() > MAX_SCANNED_HTML_BYTES {
+        // Fail closed if rendered HTML ever exceeds the 512 KiB safety bound.
+        return true;
+    }
+    if !lower.contains('<') {
         return false;
     }
+    if scan_html_pass(lower, depth, false) {
+        return true;
+    }
+    if lower.contains("<noscript") || lower.contains("<math") || lower.contains("<svg") {
+        return scan_html_pass(lower, depth, true);
+    }
+    false
+}
+
+fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
     let bytes = lower.as_bytes();
     let mut i = 0usize;
-    let mut foreign_depth = 0usize;
+    let mut foreign_stack: Vec<u8> = Vec::new();
     let mut missing_close_mask: u8 = 0;
+    // High-water byte offsets already scanned as CSS (`<style>`) or JS (`<script>`) so repeated
+    // nested/unclosed `<style>` or `<script>` tags inside foreign content stay strictly O(N).
+    let mut scanned_style_end = 0usize;
+    let mut scanned_script_end = 0usize;
 
     while i < bytes.len() {
         if bytes[i] != b'<' {
@@ -586,8 +668,17 @@ fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
                     j += 1;
                 }
                 let end_tag = &bytes[tag_start..j];
-                if matches!(end_tag, b"math" | b"svg") {
-                    foreign_depth = foreign_depth.saturating_sub(1);
+                let foreign_kind = match end_tag {
+                    b"math" => Some(b'm'),
+                    b"svg" => Some(b's'),
+                    _ => None,
+                };
+                // Pop ONLY when a matching foreign ancestor is actually on the stack so a stray
+                // `</svg>` inside `<math>` cannot exit foreign mode prematurely.
+                if let Some(kind) = foreign_kind
+                    && let Some(pos) = foreign_stack.iter().rposition(|&k| k == kind)
+                {
+                    foreign_stack.truncate(pos);
                 }
                 if j < bytes.len() && bytes[j] == b'>' {
                     i = j + 1;
@@ -653,9 +744,13 @@ fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
 
         // Track foreign content (`<math>` / `<svg>`), where `<style>`/`<title>`/etc. are NOT HTML
         // raw-text elements (HTML5 §13.2.6.5) so child tags like `<a href="data:...">` execute.
-        if matches!(tag_name, b"math" | b"svg") {
-            if !self_closing {
-                foreign_depth = foreign_depth.saturating_add(1);
+        if let Some(kind) = match tag_name {
+            b"math" => Some(b'm'),
+            b"svg" => Some(b's'),
+            _ => None,
+        } {
+            if !self_closing && foreign_stack.len() < 64 {
+                foreign_stack.push(kind);
             }
             continue;
         }
@@ -664,6 +759,44 @@ fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
         // `<noembed>`, `<xmp>`) plus dual-mode `<noscript>`.
         if let Some(bit) = raw_text_tag_bit(tag_name) {
             let body_start = i;
+            let in_foreign = !foreign_stack.is_empty();
+            let dual_inline = !raw_text_for_dual && (tag_name == b"noscript" || in_foreign);
+
+            if dual_inline {
+                // Tokenize inner HTML linearly with the active `foreign_stack` intact (never
+                // jumping past quoted `</style>` / `</noscript>`), while checking `<style>` CSS
+                // and `<script>` JS bodies at most once per non-overlapping span so repeated
+                // nested `<style>` tags stay strictly O(N).
+                if tag_name == b"style" && body_start >= scanned_style_end {
+                    let body_end = if (missing_close_mask & (1u8 << bit)) != 0 {
+                        bytes.len()
+                    } else if let Some((end, _)) = find_raw_text_close_tag(lower, body_start, tag_name) {
+                        end
+                    } else {
+                        missing_close_mask |= 1u8 << bit;
+                        bytes.len()
+                    };
+                    if style_body_contains_data_uri(&lower[body_start..body_end], in_foreign) {
+                        return true;
+                    }
+                    scanned_style_end = body_end;
+                } else if tag_name == b"script" && body_start >= scanned_script_end {
+                    let body_end = if (missing_close_mask & (1u8 << bit)) != 0 {
+                        bytes.len()
+                    } else if let Some((end, _)) = find_raw_text_close_tag(lower, body_start, tag_name) {
+                        end
+                    } else {
+                        missing_close_mask |= 1u8 << bit;
+                        bytes.len()
+                    };
+                    if script_body_contains_data_uri(&lower[body_start..body_end], depth) {
+                        return true;
+                    }
+                    scanned_script_end = body_end;
+                }
+                continue;
+            }
+
             let close_bounds = if (missing_close_mask & (1u8 << bit)) != 0 {
                 None
             } else {
@@ -673,37 +806,23 @@ fn scan_html_for_data_uri(lower: &str, depth: usize) -> bool {
                 }
                 found
             };
-
-            let dual_html_inner = tag_name == b"noscript" || foreign_depth > 0;
             let (body_end, after_close) = match close_bounds {
                 Some(bounds) => bounds,
                 None => (bytes.len(), bytes.len()),
             };
-
             let raw_body = &lower[body_start..body_end];
-            if tag_name == b"style" {
-                if style_body_contains_data_uri(raw_body, foreign_depth > 0) {
+            if tag_name == b"style" && body_start >= scanned_style_end {
+                if style_body_contains_data_uri(raw_body, in_foreign) {
                     return true;
                 }
-            } else if tag_name == b"script" && script_body_contains_data_uri(raw_body, depth) {
-                return true;
-            }
-
-            if dual_html_inner {
-                if close_bounds.is_some() && depth < MAX_HTML_SCAN_DEPTH {
-                    // Scan the bounded inner span as live HTML (catching scripting-disabled
-                    // `<noscript><a href="data:...">` and foreign `<math><style><a href="data:...">`)
-                    // AND advance past `</tag>` so an unclosed quote inside the span never hides
-                    // live HTML after `</tag>` in scripting-enabled / HTML-integration-point mode.
-                    if scan_html_for_data_uri(raw_body, depth + 1) {
-                        return true;
-                    }
-                    i = after_close;
+                scanned_style_end = body_end;
+            } else if tag_name == b"script" && body_start >= scanned_script_end {
+                if script_body_contains_data_uri(raw_body, depth) {
+                    return true;
                 }
-                // If unclosed or at recursion cap, keep scanning linearly from `body_start` in O(N).
-            } else {
-                i = after_close;
+                scanned_script_end = body_end;
             }
+            i = after_close;
         }
     }
 
@@ -758,11 +877,62 @@ fn html_attr_value_contains_data_uri(attr_name: &[u8], val_lower: &str, depth: u
     contains_data_uri(&stripped)
 }
 
-/// Detect `<meta http-equiv="refresh" content="0;url=data:...">` refresh targets (tolerating
-/// optional spaces/quotes around `=` and the `data:` URL) without false-positiving on ordinary
-/// `<meta content="Response data: 42">` text.
+/// Detect `<meta http-equiv="refresh" content="...">` redirects targeting `data:` URIs following
+/// WHATWG HTML §4.2.5.3 shared declarative refresh steps (where `url=` is optional, e.g.
+/// `content="0;data: text/html,x"` and `content="0 'data:x,hi'"`) without false-positiving on
+/// ordinary `<meta content="Response data: 42">` text.
 fn meta_content_contains_refresh_data_uri(stripped_lower: &str) -> bool {
     let bytes = stripped_lower.as_bytes();
+
+    // 1. WHATWG §4.2.5.3 declarative refresh algorithm: leading optional whitespace + ASCII digit
+    //    delay, followed by optional `.` / delay tail, optional `;`/`,` separator, optional `url=`,
+    //    optional quote, and the refresh URL.
+    let mut i = 0usize;
+    while i < bytes.len() && bytes[i] <= b' ' {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i].is_ascii_digit() {
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+            i += 1;
+        }
+        while i < bytes.len() && !matches!(bytes[i], b';' | b',' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] <= b' ' {
+            i += 1;
+        }
+        if i < bytes.len() && matches!(bytes[i], b';' | b',') {
+            i += 1;
+            while i < bytes.len() && bytes[i] <= b' ' {
+                i += 1;
+            }
+        }
+        // Optional `url` + optional whitespace + `=` + optional whitespace.
+        if stripped_lower[i..].starts_with("url") {
+            let mut k = i + 3;
+            while k < bytes.len() && bytes[k] <= b' ' {
+                k += 1;
+            }
+            if k < bytes.len() && bytes[k] == b'=' {
+                k += 1;
+                while k < bytes.len() && bytes[k] <= b' ' {
+                    k += 1;
+                }
+                i = k;
+            }
+        }
+        if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
+            i += 1;
+            while i < bytes.len() && bytes[i] <= b' ' {
+                i += 1;
+            }
+        }
+        if stripped_lower[i..].starts_with("data:") {
+            return true;
+        }
+    }
+
+    // 2. Fallback scan for explicit `url=...data:` anywhere in `content`.
     let mut offset = 0usize;
     while let Some(rel) = stripped_lower[offset..].find("url") {
         let start = offset + rel;
@@ -796,7 +966,9 @@ fn meta_content_contains_refresh_data_uri(stripped_lower: &str) -> bool {
     false
 }
 
-/// Strip CSS `/* ... */` comments outside `'...'` and `"..."` string literals in O(N) time.
+/// Strip CSS `/* ... */` comments outside `'...'` and `"..."` string literals in O(N) time,
+/// honoring CSS Syntax Level 3 backslash escapes outside strings (`\/*`, `\'`, `\"`) and
+/// unescaped-newline bad-string termination (`§4.3.5`).
 fn strip_css_comments_quote_aware(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -809,14 +981,30 @@ fn strip_css_comments_quote_aware(input: &str) -> String {
             if b == b'\\' && i + 1 < bytes.len() {
                 out.push('\\');
                 i += 1;
-                let ch = input[i..].chars().next().unwrap_or('\0');
-                out.push(ch);
-                i += ch.len_utf8();
+                if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                    out.push_str("\r\n");
+                    i += 2;
+                } else {
+                    let ch = input[i..].chars().next().unwrap_or('\0');
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
                 continue;
             }
-            if b == q {
+            // CSS Syntax Level 3 §4.3.5: an unescaped newline ends the bad-string token.
+            if b == q || matches!(b, b'\n' | b'\r' | b'\x0C') {
                 quote = None;
             }
+            let ch = input[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        // Outside strings, a backslash escapes the following code point (`\/*` is NOT a comment
+        // open, and `\'` / `\"` do NOT open string literals).
+        if b == b'\\' && i + 1 < bytes.len() {
+            out.push('\\');
+            i += 1;
             let ch = input[i..].chars().next().unwrap_or('\0');
             out.push(ch);
             i += ch.len_utf8();
@@ -937,27 +1125,128 @@ fn style_body_contains_data_uri(raw_lower: &str, decode_xml_entities: bool) -> b
 }
 
 /// Detect `data:` URIs inside CSS (`<style>` bodies or `style=` attributes) after quote-aware
-/// comment stripping and CSS Syntax Level 3 escape decoding, checking `url(...)`, `@import`,
-/// and `image-set(...)` URL contexts without false-positiving on CSS comments or text `content:`.
+/// comment stripping AND on the unstripped escape-decoded form (so CSS comment-state desyncs can
+/// never mask real URLs), checking `url(...)`, `@import`, `image-set(...)`, and any decoded CSS
+/// string literal starting with a `data:` URI (covering custom properties such as
+/// `--a:'data:image/png;...'; background-image: image-set(var(--a) 1x)`).
 fn css_contains_data_uri(raw_lower: &str) -> bool {
     let no_comments = strip_css_comments_quote_aware(raw_lower);
-    let decoded = if no_comments.contains('\\') {
-        decode_css_escapes_ascii_lower(&no_comments)
-    } else {
-        no_comments
-    };
-    let bytes = decoded.as_bytes();
+    if css_decoded_contains_data_uri(&no_comments) {
+        return true;
+    }
+    if raw_lower.contains("/*") && css_decoded_contains_data_uri(raw_lower) {
+        return true;
+    }
+    false
+}
 
-    // 1. Check `url(...)` (after optional whitespace and optional opening quote).
+fn css_decoded_contains_data_uri(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    // Separate CSS string literals from non-string CSS tokens BEFORE decoding backslash escapes
+    // so an escaped quote (`\'` / `\"`) outside a string can never flip string quote parity.
+    let mut code_decoded = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        // Real quoted CSS string literal (`'...'` or `"..."`), terminated by matching unescaped
+        // quote or unescaped newline (CSS Syntax Level 3 §4.3.5 bad-string).
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            i += 1;
+            let sstart = i;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 1;
+                    if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                        i += 2;
+                    } else if let Some(ch) = input[i..].chars().next() {
+                        i += ch.len_utf8();
+                    }
+                    continue;
+                }
+                if bytes[i] == q || matches!(bytes[i], b'\n' | b'\r' | b'\x0C') {
+                    break;
+                }
+                i += 1;
+            }
+            let raw_lit = &input[sstart..i];
+            if i < bytes.len() && bytes[i] == q {
+                i += 1;
+            }
+            let decoded_lit = if raw_lit.contains('\\') {
+                decode_css_escapes_ascii_lower(raw_lit)
+            } else {
+                raw_lit.to_string()
+            };
+            // Inside `url("...")`, ANY `data:` scheme prefix is disallowed; in general CSS
+            // strings (covering `@import`, `image-set(...)`, and custom properties `--a:'data:...'`),
+            // require a `data:` URI tail so benign `content: "data: none"` prose is allowed.
+            let in_url_call = code_decoded.trim_end().ends_with("url(");
+            if (in_url_call && css_url_token_is_data_uri(&decoded_lit))
+                || css_string_literal_is_data_uri(&decoded_lit)
+            {
+                return true;
+            }
+            code_decoded.push_str("\"\"");
+            continue;
+        }
+        // Outside strings: decode CSS backslash escapes while neutralizing escaped quotes so they
+        // never confuse downstream `url(...)` argument parsing.
+        if b == b'\\' {
+            let esc_start = i;
+            i += 1;
+            if i < bytes.len() {
+                if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                    i += 2;
+                } else if matches!(bytes[i], b'\n' | b'\r' | b'\x0C') {
+                    i += 1;
+                } else if bytes[i].is_ascii_hexdigit() {
+                    let mut count = 0usize;
+                    while i < bytes.len() && count < 6 && bytes[i].is_ascii_hexdigit() {
+                        i += 1;
+                        count += 1;
+                    }
+                    if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') {
+                        i += 2;
+                    } else if matches!(
+                        bytes.get(i),
+                        Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
+                    ) {
+                        i += 1;
+                    }
+                } else if let Some(ch) = input[i..].chars().next() {
+                    i += ch.len_utf8();
+                }
+            }
+            let decoded_piece = decode_css_escapes_ascii_lower(&input[esc_start..i]);
+            for ch in decoded_piece.chars() {
+                if ch == '"' || ch == '\'' {
+                    code_decoded.push(' ');
+                } else {
+                    code_decoded.push(ch);
+                }
+            }
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or('\0');
+        let folded = fold_fullwidth_ascii_lower(ch);
+        if folded != '\0' && !is_deceptive_control(folded) {
+            code_decoded.push(folded);
+        }
+        i += ch.len_utf8();
+    }
+
+    let cbytes = code_decoded.as_bytes();
     let mut offset = 0usize;
-    while let Some(rel) = decoded[offset..].find("url(") {
+    while let Some(rel) = code_decoded[offset..].find("url(") {
         let start = offset + rel;
         let prev_ok = start == 0
-            || !(bytes[start - 1].is_ascii_alphanumeric()
-                || bytes[start - 1] == b'_'
-                || bytes[start - 1] == b'-');
+            || !(cbytes[start - 1].is_ascii_alphanumeric()
+                || cbytes[start - 1] == b'_'
+                || cbytes[start - 1] == b'-');
         if prev_ok {
-            let arg = extract_css_paren_arg(&decoded[start + 4..]);
+            let arg = extract_css_paren_arg(&code_decoded[start + 4..]);
             if css_url_token_is_data_uri(arg) {
                 return true;
             }
@@ -965,55 +1254,19 @@ fn css_contains_data_uri(raw_lower: &str) -> bool {
         offset = start + 4;
     }
 
-    // 2. Check `@import` string or `url(...)` arguments.
-    offset = 0;
-    while let Some(rel) = decoded[offset..].find("@import") {
-        let mut j = offset + rel + 7;
-        while j < bytes.len() && bytes[j] <= b' ' {
-            j += 1;
-        }
-        if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
-            let q = bytes[j];
-            let sstart = j + 1;
-            let mut k = sstart;
-            while k < bytes.len() && bytes[k] != q {
-                k += 1;
-            }
-            if css_url_token_is_data_uri(&decoded[sstart..k]) {
-                return true;
-            }
-        }
-        offset = offset + rel + 7;
-    }
-
-    // 3. Check `image-set(...)` (including `-webkit-image-set(...)`) string arguments.
-    offset = 0;
-    while let Some(rel) = decoded[offset..].find("image-set(") {
-        let arg = extract_css_paren_arg(&decoded[offset + rel + 10..]);
-        let ab = arg.as_bytes();
-        let mut k = 0usize;
-        while k < ab.len() {
-            if matches!(ab[k], b'"' | b'\'') {
-                let q = ab[k];
-                k += 1;
-                let sstart = k;
-                while k < ab.len() && ab[k] != q {
-                    k += 1;
-                }
-                if css_url_token_is_data_uri(&arg[sstart..k]) {
-                    return true;
-                }
-                if k < ab.len() {
-                    k += 1;
-                }
-            } else {
-                k += 1;
-            }
-        }
-        offset = offset + rel + 10;
-    }
-
     false
+}
+
+fn css_string_literal_is_data_uri(raw_lit: &str) -> bool {
+    let stripped: String = raw_lit
+        .chars()
+        .filter(|&c| !matches!(c, '\t' | '\r' | '\n'))
+        .collect();
+    let trimmed = stripped.trim_start_matches(|c: char| c <= ' ');
+    let Some(rest) = trimmed.strip_prefix("data:") else {
+        return false;
+    };
+    is_url_context_data_uri_tail(rest)
 }
 
 fn extract_css_paren_arg(after_open_paren: &str) -> &str {

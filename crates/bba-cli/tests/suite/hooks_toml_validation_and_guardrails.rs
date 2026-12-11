@@ -1612,6 +1612,75 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         String::from_utf8_lossy(&out_pre_send.stderr)
     );
 
+    // Default stateful `channel remove-member` (without `--commit-file`) and `channel add-member`
+    // MUST also enforce `[pre_send]` before touching keystore or network!
+    for (label, args) in [
+        (
+            "stateful channel remove-member",
+            vec![
+                "channel",
+                "remove-member",
+                "--channel",
+                "chn_0000000000001",
+                "--agent",
+                "agt_0000000000002",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+        (
+            "channel add-member",
+            vec![
+                "channel",
+                "add-member",
+                "--channel",
+                "chn_0000000000001",
+                "--agent",
+                "agt_0000000000002",
+                "--hooks-config",
+                deny_cfg.as_str(),
+            ],
+        ),
+    ] {
+        let out_mem = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out_mem.status.code(),
+            Some(4),
+            "{label} denied by pre_send must exit 4: {}",
+            String::from_utf8_lossy(&out_mem.stderr)
+        );
+    }
+
+    // `bba export --decrypt` with a malformed `hooks.toml` MUST fail closed (exit 2) BEFORE
+    // creating the output directory or `manifest.json`!
+    let bad_export_hooks = dir.join("bad-export-hooks.toml");
+    write_mode(&bad_export_hooks, b"[unknown_section]\nx = 1\n", 0o600)?;
+    let export_out_dir = dir.join("export-should-not-exist");
+    let out_bad_export = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "export",
+            "--out",
+            export_out_dir.to_string_lossy().as_ref(),
+            "--decrypt",
+            "--hooks-config",
+            bad_export_hooks.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bad_export.status.code(),
+        Some(2),
+        "export --decrypt with malformed hooks.toml must exit 2: {}",
+        String::from_utf8_lossy(&out_bad_export.stderr)
+    );
+    assert!(
+        !export_out_dir.exists(),
+        "export --decrypt with malformed hooks.toml must not create output dir or partial manifest"
+    );
+
     // 3. Non-UTF-8 ambient environment variable MUST NOT panic `watch` hook execution.
     let hook_ok_script = dir.join("hook-ok.sh");
     write_mode(&hook_ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;

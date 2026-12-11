@@ -562,6 +562,16 @@ pub(crate) async fn cmd_channel_add_member(
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "channel add-member",
+        &channel_id,
+        json!({
+            "add_agent_ids": agents,
+        }),
+    )
+    .await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
@@ -592,6 +602,17 @@ pub(crate) async fn run_stateful_channel_remove_member(
     remove_strs: &[String],
     remove_if_expired_only: bool,
 ) -> Result<(), CliError> {
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "channel remove-member",
+        channel_id,
+        json!({
+            "remove_agent_ids": remove_strs,
+            "remove_if_expired_only": remove_if_expired_only,
+        }),
+    )
+    .await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);

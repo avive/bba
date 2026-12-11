@@ -281,11 +281,6 @@ async fn execute_mls_payload_send(
         notify_clean.push(n.clone());
     }
 
-    // Persist any newly bootstrapped/caught-up commits BEFORE stepping the sender application
-    // ratchet so a definite 4xx rejection from `POST /messages` can cleanly discard the unaccepted
-    // ratchet step without losing epoch sync progress or exhausting peers' forward ratchet window.
-    session.save(pass)?;
-
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
         if let Some(peer_raw) = dm_peer_raw
             && !MlsSession::group_has_agent_leaf(&group, peer_raw)

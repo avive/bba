@@ -139,6 +139,27 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         r#"<td background="data: text/html;base64,AAAA">x</td>"#,
         r#"<table background="data: image/png;base64,AAAA"><tr><td>x</td></tr></table>"#,
         r#"<body background="data: ,x">x</body>"#,
+        // Foreign-content self-closing edge (`<math/x>`), stray end tags (`<math></svg>`),
+        // nested foreign raw-text tags, and quoted close tags inside foreign `<style>` / `<noscript>`
+        r#"<div><math/x><style><p><a href="data: text/html,x">y</a></style></math></div>"#,
+        r#"<div><math></svg><style><p><a href="data: text/html,x">y</a></style></math></div>"#,
+        r#"<div><math><style><title><p><a href="data: text/html,x">y</a></title></style></math></div>"#,
+        r#"<div><math><style><p title="</style><b title='"><a href="data: text/html,x">y</a><i title='x'></i></style></math></div>"#,
+        r#"<noscript><p title="</noscript><b title='"><a href="data: text/html,x">y</a><i title='x'></i></noscript>"#,
+        // CommonMark renderer quote-escaping (`cmark`/`markdown-it`) and `pulldown-cmark`
+        // unescaped `"` inside code spans, plus GFM table code-span splits
+        "<div title=\"\n\nx\"\n\n<i class='\"><a href=\"data: text/html,x\">y</a><i class='>",
+        "<div title=\"\n\n`\" x='`\n\n<p a='><a href=\"data: text/html,x\">y</a>",
+        "| `x | <a href=\"data: text/html,x\">y</a> | ` |\n| --- | --- | --- |",
+        // CSS backslash escapes outside strings (`\/*`, `\'`), newline-terminated CSS strings,
+        // and CSS custom-property `image-set(var(--a) 1x)` data URIs
+        r#"<div style="a:\/*;background-image:url(data:image\/png;base64,iVBORw0KGgo=);b:*/">"#,
+        r#"<div style="a:\' 'b/*' ;background-image:url(data:image\/png;base64,iVBORw0KGgo=);c:'*/'">"#,
+        "<div style='a:\"x\n;b:\"/*\";background-image:url(data:image\\/png;base64,iVBORw0KGgo=);c:\"*/\"'>",
+        r#"<div style="--a:'data:image\/png;base64,iVBORw0KGgo=';background-image:image-set(var(--a) 1x)">"#,
+        // WHATWG declarative `<meta http-equiv="refresh">` without literal `url=`
+        r#"<meta http-equiv="refresh" content="0;data: text/html,x">"#,
+        r#"<meta http-equiv="refresh" content="0 'data:x,hi'">"#,
     ] {
         assert_eq!(
             sanitize_pure_text(blocked),
@@ -170,6 +191,7 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         "<script>// Response data: none; x = 1\nconst y = \"Response data: 42\";</script>",
         r#"<script>/* Response data: text/csv, 42 */ const ok = "hello\é";</script>"#,
         r#"<style>/* Response data: none; */ body::after { content: "Response data: 42"; }</style>"#,
+        r#"<style>p::after{content:"see url(data:x)"}</style>"#,
         r#"<noscript>Please enable JavaScript. Response data: 42</noscript>"#,
     ] {
         assert!(
@@ -192,6 +214,28 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
     assert!(
         t1.elapsed() < std::time::Duration::from_millis(500),
         "unclosed raw-text/noscript scanning must stay linear O(N)"
+    );
+    // Repeated unclosed `<style>` inside foreign `<math>` MUST stay strictly O(N) (never quadratic).
+    let mut math_style_noise = String::from("<div><math>");
+    while math_style_noise.len() + "<style>".len() <= bba_safety::MAX_TEXT_BYTES {
+        math_style_noise.push_str("<style>");
+    }
+    let t2 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&math_style_noise).is_ok());
+    assert!(
+        t2.elapsed() < std::time::Duration::from_millis(500),
+        "repeated unclosed foreign <math><style> scanning must stay linear O(N)"
+    );
+    // Heavy `&lt;` expansion pushing rendered HTML past 128 KiB MUST NOT fail open!
+    let mut heavy_lt_payload = String::from(
+        r#"x <style>*{background:url(data:image\/png;base64,iVBORw0KGgo=)}</style>"#,
+    );
+    heavy_lt_payload.push_str("\n\n");
+    heavy_lt_payload.push_str(&"<".repeat(40_000));
+    assert_eq!(
+        sanitize_pure_text(&heavy_lt_payload),
+        Err(SafetyError::DataUriDisallowed),
+        "rendered HTML expansion from 40k `<` chars must never bypass data URI scanning"
     );
     // Foreign `<math><style>` with embedded `<img>` media tag is still caught.
     assert_eq!(

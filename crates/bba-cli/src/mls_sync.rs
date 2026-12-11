@@ -918,6 +918,9 @@ impl MlsSession {
                             "bba mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
                             w.welcome_id, w.channel_id
                         );
+                        let _ = self
+                            .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                            .await;
                         continue;
                     }
                 };
@@ -948,12 +951,24 @@ impl MlsSession {
                             "bba mls: skipping Welcome {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
-                        if err.body.code == ErrorCode::NotFound {
-                            let _ = self
-                                .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
-                                .await;
-                        }
+                        let _ = self
+                            .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                            .await;
                         continue;
+                    }
+                    Err(err)
+                        if matches!(
+                            err.body.code,
+                            ErrorCode::RateLimited
+                                | ErrorCode::ServiceUnavailable
+                                | ErrorCode::InternalError
+                        ) =>
+                    {
+                        eprintln!(
+                            "bba mls: pausing Welcome sync at {} for {} (epoch {}): {}",
+                            w.welcome_id, w.channel_id, w.epoch, err.body.message
+                        );
+                        return Ok(adopted);
                     }
                     Err(err) => return Err(err),
                 };
@@ -964,6 +979,9 @@ impl MlsSession {
                         "bba mls: skipping Welcome {} for {}: {}",
                         w.welcome_id, w.channel_id, err.body.message
                     );
+                    let _ = self
+                        .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                        .await;
                     continue;
                 }
                 let welcome_ts_secs = (w.created_at_ms > 0).then_some(w.created_at_ms / 1000);
@@ -1004,11 +1022,16 @@ impl MlsSession {
                             w.welcome_id, w.channel_id, w.epoch
                         );
                         // Acknowledge permanently unadoptable Welcomes (delayed rollback, expired
-                        // own KeyPackage, or missing local KeyPackage) so they stop wedging
-                        // subsequent `bba channel sync-mls` runs and release server Welcome pins.
+                        // own KeyPackage, mismatched group_id, or missing local KeyPackage when
+                        // this state file actually uploaded KeyPackages) so dead or hostile
+                        // Welcomes stop exhausting `group-info` rate limits. Never acknowledge
+                        // missing-KeyPackage errors from a fresh `--mls-state` path that has not
+                        // uploaded KeyPackages yet.
                         let should_ack_terminal = msg.contains("refusing delayed Welcome rollback")
                             || msg.contains("Welcome matched local KeyPackage lifetime invalid")
-                            || msg.contains("no local KeyPackage matches Welcome recipient");
+                            || msg.contains("Welcome group_id does not match expected")
+                            || (self.state.key_packages_uploaded
+                                && msg.contains("no local KeyPackage matches Welcome recipient"));
                         if should_ack_terminal {
                             let _ = self
                                 .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)

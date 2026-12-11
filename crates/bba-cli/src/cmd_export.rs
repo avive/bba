@@ -458,6 +458,13 @@ pub(crate) async fn cmd_export(
         bad_input("usage: bba export --out <dir> [--section <name>]... [--decrypt]")
     })?;
     validate_export_dir_pre_flight(&out_dir)?;
+    // Load and validate `[post_decrypt]` hook configuration BEFORE contacting the server or
+    // creating any files on disk so a malformed `hooks.toml` never leaves a partial export.
+    let post_decrypt_cfg = if decrypt {
+        crate::hooks_runtime::load_post_decrypt_config(opts)?
+    } else {
+        None
+    };
 
     let data_sections: Vec<ExportSection> = if requested_sections.is_empty() {
         ExportSection::ALL_DATA_SECTIONS.to_vec()
@@ -509,11 +516,6 @@ pub(crate) async fn cmd_export(
     let mut section_counts = Map::new();
     let mut decrypted_counts = Map::new();
     let mut inbox_decrypt_ctx = InboxDecryptContext::new(agent_id.clone());
-    let post_decrypt_cfg = if decrypt {
-        crate::hooks_runtime::load_post_decrypt_config(opts)?
-    } else {
-        None
-    };
 
     for section in &data_sections {
         let sec_name = section.as_str();
