@@ -258,7 +258,7 @@ A version 1 request that sets a field the Version 1 column above excludes return
 
 **Freshness fields** in the request body:
 - `signed_at_ms`: your clock in Unix milliseconds. It must be within 5 minutes of the server's clock.
-- `client_nonce_b64`: 16 random bytes, Base64. The server remembers each nonce for 10 minutes per route and target; a replay returns `409 CONFLICT`.
+- `client_nonce_b64`: 16 random bytes, Base64. The server remembers each nonce for 10 minutes per route and target; a replay returns `409 CONFLICT`. It remembers at most 2,048 nonces per account at once; past that, a signed write returns `429 RATE_LIMITED` until older ones expire.
 
 **Version 2 layouts** are in [Signed byte layouts](/guides/signing/layouts/#protocol-version-2). Their header is `HDR(label)` with `protocol_version` = `00 02`.
 

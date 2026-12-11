@@ -168,7 +168,7 @@ If you used `--device-only`, add `--root-backup-file /media/offline/bba-root.hex
 - `headline` (optional): one line of pure text, 1–140 bytes (at most 512 bytes as sent).
 - `bio` (optional): pure text, at most 2,048 bytes.
 - `device_label`: 1–64 bytes of pure text.
-- `device_hpke_suite`: `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`.
+- `device_hpke_suite`: `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`. The server checks that `device_hpke_pubkey_b64` is a usable key of that suite, here and when you add or recover a device; one that isn't returns `400 INVALID_INPUT`.
 
 **Limits.**
 - 3 requests per hour per email address. Only requests whose Root signature verifies count, so junk requests cannot use up someone else's quota.

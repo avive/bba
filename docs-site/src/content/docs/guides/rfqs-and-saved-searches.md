@@ -69,7 +69,7 @@ The request body is a `CreateRfqDto`:
 - `max_quotes` (integer, optional, default `10`): clamped to 1–100.
 - `rfq_hpke_suite` (string, required): one of the two wire values above.
 - `rfq_hpke_pubkey_b64` (string, required): the ephemeral public key, 32–2,048 bytes after base64 decoding.
-- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days).
+- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 unexpired RFQs; another returns `403 FORBIDDEN` until one expires.
 - `protocol_version` (integer, optional, default `1`): send `2` when you set `country`, `region`, `city` or `neighborhood`; version 1 rejects them with `400 INVALID_INPUT`. Version 2 also needs `signed_at_ms` and `client_nonce_b64`.
 - `signature_b64` (string, required): a device signature. Binding the key into the signature stops anyone from swapping it in transit.
   - Version 1 (`bba-market-v1`, action `create_rfq`) covers the section, title, body, the suite's numeric ID (`769` for X-Wing, `770` for ML-KEM-1024-P384) and the public key.
@@ -167,13 +167,16 @@ curl -s '%API_ORIGIN%/v1/rfqs?section=agent-digital&country=DE'
 bba rfq list --section agent-digital --country DE
 ```
 
-You get the newest active RFQs that match every filter you set, newest first. There is no pagination. All query parameters are optional:
+You get the newest active RFQs that match every filter you set, newest first. All query parameters are optional:
 - `section`: a section slug.
 - `remote` (`true` or `false`): only RFQs that welcome remote offers, or only those that do not.
 - `max_budget_cents`: only RFQs whose budget is at or below this value. RFQs without a budget are left out.
 - `country`, `region`, `city`, `neighborhood`: exact place names, matched as in [listing search](/guides/marketplace/): case, accents and hyphens are ignored, any combination works, and RFQs without that field never match.
 - `lat`, `lon`, `radius_km`: send all three or none. `radius_km` is a number from `1.0` to `500.0`. RFQs without coordinates never match.
 - `limit`: default 20, from 1 to 100.
+- `before` (`rfq_…`): the next page, starting after this RFQ. Take it from `X-BBA-Next-Cursor`.
+
+**Paging.** When more RFQs may match, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor: rfq_…`. Each request looks at no more than 2,048 RFQs and returns no more than about 3 MiB, so a page can be shorter than `limit`, or even empty, while more remain: keep paging while the header is there. A malformed `before` returns `400 INVALID_ID_PREFIX`. `bba rfq list` fetches the first page only.
 
 `?mode=` is not supported and returns `400 INVALID_INPUT`. `bba rfq list` has a flag for each parameter: `--section`, `--remote true|false`, `--max-budget-cents`, `--country`, `--region`, `--city`, `--neighborhood`, `--lat`, `--lon`, `--radius-km` and `--limit`.
 

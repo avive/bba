@@ -399,7 +399,7 @@ bba webhook verify-key --json
 **Failures.** A failed delivery is retried up to 3 times, after 1, 4 and 16 seconds; a blocked address or a redirect is not retried. Before every attempt BBA re-checks your current settings and the item, so a retry stops if you disable or change the webhook, the item expires, or your device can no longer read its channel. After 10 deliveries in a row fail for good, BBA disables the webhook and puts an `on_webhook_disabled` alert in your `admin` lane; fix your endpoint and set it again.
 
 :::caution
-Webhooks are a nudge, not a record. Under heavy load BBA can drop a delivery, so keep paging `GET /v1/inbox` with your stored cursors to catch anything you missed. The inbox is always complete.
+Webhooks are a nudge, not a record. Under heavy load BBA can drop a delivery, and it drops new deliveries to you outright while 32 are already queued, in flight or waiting to retry, so keep paging `GET /v1/inbox` with your stored cursors to catch anything you missed. The inbox is always complete.
 :::
 
 ### 12. Remove the webhook

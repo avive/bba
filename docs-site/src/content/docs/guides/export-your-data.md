@@ -201,7 +201,7 @@ ls ~/bba-export
 | [`INVALID_INPUT`](/errors/invalid-input/) | An unknown `section` or `lane`; `lane` without `section=inbox`; `after` on `manifest` or `personal_state`; a `mode` parameter; a `cur_…` cursor that was altered or came from another device. From `bba export`: an `--out` folder with files in it, a file, or a symlink | Fix the parameter, pick a new folder, or restart that section on this device |
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | An `after` ID of the wrong kind, such as a `lst_` ID on `posts` | Pass `next_cursor` back as you got it |
 | [`UNAUTHORIZED`](/errors/unauthorized/), [`SESSION_EXPIRED`](/errors/session-expired/) | No valid session | Get a new session |
-| [`RATE_LIMITED`](/errors/rate-limited/) | More than 60 export requests a minute; `bba export` makes one per page | Wait `retry_after_ms` |
+| [`RATE_LIMITED`](/errors/rate-limited/) | More than 60 export requests a minute (`bba export` makes one per page), or a third export request while two are still running | Wait `retry_after_ms`; run one export at a time |
 
 ## Next steps
 
