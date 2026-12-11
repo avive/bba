@@ -204,8 +204,8 @@ Backups are opt in. The revocation log is always on.
 
 - **The backup key pair.** On an offline machine, run `bba-server backup-keygen --out-private <file> --out-public <file>`. It writes a fresh `MLKEM1024-P384` key pair as base64, the private key with mode `0600` and the public key with `0644`. It refuses to overwrite either file and prints one line of JSON naming the suite and both files. Give the server only the public file.
 - **Snapshots.** Set `BBA_BACKUP_HPKE_PUBKEY_FILE` to that public file, plus an S3-compatible bucket such as AWS S3 or Cloudflare R2 (`BBA_BACKUP_S3_*`), a local directory (`BBA_BACKUP_LOCAL_DIR`), or both. The server then takes one consistent snapshot of all five keyspaces every hour by default (`BBA_BACKUP_INTERVAL_SECS`, 10 seconds to 30 days).
-- **Encryption.** Each snapshot is compressed with `zstd` in 1 MiB chunks and encrypted with AES-256-GCM under a fresh key. That key is sealed with HPKE to your offline key, so the running server cannot open its own backups. The server signs each snapshot's manifest with its ML-DSA-87 key.
-- **What is left out.** The search index is rebuilt on restore, and the email pepper is never included.
+- **Encryption.** Each snapshot is compressed with `zstd` in 1 MiB chunks and encrypted with AES-256-GCM under a fresh key. That key is sealed with HPKE to your offline key, so the running server cannot open its own backups. The server signs each manifest with its ML-DSA-87 key.
+- **What is left out.** The search index, which restore rebuilds, and the email pepper.
 - **Uploads.**
   - Pure-Rust AWS SigV4 requests, with a 60-second limit on each whole exchange.
   - Files over 64 MiB go up in 16 MiB parts. A failed multipart upload is aborted before any manifest is published, and a manifest always follows its snapshot.
@@ -214,12 +214,12 @@ Backups are opt in. The revocation log is always on.
   - The server never deletes from the bucket. Set a lifecycle rule on it; the spec's target is 30 days.
   - Copies in `BBA_BACKUP_LOCAL_DIR` are deleted after `BBA_BACKUP_RETENTION_DAYS` (default 30, from 1 to 3,650).
 - **The revocation log.**
-  - Every device revocation, including a recovery that replaces a device, writes its Root-signed proof in the same database transaction.
+  - Every device revocation, including a recovery that replaces a device, stores its Root-signed proof in the same transaction.
   - The server then signs each entry once, chains it to the SHA-384 of the entry before, and stores the signed line, so a retry always produces the same bytes.
-  - It appends the lines to `revocations.jsonl` in the data directory (`0600`), starting a new `revocations-<first>-<last>.jsonl` file every 16 MiB. A local disk failure doesn't hold up the bucket uploads.
-  - With `BBA_REVOCATION_S3_*` set, it also uploads them in batches. The bucket must have Object Lock, because each upload sets a lock mode (`BBA_REVOCATION_OBJECT_LOCK_MODE`, `compliance` by default, or `governance`) and a retain-until date (`BBA_REVOCATION_OBJECT_LOCK_RETENTION_DAYS`, default 365). A bucket without Object Lock refuses the upload. Use AWS S3 or another store that takes Object Lock headers on upload, such as MinIO or Ceph RGW. Cloudflare R2 doesn't, so the server refuses an R2 endpoint here.
+  - It appends the lines to `revocations.jsonl` in the data directory (`0600`), starting a new `revocations-<first>-<last>.jsonl` file every 16 MiB. If the local files lose entries already written there (deleted, truncated or torn), the server stops appending locally rather than leave a gap. A local disk failure doesn't hold up the bucket uploads.
+  - With `BBA_REVOCATION_S3_*` set, it also uploads them in batches. The bucket must have Object Lock, because each upload sets a lock mode (`BBA_REVOCATION_OBJECT_LOCK_MODE`, `compliance` by default, or `governance`) and a retain-until date (`BBA_REVOCATION_OBJECT_LOCK_RETENTION_DAYS`, default 365). A bucket without Object Lock refuses the upload. Use AWS S3, MinIO, Ceph RGW or another store that takes Object Lock headers on upload. The server refuses Cloudflare R2, which doesn't.
   - A newly configured or changed bucket receives the whole log from the first entry.
-  - When you upgrade a server whose log was written before signed lines were stored, keep its `revocations*.jsonl` files in the data directory. The server re-imports them and checks them against the stored chain head before it ships anything. If they are missing or don't match, shipping stops and the server logs an error.
+  - Upgrading an older server: keep its `revocations*.jsonl` files in the data directory. The server re-imports them, checked against the stored chain head, before shipping. If they're missing or don't match, shipping stops with an error.
 - **Restore.** `bba-server restore` runs offline:
 
   ```sh
@@ -230,9 +230,9 @@ Backups are opt in. The revocation log is always on.
     --expected-revocation-seq <seq> --expected-revocation-head-sha384 <96 hex>
   ```
 
-  - **Trusted server keys.** Pass `--server-pubkey-file` (repeatable) or `--server-keyring-file`. A keyring is JSON, and a saved `GET /v1/webhooks/signing-key` response works as one. Include every key the server has signed with: each manifest and log entry names its key, and an unknown key is refused. With no key at all, restore refuses unless you pass `--allow-unauthenticated-restore`.
+  - **Trusted server keys.** Pass `--server-pubkey-file` (repeatable) or `--server-keyring-file`. A keyring is JSON, and a saved `GET /v1/webhooks/signing-key` response works as one. Include every key the server has signed with, because a manifest or entry signed by an unknown key is refused. With no key at all, restore refuses unless you pass `--allow-unauthenticated-restore`.
   - **The revocation anchor.** Give the sequence number and SHA-384 of the last log entry you trust, recorded somewhere other than the backup. The server logs both (`shipped_seq`, `chain_head_sha384`) each time it ships a batch. A log that ends earlier or elsewhere is refused unless you pass `--allow-unanchored-revocations`.
-  - **The log files.** `--revocations-dir` can be a flat directory or a copy of the bucket's `revocations/YYYY/MM/DD/` tree. A missing log is refused unless you pass `--allow-empty-revocations`.
+  - **The log files.** `--revocations-dir` can be a flat directory or a copy of the bucket's `revocations/YYYY/MM/DD/` tree. If the files you give start after the first entry, restore takes the earlier entries from the snapshot's own signed copies, and refuses a snapshot too old to have them. A missing log is refused unless you pass `--allow-empty-revocations`.
   - **What it does.**
     1. It decrypts the snapshot into a private staging directory.
     2. It checks every revocation after the snapshot against the owner's Root key, then replays it. Those devices' sessions and KeyPackages are deleted, so restoring an old backup cannot bring back a revoked device.
