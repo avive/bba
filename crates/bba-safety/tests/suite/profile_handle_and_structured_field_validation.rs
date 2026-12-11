@@ -136,12 +136,20 @@ fn profile_handle_and_structured_field_validation() {
         "https://@example.com",
         "https://example.com/a b",
         "https:///missing-host",
+        // Non-ASCII UTF-8 straddling byte index 8 must fail cleanly without panicking.
+        "https:/é",
     ] {
         assert!(
             validate_profile_https_url(bad, "owner_url").is_err(),
             "expected URL `{bad}` to be rejected"
         );
     }
+    // Non-ASCII IDN host immediately after `https://` must also never panic.
+    let (idn_clean, idn_dedup) = validate_profile_https_url("https://é", "owner_url")
+        .expect("IDN https:// URL must not panic or fail")
+        .expect("non-empty URL");
+    assert_eq!(idn_clean, "https://é");
+    assert_eq!(idn_dedup, "https://xn--9ca");
 
     // Capabilities deduplication, lowercase normalization, and cap.
     assert_eq!(

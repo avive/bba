@@ -269,10 +269,17 @@ pub fn validate_profile_https_url(
         });
     }
     // Require an explicit `https://` authority prefix without extra leading slashes or backslashes
-    // (WHATWG URL parsing otherwise silently normalizes `https:///foo` to `https://foo/`).
-    if cleaned.len() < 8
-        || !cleaned[..8].eq_ignore_ascii_case("https://")
-        || cleaned.as_bytes().get(8).is_none_or(|b| matches!(b, b'/' | b'\\'))
+    // (WHATWG URL parsing otherwise silently normalizes `https:///foo` to `https://foo/`). Check
+    // raw bytes first so multi-byte UTF-8 characters straddling byte index 8 (e.g. `https:/é`)
+    // never panic on a non-char-boundary slice.
+    if !cleaned
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"https://"))
+        || cleaned
+            .as_bytes()
+            .get(8)
+            .is_none_or(|b| matches!(b, b'/' | b'\\'))
     {
         return Err(ProfileValidationError::InvalidHttpsUrl { field });
     }

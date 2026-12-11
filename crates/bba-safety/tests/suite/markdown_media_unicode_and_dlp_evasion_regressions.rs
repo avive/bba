@@ -106,7 +106,39 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         "<!-- <x y=\" --> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
         "<? <x y=\"> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
         r#"<meta http-equiv="refresh" content="0;url=data: text/html ;base64,AAAA">"#,
+        r#"<meta http-equiv="refresh" content="0; url = 'data: text/html;base64,AAAA'">"#,
         r#"[click](data\&#58;text/html,x)"#,
+        // Close tags with attributes and raw-text close tags containing quoted `>`
+        r#"</p x="<b title='"><a href="data: text/html;base64,AAAA">x</a>'>"#,
+        r#"<style>body{}</style x=">"><a href="data: text/html;base64,AAAA">x</a>"#,
+        r#"<style>body{}</style x="<b title='"><a href="data: text/html;base64,AAAA">x</a>'>"#,
+        // Cross-block state continuity and inline `<style>`/`<script>` bodies
+        "<div>\n<b title=\"x\n\n\"><a href=\"data: text/html;base64,AAAA\">x</a>",
+        "<div>\n<b title=\"unclosed\n\n<a href='data: text/html;base64,AAAA'>x</a>",
+        r#"Hi <style>body{background:url("data: text/html;base64,AAAA")}</style>"#,
+        r#"Hi <script>location="data: text/html;base64,AAAA"</script>"#,
+        // `<noembed>` and dual-mode `<noscript>` (scripting enabled and disabled)
+        r#"<noembed><b title="</noembed><a href="data: text/html;base64,AAAA">x</a>">"#,
+        r#"<noscript><b title="</noscript><a href="data: text/html;base64,AAAA">x</a>">"#,
+        r#"<noscript><a href="data: text/html;base64,AAAA">x</a></noscript>"#,
+        // Foreign `<math>` content breakout (direct and across Markdown blocks, plus integration point)
+        r#"<math><style><a href="data: text/html;base64,AAAA">x</a></style></math>"#,
+        r#"<math><title><a href="data: text/html;base64,AAAA">x</a></title></math>"#,
+        "<math>\n\n<style><a href=\"data: text/html;base64,AAAA\">x</a></style></math>",
+        r#"<math><mtext><style><b title="</style><a href="data: text/html;base64,AAAA">x</a></mtext></math>"#,
+        // CSS escapes in `style=` attributes and `<style>` blocks (including HTML entity + CSS double encoding)
+        r#"<div style="background:url(\64 ata:image/svg+xml;base64,AAAA)">x</div>"#,
+        r#"<style>body{background:url(\64 ata:image/svg+xml;base64,AAAA)}</style>"#,
+        r#"<div style="background:url(&#x5c;64 ata:image/svg+xml;base64,AAAA)">x</div>"#,
+        r#"<div style="background:\75\72\6c(\000064ata\3a image/png;base64,AAAA)">x</div>"#,
+        // JS escapes and HTML strings inside `<script>`
+        r#"<script>location="\x64ata: text/html;base64,AAAA";</script>"#,
+        r#"<script>location=`\u{64}ata: text/html;base64,AAAA`;</script>"#,
+        r#"<script>el.innerHTML='<a href="data: text/html;base64,AAAA">x</a>';</script>"#,
+        // Legacy `background` URL attribute on table/body elements
+        r#"<td background="data: text/html;base64,AAAA">x</td>"#,
+        r#"<table background="data: image/png;base64,AAAA"><tr><td>x</td></tr></table>"#,
+        r#"<body background="data: ,x">x</body>"#,
     ] {
         assert_eq!(
             sanitize_pure_text(blocked),
@@ -131,6 +163,14 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         "Metadata: see data: 42 rows in benchmark.",
         "fn map<K, V>(x: K) -> V { todo }\ndata:\nfoo/bar",
         "Use &amp; and &#x1F680; in prose without data URIs.",
+        // Benign HTML metadata and script/style comments must never false-positive.
+        r#"<meta content="Response data: 42">"#,
+        r#"<meta name="description" content="Response data: 42, application/json; charset=utf-8">"#,
+        r#"<script>// Response data: none</script>"#,
+        "<script>// Response data: none; x = 1\nconst y = \"Response data: 42\";</script>",
+        r#"<script>/* Response data: text/csv, 42 */ const ok = "hello\é";</script>"#,
+        r#"<style>/* Response data: none; */ body::after { content: "Response data: 42"; }</style>"#,
+        r#"<noscript>Please enable JavaScript. Response data: 42</noscript>"#,
     ] {
         assert!(
             sanitize_pure_text(benign).is_ok(),
@@ -138,13 +178,25 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         );
     }
 
-    // Worst-case 64 KiB of entity/tag noise stays strictly linear-time O(N).
+    // Worst-case 64 KiB of entity/tag/raw-text noise stays strictly linear-time O(N).
     let entity_noise = "&#00000;".repeat(bba_safety::MAX_TEXT_BYTES / 8);
     let t0 = std::time::Instant::now();
     assert!(sanitize_pure_text(&entity_noise).is_ok());
     assert!(
         t0.elapsed() < std::time::Duration::from_millis(500),
         "entity decoding must stay linear O(N)"
+    );
+    let noscript_noise = "<noscript>".repeat(bba_safety::MAX_TEXT_BYTES / 10);
+    let t1 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&noscript_noise).is_ok());
+    assert!(
+        t1.elapsed() < std::time::Duration::from_millis(500),
+        "unclosed raw-text/noscript scanning must stay linear O(N)"
+    );
+    // Foreign `<math><style>` with embedded `<img>` media tag is still caught.
+    assert_eq!(
+        sanitize_pure_text(r#"<math><style><img src="data:image/svg+xml;base64,AAAA"></style></math>"#),
+        Err(SafetyError::InlineMediaEmbed)
     );
 
     // Ordinary non-media HTML form input followed by a regular link MUST NOT false-positive!
