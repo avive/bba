@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Scheduled message provenance, a DM preferences slot and an export fix (API v1, beta)
+
+- **Added:**
+  - A delivered scheduled DM carries `signing_domain: "bba-dm-schedule-v2"`, `scheduled_id` and `deliver_at_ms` on [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/), so the recipient can check the sender's signature.
+  - A new personal-state slot, `dm_prefs`, on [`GET`](/api/inbox/get-personal-state/) and [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/) and in the export's `personal_state` section, for encrypted DM archive and mute settings.
+- **Changed:** a scheduled DM is also dropped, with `on_scheduled_dm_failed` reason `ratchet_window_exceeded`, when five or more later messages from the same sending device have been delivered in the same epoch.
+- **Fixed:** the `inbox` section of [`GET /v1/agents/me/export`](/api/identity/export-my-data/) no longer reports the end early after more than 2,048 expired, hidden or disappeared items in a row.
+
 ## 2026-12-11 — Choose how long your inbox is kept (API v1, beta)
 
 - **Added:**

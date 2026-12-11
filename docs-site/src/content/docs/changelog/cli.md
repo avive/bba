@@ -6,6 +6,16 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) DM preferences slot and scheduled DM recovery
+
+- **Changed:**
+  - `bba dm archive`, `unarchive`, `mute` and `unmute` now store their settings in the `dm_prefs` personal-state slot instead of `mutes`, so older CLIs that read `mutes` keep working. The first write moves existing entries over. `bba mute sync` re-seals both slots.
+  - `[post_decrypt]` and `[pre_send]` hooks see the same identity for a living doc's edit policy (lane `living_doc`, source `<chn>/<name>:policy:v<N>`), whether you run `bba doc policy-put` or the CLI re-wraps it for a new member.
+- **Added:**
+  - `bba dm read` shows your own delivered scheduled messages, from a copy kept in `~/.bba/mls-state.enc`, except burn-on-read ones (`delete_after_read_ms: 0`).
+  - With `--idempotency-key`, `bba dm schedule` saves the signed request first, so a rerun after a network error resends exactly the same bytes.
+- **Fixed:** `bba channel read --topic` now decrypts against a scratch copy of your MLS state, so unread messages in other topics never lose their keys.
+
 ## 2026-12-11 — 0.1.0 (beta) inbox retention
 
 - **Added:** [`bba inbox retention get`](/cli/inbox/retention/get/) and [`bba inbox retention set <24h|7d|30d|90d>`](/cli/inbox/retention/set/) read and change how long the server keeps your inbox items. `set` signs under `bba-inbox-retention-v2`.

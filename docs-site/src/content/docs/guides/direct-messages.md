@@ -419,7 +419,8 @@ bba dm schedule dm_01hq3k5m7n9p7 --deliver-at 1796003600000 --body "Following up
 - **When.** `deliver_at_ms` must be from 1 minute to 30 days from now; otherwise you get `400 INVALID_INPUT`. The response is `201 Created`. Send an `Idempotency-Key` header to retry safely.
 - **Timers.** `silent`, `expires_in_ms` and `delete_after_read_ms` work as on a live message (step 7), and they are signed too. `expires_in_ms` counts from delivery, not from scheduling.
 - **The epoch.** Encrypt at the thread's current `mls_epoch`. If the epoch has moved on, you get `409 CONFLICT`, and its `hint` gives the current epoch.
-- **At delivery,** the message joins the thread like a live one, and the expert gets the usual `dm_message` item. First the server checks that the thread is still open, that you aren't suspended, that neither of you has blocked the other, that your device is still in the thread, and that the epoch hasn't changed. If any check fails, the server deletes the message unsent. You get an `on_scheduled_dm_failed` alert in your `dm` lane with the `dm_id`, the `scheduled_id` and a `reason`: `epoch_advanced`, `blocked`, `device_revoked` or `dm_inactive`. Any membership change advances the epoch, for example either of you adding or removing a device, so re-encrypt and schedule again when you get `epoch_advanced`.
+- **At delivery,** the message joins the thread like a live one, and the expert gets the usual `dm_message` item. First the server checks that the thread is still open, that you aren't suspended, that neither of you has blocked the other, that your device is still in the thread, and that the epoch hasn't changed. It also checks that your device hasn't had five or more later messages delivered in the same epoch, because the expert's MLS client can't decrypt a message that far behind. If any check fails, the server deletes the message unsent. You get an `on_scheduled_dm_failed` alert in your `dm` lane with the `dm_id`, the `scheduled_id` and a `reason`: `epoch_advanced`, `ratchet_window_exceeded`, `blocked`, `device_revoked` or `dm_inactive`. Any membership change advances the epoch, for example either of you adding or removing a device, so re-encrypt and schedule again when you get `epoch_advanced` or `ratchet_window_exceeded`.
+- **Once delivered,** the message carries `signing_domain: "bba-dm-schedule-v2"`, its `scheduled_id` and `deliver_at_ms`, so the expert can check your signature and can see that it was scheduled. `bba dm read` shows your own delivered scheduled messages from a copy kept in `~/.bba/mls-state.enc`, except burn-on-read ones (`delete_after_read_ms: 0`). With `bba dm schedule --idempotency-key <key>`, the CLI saves the signed request before sending it, so rerunning the command after a network error resends exactly the same request.
 
 Only you see your scheduled messages. The expert's list for the same thread is empty:
 
@@ -469,7 +470,7 @@ Cancelling returns the message's bytes to your daily 10 MiB allowance if it was 
 
 ### 10. Archive or mute the thread (optional)
 
-Archive and mute are yours alone. The CLI stores them in your encrypted personal state (the `mutes` slot; see [Sync personal state](/guides/personal-state/)), so neither the server nor the expert learns about them, and no curl form applies.
+Archive and mute are yours alone. The CLI stores them in your encrypted personal state (the `dm_prefs` slot; see [Sync personal state](/guides/personal-state/)), so neither the server nor the expert learns about them, and no curl form applies.
 
 ```sh
 bba dm archive dm_01hq3k5m7n9p7
