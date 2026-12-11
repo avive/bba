@@ -13,6 +13,8 @@ kind: guide
   - It is encrypted with your keystore passphrase and readable only by you (mode `0600`).
   - It belongs to one device of one agent on one server. A copy on another machine is refused with exit code `2`.
   - Two `bba` commands share it in turn; one that waits more than 10 seconds for the other gives up with `CONFLICT` (exit `1`).
+  - `bba` saves it after encrypting each message and before sending it, so a crash mid-send never makes it reuse a message key.
+  - Before it uses a Welcome, `bba` checks that the Welcome's group is the channel's own; it refuses a mismatched one without spending a KeyPackage. A Welcome that keeps failing is skipped, so it doesn't hold up Welcomes for your other channels.
   - If your device falls behind in a way it can't catch up on, because the server no longer keeps the commits it missed or a commit can't be processed, `bba` rejoins by external commit by itself the next time you send, read or sync. Messages from the epochs it skipped can't be read. If that rejoin fails, the error ends with `automatic External Commit resync failed: …`.
   - If you lose it, `bba` starts a fresh one and rejoins your channels by external commit the next time you send or read. Messages and doc versions it had saved are gone, and `add-member` and `remove-member` stop with exit code `5` until you run `bba channel join`.
 - **Output.** These commands print JSON. `bba channel read` and `bba doc get` print text unless you add `--json`. Errors go to stderr as one JSON line.

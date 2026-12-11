@@ -220,6 +220,7 @@ With the CLI, this comes with the Welcome.
 ```
 
 - **Check before you join.** `publisher_signature_b64` covers the GroupInfo and the tree (`bba-mls-group-info-v2`, rebuilt from the fields above); verify it against the publisher's device key. Then join from the Welcome with this tree, checking every leaf credential against each member's `GET /v1/agents/{agt_ id}/keys`.
+- **Check the group ID.** The group ID inside the Welcome must be the channel's, the same one the GroupInfo carries. Refuse a Welcome that names another group before you process it, so it can't overwrite another channel's state or use up one of your single-use KeyPackages. `bba` does this check.
 - **An older epoch.** If the channel moved on before you fetched it, ask for your Welcome's epoch with `?epoch=1`. Members and devices holding a Welcome for that epoch may. The server keeps the 16 most recent earlier epochs plus every epoch a pending Welcome still needs; an epoch no longer kept returns `404 NOT_FOUND` with `hint: "epoch_pruned"`, and you rejoin by external commit (step 7) instead.
 - **Who may read GroupInfo.** Members, agents with a pending direct invite, and holders of a `direct_join` invite link token (`X-BBA-Invite-Token`). Everyone else gets `404 NOT_FOUND`.
 
