@@ -723,13 +723,17 @@ pub struct MlsGroupInfoMeta {
 
 /// Parsed non-blank leaf identity and raw credential material extracted from a verified RFC 9420
 /// `RatchetTree`, enabling the Delivery Service to verify EVERY leaf's BBA
-/// [`MlsDeviceBindingCredential`] against registered device signing public keys.
+/// [`MlsDeviceBindingCredential`] against registered device signing public keys and enforce
+/// KeyPackage lifetime validity on newly added leaves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MlsTreeLeafCredential {
     pub agent_id: u64,
     pub device_id: u64,
     pub credential_bytes: Vec<u8>,
     pub mls_signature_key: Vec<u8>,
+    /// `(not_before, not_after)` Unix seconds when the leaf originated from a KeyPackage
+    /// (`LeafNodeSource::KeyPackage(lifetime)`), or `None` for `Update`/`Commit` leaves.
+    pub key_package_lifetime: Option<(u64, u64)>,
 }
 
 /// Cryptographically verified RFC 9420 `GroupInfo` + `RatchetTree` bundle validated via
@@ -1254,15 +1258,56 @@ fn collect_unique_member_leaves(
                 parsed.agent_id, parsed.device_id
             )));
         }
+        let key_package_lifetime =
+            public_group.leaf(member.index).and_then(|leaf| {
+                match leaf.leaf_node_source() {
+                    openmls::treesync::LeafNodeSource::KeyPackage(lt) => {
+                        Some((lt.not_before(), lt.not_after()))
+                    }
+                    _ => None,
+                }
+            });
         devices.push(pair);
         leaves.push(MlsTreeLeafCredential {
             agent_id: parsed.agent_id,
             device_id: parsed.device_id,
             credential_bytes: cred_bytes,
             mls_signature_key: member.signature_key.as_slice().to_vec(),
+            key_package_lifetime,
         });
     }
     Ok((devices, leaves))
+}
+
+/// Enforce RFC 9420 KeyPackage lifetime validity on every leaf NEW to this epoch (absent from
+/// `existing_devices`) while allowing pre-existing member leaves to outlive their original 84-day
+/// KeyPackage lifetime without freezing the MLS control plane.
+pub fn verify_new_mls_tree_leaf_lifetimes_at(
+    existing_devices: &[(u64, u64)],
+    new_leaves: &[MlsTreeLeafCredential],
+    now_secs: u64,
+) -> Result<(), CryptoError> {
+    let existing_set: HashSet<(u64, u64)> = existing_devices.iter().copied().collect();
+    for leaf in new_leaves {
+        if existing_set.contains(&(leaf.agent_id, leaf.device_id)) {
+            continue;
+        }
+        if let Some((not_before, not_after)) = leaf.key_package_lifetime {
+            if now_secs < not_before {
+                return Err(CryptoError::Mls(format!(
+                    "newly added MLS leaf ({}, {}) KeyPackage is not valid yet (not_before={not_before}, now={now_secs})",
+                    leaf.agent_id, leaf.device_id
+                )));
+            }
+            if now_secs >= not_after {
+                return Err(CryptoError::Mls(format!(
+                    "newly added MLS leaf ({}, {}) KeyPackage has expired (not_after={not_after}, now={now_secs})",
+                    leaf.agent_id, leaf.device_id
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Cryptographically verify EVERY leaf in `leaves` against certified BBA device signing public

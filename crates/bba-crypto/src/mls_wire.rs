@@ -571,6 +571,31 @@ impl MlsAgentClient {
             ratchet_tree_bytes,
             resolve_device_pk,
             false,
+            None,
+        )
+    }
+
+    /// Join from a TLS-serialized RFC 9420 `Welcome`, validating this device's matched
+    /// `KeyPackage` lifetime against `welcome_created_at_secs` (when stored by the Delivery
+    /// Service) rather than the current wall clock so an offline device catching up on a Welcome
+    /// issued while its KeyPackage was live can still join, while expired-at-issue KeyPackages
+    /// remain rejected.
+    pub fn join_from_welcome_bytes_at<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        welcome_created_at_secs: Option<u64>,
+        resolve_device_pk: F,
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            false,
+            welcome_created_at_secs,
         )
     }
 
@@ -594,6 +619,28 @@ impl MlsAgentClient {
             ratchet_tree_bytes,
             resolve_device_pk,
             true,
+            None,
+        )
+    }
+
+    /// Explicitly authorized newer-epoch rejoin from a TLS-serialized RFC 9420 `Welcome`,
+    /// validating this device's matched `KeyPackage` lifetime against `welcome_created_at_secs`.
+    pub fn rejoin_from_welcome_bytes_at<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        welcome_created_at_secs: Option<u64>,
+        resolve_device_pk: F,
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            true,
+            welcome_created_at_secs,
         )
     }
 
@@ -621,6 +668,7 @@ impl MlsAgentClient {
         ratchet_tree_bytes: Option<&[u8]>,
         resolve_device_pk: F,
         allow_newer_rejoin: bool,
+        welcome_created_at_secs: Option<u64>,
     ) -> Result<WelcomeJoinOutcome, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
@@ -690,6 +738,22 @@ impl MlsAgentClient {
         let (matched_ref, matched_bundle) = matched_kp.ok_or_else(|| {
             CryptoError::Mls("no local KeyPackage matches Welcome recipient".into())
         })?;
+        // Validate our OWN matched KeyPackage lifetime against the Welcome's stored timestamp
+        // (or current wall clock) before skipping historical existing-tree leaf lifetime checks,
+        // so a malicious committer cannot add this device using an expired KeyPackage.
+        let kp_check_time = match welcome_created_at_secs {
+            Some(secs) => std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs),
+            None => std::time::SystemTime::now(),
+        };
+        matched_bundle
+            .key_package()
+            .life_time()
+            .validate_with_time(kp_check_time)
+            .map_err(|e| {
+                CryptoError::Mls(format!(
+                    "Welcome matched local KeyPackage lifetime invalid: {e:?}"
+                ))
+            })?;
         let is_last_resort = matched_bundle.key_package().last_resort();
 
         let grp_provider = self.new_group_provider()?;
@@ -1048,6 +1112,50 @@ impl MlsAgentClient {
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
+        self.merge_verified_commit_bytes_with_policy(
+            group,
+            commit_bytes,
+            expected,
+            openmls::group::LeafNodeLifetimePolicy::Verify,
+            resolve_device_pk,
+        )
+    }
+
+    /// Identical to [`Self::merge_verified_commit_bytes`] except that newly added `KeyPackage`
+    /// lifetimes inside `Add` proposals are checked against `accept_secs` (the commit's
+    /// Delivery Service timestamp) so an offline member catching up on a historical `Add` whose
+    /// KeyPackage was live at commit time succeeds while expired-at-commit `Add`s are rejected.
+    pub fn merge_verified_commit_bytes_at<F>(
+        &self,
+        group: &mut MlsGroup,
+        commit_bytes: &[u8],
+        expected: &ExpectedMlsCommitTransition,
+        accept_secs: u64,
+        resolve_device_pk: F,
+    ) -> Result<(), CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.merge_verified_commit_bytes_with_policy(
+            group,
+            commit_bytes,
+            expected,
+            openmls::group::LeafNodeLifetimePolicy::VerifyAt(accept_secs),
+            resolve_device_pk,
+        )
+    }
+
+    fn merge_verified_commit_bytes_with_policy<F>(
+        &self,
+        group: &mut MlsGroup,
+        commit_bytes: &[u8],
+        expected: &ExpectedMlsCommitTransition,
+        lifetime_policy: openmls::group::LeafNodeLifetimePolicy,
+        resolve_device_pk: F,
+    ) -> Result<(), CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
         let prov = self.provider_for_group(group)?;
         validate_private_message_outer_envelope_for_group(
             group,
@@ -1062,11 +1170,7 @@ impl MlsAgentClient {
             .try_into_protocol_message()
             .map_err(|e| CryptoError::Mls(format!("commit into protocol message failed: {e:?}")))?;
         let processed = group
-            .process_message_with_lifetime_policy(
-                prov,
-                proto,
-                openmls::group::LeafNodeLifetimePolicy::Skip,
-            )
+            .process_message_with_lifetime_policy(prov, proto, lifetime_policy)
             .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
         let sender = processed.sender().clone();
         match processed.into_content() {
@@ -1285,7 +1389,7 @@ impl MlsAgentClient {
             .process_message_with_lifetime_policy(
                 prov,
                 proto,
-                openmls::group::LeafNodeLifetimePolicy::Skip,
+                openmls::group::LeafNodeLifetimePolicy::Verify,
             )
             .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
         let sender = processed.sender().clone();

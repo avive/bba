@@ -2713,4 +2713,232 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
     assert_eq!(sysop_grp.members().count(), 3);
     assert_eq!(ext_grp.members().count(), 3);
     assert_eq!(late_grp.members().count(), 3);
+
+    // 7. Regression check: receivers, joiners, AND DS new-leaf lifetime verification MUST STILL
+    //    reject a hostile Add commit that forces an ALREADY-EXPIRED KeyPackage via
+    //    `commit_builder().leaf_node_lifetime_policy(Skip)`, while still accepting an offline
+    //    member catching up via `merge_verified_commit_bytes_at(commit_time)` on a KeyPackage
+    //    that was live when committed!
+    use openmls::group::LeafNodeLifetimePolicy;
+    use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
+    use openmls::prelude::*;
+
+    let hostile_id = (90_005u64, 91_005u64);
+    let victim_id = (90_006u64, 91_006u64);
+    let hostile_root = RootIdentity::generate().unwrap();
+    let victim_root = RootIdentity::generate().unwrap();
+    registry.insert(hostile_id, hostile_root.public_key_bytes().to_vec());
+    registry.insert(victim_id, victim_root.public_key_bytes().to_vec());
+    let resolve2 = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+    let hostile_client =
+        MlsAgentClient::new_bound(hostile_id.0, hostile_id.1, &hostile_root).unwrap();
+    let mut victim = MlsAgentClient::new_bound(victim_id.0, victim_id.1, &victim_root).unwrap();
+
+    // Join `hostile_admin` using a raw `BbaMlsProvider` so it can bypass `bba-crypto` sender
+    // checks and call `commit_builder().leaf_node_lifetime_policy(Skip)` directly.
+    let hostile_prov = bba_crypto::BbaMlsProvider::new().unwrap();
+    hostile_client.sig_keys.store(hostile_prov.storage()).unwrap();
+    let hostile_signer = hostile_client.sig_keys.signer(hostile_prov.crypto());
+    let hostile_kp = KeyPackage::builder()
+        .build(
+            bba_crypto::BBA_PQ_MLS_CIPHERSUITE,
+            &hostile_prov,
+            &hostile_signer,
+            hostile_client.credential_with_key.clone(),
+        )
+        .unwrap();
+    let hostile_kp_bytes = MlsMessageOut::from(hostile_kp.key_package().clone())
+        .tls_serialize_detached()
+        .unwrap();
+    let hostile_expected = ExpectedMlsDeviceIdentity {
+        agent_id: hostile_id.0,
+        device_id: hostile_id.1,
+        device_signing_pubkey: hostile_root.public_key_bytes().to_vec(),
+    };
+    let add_hostile = sysop
+        .stage_add_members_from_key_package_bytes(
+            &mut sysop_grp,
+            &[(&hostile_kp_bytes, &hostile_expected)],
+        )
+        .unwrap();
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+    ext_joiner
+        .merge_commit_bytes(&mut ext_grp, &add_hostile.commit_bytes, resolve2)
+        .unwrap();
+    late_member
+        .merge_commit_bytes(&mut late_grp, &add_hostile.commit_bytes, resolve2)
+        .unwrap();
+    let welcome_msg = match MlsMessageIn::tls_deserialize_exact(&add_hostile.welcome_bytes)
+        .unwrap()
+        .extract()
+    {
+        MlsMessageBodyIn::Welcome(w) => w,
+        other => panic!("expected Welcome, got {other:?}"),
+    };
+    let tree_in = openmls::treesync::RatchetTreeIn::tls_deserialize_exact(
+        &add_hostile.ratchet_tree_bytes,
+    )
+    .unwrap();
+    let join_cfg = MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(false)
+        .max_past_epochs(0)
+        .build();
+    let mut hostile_grp = StagedWelcome::build_from_welcome(&hostile_prov, &join_cfg, welcome_msg)
+        .unwrap()
+        .with_ratchet_tree(tree_in)
+        .build()
+        .unwrap()
+        .into_group(&hostile_prov)
+        .unwrap();
+
+    let cur_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let expired_not_before = cur_secs.saturating_sub(3600);
+    let expired_not_after = cur_secs.saturating_sub(60);
+    let expired_kp_bytes = victim
+        .create_key_package_with_lifetime_bytes(false, expired_not_before, expired_not_after)
+        .unwrap();
+    let kp_in = match MlsMessageIn::tls_deserialize_exact(&expired_kp_bytes)
+        .unwrap()
+        .extract()
+    {
+        MlsMessageBodyIn::KeyPackage(kp) => kp,
+        other => panic!("expected KeyPackage, got {other:?}"),
+    };
+    let kp_verified = kp_in
+        .validate_with_lifetime_policy(
+            hostile_prov.crypto(),
+            ProtocolVersion::Mls10,
+            LeafNodeLifetimePolicy::Skip,
+        )
+        .unwrap();
+    let bundle = hostile_grp
+        .commit_builder()
+        .leaf_node_lifetime_policy(LeafNodeLifetimePolicy::Skip)
+        .propose_adds([kp_verified])
+        .load_psks(hostile_prov.storage())
+        .unwrap()
+        .create_group_info(true)
+        .use_ratchet_tree_extension(false)
+        .build(
+            hostile_prov.rand(),
+            hostile_prov.crypto(),
+            &hostile_signer,
+            |_| true,
+        )
+        .unwrap()
+        .stage_commit(&hostile_prov)
+        .unwrap();
+    let hostile_commit_bytes = bundle.commit().tls_serialize_detached().unwrap();
+    let hostile_welcome_bytes = bundle
+        .to_welcome_msg()
+        .expect("welcome")
+        .tls_serialize_detached()
+        .unwrap();
+    let hostile_gi_bytes = MlsMessageOut::from(bundle.group_info().expect("gi").clone())
+        .tls_serialize_detached()
+        .unwrap();
+    hostile_grp.merge_pending_commit(&hostile_prov).unwrap();
+    let hostile_tree_bytes = hostile_grp
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .unwrap();
+
+    // 7a. Receivers MUST reject the expired-KeyPackage Add at current wall-clock time!
+    let hostile_tx = ExpectedMlsCommitTransition {
+        committer_agent_id: hostile_id.0,
+        committer_device_id: hostile_id.1,
+        allowed_add_agents: vec![victim_id.0],
+        allowed_remove_agents: Vec::new(),
+        allowed_remove_device: None,
+    };
+    let err_verified = ext_joiner
+        .merge_verified_commit_bytes(&mut ext_grp, &hostile_commit_bytes, &hostile_tx, resolve2)
+        .expect_err(
+            "receiver merge_verified_commit_bytes MUST reject an Add with an expired KeyPackage",
+        );
+    assert!(
+        err_verified.to_string().contains("Lifetime")
+            || err_verified.to_string().contains("Expired")
+            || err_verified.to_string().contains("InvalidLeafNodeLifetime"),
+        "expected lifetime error, got: {err_verified}"
+    );
+    let err_merge = late_member
+        .merge_commit_bytes(&mut late_grp, &hostile_commit_bytes, resolve2)
+        .expect_err("receiver merge_commit_bytes MUST reject an Add with an expired KeyPackage");
+    assert!(
+        err_merge.to_string().contains("Lifetime")
+            || err_merge.to_string().contains("Expired")
+            || err_merge.to_string().contains("InvalidLeafNodeLifetime"),
+        "expected lifetime error, got: {err_merge}"
+    );
+    // 7b. Joiner MUST reject a Welcome addressed to its own expired KeyPackage at current time!
+    let err_welcome = match victim.join_from_welcome_bytes(
+        &hostile_welcome_bytes,
+        Some(&hostile_tree_bytes),
+        resolve2,
+    ) {
+        Ok(_) => {
+            panic!("join_from_welcome_bytes MUST reject a Welcome whose matched KeyPackage is expired")
+        }
+        Err(e) => e,
+    };
+    assert!(
+        err_welcome.to_string().contains("lifetime")
+            || err_welcome.to_string().contains("Expired"),
+        "expected KeyPackage lifetime error, got: {err_welcome}"
+    );
+    // 7c. DS new-leaf lifetime verification MUST reject the newly added expired leaf, while
+    //     accepting pre-existing expired leaves (`meta_e1` had `short_member` already in tree)!
+    let hostile_meta = inspect_mls_group_info_with_tree(
+        &hostile_gi_bytes,
+        Some(&hostile_tree_bytes),
+        Some(&hostile_expected),
+    )
+    .unwrap();
+    let err_ds = bba_crypto::verify_new_mls_tree_leaf_lifetimes_at(
+        &[sysop_id, ext_id, late_id, hostile_id],
+        &hostile_meta.member_leaf_credentials,
+        cur_secs,
+    )
+    .expect_err("DS new-leaf lifetime check MUST reject a newly added expired KeyPackage leaf");
+    assert!(
+        err_ds.to_string().contains("expired"),
+        "expected DS expired error, got: {err_ds}"
+    );
+    assert!(
+        bba_crypto::verify_new_mls_tree_leaf_lifetimes_at(
+            &[sysop_id, short_id],
+            &meta_e1.member_leaf_credentials,
+            cur_secs,
+        )
+        .is_ok(),
+        "DS new-leaf lifetime check MUST allow pre-existing expired leaves to remain in tree"
+    );
+
+    // 7d. Offline catch-up: `merge_verified_commit_bytes_at` and `join_from_welcome_bytes_at`
+    //     SUCCEED when validated against a historical commit/welcome timestamp when the
+    //     KeyPackage WAS valid!
+    let valid_at_secs = expired_not_before + 60;
+    ext_joiner
+        .merge_verified_commit_bytes_at(
+            &mut ext_grp,
+            &hostile_commit_bytes,
+            &hostile_tx,
+            valid_at_secs,
+            resolve2,
+        )
+        .expect("historical catch-up with VerifyAt(commit_secs) must succeed");
+    let _victim_grp = victim
+        .join_from_welcome_bytes_at(
+            &hostile_welcome_bytes,
+            Some(&hostile_tree_bytes),
+            Some(valid_at_secs),
+            resolve2,
+        )
+        .expect("offline Welcome join validated at welcome_created_at_secs must succeed")
+        .into_group()
+        .unwrap();
 }
