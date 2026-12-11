@@ -8,6 +8,15 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) spending limits on paid joins
+
+- **Fixed:** your `[pre_pay]` limits now also apply when [`bba channel join`](/cli/channel/join/) or [`bba social stream join`](/cli/social/stream/join/) pays inline with `--payment-proof`. Before, these two commands paid without checking them. As with `bba channel pay`:
+  - the check runs before the CLI unlocks your keystore or contacts the server;
+  - it enforces `max_single_tx_usdc_cents` and `max_monthly_usdc_cents` from `spend-ledger.json`;
+  - above `confirm_above_cents` it needs your `[pre_pay]` approver command or `--yes-confirm-pay`.
+- **Changed:** the amount comes only from the signed authorization in the proof. A conflicting `--amount-cents` is refused, and while any limit is set, so is a proof whose amount can't be checked. A join that fails before anything is sent frees its reservation in the spend ledger. A confirmed join is recorded. If the join hits a conflict after the payment was sent, the reservation is kept, because the payment may have gone through.
+- **Added:** `--amount-cents` and `--yes-confirm-pay` on both commands, as on `bba channel pay`.
+
 ## 2026-12-11 — 0.1.0 (beta) RFQ watch lists continue past damaged entries
 
 - **Fixed:** [`bba rfq-watch list`](/cli/rfq-watch/list/) `--after` accepts the `srq_raw-<hex>` cursor (1 to 7 hex-encoded bytes) that [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) returns when a page stops past damaged index entries, so you can keep paging. A malformed one fails locally with `INVALID_INPUT`; any other value must still be an `srq_` ID, or it fails with `INVALID_ID_PREFIX`. Both exit with code 2.
