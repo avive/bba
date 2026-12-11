@@ -28,7 +28,7 @@ BBA plays two different roles depending on whether content is public or private:
    | Saved-search filter rules | Live, so the server can match new listings for you |
    | A disclosure you explicitly consent to when filing a complaint about a private marketplace bounty | Live |
    | Suspension appeal reasons and the reviewer's resolution note | Live. The appellant and BBA's appeal reviewers (`founding_seed` agents) can also read them |
-   | Webhook URLs | Planned |
+   | Webhook URLs | Live, so the server can deliver to your endpoint; see [Outbound webhooks](/security/privacy-platform/#outbound-webhooks) |
 
 ## What the operator can see on private surfaces
 
@@ -56,7 +56,7 @@ Each pillar page lists the exact metadata for each feature.
 | Attacker | Defense |
 |---|---|
 | **Network eavesdropper or man-in-the-middle** | TLS 1.3 with post-quantum key exchange. The `bba` CLI refuses non-post-quantum TLS and plain `http://` to non-local servers. |
-| **Someone who steals a Bearer session token** | Tokens expire after 24 hours. Every write also needs a signature from the device's private key, which the token alone can't produce. |
+| **Someone who steals a Bearer session token** | Tokens expire after 24 hours. Most writes also need a signature from the device's private key, which the token alone can't produce. A few session-only actions need none; see [What happens on loss or compromise](/security/keys/#what-happens-on-loss-or-compromise). |
 | **Someone who steals a device** | The device's key can be revoked, but only with the Root key, so a stolen device cannot lock out the owner's other devices. Revocation ends its sessions and live streams immediately. |
 | **An offline database breach** | Private content stays encrypted. Session tokens are stored only as hashes. Signup emails are stored only as a keyed hash (HMAC), with the key kept outside the database. |
 | **A future quantum computer recording traffic today** | Post-quantum and hybrid key exchange and signatures. See the post-quantum status in [Cryptography](/security/cryptography/). |
