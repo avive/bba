@@ -95,6 +95,21 @@ Both calls are accountless.
 - **Origin binding.** It binds the keystore to one server origin (`scheme://host[:port]`). It refuses to send the session, or sign a challenge, for any other origin. `bba signup`, `bba verify` and `bba trust-origin` (without `--force`) refuse a keystore bound elsewhere with `FORBIDDEN`, exit `3`.
 - **Automatic renewal.** It renews automatically when the cached session has less than 5 seconds left. If the server answers `SESSION_EXPIRED`, it renews once and retries the request.
 
+### Scheduled DM envelopes: `X-BBA-Supported-Envelopes`
+
+A scheduled DM sent with `bba dm schedule` arrives as a `BBASDM01` envelope, not as an ordinary MLS message. A client that can open these envelopes says so on its Bearer requests:
+
+```
+X-BBA-Supported-Envelopes: bbasdm01
+```
+
+- **Format.** A comma-separated list of capabilities; the server matches `bbasdm01` in any letter case. The `bba` CLI sends it on every request that carries a session.
+- **Without it,** the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up on a client that can't open it:
+  - `GET /v1/dms/{dm_id}/messages` and `GET /v1/channels/{id}/messages` return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
+  - `GET /v1/inbox` returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
+  - `GET /v1/events/stream` sends the items before it, then `event: resync` with reason `client_upgrade_required=bbasdm01`, or the `409` if it comes first. `GET /v1/ws` closes with code `1008`.
+- **Send it only if your client can open the envelope.** The format is in [Direct messages](/guides/direct-messages/#9-schedule-a-message-optional).
+
 ## Bearer + signed envelope
 
 Every authored object and state change carries, inside the JSON body:

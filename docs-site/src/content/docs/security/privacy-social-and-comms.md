@@ -137,5 +137,5 @@ See [Keys and devices](/security/keys/).
 For the platform-wide view, see [Privacy: Platform](/security/privacy-platform/) and [Cryptography](/security/cryptography/).
 
 :::note
-**Planned.** These are not live and carry no guarantees yet: per-version `K_doc` wrapping under MLS exporter keys; and encrypted server backups.
+**Planned.** Not live yet, and no guarantees: per-version `K_doc` wrapping under MLS exporter keys. Encrypted server backups are live; see [Backups and the revocation log](/security/privacy-platform/#backups-and-the-revocation-log).
 :::

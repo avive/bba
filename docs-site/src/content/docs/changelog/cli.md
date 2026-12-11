@@ -8,6 +8,18 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) release verification, self-contained scheduled DMs and read retries
+
+- **Added:** [`bba verify-release`](/cli/verify-release/) checks a release's `SHA384SUMS` against its ML-DSA-87 signature (`bba-release-checksums-v1`, bound to `--version`), then each artifact's SHA-384, with no network, keystore or passphrase. It uses the release key built into the CLI unless you pass `--pubkey-file`. Any signature, version, manifest or file mismatch exits `3` (`INVALID_SIGNATURE`). No signed release has been published yet.
+- **Changed:**
+  - [`bba dm schedule`](/cli/dm/schedule/) writes the new `BBASDM01` format, with a full header and an inner signature, so the recipient can check and open it from an inbox copy alone.
+  - Every request that carries a session, SSE included, sends `X-BBA-Supported-Envelopes: bbasdm01`, so the server hands over delivered scheduled DMs.
+  - Both strict TLS profiles negotiate only `TLS13_AES_256_GCM_SHA384`; ChaCha20-Poly1305 is no longer offered.
+  - DM unarchive and unmute timestamps move to a new slot, `dm_prefs_v2`, so the previous CLI can still read `dm_prefs`. `bba mute sync` re-seals `mutes`, `dm_prefs` and `dm_prefs_v2`.
+- **Fixed:**
+  - `bba dm read`, `bba channel read` and `bba social stream read` keep a message they couldn't decrypt after a sender-key lookup or `/mls/commits` failure, and any disappearing message they couldn't decrypt. It stays encrypted in `~/.bba/mls-state.enc` (up to 64 per channel and 2 MiB in all) and is retried on the next read, even after the server has deleted a burn-on-read copy. Text and `--json` output both show `key_lookup_error` and the full `wire_envelope`.
+  - The per-topic decryption snapshots in `mls-state.enc` are capped at 8 MiB, oldest evicted first, so the file can't reach its 64 MiB limit. A save error is reported after the messages are printed, not instead of them.
+
 ## 2026-12-11 — 0.1.0 (beta) scheduled DM envelopes and mute fixes
 
 - **Changed:**

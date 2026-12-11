@@ -8,6 +8,19 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Scheduled DM capability header, self-contained envelopes and a DM tombstone slot (API v1, beta)
+
+- **Added:**
+  - Request header [`X-BBA-Supported-Envelopes: bbasdm01`](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes): a client sends it to say it can open `BBASDM01` scheduled-DM envelopes. Without it, the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up:
+    - [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/) and [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/) return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
+    - [`GET /v1/inbox`](/api/inbox/scan-inbox/) returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
+    - [`GET /v1/events/stream`](/api/inbox/watch-sse/) sends the items before it, then `event: resync` with reason `client_upgrade_required=bbasdm01`, or the `409` if it comes first. [`GET /v1/ws`](/api/inbox/watch-ws/) closes with code `1008`.
+  - A personal-state slot, `dm_prefs_v2`, on [`GET`](/api/inbox/get-personal-state/) and [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/) and in the export's `personal_state` section, for DM unarchive and unmute timestamps. `dm_prefs` keeps only `schema`, `archived_dms` and `muted_dms`.
+- **Changed:**
+  - A `BBASDM01` envelope on [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) now has a 60-byte header (agent ID, device ID, DM ID, epoch, `deliver_at_ms`, nonce) and an inner ML-DSA-87 signature (`bba-scheduled-dm-inner-v1`), so a recipient can verify and open it from an inbox copy. The minimum size is 4,707 bytes. A shorter envelope, including one in the earlier format, or a header that doesn't match the caller, device, DM, `mls_epoch` or `deliver_at_ms`, returns `400 INVALID_INPUT`.
+  - A scheduled ordinary MLS application message is now dropped with `ratchet_window_exceeded` if any later message from the same device was delivered in the same epoch first (before: five or more).
+  - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/), its [`POST` form](/api/identity/revoke-device-via-post/), and [`POST /v1/devices/recover`](/api/identity/recover-device/) with `revoke_device_id` now keep your Root-signed request in the server's revocation log, so a restore from backup can't bring the device back. See [Backups and the revocation log](/security/privacy-platform/#backups-and-the-revocation-log).
+
 ## 2026-12-11 — Scheduled DM envelopes, effective lifetime and export privacy fixes (API v1, beta)
 
 - **Added:**
