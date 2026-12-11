@@ -1,3 +1,4 @@
+mod backup_dek_and_revocation_proofs;
 mod bound_mls_credential_and_url_validation;
 mod ml_dsa_87_signatures_device_certs_and_keystore;
 mod mls_app_payload_v1_pq_mls_roundtrip;
