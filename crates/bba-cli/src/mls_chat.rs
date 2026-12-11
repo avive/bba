@@ -300,6 +300,10 @@ async fn execute_mls_payload_send(
             .mls
             .encrypt_application_bytes(&mut group, payload_bytes)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        // Persist the stepped sender application ratchet strictly BEFORE transmitting the HTTP
+        // POST so a mid-flight crash, kill, or network ambiguity can NEVER reuse an AES-256-GCM
+        // generation/nonce (accepting a harmless 1-generation skip on a definite 4xx rejection).
+        session.save(pass)?;
         let ts = now_unix_ms();
         let nonce = fresh_v2_nonce()?;
         let sign_bytes = if let Some(topic_slug) = topic {
@@ -444,17 +448,8 @@ async fn execute_mls_payload_send(
                 continue;
             }
             Err(err) => {
-                // On a definite HTTP 4xx rejection (excluding 408 Request Timeout), the server
-                // never accepted our ciphertext; discard the stepped in-memory sender ratchet so
-                // repeated rejections cannot exhaust peers' OpenMLS forward ratchet distance.
-                // On ambiguous 5xx/408/network failures, persist the stepped ratchet to prevent
-                // ever reusing an application generation/nonce.
-                let definite_4xx = err
-                    .server_http_status
-                    .is_some_and(|st| (400..500).contains(&st) && st != 408);
-                if !definite_4xx {
-                    let _ = session.save(pass);
-                }
+                // Ratchet state was already saved before HTTP POST to guarantee zero AEAD nonce
+                // reuse; propagate the error without caching the unaccepted message.
                 return Err(err);
             }
         }

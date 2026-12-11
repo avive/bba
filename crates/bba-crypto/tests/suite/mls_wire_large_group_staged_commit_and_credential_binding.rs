@@ -2942,3 +2942,128 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
         .into_group()
         .unwrap();
 }
+
+#[test]
+fn welcome_expected_group_id_mismatch_refuses_before_join_or_key_package_burn() {
+    let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    let mut clients: Vec<(u64, u64, MlsAgentClient)> = Vec::with_capacity(2);
+    for i in 1u64..=2 {
+        let agent_id = 70_000 + i;
+        let device_id = 80_000 + i;
+        let signer = RootIdentity::generate().unwrap();
+        registry.insert((agent_id, device_id), signer.public_key_bytes().to_vec());
+        let client = MlsAgentClient::new_bound(agent_id, device_id, &signer).unwrap();
+        clients.push((agent_id, device_id, client));
+    }
+    let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+
+    let mut iter = clients.into_iter();
+    let (_alice_agt, _alice_dev, mut alice) = iter.next().unwrap();
+    let (bob_agt, bob_dev, mut bob) = iter.next().unwrap();
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_agt,
+        device_id: bob_dev,
+        device_signing_pubkey: registry[&(bob_agt, bob_dev)].clone(),
+    };
+
+    // Alice creates two distinct groups (`gid_a` and `gid_b`) and adds Bob ONLY to `gid_a`
+    // using a single-use KeyPackage.
+    let mut group_a = alice.create_group_for_ds().unwrap();
+    let gid_a = group_a.group_id().as_slice().to_vec();
+    let group_b = alice.create_group_for_ds().unwrap();
+    let gid_b = group_b.group_id().as_slice().to_vec();
+    assert_ne!(gid_a, gid_b);
+
+    let bob_kp = bob.create_key_package_bytes(false).unwrap();
+    let staged = alice
+        .stage_add_members_from_key_package_bytes(&mut group_a, &[(&bob_kp, &bob_expected)])
+        .unwrap();
+    alice.merge_pending_commit(&mut group_a).unwrap();
+
+    // 1. Misrouted Welcome claiming to belong to `gid_b` MUST fail BEFORE joining `gid_a`
+    //    and WITHOUT burning Bob's single-use KeyPackage.
+    let mismatch_err = match bob.join_from_welcome_bytes_for_group_at(
+        &staged.welcome_bytes,
+        Some(&staged.ratchet_tree_bytes),
+        &gid_b,
+        None,
+        resolve,
+    ) {
+        Ok(_) => panic!("Welcome with mismatched expected_group_id must be rejected"),
+        Err(err) => err,
+    };
+    assert!(
+        mismatch_err.to_string().contains("group_id"),
+        "expected group_id mismatch error, got: {mismatch_err}"
+    );
+    assert!(
+        bob.load_group(&gid_a).unwrap().is_none(),
+        "rejected misrouted Welcome must not create group_a state"
+    );
+    assert!(
+        bob.load_group(&gid_b).unwrap().is_none(),
+        "rejected misrouted Welcome must not create group_b state"
+    );
+
+    // 2. Retrying the exact same Welcome with the authentic `gid_a` MUST succeed, proving
+    //    the single-use KeyPackage was preserved before rejection.
+    let mut bob_group_a = bob
+        .join_from_welcome_bytes_for_group_at(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            &gid_a,
+            None,
+            resolve,
+        )
+        .expect("single-use KeyPackage must survive misrouted Welcome rejection")
+        .into_group()
+        .unwrap();
+    assert_eq!(bob_group_a.group_id().as_slice(), gid_a.as_slice());
+    assert_eq!(bob_group_a.epoch().as_u64(), 1);
+
+    // 3. Authenticated Welcome-receipt fast path MUST STILL enforce `expected_group_id` so a
+    //    replayed Welcome cannot spoof `AlreadyJoined` for a different channel's `group_id`.
+    let receipt_mismatch = bob.join_from_welcome_bytes_for_group_at(
+        &staged.welcome_bytes,
+        Some(&staged.ratchet_tree_bytes),
+        &gid_b,
+        None,
+        resolve,
+    );
+    assert!(
+        receipt_mismatch.is_err(),
+        "Welcome receipt fast path must reject mismatched expected_group_id"
+    );
+
+    // 4. `rejoin_from_welcome_bytes_for_group_at` MUST also refuse mismatched `expected_group_id`
+    //    before mutating or replacing Bob's live `group_a` state.
+    let bob_kp_2 = bob.create_key_package_bytes(false).unwrap();
+    let mut group_c = alice.create_group_for_ds().unwrap();
+    let gid_c = group_c.group_id().as_slice().to_vec();
+    let staged_c = alice
+        .stage_add_members_from_key_package_bytes(&mut group_c, &[(&bob_kp_2, &bob_expected)])
+        .unwrap();
+    alice.merge_pending_commit(&mut group_c).unwrap();
+    let rejoin_mismatch = bob.rejoin_from_welcome_bytes_for_group_at(
+        &staged_c.welcome_bytes,
+        Some(&staged_c.ratchet_tree_bytes),
+        &gid_a,
+        None,
+        resolve,
+    );
+    assert!(
+        rejoin_mismatch.is_err(),
+        "rejoin_from_welcome_bytes_for_group_at must reject mismatched expected_group_id"
+    );
+    assert!(
+        bob.load_group(&gid_c).unwrap().is_none(),
+        "rejected misrouted rejoin Welcome must not create group_c state"
+    );
+
+    // Bob's existing `group_a` state remains intact and decrypts Alice's epoch-1 traffic.
+    let ct = alice
+        .encrypt_application_bytes(&mut group_a, b"group_a intact after mismatch refusal")
+        .unwrap();
+    let pt = bob.decrypt_application_bytes(&mut bob_group_a, &ct).unwrap();
+    assert_eq!(pt, b"group_a intact after mismatch refusal");
+}

@@ -385,10 +385,15 @@ pub(crate) async fn cmd_channel_join(
                 (g, "welcome")
             }
             Err(err)
-                if matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict) =>
+                if matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
+                    || (err.body.code == ErrorCode::InvalidSignature
+                        && (err.body.message.contains("process commit failed:")
+                            || err.body.message.contains("Lifetime")
+                            || err.body.message.contains("InvalidLeafNodeLifetime"))) =>
             {
-                // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch group for this
-                // channel; rejoin cleanly at the latest epoch via External Commit.
+                // Local `mls-state.enc` holds a stale pre-removal, pruned-epoch, or unfollowable
+                // commit-processing state for this channel; rejoin cleanly at the latest epoch via
+                // External Commit.
                 let g = session
                     .join_via_external_commit(
                         &client,
@@ -570,6 +575,7 @@ pub(crate) async fn cmd_channel_add_member(
     let (dto, rewrapped_docs) = session
         .commit_add_agents(&client, &mut ks, opts, pass, &channel_id, &agents, false)
         .await?;
+    let dto = crate::cmd_channel::frame_private_channel_dto(dto, opts.unsafe_raw)?;
     let mut out = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
     if !rewrapped_docs.is_empty()
         && let Some(obj) = out.as_object_mut()
@@ -608,6 +614,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
             remove_if_expired_only,
         )
         .await?;
+    let dto = crate::cmd_channel::frame_private_channel_dto(dto, opts.unsafe_raw)?;
     println!("{}", serde_json::to_string_pretty(&dto).unwrap_or_default());
     Ok(())
 }

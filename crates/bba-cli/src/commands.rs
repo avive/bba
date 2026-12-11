@@ -5561,7 +5561,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<evt_id>"),
                 false,
                 Some("evt_01hq3k5m7n9p2"),
-                "Optional event ID of a prior stream message being replied to.",
+                "Event ID of a prior stream message being replied to (required for non-owner followers; optional for stream owners).",
             ),
             flag(
                 "--reply-excerpt",

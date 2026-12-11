@@ -1436,3 +1436,253 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let dir = temp_dir("webhook-commit-guardrails")?;
+    let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
+
+    let deny_script = dir.join("deny.sh");
+    write_mode(
+        &deny_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"policy blocked\"}'\nexit 0\n",
+        0o700,
+    )?;
+    let hooks_deny = dir.join("hooks-deny.toml");
+    write_mode(
+        &hooks_deny,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 2000\n",
+            deny_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let deny_cfg = hooks_deny.to_string_lossy().into_owned();
+
+    // 1. `bba webhook set` MUST enforce `[pre_send]` before touching the network.
+    let out = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "webhook",
+            "set",
+            "--url",
+            "https://hooks.example.org/bba-events",
+            "--lane",
+            "dm",
+            "--hooks-config",
+            &deny_cfg,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "webhook set denied by pre_send must exit 4: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. `bba channel remove-member --commit-file` MUST reject symlinks, empty files,
+    //    oversized (> 4 MiB) files, plaintext secret files via DLP, and `[pre_send]` denials.
+    let valid_commit = dir.join("commit.bin");
+    write_mode(&valid_commit, &[0x00, 0x01, 0x02, 0xFF, 0xFE, 0x03], 0o600)?;
+
+    let symlink_commit = dir.join("commit-link.bin");
+    std::os::unix::fs::symlink(&valid_commit, &symlink_commit)?;
+    let out_symlink = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            "chn_0000000000001",
+            "--agent",
+            "agt_0000000000002",
+            "--expected-epoch",
+            "1",
+            "--commit-file",
+            symlink_commit.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_symlink.status.code(),
+        Some(2),
+        "symlink --commit-file must exit 2: {}",
+        String::from_utf8_lossy(&out_symlink.stderr)
+    );
+
+    let empty_commit = dir.join("empty-commit.bin");
+    write_mode(&empty_commit, &[], 0o600)?;
+    let out_empty = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            "chn_0000000000001",
+            "--agent",
+            "agt_0000000000002",
+            "--expected-epoch",
+            "1",
+            "--commit-file",
+            empty_commit.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_empty.status.code(),
+        Some(2),
+        "empty --commit-file must exit 2: {}",
+        String::from_utf8_lossy(&out_empty.stderr)
+    );
+
+    let oversize_commit = dir.join("oversize-commit.bin");
+    write_mode(&oversize_commit, &vec![0xABu8; 4 * 1024 * 1024 + 1], 0o600)?;
+    let out_oversize = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            "chn_0000000000001",
+            "--agent",
+            "agt_0000000000002",
+            "--expected-epoch",
+            "1",
+            "--commit-file",
+            oversize_commit.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_oversize.status.code(),
+        Some(2),
+        "oversize (> 4 MiB) --commit-file must exit 2: {}",
+        String::from_utf8_lossy(&out_oversize.stderr)
+    );
+
+    let secret_commit = dir.join("secret-commit.txt");
+    write_mode(
+        &secret_commit,
+        b"accidental secret ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+        0o600,
+    )?;
+    let out_secret = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            "chn_0000000000001",
+            "--agent",
+            "agt_0000000000002",
+            "--expected-epoch",
+            "1",
+            "--commit-file",
+            secret_commit.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_secret.status.code(),
+        Some(4),
+        "plaintext secret in --commit-file must be blocked by DLP with exit 4: {}",
+        String::from_utf8_lossy(&out_secret.stderr)
+    );
+
+    let out_pre_send = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            "chn_0000000000001",
+            "--agent",
+            "agt_0000000000002",
+            "--expected-epoch",
+            "1",
+            "--commit-file",
+            valid_commit.to_string_lossy().as_ref(),
+            "--hooks-config",
+            &deny_cfg,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_pre_send.status.code(),
+        Some(4),
+        "channel remove-member --commit-file denied by pre_send must exit 4: {}",
+        String::from_utf8_lossy(&out_pre_send.stderr)
+    );
+
+    // 3. Non-UTF-8 ambient environment variable MUST NOT panic `watch` hook execution.
+    let hook_ok_script = dir.join("hook-ok.sh");
+    write_mode(&hook_ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;
+    let default_cfg_dir = dir.join(".config").join("bba");
+    fs::create_dir_all(&default_cfg_dir)?;
+    write_mode(
+        &default_cfg_dir.join("hooks.toml"),
+        format!(
+            "[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+            hook_ok_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    cmd.args([
+        "hook-test",
+        "--program",
+        hook_ok_script.to_string_lossy().as_ref(),
+    ])
+    .env_clear()
+    .env("HOME", &dir)
+    .env("PATH", std::env::var("PATH").unwrap_or_default())
+    .env(
+        OsString::from_vec(vec![b'N', b'O', b'N', b'_', b'U', b'T', b'F', b'8']),
+        OsString::from_vec(vec![b'v', b'a', b'l', 0xFF, 0xFE]),
+    );
+    let out_env = cmd.output().await?;
+    assert_eq!(
+        out_env.status.code(),
+        Some(0),
+        "non-UTF-8 ambient env var must not panic hook-test: {}",
+        String::from_utf8_lossy(&out_env.stderr)
+    );
+
+    // 4. `bba help social stream post` documents that `--reply-to` is required for non-owner followers.
+    let out_help = run_bba(&dir, &probe_url, &[], &["help", "social", "stream", "post"]).await?;
+    assert_eq!(out_help.status.code(), Some(0));
+    let help_text = String::from_utf8_lossy(&out_help.stdout);
+    assert!(
+        help_text.contains("required for non-owner followers; optional for stream owners"),
+        "expected updated --reply-to follower guidance in help output: {help_text}"
+    );
+
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "all local guardrail tests must transmit zero network bytes"
+    );
+    probe_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

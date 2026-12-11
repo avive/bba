@@ -572,6 +572,7 @@ impl MlsAgentClient {
             resolve_device_pk,
             false,
             None,
+            None,
         )
     }
 
@@ -596,6 +597,32 @@ impl MlsAgentClient {
             resolve_device_pk,
             false,
             welcome_created_at_secs,
+            None,
+        )
+    }
+
+    /// Join from a TLS-serialized RFC 9420 `Welcome` bound to `expected_group_id`, verifying
+    /// `staged.group_context().group_id() == expected_group_id` BEFORE `into_group`, KeyPackage
+    /// consumption, or any in-memory group mutation so a Welcome for another channel can never
+    /// overwrite live MLS state.
+    pub fn join_from_welcome_bytes_for_group_at<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        expected_group_id: &[u8],
+        welcome_created_at_secs: Option<u64>,
+        resolve_device_pk: F,
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            false,
+            welcome_created_at_secs,
+            Some(expected_group_id),
         )
     }
 
@@ -620,6 +647,7 @@ impl MlsAgentClient {
             resolve_device_pk,
             true,
             None,
+            None,
         )
     }
 
@@ -641,6 +669,31 @@ impl MlsAgentClient {
             resolve_device_pk,
             true,
             welcome_created_at_secs,
+            None,
+        )
+    }
+
+    /// Explicitly authorized newer-epoch rejoin from a TLS-serialized RFC 9420 `Welcome` bound to
+    /// `expected_group_id`, verifying `staged.group_context().group_id() == expected_group_id`
+    /// strictly BEFORE `into_group`, KeyPackage consumption, or replacing `self.group_providers`.
+    pub fn rejoin_from_welcome_bytes_for_group_at<F>(
+        &mut self,
+        welcome_bytes: &[u8],
+        ratchet_tree_bytes: Option<&[u8]>,
+        expected_group_id: &[u8],
+        welcome_created_at_secs: Option<u64>,
+        resolve_device_pk: F,
+    ) -> Result<WelcomeJoinOutcome, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        self.join_from_welcome_bytes_inner(
+            welcome_bytes,
+            ratchet_tree_bytes,
+            resolve_device_pk,
+            true,
+            welcome_created_at_secs,
+            Some(expected_group_id),
         )
     }
 
@@ -669,6 +722,7 @@ impl MlsAgentClient {
         resolve_device_pk: F,
         allow_newer_rejoin: bool,
         welcome_created_at_secs: Option<u64>,
+        expected_group_id: Option<&[u8]>,
     ) -> Result<WelcomeJoinOutcome, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
@@ -680,6 +734,14 @@ impl MlsAgentClient {
             .find(|r| r.welcome_sha384 == welcome_sha384)
             .cloned()
         {
+            if let Some(expected_gid) = expected_group_id
+                && receipt.group_id.as_slice() != expected_gid
+            {
+                return Err(CryptoError::Mls(
+                    "refusing Welcome whose MLS group_id does not match expected channel group_id"
+                        .into(),
+                ));
+            }
             let gid_obj = GroupId::from_slice(&receipt.group_id);
             let existing_ctx: Option<GroupContext> =
                 if let Some(prov) = self.group_providers.get(&receipt.group_id) {
@@ -809,6 +871,18 @@ impl MlsAgentClient {
         let gid_obj = welcome_ctx.group_id().clone();
         let gid = gid_obj.as_slice().to_vec();
         let welcome_epoch = welcome_ctx.epoch();
+
+        // Enforce expected channel `group_id` binding strictly BEFORE checking/replacing
+        // `self.group_providers`, calling `into_group`, or consuming the local single-use
+        // KeyPackage so a rogue Welcome for another channel can never overwrite live group state.
+        if let Some(expected_gid) = expected_group_id
+            && gid.as_slice() != expected_gid
+        {
+            return Err(CryptoError::Mls(
+                "refusing Welcome whose MLS group_id does not match expected channel group_id"
+                    .into(),
+            ));
+        }
 
         // Check authoritative existing group state BEFORE replacing `self.group_providers` or
         // deleting the local single-use KeyPackage.

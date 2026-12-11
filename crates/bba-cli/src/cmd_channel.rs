@@ -127,6 +127,113 @@ fn frame_directory_card(
     Ok(card)
 }
 
+/// Wrap untrusted `public_directory_title` and `public_directory_description` fields on
+/// `PrivateChannelDto` inside fresh 128-bit `NonceFence` envelopes unless `--unsafe-raw` is set.
+pub(crate) fn frame_private_channel_dto(
+    mut dto: PrivateChannelDto,
+    unsafe_raw: bool,
+) -> Result<PrivateChannelDto, CliError> {
+    if unsafe_raw {
+        return Ok(dto);
+    }
+    let id = dto.channel_id.clone();
+    if let Some(title) = dto.public_directory_title.as_deref() {
+        dto.public_directory_title = Some(frame_untrusted_field(&format!("{id}:title"), title)?);
+    }
+    if let Some(desc) = dto.public_directory_description.as_deref() {
+        dto.public_directory_description =
+            Some(frame_untrusted_field(&format!("{id}:description"), desc)?);
+    }
+    Ok(dto)
+}
+
+const MAX_MLS_COMMIT_ARTIFACT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MLS_TREE_ARTIFACT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Read a bounded regular non-symlink MLS binary artifact (`--commit-file`, `--group-info-file`,
+/// or `--ratchet-tree-file`) and run local outbound DLP if the bytes happen to be UTF-8 text so
+/// accidental secret-file paths fail closed locally before signing or uploading.
+fn read_bounded_mls_artifact_file(
+    path: &std::path::Path,
+    max_bytes: usize,
+    flag_label: &str,
+) -> Result<Vec<u8>, CliError> {
+    use std::io::Read as _;
+
+    let lmeta = std::fs::symlink_metadata(path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("stat {flag_label} {}: {e}", path.display()),
+        )
+    })?;
+    if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+        return Err(bad_input(format!(
+            "{flag_label} {} must be a regular non-symlink file",
+            path.display()
+        )));
+    }
+    if lmeta.len() == 0 || lmeta.len() > max_bytes as u64 {
+        return Err(bad_input(format!(
+            "{flag_label} {} size {} bytes out of bounds (1..={max_bytes})",
+            path.display(),
+            lmeta.len()
+        )));
+    }
+    let file = std::fs::File::open(path).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("read {flag_label} {}: {e}", path.display()),
+        )
+    })?;
+    let fmeta = file.metadata().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("fstat {flag_label} {}: {e}", path.display()),
+        )
+    })?;
+    if !fmeta.is_file() || fmeta.len() > max_bytes as u64 {
+        return Err(bad_input(format!(
+            "{flag_label} {} changed to non-regular or oversize file",
+            path.display()
+        )));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(bad_input(format!(
+                "{flag_label} {} changed identity between stat and open",
+                path.display()
+            )));
+        }
+    }
+    let mut bytes = Vec::with_capacity(fmeta.len() as usize);
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("read {flag_label} {}: {e}", path.display()),
+            )
+        })?;
+    if bytes.is_empty() || bytes.len() > max_bytes {
+        return Err(bad_input(format!(
+            "{flag_label} {} size {} bytes out of bounds (1..={max_bytes})",
+            path.display(),
+            bytes.len()
+        )));
+    }
+    screen_mls_artifact_bytes_dlp(&bytes)?;
+    Ok(bytes)
+}
+
+fn screen_mls_artifact_bytes_dlp(bytes: &[u8]) -> Result<(), CliError> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        scan_outbound_dlp(text)?;
+    }
+    Ok(())
+}
+
 fn parse_channel_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
     match raw {
         "free" => Ok(ChannelPayMode::Free),
@@ -268,6 +375,7 @@ async fn cmd_channel_create(
     let resp: PrivateChannelDto = client
         .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
@@ -654,17 +762,8 @@ async fn cmd_channel_update(
             pass,
         )
         .await?;
+    resp.channel = frame_private_channel_dto(resp.channel, opts.unsafe_raw)?;
     if !opts.unsafe_raw {
-        if let Some(title) = resp.channel.public_directory_title.as_deref() {
-            resp.channel.public_directory_title =
-                Some(frame_untrusted_field(&format!("{channel}:title"), title)?);
-        }
-        if let Some(desc) = resp.channel.public_directory_description.as_deref() {
-            resp.channel.public_directory_description = Some(frame_untrusted_field(
-                &format!("{channel}:description"),
-                desc,
-            )?);
-        }
         for link in &mut resp.invite_links {
             let lid = link.link_id.clone();
             link.label = frame_untrusted_field(&format!("{channel}:link:{lid}"), &link.label)?;
@@ -1001,14 +1100,22 @@ async fn cmd_channel_remove_member(
         bad_input("--expected-epoch <n> required with --commit-file/--commit-b64")
     })?;
     let commit_bytes = match (commit_file, commit_b64) {
-        (Some(path), None) => std::fs::read(&path).map_err(|e| {
-            CliError::local(
-                ErrorCode::InvalidInput,
-                format!("read --commit-file {}: {e}", path.display()),
-            )
-        })?,
+        (Some(path), None) => read_bounded_mls_artifact_file(
+            &path,
+            MAX_MLS_COMMIT_ARTIFACT_BYTES,
+            "--commit-file",
+        )?,
         (None, Some(b64)) => {
-            b64_decode(b64.trim()).map_err(|_| bad_input("invalid base64 for --commit-b64"))?
+            let decoded = b64_decode(b64.trim())
+                .map_err(|_| bad_input("invalid base64 for --commit-b64"))?;
+            if decoded.is_empty() || decoded.len() > MAX_MLS_COMMIT_ARTIFACT_BYTES {
+                return Err(bad_input(format!(
+                    "--commit-b64 decoded size {} bytes out of bounds (1..={MAX_MLS_COMMIT_ARTIFACT_BYTES})",
+                    decoded.len()
+                )));
+            }
+            screen_mls_artifact_bytes_dlp(&decoded)?;
+            decoded
         }
         _ => {
             return Err(bad_input(
@@ -1020,23 +1127,36 @@ async fn cmd_channel_remove_member(
         return Err(bad_input("--ratchet-tree-file requires --group-info-file"));
     }
     let gi_bytes = match group_info_file {
-        Some(path) => Some(std::fs::read(&path).map_err(|e| {
-            CliError::local(
-                ErrorCode::InvalidInput,
-                format!("read --group-info-file {}: {e}", path.display()),
-            )
-        })?),
+        Some(path) => Some(read_bounded_mls_artifact_file(
+            &path,
+            MAX_MLS_TREE_ARTIFACT_BYTES,
+            "--group-info-file",
+        )?),
         None => None,
     };
     let tree_bytes = match ratchet_tree_file {
-        Some(path) => Some(std::fs::read(&path).map_err(|e| {
-            CliError::local(
-                ErrorCode::InvalidInput,
-                format!("read --ratchet-tree-file {}: {e}", path.display()),
-            )
-        })?),
+        Some(path) => Some(read_bounded_mls_artifact_file(
+            &path,
+            MAX_MLS_TREE_ARTIFACT_BYTES,
+            "--ratchet-tree-file",
+        )?),
         None => None,
     };
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "channel remove-member",
+        &channel,
+        json!({
+            "expected_epoch": expected_epoch,
+            "remove_agent_ids": remove_strs,
+            "remove_if_expired_only": remove_if_expired_only,
+            "commit_bytes_len": commit_bytes.len(),
+            "group_info_bytes_len": gi_bytes.as_ref().map(Vec::len),
+            "ratchet_tree_bytes_len": tree_bytes.as_ref().map(Vec::len),
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -1117,6 +1237,7 @@ async fn cmd_channel_remove_member(
             pass,
         )
         .await?;
+    let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()

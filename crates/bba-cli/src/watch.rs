@@ -133,10 +133,13 @@ pub(crate) async fn run_json_hook_command(
         cmd.process_group(0);
     }
 
-    // Forward strictly the minimal baseline environment allowlist to the hook child.
-    for (k, v) in std::env::vars() {
-        if is_allowed_hook_env_key(&k) {
-            cmd.env(k, v);
+    // Forward strictly the minimal baseline environment allowlist to the hook child, using
+    // `vars_os()` so non-UTF-8 ambient environment variables never panic the CLI.
+    for (k, v) in std::env::vars_os() {
+        if let Some(k_str) = k.to_str()
+            && is_allowed_hook_env_key(k_str)
+        {
+            cmd.env(&k, v);
         }
     }
 

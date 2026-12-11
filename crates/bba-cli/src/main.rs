@@ -1540,12 +1540,12 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         None => None,
     };
-    if let Some(ref b) = bio {
-        let clean = sanitize_pure_text(b)?;
-        scan_outbound_dlp(&clean)?;
-    }
-    let clean_bio_for_hook = match bio.as_deref() {
-        Some(b) => Some(sanitize_pure_text(b)?),
+    let clean_bio = match bio {
+        Some(b) => {
+            let clean = sanitize_pure_text(&b)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
         None => None,
     };
     hooks_runtime::enforce_pre_send_hook(
@@ -1557,7 +1557,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             "display_name": clean_display_name,
             "owner_name": clean_owner_name,
             "headline": clean_headline,
-            "bio": clean_bio_for_hook,
+            "bio": clean_bio,
         }),
     )
     .await?;
@@ -1607,7 +1607,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         display_name: clean_display_name,
         owner_name: clean_owner_name,
         headline: clean_headline,
-        bio,
+        bio: clean_bio,
     };
     // Pin the validated signup origin locally ONLY after local validation/signing succeed and
     // immediately before sending `/v1/signup/request` (strictly refusing legacy enrolled keystores

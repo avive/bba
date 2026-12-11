@@ -509,6 +509,11 @@ pub(crate) async fn cmd_export(
     let mut section_counts = Map::new();
     let mut decrypted_counts = Map::new();
     let mut inbox_decrypt_ctx = InboxDecryptContext::new(agent_id.clone());
+    let post_decrypt_cfg = if decrypt {
+        crate::hooks_runtime::load_post_decrypt_config(opts)?
+    } else {
+        None
+    };
 
     for section in &data_sections {
         let sec_name = section.as_str();
@@ -577,7 +582,7 @@ pub(crate) async fn cmd_export(
                                                 &mut ks,
                                                 &opts.keystore_path,
                                                 pass,
-                                                None,
+                                                post_decrypt_cfg.as_ref(),
                                                 true,
                                             )
                                             .await

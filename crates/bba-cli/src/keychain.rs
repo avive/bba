@@ -552,7 +552,7 @@ impl KeychainBackend for OsKeychainBackend {
             let round_trip = self.lookup(service, account)?;
             if round_trip.as_str() != passphrase {
                 return Err(KeychainError::CommandFailed(
-                    "macOS keychain round-trip verification mismatch after store".into(),
+                    "Linux keychain round-trip verification mismatch after store".into(),
                 ));
             }
             return Ok(());

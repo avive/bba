@@ -110,6 +110,18 @@ async fn cmd_webhook_set(
     // fail closed locally with exit code 4 before leaving the machine.
     screen_outbound_arg(&raw_url)?;
     let validated = validate_webhook_url(&raw_url).map_err(|e| bad_input(e.to_string()))?;
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "webhook set",
+        "/v1/webhooks",
+        serde_json::json!({
+            "url": validated.url,
+            "lanes": lanes.iter().map(|l| l.as_name()).collect::<Vec<_>>(),
+            "enabled": enabled,
+            "suppress_silent": suppress_silent,
+        }),
+    )
+    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

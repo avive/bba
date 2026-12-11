@@ -305,7 +305,16 @@ async fn cmd_broadcast_create(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    let mut pi_seen = HashSet::new();
+    let mut pi_warnings = Vec::new();
+    let framed = frame_channel_view(resp, opts.unsafe_raw, &mut pi_seen, &mut pi_warnings)?;
+    let mut out = serde_json::to_value(&framed).unwrap_or_else(|_| serde_json::json!({}));
+    if !pi_warnings.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("pi_warnings".into(), serde_json::json!(pi_warnings));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -728,7 +737,16 @@ async fn cmd_broadcast_update(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    let mut pi_seen = HashSet::new();
+    let mut pi_warnings = Vec::new();
+    let framed = frame_channel_view(resp, opts.unsafe_raw, &mut pi_seen, &mut pi_warnings)?;
+    let mut out = serde_json::to_value(&framed).unwrap_or_else(|_| serde_json::json!({}));
+    if !pi_warnings.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("pi_warnings".into(), serde_json::json!(pi_warnings));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 

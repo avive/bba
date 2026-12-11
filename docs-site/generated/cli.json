@@ -8351,7 +8351,7 @@
           "default": null,
           "env": null,
           "example": "evt_01hq3k5m7n9p2",
-          "description": "Optional event ID of a prior stream message being replied to."
+          "description": "Event ID of a prior stream message being replied to (required for non-owner followers; optional for stream owners)."
         },
         {
           "name": "--reply-excerpt",

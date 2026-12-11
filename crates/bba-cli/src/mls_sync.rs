@@ -911,10 +911,17 @@ impl MlsSession {
                 {
                     continue;
                 }
-                let welcome_bytes = b64_decode(&w.welcome_b64).map_err(|_| {
-                    CliError::local(ErrorCode::InvalidInput, "invalid welcome_b64 from server")
-                })?;
-                let (_gi, tree_bytes, _ep, verified_gid) = self
+                let welcome_bytes = match b64_decode(&w.welcome_b64) {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        eprintln!(
+                            "bba mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
+                            w.welcome_id, w.channel_id
+                        );
+                        continue;
+                    }
+                };
+                let (_gi, tree_bytes, _ep, verified_gid) = match self
                     .fetch_and_verify_group_info(
                         client,
                         ks,
@@ -924,8 +931,41 @@ impl MlsSession {
                         Some(w.epoch),
                         None,
                     )
-                    .await?;
-                self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &verified_gid)?;
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(err)
+                        if matches!(
+                            err.body.code,
+                            ErrorCode::NotFound
+                                | ErrorCode::Forbidden
+                                | ErrorCode::InvalidInput
+                                | ErrorCode::InvalidSignature
+                                | ErrorCode::Conflict
+                        ) =>
+                    {
+                        eprintln!(
+                            "bba mls: skipping Welcome {} for {} (epoch {}): {}",
+                            w.welcome_id, w.channel_id, w.epoch, err.body.message
+                        );
+                        if err.body.code == ErrorCode::NotFound {
+                            let _ = self
+                                .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                                .await;
+                        }
+                        continue;
+                    }
+                    Err(err) => return Err(err),
+                };
+                if let Err(err) =
+                    self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &verified_gid)
+                {
+                    eprintln!(
+                        "bba mls: skipping Welcome {} for {}: {}",
+                        w.welcome_id, w.channel_id, err.body.message
+                    );
+                    continue;
+                }
                 let welcome_ts_secs = (w.created_at_ms > 0).then_some(w.created_at_ms / 1000);
                 // When already joined to THIS channel at an older epoch, authorize explicit
                 // newer-epoch Welcome rejoin (never across different channels and never rolling
@@ -938,22 +978,45 @@ impl MlsSession {
                         .load_channel_group(&w.channel_id)?
                         .is_some_and(|existing_grp| existing_grp.epoch().as_u64() < w.epoch);
                 let keys_snapshot = self.device_keys.clone();
-                let outcome = if allow_newer_rejoin {
-                    self.mls.rejoin_from_welcome_bytes_at(
+                let join_res = if allow_newer_rejoin {
+                    self.mls.rejoin_from_welcome_bytes_for_group_at(
                         &welcome_bytes,
                         tree_bytes.as_deref(),
+                        &verified_gid,
                         welcome_ts_secs,
                         |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
                     )
                 } else {
-                    self.mls.join_from_welcome_bytes_at(
+                    self.mls.join_from_welcome_bytes_for_group_at(
                         &welcome_bytes,
                         tree_bytes.as_deref(),
+                        &verified_gid,
                         welcome_ts_secs,
                         |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
                     )
-                }
-                .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                };
+                let outcome = match join_res {
+                    Ok(o) => o,
+                    Err(err) => {
+                        let msg = err.to_string();
+                        eprintln!(
+                            "bba mls: skipping unadoptable Welcome {} for {} (epoch {}): {msg}",
+                            w.welcome_id, w.channel_id, w.epoch
+                        );
+                        // Acknowledge permanently unadoptable Welcomes (delayed rollback, expired
+                        // own KeyPackage, or missing local KeyPackage) so they stop wedging
+                        // subsequent `bba channel sync-mls` runs and release server Welcome pins.
+                        let should_ack_terminal = msg.contains("refusing delayed Welcome rollback")
+                            || msg.contains("Welcome matched local KeyPackage lifetime invalid")
+                            || msg.contains("no local KeyPackage matches Welcome recipient");
+                        if should_ack_terminal {
+                            let _ = self
+                                .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                                .await;
+                        }
+                        continue;
+                    }
+                };
                 match outcome {
                     WelcomeJoinOutcome::Joined(group) => {
                         let gid = group.group_id().as_slice().to_vec();
@@ -1359,14 +1422,11 @@ impl MlsSession {
                     let msg = e.to_string();
                     // Per the PQ-MLS External Commit resync contract, if a server-accepted commit
                     // whose outer ML-DSA-87 signature verified fails inside OpenMLS processing
-                    // (for example, an unfollowable External Commit with an invalid path secret),
-                    // recover automatically by self-rejoining at the current epoch via External
-                    // Commit. Never mask explicit proposal-allowlist, credential, ACL, or expired
-                    // KeyPackage-lifetime rejections!
-                    let is_unfollowable_commit_processing = msg.contains("process commit failed:")
-                        && !msg.contains("Lifetime")
-                        && !msg.contains("Expired")
-                        && !msg.contains("InvalidLeafNodeLifetime");
+                    // (including an unfollowable External Commit or a leaf-lifetime rejection on a
+                    // server-accepted commit), recover automatically by self-rejoining at the
+                    // current epoch via External Commit so one bad epoch is never terminal. Never
+                    // mask explicit BBA proposal-allowlist, credential, or ACL rejections!
+                    let is_unfollowable_commit_processing = msg.contains("process commit failed:");
                     if is_unfollowable_commit_processing {
                         match self
                             .join_via_external_commit(
