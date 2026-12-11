@@ -8,6 +8,17 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) a layered hooks floor, safer device commands and RFQ paging
+
+- **Changed:**
+  - The owner's `hooks.toml` floor is now, in order: a root-owned `/etc/bba/hooks.toml`, then `.config/bba/hooks.toml` in your account's real home directory from the system's user records, and only then the one under `$HOME`. Changing `HOME` no longer skips it. Another config can only tighten numbers (caps and timeouts); it can't add or replace commands or `bba watch` routes.
+  - Hook commands need an absolute path, and run with a fixed `PATH`, your real home directory and no `SHELL`.
+  - [`bba device add`](/cli/device/add/) `--out-keystore` needs a separate passphrase for the new keystore (`--out-passphrase-file` with mode `0600`, or `--out-passphrase-fd`).
+  - [`bba device bind`](/cli/device/bind/) `--device-only` on a keystore that holds a Root seed needs the matching `--root-backup-file`.
+  - [`bba device recover`](/cli/device/recover/) now makes a new device key pair by default; pass `--keep-device-key` to keep the old one.
+  - `bba init --json`, `device add`, `device recover` and `[pre_send]` input now include SHA-384 fingerprints of the device's signing and HPKE keys. Revoking your own device prints `self_revoked: true` with a hint, and the removed `--yes-confirm-pay` now fails with a hint about what replaced it.
+- **Added:** [`bba rfq list`](/cli/rfq/list/) `--before <rfq_id>` pages back through RFQs. When there are more, it prints a resume hint on stderr.
+
 ## 2026-12-11 — 0.1.0 (beta) device commands and a locked hooks floor
 
 - **Added:** device commands:

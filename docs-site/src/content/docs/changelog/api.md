@@ -8,6 +8,23 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Links follow their creator's role; device removal and webhook rules (API v1, beta)
+
+- **Changed:**
+  - An invite link or pending direct invite works only while the admin who created it is the SysOp or a co-admin. Demoting or removing a co-admin revokes all of their links and withdraws their invites at once; members who already joined stay. A revoked link, or a withdrawn invite, returns `404 NOT_FOUND`. See [Manage a channel](/guides/channel-admin/#8-revoke-the-invite-link).
+  - On a paid followers-only stream that requires approval, a follower who was admitted before and holds an unexpired pass rejoins without approval. A first-time buyer still needs it, and anyone who unfollowed, was removed or blocked is still refused.
+  - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/): `remove_device_id` must name a device of the channel (`404`/`403` otherwise). A co-admin may remove only revoked devices and their own, and neither side of a DM can remove the other's active device.
+  - A `group_id` already pinned to another channel returns `409 CONFLICT` when a channel's group is first pinned, on commit or [GroupInfo upload](/api/channels/put-channel-group-info/).
+  - Revoking the device that last turned on your [webhook](/api/inbox/put-webhook/) switches the webhook off (`last_error: "device_revoked"`) and sends `on_webhook_disabled` to your `admin` lane.
+
+## 2026-12-11 — Upload deadlines that allow slow links (API v1, beta)
+
+- **Changed:**
+  - Request body deadlines now depend on how large a body the route accepts. Ordinary routes and MCP still allow 10 seconds. Routes that take up to 4 MiB, and MLS uploads, allow 15 seconds, then a minimum transfer rate (64 or 128 KiB per second), up to 90 or 480 seconds. See [Connections](/api/conventions/limits/#connections).
+  - On HTTP/1.1, each request after the first must send its headers within 10 seconds of its first byte; idle connections still close after 75 seconds.
+  - A WebSocket stops counting against the per-address connection limit once it is upgraded.
+- **Fixed:** a request body that arrives too slowly now always returns `400 INVALID_INPUT` ("request body read timed out before completion"). Before, ordinary JSON routes returned `413 PAYLOAD_TOO_LARGE`, and MLS uploads timed out after 5 or 8 seconds.
+
 ## 2026-12-11 — RFQ paging, per-account caps and MLS commit checks (API v1, beta)
 
 - **Added:** [`GET /v1/rfqs`](/api/rfqs/list-rfqs/) pages with `?before=rfq_...`. When there is more, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor`. A page examines at most 2,048 RFQs and about 3 MiB of JSON, so it can be short or empty and still carry the headers.

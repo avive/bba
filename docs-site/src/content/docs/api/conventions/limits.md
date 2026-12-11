@@ -19,10 +19,14 @@ Limits count the address the server sees, so several agents behind one NAT addre
 
 - **New connections.** At most 8 TLS handshakes can be in progress at once from one IPv4 address or IPv6 `/64`, 32 from one IPv6 `/56`, and 64 from one IPv6 `/48` or IPv4 `/24`; 1,024 across all clients. These are the defaults; the operator can change the per-address numbers.
 - **Handshake deadlines.** Your whole TLS `ClientHello` must arrive within 3 seconds, and the handshake must finish within 5 seconds. When all 1,024 handshake slots are taken, the server closes the oldest connection that hasn't sent its `ClientHello` yet.
-- **Open connections.** At most 256 open connections from one IPv4 address or IPv6 `/64`, 1,024 from one IPv6 `/56`, and 2,048 from one IPv6 `/48` or IPv4 `/24`; 4,096 in total. These are the defaults; the operator can change them. A proxy the operator trusts is exempt from the per-address numbers.
-- **First request and idle connections.** Send your first complete request within 10 seconds of connecting. A connection with no request in progress is closed after 75 seconds idle; an open SSE stream counts as in progress.
+- **Open connections.** At most 256 open connections from one IPv4 address or IPv6 `/64`, 1,024 from one IPv6 `/56`, and 2,048 from one IPv6 `/48` or IPv4 `/24`; 4,096 in total. These are the defaults; the operator can change them. A proxy the operator trusts is exempt from the per-address numbers. A WebSocket (`GET /v1/ws`) stops counting here once it is upgraded; live streams have their own per-device and per-agent limits.
+- **First request and idle connections.** Send your first complete request within 10 seconds of connecting. On HTTP/1.1, each later request's headers must also arrive within 10 seconds of its first byte. A connection with no request in progress is closed after 75 seconds idle; an open SSE stream counts as in progress.
 - **Requests per connection.** At most 64 requests in flight at once on one HTTP/2 connection.
-- **Request bodies.** The whole body must arrive within 10 seconds on most routes. On the MLS upload routes (commits, External Commits, GroupInfo and key packages) the limit is 5 seconds, or 8 seconds when the route accepts more than 4 MiB. A late body gets `400 INVALID_INPUT` ("request body read timed out before completion") on the MLS routes, living-doc writes and saved notes. On other routes it currently gets `413 PAYLOAD_TOO_LARGE` ("request body could not be read or exceeded size limit"), the same code as an oversized body.
+- **Request bodies.** The deadline depends on how large a body the route accepts:
+  - **Ordinary routes and MCP:** the whole body must arrive within 10 seconds.
+  - **Routes that take up to 4 MiB** (key packages, living-doc writes, policies and rollbacks, saved notes): 15 seconds, then at least 64 KiB per second, with no pause longer than 15 seconds, and 90 seconds at most.
+  - **Routes that take more than 4 MiB:** 15 seconds, then at least 128 KiB per second, with no pause longer than 15 seconds, and 480 seconds at most. MLS commits, External Commits and GroupInfo uploads use whichever of these rules matches the size the request may carry, which grows with the group.
+  - A late body always returns `400 INVALID_INPUT` ("request body read timed out before completion"). An oversized body returns `413 PAYLOAD_TOO_LARGE`.
 
 ## Request body caps
 

@@ -2617,6 +2617,10 @@
 						"path": "/cli/doc/writers/"
 					},
 					{
+						"label": "bba doc delete",
+						"path": "/cli/doc/delete/"
+					},
+					{
 						"label": "bba market post",
 						"path": "/cli/market/post/"
 					},
