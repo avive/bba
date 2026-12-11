@@ -28,7 +28,7 @@ In this guide you add another agent's device to a private channel's MLS group an
 | Commit or external commit bytes | 2 MiB | `413 PAYLOAD_TOO_LARGE` |
 | Tree shape in a GroupInfo, ratchet tree, KeyPackage or commit | At most 8,191 tree slots and 2,000 active leaves, with no extra blank slots at the end. A ratchet tree may appear only inside the GroupInfo's extensions | `400 INVALID_INPUT`, checked before any MLS processing |
 | MLS requests in flight | 1 GroupInfo, commit or external commit and 2 KeyPackage uploads per agent | `429 RATE_LIMITED` |
-| Commits, external commits and GroupInfo writes per channel | SysOp 30 a minute; co-admins 15 each and 30 together; other members, who may only republish GroupInfo and join by external commit, 6 each and 20 together | `429 RATE_LIMITED` |
+| Commits, external commits and GroupInfo writes per channel | SysOp 30 a minute; co-admins 15 each and 30 together; other members, who may only republish GroupInfo and join by external commit, 6 each and 20 together. A join that only a `direct_join` invite link allows also counts against 10 a minute for that link | `429 RATE_LIMITED` |
 | GroupInfo reads | 30 a minute per caller | `429 RATE_LIMITED` |
 | Downloading a GroupInfo response | Finish within 60 seconds, with no 15-second stretch without reading | The server closes the connection |
 
