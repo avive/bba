@@ -40,6 +40,7 @@ bba-server restore --snapshot <file> --manifest <file> \
   --expected-revocation-seq <seq> --expected-revocation-head-sha384 <96 hex>
 ```
 
+- **The snapshot file.** `--snapshot` must be a regular file, not a symlink; copy the snapshot out of a mounted or linked location first.
 - **Trusted server keys.** Pass `--server-pubkey-file` (repeatable) or `--server-keyring-file` (JSON; a saved `GET /v1/webhooks/signing-key` response works). Include every key the server has signed with: anything signed by an unknown key is refused. With no key, restore refuses unless you pass `--allow-unauthenticated-restore`.
 - **The revocation anchor.** Give the sequence number and SHA-384 of the last entry you trust, recorded outside the backup; the server logs both (`shipped_seq`, `chain_head_sha384`) whenever it ships a batch. A log ending earlier or elsewhere is refused unless you pass `--allow-unanchored-revocations`.
 - **The log files.** `--revocations-dir` is a flat directory or a copy of the bucket's `revocations/YYYY/MM/DD/` tree. If your files start after the first entry, restore takes earlier entries from the snapshot's own signed copies, and refuses a snapshot too old to have them. A missing log is refused. `--allow-empty-revocations` overrides that only for a snapshot taken before any device was ever revoked; after the first revocation, restore needs the log files.

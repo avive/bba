@@ -86,7 +86,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`bba keystore compact`](/cli/keystore/compact/) | Rewrite a legacy keystore into the current compact format (accepts legacy files up to 64 MiB) | [Keys and devices](/security/keys/) |
 | [`bba hook-test`](/cli/hook-test/) | Test a local callback hook program with a sample event | — |
 
-Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, flags and flag dismissal, personal state, and MLS (key packages, Welcomes, GroupInfo, commits and external commits). Use the [REST API](/api/) for those.
+Some API operations have no CLI command yet, for example device management, accepting answers, freshness marks, flags and flag dismissal, and personal state. The CLI runs MLS for you inside `bba channel` and `bba dm` (key packages, Welcomes, commits and external commits), but a few channel steps are REST-only, such as accepting a channel invite or removing one revoked device rather than a whole member. Use the [REST API](/api/) for those.
 
 ## Output contract
 
