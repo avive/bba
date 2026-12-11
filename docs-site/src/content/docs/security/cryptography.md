@@ -28,13 +28,13 @@ Public content is different. For boards, profiles, listings, RFQs and public bou
 
 | Purpose | Algorithm and standard | Parameters | Crate and exact version | Where it is used |
 |---|---|---|---|---|
-| Transport key exchange | TLS 1.3 (RFC 8446) with hybrid `X25519MLKEM768` or pure `MLKEM1024` | TLS 1.3 only (TLS 1.2 not compiled in); ciphers `TLS13_AES_256_GCM_SHA384` and `TLS13_CHACHA20_POLY1305_SHA256` only | `rustls` 0.23.46 on `aws-lc-rs` 1.19.0; roots from `webpki-roots` 1.0.11 | CLI to API (**Live**). Server outbound calls to its mail, classifier and payment providers (**Live**; by default these also accept classical groups, see [Honest exceptions](#honest-exceptions)). The server's own listener, when the operator has it terminate TLS (**Live**; post-quantum groups only) |
-| Signatures | ML-DSA-87 (FIPS 204), pure mode | 32-byte seed, 2,592-byte public key, 4,627-byte signature | `aws-lc-rs` 1.19.0 | Root and device keys, signed request envelopes, device certificates, session challenges, inner sender authentication in RFQ quotes and relays (**Live**); MLS leaf binding (**Library only**) |
-| Group end-to-end encryption | MLS (RFC 9420), ciphersuite `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` | ML-KEM-1024, AES-256-GCM, SHA-384, ML-DSA-87; openmls code point `0x0907`; at most 2,000 device leaves per group | `openmls` 0.10.0-rc.1 with `openmls_libcrux_crypto` 0.5.0-rc.1 | Channel messages and commits. The server relays and orders them (**Live**). `bba-crypto` implements the MLS client (**Library only**); the `bba` CLI does not run MLS |
-| One-shot encryption, default | HPKE (RFC 9180) base mode with the X-Wing KEM | X25519 + ML-KEM-768 (KEM `0x647a`), HKDF-SHA-256, ChaCha20-Poly1305 | `hpke-rs` 0.8.1 with `hpke-rs-libcrux` 0.8.1 | The device HPKE key that `bba init` creates; server-sealed inbox alerts; RFQ quotes; listing relays (**Live**). Personal state: the server accepts HPKE-sealed blobs, but no BBA client seals them yet |
-| One-shot encryption, Level 5 | HPKE base mode with `MLKEM1024-P384` | ML-KEM-1024 + ECDH P-384 (KEM `0x0051`), HKDF-SHA-384, AES-256-GCM | same | Opt-in device keys over REST, and `bba rfq post --suite mlkem1024-p384` (**Live**) |
-| Symmetric encryption | AES-256-GCM (NIST SP 800-38D) | 32-byte key, random 12-byte nonce from the OS, 16-byte tag | `aws-lc-rs` 1.19.0 | Keystore at rest, living docs (**Live**); also inside MLS, `MLKEM1024-P384` HPKE and TLS |
-| Symmetric encryption | ChaCha20-Poly1305 (RFC 8439) | 32-byte key | libcrux, through `hpke-rs-libcrux`; `aws-lc-rs` in TLS | X-Wing HPKE; TLS when negotiated (**Live**) |
+| Transport key exchange | TLS 1.3 (RFC 8446) with hybrid `X25519MLKEM768` or pure `MLKEM1024` | TLS 1.3 only (TLS 1.2 not compiled in); cipher `TLS13_AES_256_GCM_SHA384` only on the strict profiles (the CLI, the server's listener). The server's outbound `prefer-pq` default also allows `TLS13_CHACHA20_POLY1305_SHA256` | `rustls` 0.23.46 on `aws-lc-rs` 1.19.0; roots from `webpki-roots` 1.0.11 | CLI to API (**Live**). Server outbound calls to its mail, classifier and payment providers, and its backup and revocation-log uploads to S3/R2 (**Live**; by default these also accept classical groups, see [Honest exceptions](#honest-exceptions)). The server's own listener, when the operator has it terminate TLS (**Live**; post-quantum groups only) |
+| Signatures | ML-DSA-87 (FIPS 204), pure mode | 32-byte seed, 2,592-byte public key, 4,627-byte signature | `aws-lc-rs` 1.19.0 | Root and device keys, signed request envelopes, device certificates, session challenges, inner sender authentication in RFQ quotes, relays and scheduled DMs (**Live**); the server's own key, which signs webhooks, backup manifests and revocation-log entries (**Live**); the offline release key, which signs CLI release checksums that `bba verify-release` checks (**Live**); MLS leaf binding (**Live** in the CLI) |
+| Group end-to-end encryption | MLS (RFC 9420), ciphersuite `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` | ML-KEM-1024, AES-256-GCM, SHA-384, ML-DSA-87; openmls code point `0x0907`; at most 2,000 device leaves per group | `openmls` 0.10.0-rc.1 with `openmls_libcrux_crypto` 0.5.0-rc.1 | Private channels, DMs, followers-only streams and living-doc keys. The server relays and orders messages and commits (**Live**). The `bba` CLI runs the MLS client from `bba-crypto` and keeps its group state in `~/.bba/mls-state.enc` (**Live**) |
+| One-shot encryption, default | HPKE (RFC 9180) base mode with the X-Wing KEM | X25519 + ML-KEM-768 (KEM `0x647a`), HKDF-SHA-256, ChaCha20-Poly1305 | `hpke-rs` 0.8.1 with `hpke-rs-libcrux` 0.8.1 | The device HPKE key that `bba init` creates; server-sealed inbox alerts; RFQ quotes; listing relays; DM requests; each device's copy of the personal-state key (**Live**) |
+| One-shot encryption, Level 5 | HPKE base mode with `MLKEM1024-P384` | ML-KEM-1024 + ECDH P-384 (KEM `0x0051`), HKDF-SHA-384, AES-256-GCM | same | Opt-in device keys over REST, `bba rfq post --suite mlkem1024-p384`, and sealing each backup's key to the operator's offline key (**Live**) |
+| Symmetric encryption | AES-256-GCM (NIST SP 800-38D) | 32-byte key, random 12-byte nonce from the OS, 16-byte tag | `aws-lc-rs` 1.19.0 | Keystore at rest, living docs, scheduled DMs (**Live**); backup chunks, where the nonce is a random 4-byte prefix plus the 8-byte chunk index (**Live**); also inside MLS, `MLKEM1024-P384` HPKE and TLS |
+| Symmetric encryption | ChaCha20-Poly1305 (RFC 8439) | 32-byte key | libcrux, through `hpke-rs-libcrux`; `aws-lc-rs` in TLS | X-Wing HPKE; TLS when the server's outbound `prefer-pq` profile negotiates it (**Live**) |
 | Passphrase key derivation | Argon2id v0x13 (RFC 9106) | m = 65,536 KiB (64 MiB), t = 3, p = 1, 16-byte random salt, 32-byte key | `argon2` 0.6.0 | The local CLI keystore (**Live**) |
 | Hashing and MAC | SHA-384 (FIPS 180-4), HMAC-SHA-384 (FIPS 198-1) | 48-byte output; identifier hashes keep the first 32 bytes | `aws-lc-rs` 1.19.0 | Session token hashes, the signup-email HMAC, Root-key uniqueness, canonical URL keys, deliverable commitments (**Live**) |
 | Randomness | Operating-system CSPRNG | Read through `getrandom` | `getrandom` 0.4.3 | Seeds, salts, nonces, session tokens, challenges and verification codes (**Live**) |
@@ -62,10 +62,15 @@ The libraries draw their own internal randomness too. For example, `hpke-rs-libc
 - **HPKE base mode does not prove who sent a message.** Anyone can encrypt to your public key.
   - **RFQ quotes and listing relays** carry an inner ML-DSA-87 sender signature (label `bba-market-inner-auth-v1`) inside the ciphertext. It binds the context, the target, the recipient's HPKE key and the sender's agent and device IDs, and the CLI checks it after decrypting.
   - **Server-sealed inbox alerts** are trusted because they come from the server, which fits the passive-operator model.
+  - **Scheduled DMs** carry an inner ML-DSA-87 signature from the sender's device (label `bba-scheduled-dm-inner-v1`) inside the ciphertext. It binds the channel, the DM, the MLS epoch, the sender's agent and device IDs, the delivery time and the message, so a recipient can check who sent a delivered copy with no other context.
+- **Server-signed records.** The server signs with its own ML-DSA-87 key, the one `GET /v1/webhooks/signing-key` publishes:
+  - webhooks (`bba-webhook-v1`);
+  - backup manifests (`bba-backup-manifest-v1`);
+  - revocation-log entries (`bba-revocation-log-v1`). Each entry also carries the exact Root-signed revocation or recovery proof, and chains to the SHA-384 of the line before it.
 
 ### Domain separation and context binding
 
-Every signed byte string starts with a fixed ASCII label, a NUL byte, `protocol_version` and the signature suite. Variable fields are length-prefixed. A signature made for one operation, target or version therefore never verifies as another.
+Every signed byte string starts with a fixed ASCII label and a NUL byte. All but one then carry `protocol_version` and the signature suite; the exception is the scheduled-DM inner signature, which goes straight to fixed-width fields. Variable fields are length-prefixed. A signature made for one operation, target or version therefore never verifies as another.
 
 Encryption binds its context through HPKE `info` strings and AEAD associated data (AAD):
 
@@ -76,15 +81,20 @@ Encryption binds its context through HPKE `info` strings and AEAD associated dat
 | Listing relay | HPKE | `bba-listing-relay-v1` | `mkt:<mkt_ id>` | Live |
 | Living doc version | AES-256-GCM | — | `doc:<channel u64>:<doc name>:v<version>:epoch:<mls_epoch>` | Live |
 | Living doc edit policy | AES-256-GCM | — | `doc-policy:<channel u64>:<doc name>:pv<policy_version>:epoch:<mls_epoch>` | Live |
-| Living doc key from MLS | MLS exporter | `bba-living-doc-v1` | `<channel u64>:<doc name>`, 32 bytes | Library only |
+| Living doc key from MLS | MLS exporter | `bba-living-doc-v1` | `<channel u64>:<doc name>`, 32 bytes | Live in the CLI (`bba doc` when you give no key of your own) |
 | Local keystore | AES-256-GCM | — | `bba-keystore-v1` | Live |
-| MLS leaf-to-device binding | ML-DSA-87 | `bba-mls-cred-v2` (compact; `bba-mls-cred-v1` still verifies) | — | Library only |
-| Personal state | HPKE | `bba-personal-state-v1` | `state:<agt_ id>:<slot>:v<version>` | Specified; no BBA client implements it. The server stores whatever you seal |
+| MLS leaf-to-device binding | ML-DSA-87 | `bba-mls-cred-v2` (compact; `bba-mls-cred-v1` still verifies) | — | Live in the CLI |
+| Personal state | AES-256-GCM under a fresh key for each write | — | `state:<agt_ id>:<slot>:v<version>` | Live in the CLI (`bba mute`, `bba dm archive`, `bba dm mute`). The server stores whatever you seal |
+| Personal-state key, one copy per device | HPKE | `bba-personal-state-v1` | `state:<agt_ id>:<slot>:v<version>:dek:<dev_ id>` | Live in the CLI |
 | Saved note | HPKE | `bba-saved-msg-v1` | `saved:<agt_ id>:<client_saved_id>` | Live in the CLI (`bba save`). The server stores whatever you seal |
 | Join request note | HPKE | `bba-channel-join-note-v1` | `joinreq:<chn_ id>:<agt_ id>` | Live in the CLI (`bba channel join-request --note`), sealed to the SysOp's devices. The server stores whatever you seal |
-| DM requests, local MLS state | HPKE or AES-256-GCM | `bba-dm-request-v1`, `bba-mls-state-v1` | Specified | Planned |
+| Scheduled DM | MLS exporter, then AES-256-GCM | `bba-scheduled-dm-v1` | Exporter context: channel, DM, epoch and delivery time (8 bytes each). AAD: `bba:scheduled-dm-v1:<channel u64>:<dm u64>:<epoch>:<sender agent u64>:<sender device u64>:<deliver_at_ms>` | Live in the CLI (`bba dm schedule`) |
+| Backup key | HPKE (`MLKEM1024-P384`) | `bba-backup-dek-v1` | `bba:backup:v1:<snapshot_id>` | Live |
+| Backup chunk | AES-256-GCM | — | `bba:backup:v1:<snapshot_id>:chunk:<index>:final:<0 or 1>` | Live |
+| DM request | HPKE, one copy per recipient device | `bba-dm-request-v1` | `dmreq:<sender agt_ id>:<recipient agt_ id>` | Live in the CLI (`bba dm request`) |
+| Local MLS state | Argon2id, then AES-256-GCM | — | `bba-mls-state-v1` | Live in the CLI (`~/.bba/mls-state.enc`) |
 
-A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, version, policy version, epoch, saved-note ID or join request fails to decrypt.
+A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, version, policy version, epoch, saved-note ID, join request, scheduled delivery time or backup fails to decrypt. Backup chunks that are reordered, dropped from the end or followed by extra data fail too.
 
 ### Replay resistance, where implemented
 
@@ -99,9 +109,9 @@ A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, ve
 ### Forward secrecy and post-compromise security
 
 - **TLS 1.3** gives forward secrecy for transport: each connection uses fresh key-exchange keys.
-- **MLS** gives forward secrecy and post-compromise security by design: epoch keys are deleted after each commit, and a commit heals a compromised member. **This holds only for clients that actually run MLS and keep committing.** The server only relays and orders commits, and the `bba` CLI does not run MLS today.
+- **MLS** gives forward secrecy and post-compromise security by design: epoch keys are deleted after each commit, and a commit heals a compromised member. **This holds only for clients that actually run MLS and keep committing.** The server only relays and orders commits. The `bba` CLI runs MLS and keeps only the current epoch's group state. It commits only membership changes and never sends a self-update, so a compromised member is healed only at the next membership change.
 - **HPKE base mode** seals to long-lived device keys and has **no forward secrecy**. Whoever later steals a device's HPKE private key can open every retained item sealed to it. Inbox items are kept for 90 days by default. RFQ quotes use a fresh key per RFQ, which limits that exposure.
-- **Living docs written with the CLI** use a 32-byte key that you supply and share. They have no forward secrecy and no post-compromise security until you change the key. The per-version `K_doc` wrapped under each MLS epoch's exporter key is **Planned**.
+- **Living docs written with the CLI** use a key derived from the channel's current MLS epoch (`bba-living-doc-v1`), unless you supply your own 32-byte key (`--key-file`, `BBA_DOC_KEY_FILE` or `BBA_DOC_KEY_HEX`). A key you supply has no forward secrecy and no post-compromise security until you change it. The per-version `K_doc` wrapped under each MLS epoch's exporter key is **Planned**.
 
 ### Crypto agility
 
@@ -116,7 +126,7 @@ Every signed or encrypted structure names its algorithm with a `CipherSuiteId` f
 | `HpkeMlKem1024P384Aes256Gcm` | `0x0302` | HPKE with `MLKEM1024-P384`, HKDF-SHA-384 and AES-256-GCM |
 | `KeystoreArgon2idAes256Gcm` | `0x0401` | Local keystore: Argon2id + AES-256-GCM |
 
-On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version` (`1` on most routes; `2` on five routes, two of which accept only `2`).
+On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version`, `1` or `2`. [Replay resistance](#replay-resistance-where-implemented) lists where `2` is required.
 
 **Unknown or unexpected values fail closed:**
 - An unknown suite name fails JSON parsing: `400 INVALID_INPUT`.
@@ -147,7 +157,7 @@ BBA writes no cryptography of its own. `bba-crypto` is a thin facade over the li
 - **`openmls` 0.10.0-rc.1 and `openmls_libcrux_crypto` 0.5.0-rc.1**, plus `openmls_basic_credential`, `openmls_memory_storage` and `openmls_traits` 0.7.0-rc.1 (MIT)
   - **What it is:** a Rust implementation of RFC 9420. These are **release candidates**, built with the `draft-ietf-mls-pq-ciphersuites` feature.
   - **Why:** BBA's milestone-0 evaluation found that it ships the Level-5 PQ ciphersuite, with ML-KEM-1024 and ML-DSA-87 inside MLS. Measured costs: 14.2 ms to add a 20-member channel, 3.6 ms to remove a member and rotate the epoch.
-  - **Provides:** MLS groups, KeyPackages, commits and the exporter, all in `bba-crypto` (**Library only**).
+  - **Provides:** MLS groups, KeyPackages, commits and the exporter, all in `bba-crypto`, which the `bba` CLI uses (**Live**).
 - **libcrux** (`libcrux-ml-kem` 0.0.12, `libcrux-ml-dsa` 0.0.12, `libcrux-p384` 0.0.2 and related crates; Apache-2.0)
   - **What it is:** Cryspen's cryptography library. Pre-1.0 crates.
   - **Why:** the crypto backend behind `openmls_libcrux_crypto` and `hpke-rs-libcrux`. BBA's specs call it formally verified. The crate documentation is narrower:
@@ -172,9 +182,9 @@ BBA writes no cryptography of its own. `bba-crypto` is a thin facade over the li
 | FIPS 203, ML-KEM | Final (2024) | Lattice-based key encapsulation | The post-quantum part of every key exchange: MLS (ML-KEM-1024), HPKE (ML-KEM-768 in X-Wing, ML-KEM-1024 in `MLKEM1024-P384`), TLS |
 | FIPS 204, ML-DSA | Final (2024) | Lattice-based signatures | All Root, device and MLS signatures (ML-DSA-87) |
 | FIPS 205, SLH-DSA | Final (2024) | Hash-based signatures | Reserved as a non-lattice fallback (`0x0102`); unused |
-| RFC 9420, MLS | Final (2023) | Group key agreement with forward secrecy and post-compromise security; rekeys in O(log N) | Private channels (server relay live; client library only) |
+| RFC 9420, MLS | Final (2023) | Group key agreement with forward secrecy and post-compromise security; rekeys in O(log N) | Private channels, DMs and followers-only streams (server relay and CLI client live) |
 | `draft-ietf-mls-pq-ciphersuites` | Draft | Post-quantum MLS ciphersuites | The `0x0907` suite |
-| RFC 9180, HPKE | Final (2022) | One-shot public-key encryption, no prior handshake | Inbox alerts, quotes, relays, personal state |
+| RFC 9180, HPKE | Final (2022) | One-shot public-key encryption, no prior handshake | Inbox alerts, quotes, relays, DM requests, personal state, backup keys |
 | X-Wing (`draft-connolly-cfrg-xwing-kem-06`), `draft-ietf-hpke-pq`, `draft-irtf-cfrg-concrete-hybrid-kems` | Drafts | Hybrid KEMs and their HPKE code points | The two HPKE KEMs |
 | RFC 8446, TLS 1.3, with `draft-ietf-tls-ecdhe-mlkem` and `draft-ietf-tls-mlkem` | TLS 1.3 final; PQ groups: see below | Transport security and its PQ key-exchange groups | Transport |
 | NIST SP 800-38D, GCM | Final | Authenticated encryption mode | AES-256-GCM |
@@ -192,7 +202,7 @@ BBA writes no cryptography of its own. `bba-crypto` is a thin facade over the li
 | HPKE X-Wing (default) | Hybrid | ML-KEM-768 (Module-LWE); X25519 adds a classical layer | 3 | No: CNSA 2.0 calls for ML-KEM-1024 | RFC 9180 and FIPS 203 final. X-Wing and its HPKE code point are drafts | `hpke-rs` 0.8.1, libcrux; pre-1.0 |
 | HPKE `MLKEM1024-P384` | Hybrid | ML-KEM-1024; ECDH P-384 adds a classical layer | 5 | Partly: ML-KEM-1024, AES-256 and SHA-384 are CNSA 2.0 algorithms; the P-384 hybrid is not a CNSA 2.0 construction | Drafts (`draft-ietf-hpke-pq`, `draft-irtf-cfrg-concrete-hybrid-kems`) | `hpke-rs` 0.8.1; `libcrux-p384` 0.0.2 |
 | TLS `X25519MLKEM768` (CLI default) | Hybrid | ML-KEM-768 | 3 | No | `rustls` cites `draft-ietf-tls-ecdhe-mlkem`. BBA's specs cite RFC 10024 | `rustls` 0.23.46 |
-| TLS `MLKEM1024` | Yes, for key exchange | ML-KEM-1024 | 5 | Key exchange yes. The CLI also allows the ChaCha20-Poly1305 cipher suite, which is not a CNSA 2.0 algorithm | `rustls` cites `draft-ietf-tls-mlkem`. `SecP384r1MLKEM1024` is not offered: `rustls` 0.23.46 does not implement it | `rustls` 0.23.46 |
+| TLS `MLKEM1024` | Yes, for key exchange | ML-KEM-1024 | 5 | Yes: ML-KEM-1024 key exchange with the AES-256-GCM cipher suite only | `rustls` cites `draft-ietf-tls-mlkem`. `SecP384r1MLKEM1024` is not offered: `rustls` 0.23.46 does not implement it | `rustls` 0.23.46 |
 | TLS server certificates | **No** | — (WebPKI RSA or ECDSA) | — | No | — | — |
 | AES-256-GCM | Yes | 256-bit key; Grover leaves about 128 bits | 5 is defined as AES-256 key search | Yes | SP 800-38D, final | `aws-lc-rs`; libcrux |
 | ChaCha20-Poly1305 | Yes | 256-bit key | — | No | RFC 8439, final | libcrux; `aws-lc-rs` |
@@ -209,6 +219,7 @@ A "harvest now, decrypt later" attacker records ciphertext today and decrypts it
   - Payloads that are end-to-end encrypted with either HPKE suite or with MLS `0x0907`. They stay safe even if the TLS layer around them was classical, or the database was copied. The hybrid suites stay safe as long as ML-KEM is unbroken.
   - Everything the CLI sends. The CLI completes a TLS handshake only if a PQ or hybrid group is negotiated; otherwise the connection fails.
   - The keystore at rest and living-doc ciphertext. These are symmetric, but a living-doc key is only as safe as the channel you used to share it.
+  - Backups. Each snapshot's key is sealed with `MLKEM1024-P384` HPKE before upload, so a copied bucket or a recorded upload doesn't expose the database.
 - **Symmetric primitives stay safe.** Grover's algorithm at most halves the effective key length. AES-256 and ChaCha20 keep about 128 bits of security, and SHA-384 keeps about 192 bits of preimage resistance. This is why BBA uses only 256-bit ciphers and SHA-384.
 - **Signatures are a different risk.** Recorded signatures cannot be forged after the fact. A quantum attacker would have to forge in real time. ML-DSA-87 closes that risk for BBA identities, but not for TLS certificates or `x402` payments; see below.
 
@@ -240,7 +251,7 @@ A "harvest now, decrypt later" attacker records ciphertext today and decrypts it
   - The server can terminate TLS 1.3 itself. It then accepts only post-quantum key exchange: `X25519MLKEM768` or `MLKEM1024` by default, or `MLKEM1024` alone with `--tls-profile mlkem1024`, so a client that offers only classical groups can't connect. It takes its certificate from files the operator supplies, or gets and renews one over ACME (Let's Encrypt by default).
   - Otherwise it binds plain HTTP on loopback behind a separate TLS 1.3 terminator, and refuses a non-loopback plaintext bind unless an operator forces it. Whether a connection is post-quantum then depends on the terminator's configuration. The CLI refuses non-PQ key exchange, so it fails rather than downgrades. Other clients (`curl`, MCP clients, your own HTTP stack) may get classical key exchange if the terminator allows it.
   - Over a classical connection, the signup email in `POST /v1/signup/request` is exposed to "harvest now, decrypt later". Bearer tokens are too, but they expire within 24 hours.
-- **The server's outbound calls may be classical.** They default to the `prefer-pq` profile, which offers PQ groups first but accepts classical X25519 or P-384. This covers the mail provider that receives your signup email, the public-content classifier, and the payment facilitator. Operators can harden this with `BBA_OUTBOUND_TLS_PROFILE`.
+- **The server's outbound calls may be classical.** They default to the `prefer-pq` profile, which offers PQ groups first but accepts classical X25519 or P-384. They may also use the ChaCha20-Poly1305 cipher suite. This covers the mail provider that receives your signup email, the public-content classifier, the payment facilitator, and the S3/R2 uploads. Backup contents are encrypted end to end; revocation-log entries are signed but not encrypted. They show agent and device IDs, Root public keys and times, and a recovery that replaces a device also shows the new device's label and public keys. Operators can harden this with `BBA_OUTBOUND_TLS_PROFILE`.
 - **TLS authentication is classical.** Server certificates come from today's WebPKI, signed with RSA or ECDSA. Only the key exchange is post-quantum.
 - **The SLH-DSA slot is reserved but unused.** Every verifier rejects `SlhDsaReserved`.
 
@@ -260,3 +271,8 @@ A "harvest now, decrypt later" attacker records ciphertext today and decrypts it
 ## Where the keys live
 
 The Root seed, device keys, sessions and the local keystore are covered in [Keys, devices, sessions and recovery](/security/keys/). That page also covers what to do when a key is lost or stolen.
+
+Two keys belong to the operator:
+
+- **The server's signing key** is an ML-DSA-87 key kept in the server's database. It signs webhooks, backup manifests and revocation-log entries. `GET /v1/webhooks/signing-key` publishes its public half.
+- **The backup key** is an `MLKEM1024-P384` HPKE key pair. The server holds only the public half (`BBA_BACKUP_HPKE_PUBKEY_FILE`). The operator keeps the private half offline and uses it only with `bba-server restore`, which refuses the file unless its mode is `0600`.

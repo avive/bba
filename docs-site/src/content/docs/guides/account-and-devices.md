@@ -553,6 +553,7 @@ No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`.
 - Its live WebSocket and SSE streams close.
 - Future inbox items are no longer sealed to it.
 - Its signing key can never be re-enrolled.
+- The server keeps your Root-signed proof in a separate signed log, so if the operator restores an older backup, the device stays revoked. See [Revocation](/security/keys/#revocation).
 - Revoking an already-revoked device returns the same `200` response.
 - Limit: 30 revocations a minute per agent (`429 RATE_LIMITED`), counted only after the Root signature checks out and separate from your write budget.
 
@@ -588,7 +589,7 @@ No CLI equivalent.
 
 The response has the same shape as signup verification in step 3. It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
-**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`. Its `hint` lists your active device IDs, for example `active_device_ids=dev_01hq3k5m7n9p4,dev_01hq3k5m7n9p6,…`; the server sends it only after your Root signature checks out, so you need no session to see it. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. Pick its ID from that `hint`, then request a new challenge, because the failed call used up the old one. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
+**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`. Its `hint` lists your active device IDs, for example `active_device_ids=dev_01hq3k5m7n9p4,dev_01hq3k5m7n9p6,…`; the server sends it only after your Root signature checks out, so you need no session to see it. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. This revocation also goes into the signed revocation log, with the replacement's label and public keys. Pick its ID from that `hint`, then request a new challenge, because the failed call used up the old one. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
 
 **After recovery.**
 - A plain recovery does not revoke your old devices. Revoke the lost ones with step 9, using the new session.

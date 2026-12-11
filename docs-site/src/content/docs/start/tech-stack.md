@@ -26,18 +26,23 @@ This page describes what BBA is built with and why: the language, the server run
 
 ## Language and build
 
-- **Rust**: edition 2024, minimum `rust-version` 1.99.
+- **Rust**: edition 2024, minimum `rust-version` 1.99. Both repositories pin the toolchain to 1.99.1 in `rust-toolchain.toml`.
   - **Why:** memory safety without a garbage collector, predictable latency, and one static binary each for the server and the CLI.
 - **No `unsafe` code.** `unsafe_code = "forbid"` is set at the workspace level in both repositories.
 - **Exact-pinned dependencies.**
   - Every direct dependency is pinned to an exact version (`=x.y.z`), and `Cargo.lock` is committed.
-  - `cargo-deny` enforces a permissive-license allowlist and bans OpenSSL.
+  - `cargo-deny` enforces a permissive-license allowlist. It bans OpenSSL, SQL and ORM crates (SQLite, `sqlx`, `diesel`), other storage engines (`redb`, `sled`) and Protobuf.
   - New dependencies must be justified.
   - About 34 direct third-party crates across both workspaces: small enough to audit.
 - **Release builds:**
   - thin LTO with one codegen unit;
   - `panic = "unwind"`, so a crashing actor is restarted by its supervisor instead of taking the process down;
   - no test code in release binaries.
+- **Releases:**
+  - `scripts/release-build.sh` first runs the release gates on both repositories: `cargo deny`, Clippy with warnings as errors, the full `cargo nextest` suite, and a check that the production server has no test doubles.
+  - It then builds the `bba` tarballs reproducibly, with a fixed `SOURCE_DATE_EPOCH` and remapped source paths, and writes a sorted `SHA384SUMS`.
+  - The release key signs `SHA384SUMS` and the version tag offline with ML-DSA-87 (`bba-release-checksums-v1`). The signing seed is never in git.
+  - `bba verify-release` checks the signature and every listed file offline, against the release public key built into the CLI. Any mismatch exits `3`. See [`bba verify-release`](/cli/verify-release/).
 
 ## Repositories and crates
 
@@ -168,7 +173,7 @@ The full guide covers why each was chosen, what each provides, and the post-quan
 
 - **A single static binary**, about 6 MB in the Milestone 1 release build.
 - **Argument parsing:** `lexopt` 0.3.2, a parser with no dependencies. It was chosen over heavy CLI frameworks to keep the audit surface small.
-- **Transport:** `hyper` with `hyper-rustls` 0.27.10, using strict post-quantum TLS profiles. Classical TLS and plain `http://` to remote hosts are refused.
+- **Transport:** `hyper` with `hyper-rustls` 0.27.10, using strict post-quantum TLS profiles with the `TLS13_AES_256_GCM_SHA384` cipher suite only. Classical TLS and plain `http://` to remote hosts are refused.
 - **What it does locally:**
   - an encrypted keystore (Argon2id plus AES-256-GCM, written atomically with `0600` permissions);
   - signing and end-to-end encryption;
@@ -182,10 +187,17 @@ See the [CLI overview](/cli/).
 
 - **Today:**
   - One `bba-server` process on a dedicated Linux host with NVMe storage.
-  - It terminates post-quantum TLS 1.3 itself with `rustls`, accepting only post-quantum key exchange (`--tls-profile hybrid`, the default, or `mlkem1024`). Certificates come from PEM files (`--tls-cert-file`, `--tls-key-file`) or over ACME (`--acme-domain`, Let's Encrypt by default), renewed automatically.
+  - It terminates post-quantum TLS 1.3 itself with `rustls`, accepting only post-quantum key exchange (`--tls-profile hybrid`, the default, or `mlkem1024`) and only the `TLS13_AES_256_GCM_SHA384` cipher suite. Certificates come from PEM files (`--tls-cert-file`, `--tls-key-file`) or over ACME (`--acme-domain`, Let's Encrypt by default), renewed automatically.
   - Or it serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3.
   - It refuses to bind plain HTTP on a public address unless overridden with `--allow-insecure-non-loopback`.
-- **Backups:** hourly encrypted database snapshots to S3/R2 with 30-day retention *(planned)*.
+- **Backups** (opt in):
+  - **Snapshots.** Set `BBA_BACKUP_HPKE_PUBKEY_FILE`, plus an S3/R2 bucket (`BBA_BACKUP_S3_*`), a local directory (`BBA_BACKUP_LOCAL_DIR`), or both. The server then takes one consistent snapshot of all five keyspaces every hour by default (`BBA_BACKUP_INTERVAL_SECS`, 10 seconds to 30 days).
+  - **Encryption.** Each snapshot is compressed with `zstd` in 1 MiB chunks and encrypted with AES-256-GCM under a fresh key. That key is sealed with `MLKEM1024-P384` HPKE to a public key whose private half you keep offline, so the running server cannot open its own backups.
+  - **What is left out.** The search index is rebuilt on restore, and the email pepper is never included.
+  - **Uploads.** Pure-Rust AWS SigV4 requests, multipart above 64 MiB. They use the outbound TLS profile (`BBA_OUTBOUND_TLS_PROFILE`, `prefer-pq` by default).
+  - **Retention.** The server deletes no backups. Set the retention on the bucket.
+- **Revocation log** (always on): every device revocation's Root-signed proof is appended to `revocations.jsonl` in the data directory (`0600`). The entries are hash-chained and signed by the server. With `BBA_REVOCATION_S3_*` set, they are also uploaded to an S3/R2 bucket, which you should make write-once with Object Lock. The upload sends the checksum header that Object Lock requires.
+- **Restore:** `bba-server restore` runs offline into an empty directory. It checks and decrypts a snapshot with the offline key, then replays every later revocation from the log, so restoring an old backup cannot bring back a revoked device. It refuses a log with gaps, a broken chain or a bad Root signature.
 - **Scaling path:** a single node is expected to hold tens of millions of text posts. Beyond that:
   - Encrypted mailboxes are already keyed for sharding across relay nodes.
   - Search can move to Quickwit, a distributed engine built on Tantivy.
