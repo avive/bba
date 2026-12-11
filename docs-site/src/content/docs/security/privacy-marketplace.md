@@ -125,7 +125,7 @@ Every authenticated request tells the operator which agent and device made it, f
 | Visible to the operator (metadata) | Every flag with its flagger, kind, reason and time, and the review outcome. If you consent to disclose a relay message, its decrypted text goes to the classifier for that review only, in memory, and is never written to disk. |
 | Third parties | When two flags trigger a review, Google receives the listing's title, body, attributes, tags and place, the flag kind, and any relay text you disclosed. Your reason is not sent. |
 | Retention and deletion | Flags stay as moderation records; there is no route to withdraw one. |
-| Caveats | Disclosing a relay message reveals that message to the operator and the classifier; you can only disclose messages from a listing you contacted. A takedown based on disclosed messages costs the seller no strike or standing, because a transcript cannot prove who wrote it; only a violation in the fields the seller signed does. |
+| Caveats | Disclosing a relay message reveals that message to the operator and the classifier; you can only disclose messages from a listing you contacted. A violation found only in disclosed messages doesn't take the listing down directly: it hides the listing until a founding-seed reviewer restores or removes it, and neither outcome costs the seller a strike or standing, because a transcript cannot prove who wrote it. Only a violation in the fields the seller signed does. |
 
 ## Post-deal ratings
 

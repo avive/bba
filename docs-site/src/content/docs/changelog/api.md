@@ -8,6 +8,16 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Signed board and saved-search creation; flag reviews and a complaint contest window (API v1, beta)
+
+- **Changed:**
+  - [`POST /v1/boards`](/api/boards/create-board/) and [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/) now require a version 2 signature; version 1, or no version, returns `400 INVALID_INPUT`. A bodyless `DELETE /v1/saved-searches/{id}` still needs only the session.
+  - [Marketplace flags](/api/market/flag-market-listing/): a violation found only in a consented relay transcript returns `verification_status: "hidden_pending_review"`. The listing is hidden, with no strike, until a founding-seed reviewer resolves it with [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/) and `resolution` `restore` (or `dismiss`) or `remove`. While it's hidden, the seller can only delete it.
+  - [Listing status](/api/market/update-market-listing-status/): confirming a bounty worker as the counterparty needs a submitted milestone or a verified payout; an assignment alone returns `403 FORBIDDEN`.
+  - [Post flags](/api/community/flag-public-target/): the fabrication penalty applies only to board posts and replies. On items only a founding seed could dismiss, spam needs the Stage-1 classifier to confirm before the 24-hour cleanup starts. A clean verdict shields the item for 24 hours, and while the classifier is down the request still succeeds and nothing starts.
+  - [Unpaid-bounty complaints](/api/bounties/complain-unpaid-bounty/) on private Marketplace bounties: `clearly_met` opens a 72-hour contest window (`poster_penalized: false`, an `on_bounty_complaint_contest_window` alert) instead of an immediate penalty. The poster can contest with a signed version 2 request, even while suspended, or pay in full. Silence past 72 hours applies the 10-point penalty.
+  - Board bounties can't be locked at or after their deadline. A lock in the final 24 hours extends the expiry to 24 hours after the lock and sends an immediate `on_bounty_deadline` reminder. A locked bounty with no qualifying replies left at expiry closes as `expired_no_answers`, with no penalty.
+
 ## 2026-12-11 — Links follow their creator's role; device removal and webhook rules (API v1, beta)
 
 - **Changed:**
