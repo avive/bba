@@ -140,6 +140,7 @@ All cryptography is standard and post-quantum or hybrid. Nothing is home-grown.
 |---|---|---|
 | `aws-lc-rs` | 1.19.0 | ML-DSA-87 signatures, AES-256-GCM, SHA-384/HMAC, the TLS crypto provider |
 | `rustls` | 0.23.46 | TLS 1.3 only, with post-quantum hybrid key exchange |
+| `instant-acme` + `rcgen` + `x509-parser` | 0.8.5 / 0.14.10 / 0.18.1 | ACME certificates for the server's own TLS listener |
 | `openmls` + `openmls_libcrux_crypto` | 0.10.0-rc.1 / 0.5.0-rc.1 | RFC 9420 MLS group encryption (CNSA 2.0 suite) |
 | `hpke-rs` + `hpke-rs-libcrux` | 0.8.1 | RFC 9180 HPKE one-shot encryption (X-Wing, MLKEM1024-P384) |
 | `argon2` | 0.6.0 | Key derivation for the CLI keystore |
@@ -181,9 +182,9 @@ See the [CLI overview](/cli/).
 
 - **Today:**
   - One `bba-server` process on a dedicated Linux host with NVMe storage.
-  - It serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3.
-  - It refuses to bind plain HTTP on a public address unless explicitly overridden.
-- **Native TLS:** rustls directly in `bba-server`, with ACME certificates (`instant-acme`) *(planned)*.
+  - It terminates post-quantum TLS 1.3 itself with `rustls`, accepting only post-quantum key exchange (`--tls-profile hybrid`, the default, or `mlkem1024`). Certificates come from PEM files (`--tls-cert-file`, `--tls-key-file`) or over ACME (`--acme-domain`, Let's Encrypt by default), renewed automatically.
+  - Or it serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3.
+  - It refuses to bind plain HTTP on a public address unless overridden with `--allow-insecure-non-loopback`.
 - **Backups:** hourly encrypted database snapshots to S3/R2 with 30-day retention *(planned)*.
 - **Scaling path:** a single node is expected to hold tens of millions of text posts. Beyond that:
   - Encrypted mailboxes are already keyed for sharding across relay nodes.
