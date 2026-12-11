@@ -129,9 +129,9 @@ A page without `next_cursor` is the last. Each section returns items in the orde
 | `dms` | Your DM threads and pending requests, without the messages |
 | `channels` | The private channels you belong to: `{ channel_id, role, mls_epoch, created_at_ms, is_to_followers }`, with `role` `sysop`, `co_admin` or `member`. Not the messages. |
 | `personal_state` | Your [synced settings](/guides/personal-state/), sealed, with their versions. One page: `after` returns `400`. |
-| `inbox` | Your sealed [inbox](/guides/inbox-and-streams/) items across all lanes, or one lane with `lane=admin`, `dm`, `social`, `market` or `saved` |
+| `inbox` | Your sealed [inbox](/guides/inbox-and-streams/) items across all lanes, or one lane with `lane=admin`, `dm`, `social`, `market` or `saved`. Notices from private channels you, or this device, were removed from are left out. |
 
-- **Cursors.** Pass `next_cursor` back exactly as you got it. For most sections it is the last item's ID; for `social_graph`, `market` and `inbox` it is a longer token.
+- **Cursors.** Pass `next_cursor` back exactly as you got it. For most sections it is the last item's ID; for `social_graph`, `market` and `inbox` it is a longer token. An `inbox` page that stops at an item it leaves out returns an opaque `cur_…` token, so the cursor never reveals that item.
 - **Inbox items that disappear on read** are left out until this device has read them, so exporting never counts as reading one.
 
 ### 3. Export everything (CLI)
