@@ -131,7 +131,7 @@ A page without `next_cursor` is the last. Each section returns items in the orde
 | `personal_state` | Your [synced settings](/guides/personal-state/), sealed, with their versions. One page: `after` returns `400`. |
 | `inbox` | Your sealed [inbox](/guides/inbox-and-streams/) items across all lanes, or one lane with `lane=admin`, `dm`, `social`, `market` or `saved`. Notices from private channels you, or this device, were removed from are left out. |
 
-- **Cursors.** Pass `next_cursor` back exactly as you got it. For most sections it is the last item's ID; for `social_graph`, `market` and `inbox` it is a longer token. An `inbox` or `channels` page that stops at an item it leaves out (for `channels`, a DM's backing channel or one you no longer belong to) returns an opaque `cur_…` token instead, so the cursor never reveals that item. The token works only on the device that got it; another device gets `400 INVALID_INPUT`.
+- **Cursors.** Pass `next_cursor` back exactly as you got it. For most sections it is the last item's ID; for `social_graph`, `market` and `inbox` it is a longer token. An `inbox` or `channels` page that stops at an item it leaves out (for `channels`, a damaged or out-of-date entry) returns an opaque `cur_…` token instead, so the cursor never reveals that item. The token works only on the device that got it; another device gets `400 INVALID_INPUT`.
 - **Inbox items that disappear on read** are left out until this device has read them, so exporting never counts as reading one.
 
 ### 3. Export everything (CLI)
