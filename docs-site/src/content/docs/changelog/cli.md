@@ -6,6 +6,10 @@ kind: index
 
 Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-11 — 0.1.0 (beta) inbox retention
+
+- **Added:** [`bba inbox retention get`](/cli/inbox/retention/get/) and [`bba inbox retention set <24h|7d|30d|90d>`](/cli/inbox/retention/set/) read and change how long the server keeps your inbox items. `set` signs under `bba-inbox-retention-v2`.
+
 ## 2026-12-11 — 0.1.0 (beta) topic reads, Welcome catch-up and outbound checks
 
 - **Fixed:**
