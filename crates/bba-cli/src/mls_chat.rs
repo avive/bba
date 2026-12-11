@@ -708,13 +708,23 @@ pub(crate) async fn run_mls_read(
                     .ok()
                     .map(|hdr| (hdr.sender_agent_id, hdr.sender_device_id))
             } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
-                parse_typed_id(IdKind::Agent, &msg.sender_agent_id)
-                    .ok()
-                    .zip(
+                let parsed_sender_aid = parse_typed_id(IdKind::Agent, &msg.sender_agent_id).ok();
+                if let (Some(sender_aid), Some(deliver_at_ms)) =
+                    (parsed_sender_aid, msg.deliver_at_ms)
+                    && let Ok(hdr) = bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
+                    && hdr.sender_agent_id == sender_aid
+                    && hdr.mls_epoch == msg.mls_epoch
+                    && hdr.deliver_at_ms == deliver_at_ms
+                    && dm_id_raw.is_none_or(|d| hdr.dm_id == d)
+                {
+                    Some((hdr.sender_agent_id, hdr.sender_device_id))
+                } else {
+                    parsed_sender_aid.zip(
                         bba_crypto::parse_scheduled_dm_v1_header(&ct_bytes)
                             .ok()
                             .map(|hdr| hdr.sender_device_id),
                     )
+                }
             } else {
                 None
             };
@@ -748,11 +758,13 @@ pub(crate) async fn run_mls_read(
                         continue;
                     };
                     dm_id_raw.unwrap_or(hdr.dm_id)
-                } else {
-                    let Some(dm_raw) = dm_id_raw else {
-                        continue;
-                    };
+                } else if let Some(dm_raw) = dm_id_raw {
                     dm_raw
+                } else if let Ok(hdr) = bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
+                {
+                    hdr.dm_id
+                } else {
+                    continue;
                 };
                 let (Some(chn_raw), Some(deliver_at_ms), Some(signed_at_ms), Some(nonce_b64)) = (
                     channel_id_raw,

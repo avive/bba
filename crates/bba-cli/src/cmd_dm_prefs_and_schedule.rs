@@ -625,6 +625,13 @@ pub(crate) async fn cmd_dm_schedule(
         .collect();
     let path = format!("/v1/dms/{}/scheduled", percent_encode(&dm_id));
 
+    if !client.server_supports_bbasdm02() {
+        return Err(CliError::local(
+            ErrorCode::Conflict,
+            "server does not advertise X-BBA-Supported-Envelopes: bbasdm02; refusing to enqueue BBASDM02 scheduled DM onto an older server",
+        ));
+    }
+
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
         let req_bytes: Vec<u8> = if let Some(pending) = replay_pending.take() {
             pending.request_json_bytes.clone()
@@ -638,7 +645,7 @@ pub(crate) async fn cmd_dm_schedule(
             let cur_epoch = group.epoch().as_u64();
             let dev_signer = ks.device_signer().map_err(keystore_err)?;
             // Seal with self-contained epoch-bound RFC 9420 `MLS-Exporter("bba-scheduled-dm-v1")`
-            // (`BBASDM01`) + inner ML-DSA-87 device signature so scheduled DMs NEVER advance or
+            // (`BBASDM02`) + inner ML-DSA-87 device signature so scheduled DMs NEVER advance or
             // share OpenMLS's live same-epoch sender ratchet and remain verifiable/decryptable
             // offline from burned inbox/SSE/WS copies.
             let ct = session

@@ -24,6 +24,7 @@ use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -135,6 +136,7 @@ pub struct BbaHttpClient {
     base_url: String,
     client: Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String>,
     timeout: Duration,
+    server_supports_bbasdm02: AtomicBool,
 }
 
 fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String> {
@@ -173,7 +175,29 @@ impl BbaHttpClient {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
+            server_supports_bbasdm02: AtomicBool::new(false),
         }
+    }
+
+    fn observe_server_capabilities(&self, headers: &HeaderMap) {
+        for hv in headers.get_all(HEADER_SUPPORTED_ENVELOPES) {
+            if let Ok(raw) = hv.to_str()
+                && raw
+                    .split(',')
+                    .map(str::trim)
+                    .any(|tok| tok.eq_ignore_ascii_case(ENVELOPE_CAPABILITY_BBASDM02))
+            {
+                self.server_supports_bbasdm02.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// Returns `true` once the connected server has affirmatively advertised `bbasdm02` support in
+    /// its `X-BBA-Supported-Envelopes` response header so rolling-upgrade senders never enqueue
+    /// `BBASDM02` ciphertexts onto an older server that cannot gate incompatible readers.
+    #[must_use]
+    pub fn server_supports_bbasdm02(&self) -> bool {
+        self.server_supports_bbasdm02.load(Ordering::Acquire)
     }
 
     pub(crate) fn validate_transport_policy(&self) -> Result<(), CliError> {
@@ -406,6 +430,7 @@ impl BbaHttpClient {
             })?;
 
         let status = resp.status();
+        self.observe_server_capabilities(resp.headers());
         if status.is_redirection() {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
@@ -834,6 +859,7 @@ impl BbaHttpClient {
 
         let status = resp.status();
         let resp_headers = resp.headers().clone();
+        self.observe_server_capabilities(&resp_headers);
         if status.is_redirection() {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,

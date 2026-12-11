@@ -177,7 +177,10 @@ fn self_contained_bbasdm02_and_legacy_bbasdm01_scheduled_dm_roundtrip_and_isolat
     use bba_crypto::{
         ExpectedMlsDeviceIdentity, RootIdentity, SCHEDULED_DM_EXPORTER_HEADER_BYTES,
         SCHEDULED_DM_EXPORTER_MAGIC_V1, SCHEDULED_DM_EXPORTER_MAGIC_V2, ScheduledDmCryptoContext,
-        aes256_gcm_seal, parse_scheduled_dm_exporter_header, parse_scheduled_dm_v1_header,
+        aes256_gcm_seal, canonical_scheduled_dm_inner_v1_bytes,
+        is_scheduled_dm_v1_extended_for_context, is_scheduled_dm_v1_extended_wire,
+        parse_scheduled_dm_exporter_header, parse_scheduled_dm_v1_extended_header,
+        parse_scheduled_dm_v1_header,
     };
 
     let alice_id = 101u64;
@@ -295,9 +298,11 @@ fn self_contained_bbasdm02_and_legacy_bbasdm01_scheduled_dm_roundtrip_and_isolat
         "tampered ciphertext must fail AEAD open"
     );
 
-    // Legacy pre-upgrade 28-byte `BBASDM01` (no inner signature) MUST fail self-contained inbox
-    // opening (lacks inner provenance) while succeeding via authenticated DM history open
-    // (`open_scheduled_dm_bytes`) with verified outer `bba-dm-schedule-v2` signature!
+    // Predecessor rolling-upgrade 60-byte self-contained `BBASDM01` (header matching
+    // `(sender_agent_id, sender_device_id, dm_id, mls_epoch, deliver_at_ms)`, inner ML-DSA-87
+    // signature, and `bba:scheduled-dm-v1:...` AAD) MUST open cleanly via BOTH self-contained
+    // inbox recovery (`open_scheduled_dm_self_contained_bytes`) AND authenticated DM history open
+    // (`open_scheduled_dm_bytes`), while rejecting forged inner signatures.
     let mls_epoch = alice_group.epoch().as_u64();
     let mut export_ctx = [0u8; 32];
     export_ctx[0..8].copy_from_slice(&channel_id.to_be_bytes());
@@ -312,6 +317,98 @@ fn self_contained_bbasdm02_and_legacy_bbasdm01_scheduled_dm_roundtrip_and_isolat
     let legacy_aad = format!(
         "bba:scheduled-dm-v1:{channel_id}:{dm_id}:{mls_epoch}:{alice_id}:{alice_dev}:{deliver_at_ms}"
     );
+    let pred_body = b"Predecessor 60-byte self-contained BBASDM01 scheduled DM";
+    let pred_inner_sign_bytes = canonical_scheduled_dm_inner_v1_bytes(
+        channel_id,
+        dm_id,
+        mls_epoch,
+        alice_id,
+        alice_dev,
+        deliver_at_ms,
+        pred_body,
+    );
+    let pred_inner_sig = alice_signer
+        .sign_bytes(&pred_inner_sign_bytes)
+        .expect("sign predecessor inner");
+    let mut pred_inner_plain = Vec::with_capacity(4 + pred_inner_sig.len() + pred_body.len());
+    pred_inner_plain.extend_from_slice(
+        &u32::try_from(pred_inner_sig.len())
+            .expect("sig len fits u32")
+            .to_be_bytes(),
+    );
+    pred_inner_plain.extend_from_slice(&pred_inner_sig);
+    pred_inner_plain.extend_from_slice(pred_body);
+    let (pred_nonce, pred_ct) =
+        aes256_gcm_seal(&key, legacy_aad.as_bytes(), &pred_inner_plain).expect("seal 60B BBASDM01");
+    let mut pred_wire = Vec::with_capacity(SCHEDULED_DM_EXPORTER_HEADER_BYTES + pred_ct.len());
+    pred_wire.extend_from_slice(SCHEDULED_DM_EXPORTER_MAGIC_V1);
+    pred_wire.extend_from_slice(&alice_id.to_be_bytes());
+    pred_wire.extend_from_slice(&alice_dev.to_be_bytes());
+    pred_wire.extend_from_slice(&dm_id.to_be_bytes());
+    pred_wire.extend_from_slice(&mls_epoch.to_be_bytes());
+    pred_wire.extend_from_slice(&deliver_at_ms.to_be_bytes());
+    pred_wire.extend_from_slice(&pred_nonce);
+    pred_wire.extend_from_slice(&pred_ct);
+
+    let pred_hdr =
+        parse_scheduled_dm_v1_extended_header(&pred_wire).expect("parse 60B BBASDM01 header");
+    assert_eq!(pred_hdr.sender_agent_id, alice_id);
+    assert_eq!(pred_hdr.sender_device_id, alice_dev);
+    assert_eq!(pred_hdr.dm_id, dm_id);
+    assert_eq!(pred_hdr.mls_epoch, mls_epoch);
+    assert_eq!(pred_hdr.deliver_at_ms, deliver_at_ms);
+    assert!(is_scheduled_dm_v1_extended_for_context(
+        &pred_wire,
+        alice_id,
+        dm_id,
+        mls_epoch,
+        deliver_at_ms
+    ));
+    assert!(is_scheduled_dm_v1_extended_wire(&pred_wire));
+
+    let dec_pred_self = bob
+        .open_scheduled_dm_self_contained_bytes(&bob_group, channel_id, &pred_wire, resolve_pk)
+        .expect("self-contained open must decrypt predecessor 60-byte BBASDM01");
+    assert_eq!(dec_pred_self.plaintext, pred_body);
+    assert_eq!(dec_pred_self.sender_device, Some((alice_id, alice_dev)));
+
+    let outer_sign_bytes = b"synthetic-outer-bba-dm-schedule-v2-bytes";
+    let outer_sig = alice_signer
+        .sign_bytes(outer_sign_bytes)
+        .expect("sign outer");
+    let bad_outer_sig = impostor_signer
+        .sign_bytes(outer_sign_bytes)
+        .expect("sign bad outer");
+
+    assert!(
+        bob.open_scheduled_dm_bytes(
+            &bob_group,
+            ctx,
+            &pred_wire,
+            outer_sign_bytes,
+            &bad_outer_sig,
+            resolve_pk,
+        )
+        .is_err(),
+        "predecessor 60-byte BBASDM01 must reject invalid outer signature"
+    );
+    let dec_pred_hist = bob
+        .open_scheduled_dm_bytes(
+            &bob_group,
+            ctx,
+            &pred_wire,
+            outer_sign_bytes,
+            &outer_sig,
+            resolve_pk,
+        )
+        .expect("authenticated history open must decrypt predecessor 60-byte BBASDM01");
+    assert_eq!(dec_pred_hist.plaintext, pred_body);
+    assert_eq!(dec_pred_hist.sender_device, Some((alice_id, alice_dev)));
+
+    // Legacy pre-upgrade 28-byte `BBASDM01` (no inner signature) MUST NOT match the 60-byte
+    // extended classifier, MUST fail self-contained inbox opening (lacks inner provenance), and
+    // MUST succeed via authenticated DM history open (`open_scheduled_dm_bytes`) with verified
+    // outer `bba-dm-schedule-v2` signature!
     let (legacy_nonce, legacy_ct) = aes256_gcm_seal(
         &key,
         legacy_aad.as_bytes(),
@@ -325,6 +422,14 @@ fn self_contained_bbasdm02_and_legacy_bbasdm01_scheduled_dm_roundtrip_and_isolat
     legacy_wire.extend_from_slice(&legacy_ct);
     let legacy_hdr = parse_scheduled_dm_v1_header(&legacy_wire).expect("parse legacy header");
     assert_eq!(legacy_hdr.sender_device_id, alice_dev);
+    assert!(!is_scheduled_dm_v1_extended_for_context(
+        &legacy_wire,
+        alice_id,
+        dm_id,
+        mls_epoch,
+        deliver_at_ms
+    ));
+    assert!(!is_scheduled_dm_v1_extended_wire(&legacy_wire));
 
     assert!(
         bob.open_scheduled_dm_self_contained_bytes(
@@ -337,13 +442,6 @@ fn self_contained_bbasdm02_and_legacy_bbasdm01_scheduled_dm_roundtrip_and_isolat
         "legacy BBASDM01 without inner signature must NEVER open via self-contained inbox path"
     );
 
-    let outer_sign_bytes = b"synthetic-outer-bba-dm-schedule-v2-bytes";
-    let outer_sig = alice_signer
-        .sign_bytes(outer_sign_bytes)
-        .expect("sign outer");
-    let bad_outer_sig = impostor_signer
-        .sign_bytes(outer_sign_bytes)
-        .expect("sign bad outer");
     assert!(
         bob.open_scheduled_dm_bytes(
             &bob_group,
