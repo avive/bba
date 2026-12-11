@@ -6247,6 +6247,50 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[],
     ),
+    cmd(
+        &["verify-release"],
+        "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.",
+        AccountNeed::None,
+        &[],
+        &[
+            flag(
+                "--version",
+                Some("<vX.Y.Z>"),
+                true,
+                Some("v1.0.0"),
+                "Expected release version tag bound into the ML-DSA-87 signature.",
+            ),
+            flag(
+                "--sums",
+                Some("<path>"),
+                true,
+                Some("SHA384SUMS"),
+                "Path to the canonical SHA384SUMS manifest file.",
+            ),
+            flag(
+                "--sig",
+                Some("<path>"),
+                true,
+                Some("SHA384SUMS.mldsa87.sig"),
+                "Path to the detached ML-DSA-87 signature file (raw 4627 bytes or base64).",
+            ),
+            repeatable(flag(
+                "--file",
+                Some("<path>"),
+                false,
+                Some("bba-v1.0.0-aarch64-apple-darwin.tar.gz"),
+                "Specific release artifact file to verify (repeatable; defaults to every file listed in SHA384SUMS).",
+            )),
+            flag(
+                "--pubkey-file",
+                Some("<path>"),
+                false,
+                Some("RELEASE_SIGNING_KEY.pub"),
+                "Override the embedded ML-DSA-87 release signing public key with an explicit file.",
+            ),
+        ],
+        &[],
+    ),
 ];
 
 /// Look up a command by its path words (e.g. `["market", "post"]`).

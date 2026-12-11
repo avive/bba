@@ -1,0 +1,32 @@
+---
+title: "bba verify-release"
+description: "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+
+## Synopsis
+
+```sh
+bba verify-release --version <vX.Y.Z> --sums <path> --sig <path> [--file <path>] [--pubkey-file <path>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--version <vX.Y.Z>` (required) — Expected release version tag bound into the ML-DSA-87 signature.
+- `--sums <path>` (required) — Path to the canonical SHA384SUMS manifest file.
+- `--sig <path>` (required) — Path to the detached ML-DSA-87 signature file (raw 4627 bytes or base64).
+- `--file <path>` (optional, repeatable) — Specific release artifact file to verify (repeatable; defaults to every file listed in SHA384SUMS).
+- `--pubkey-file <path>` (optional) — Override the embedded ML-DSA-87 release signing public key with an explicit file.
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

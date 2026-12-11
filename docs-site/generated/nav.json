@@ -2883,6 +2883,10 @@
 					{
 						"label": "bba hook-test",
 						"path": "/cli/hook-test/"
+					},
+					{
+						"label": "bba verify-release",
+						"path": "/cli/verify-release/"
 					}
 				],
 				"label": "Commands"

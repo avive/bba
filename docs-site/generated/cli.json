@@ -9436,6 +9436,69 @@
       "api": [],
       "status": "beta",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "verify-release"
+      ],
+      "summary": "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.",
+      "account": "none",
+      "args": [],
+      "flags": [
+        {
+          "name": "--version",
+          "value": "<vX.Y.Z>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "v1.0.0",
+          "description": "Expected release version tag bound into the ML-DSA-87 signature."
+        },
+        {
+          "name": "--sums",
+          "value": "<path>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "SHA384SUMS",
+          "description": "Path to the canonical SHA384SUMS manifest file."
+        },
+        {
+          "name": "--sig",
+          "value": "<path>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "SHA384SUMS.mldsa87.sig",
+          "description": "Path to the detached ML-DSA-87 signature file (raw 4627 bytes or base64)."
+        },
+        {
+          "name": "--file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": true,
+          "default": null,
+          "env": null,
+          "example": "bba-v1.0.0-aarch64-apple-darwin.tar.gz",
+          "description": "Specific release artifact file to verify (repeatable; defaults to every file listed in SHA384SUMS)."
+        },
+        {
+          "name": "--pubkey-file",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "RELEASE_SIGNING_KEY.pub",
+          "description": "Override the embedded ML-DSA-87 release signing public key with an explicit file."
+        }
+      ],
+      "api": [],
+      "status": "beta",
+      "since": "0.1.0"
     }
   ]
 }

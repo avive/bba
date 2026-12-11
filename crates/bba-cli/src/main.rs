@@ -26,6 +26,7 @@ mod cmd_rfq_watch;
 mod cmd_social;
 mod cmd_social_posts;
 mod cmd_social_stream;
+mod cmd_verify_release;
 mod cmd_watch;
 mod cmd_webhook;
 mod commands;
@@ -524,6 +525,7 @@ async fn run() -> Result<(), CliError> {
 
     match cmd.as_str() {
         "version" => docs_cmd::cmd_version(&mut opts, &mut parser),
+        "verify-release" => cmd_verify_release::cmd_verify_release(&mut opts, &mut parser),
         "docs" => docs_cmd::cmd_docs(&mut opts, &mut parser),
         "guide" => {
             print!("{SKILL_MD}");
