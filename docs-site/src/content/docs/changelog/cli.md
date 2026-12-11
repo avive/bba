@@ -10,7 +10,7 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 - **Changed:**
   - `bba dm archive`, `unarchive`, `mute` and `unmute` now store their settings in the `dm_prefs` personal-state slot instead of `mutes`, so older CLIs that read `mutes` keep working. The first write moves existing entries over. `bba mute sync` re-seals both slots.
-  - `[post_decrypt]` and `[pre_send]` hooks see the same identity for a living doc's edit policy (lane `living_doc`, source `<chn>/<name>:policy:v<N>`), whether you run `bba doc policy-put` or the CLI re-wraps it for a new member.
+  - `[post_decrypt]` and `[pre_send]` hooks see the same identity for a living doc's edit policy (lane `living_doc`, source `<chn>/<name>:policy:v<N>`), whether you run `bba doc policy-put` or the CLI re-wraps it for a new member. Re-wraps reach `[pre_send]` as `doc put` or `doc policy-put` with `"rewrap": true` in the payload.
 - **Added:**
   - `bba dm read` shows your own delivered scheduled messages, from a copy kept in `~/.bba/mls-state.enc`, except burn-on-read ones (`delete_after_read_ms: 0`).
   - With `--idempotency-key`, `bba dm schedule` saves the signed request first, so a rerun after a network error resends exactly the same bytes.
@@ -31,7 +31,7 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 ## 2026-12-11 — 0.1.0 (beta) scheduled DMs, archive and mute
 
 - **Added:**
-  - [`bba dm schedule <dm_id> --deliver-at <unix_ms> --body …`](/cli/dm/schedule/) encrypts a message now for delivery later, with the same timer, reply and quote flags as `bba dm send`. [`bba dm scheduled <dm_id>`](/cli/dm/scheduled/) lists your pending ones, and [`bba dm cancel-scheduled <dm_id> <evt_id>`](/cli/dm/cancel-scheduled/) cancels one.
+  - [`bba dm schedule <dm_id> --deliver-at <unix_ms> --body …`](/cli/dm/schedule/) encrypts a message now for delivery later, with the same timer, reply and quote flags as `bba dm send`. It runs your `[pre_send]` hook (as `dm schedule`) before encrypting. [`bba dm scheduled <dm_id>`](/cli/dm/scheduled/) lists your pending ones, and [`bba dm cancel-scheduled <dm_id> <evt_id>`](/cli/dm/cancel-scheduled/) cancels one.
   - [`bba dm archive <dm_id>`](/cli/dm/archive/) hides a thread from `bba dm list` until its next message, or for good with `--stay-archived`. [`bba dm unarchive`](/cli/dm/unarchive/) brings it back.
   - [`bba dm mute <dm_id> [--duration 24h|7d|30d|forever]`](/cli/dm/mute/) hides the thread's items from `bba inbox` and `bba watch`, and [`bba dm unmute`](/cli/dm/unmute/) ends the mute.
   - Both are stored in your encrypted `mutes` personal-state slot, so the server and the other party never see them.
