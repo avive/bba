@@ -14,7 +14,7 @@ List and filter active reverse RFQs by section, remote, place, distance, or budg
 ## Synopsis
 
 ```sh
-bba rfq list [--section <section>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-budget-cents <n>] [--limit <n>]
+bba rfq list [--section <section>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-budget-cents <n>] [--before <rfq_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -31,6 +31,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lon <deg>` (optional) — Longitude for distance filter (requires --lat and --radius-km).
 - `--radius-km <km>` (optional) — Search radius in kilometres (1..=500).
 - `--max-budget-cents <n>` (optional) — Maximum buyer budget ceiling in cents.
+- `--before <rfq_id>` (optional) — Exclusive newest-first pagination cursor returning active RFQs strictly older than this RFQ ID (from X-BBA-Next-Cursor / stderr).
 - `--limit <n>` (optional) — Maximum RFQs to return (1..=100).
 
 ## Calls

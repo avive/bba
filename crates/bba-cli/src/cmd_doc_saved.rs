@@ -9,16 +9,18 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    HpkePublicKey, InboxSavedV2SignInput, PROTOCOL_VERSION, PqHpkeBox, SavedDeviceSealSignItem,
-    aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
-    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes, living_doc_aead_aad,
-    living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
+    HpkePublicKey, InboxSavedV2SignInput, LivingDocDeleteV2SignInput, PROTOCOL_VERSION, PqHpkeBox,
+    SavedDeviceSealSignItem, aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
+    canonical_living_doc_delete_v2_bytes, canonical_living_doc_policy_bytes,
+    canonical_living_doc_put_bytes, living_doc_aead_aad, living_doc_policy_aead_aad, random_bytes,
+    saved_message_aead_aad, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, CipherSuiteId, DeviceInboxSealDto, ErrorCode, IdKind,
-    LivingDocPolicyViewDto, LivingDocViewDto, PublicAgentDeviceKeyDto,
-    PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SaveInboxMessageRequestDto,
-    SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    AgentDeviceKeysDto, CipherSuiteId, DeleteLivingDocRequestDto, DeleteLivingDocResponseDto,
+    DeviceInboxSealDto, ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocViewDto,
+    PublicAgentDeviceKeyDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
+    SaveInboxMessageRequestDto, SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -230,7 +232,7 @@ pub(crate) async fn cmd_doc(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba doc put|get|policy-put|policy-get|rollback|access-get|lock|unlock|writers ...",
+            "usage: bba doc put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -259,10 +261,10 @@ pub(crate) async fn cmd_doc(
         match arg {
             Long("channel") => channel = Some(next_str(parser)?),
             Long("name") => name = Some(next_str(parser)?),
-            Long("key-file") => {
+            Long("key-file") if action_str != "delete" => {
                 key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            Long("key-hex") => {
+            Long("key-hex") if action_str != "delete" => {
                 return Err(bad_input(
                     "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, BBA_DOC_KEY_HEX, or omit to derive via ~/.bba/mls-state.enc",
                 ));
@@ -270,7 +272,9 @@ pub(crate) async fn cmd_doc(
             Long("body") if matches!(action_str.as_str(), "put" | "policy-put") => {
                 body = Some(next_str(parser)?);
             }
-            Long("expected-version") if matches!(action_str.as_str(), "put" | "rollback") => {
+            Long("expected-version")
+                if matches!(action_str.as_str(), "put" | "rollback" | "delete") =>
+            {
                 expected_version = Some(next_parse(parser)?);
             }
             Long("policy-version") if matches!(action_str.as_str(), "put" | "rollback") => {
@@ -285,10 +289,12 @@ pub(crate) async fn cmd_doc(
             Long("to-version") if action_str == "rollback" => {
                 to_version = Some(next_parse(parser)?);
             }
-            Value(v) if action_str == "rollback" && channel.is_none() => {
+            Value(v)
+                if matches!(action_str.as_str(), "rollback" | "delete") && channel.is_none() =>
+            {
                 channel = Some(v.to_string_lossy().into_owned());
             }
-            Value(v) if action_str == "rollback" && name.is_none() => {
+            Value(v) if matches!(action_str.as_str(), "rollback" | "delete") && name.is_none() => {
                 name = Some(v.to_string_lossy().into_owned());
             }
             other => {
@@ -1000,8 +1006,68 @@ pub(crate) async fn cmd_doc(
             )
             .await
         }
+        "delete" => {
+            let clean_name = sanitize_pure_text(&name)?;
+            scan_outbound_dlp(&clean_name)?;
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "doc delete",
+                &format!("{channel}/{clean_name}"),
+                json!({
+                    "channel_id": channel,
+                    "doc_name": clean_name,
+                    "expected_version": expected_version,
+                }),
+            )
+            .await?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let signed_at_ms = now_unix_ms();
+            let client_nonce = fresh_v2_nonce()?;
+            let sign_bytes = canonical_living_doc_delete_v2_bytes(&LivingDocDeleteV2SignInput {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                channel_id: channel_raw,
+                doc_name: &clean_name,
+                expected_version,
+                signed_at_ms,
+                client_nonce: &client_nonce,
+            });
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = DeleteLivingDocRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                expected_version,
+                signed_at_ms: Some(signed_at_ms),
+                client_nonce_b64: Some(b64_encode(&client_nonce)),
+                signature_b64: b64_encode(&sig),
+            };
+            let client = BbaHttpClient::new(&opts.server_url);
+            let resp: DeleteLivingDocResponseDto = client
+                .authed_delete_json(
+                    &format!(
+                        "/v1/channels/{}/docs/{}",
+                        percent_encode(&channel),
+                        percent_encode(&clean_name)
+                    ),
+                    &req,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
+            Ok(())
+        }
         other => Err(bad_input(format!(
-            "unknown doc action `{other}` (use put|get|policy-put|policy-get|rollback)"
+            "unknown doc action `{other}` (use put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers)"
         ))),
     }
 }

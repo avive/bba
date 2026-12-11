@@ -5688,6 +5688,65 @@
     },
     {
       "path": [
+        "doc",
+        "delete"
+      ],
+      "summary": "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        },
+        {
+          "name": "<doc>",
+          "required": false,
+          "example": "state.md",
+          "description": "Living doc name (or pass --name)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID."
+        },
+        {
+          "name": "--name",
+          "value": "<doc>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "state.md",
+          "description": "Living doc name."
+        },
+        {
+          "name": "--expected-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "3",
+          "description": "Optional optimistic CAS guard on the current doc version (omit for unconditional admin delete)."
+        }
+      ],
+      "api": [
+        "DELETE /v1/channels/{id}/docs/{name}"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "market",
         "post"
       ],
@@ -6412,6 +6471,16 @@
           "env": null,
           "example": "90000",
           "description": "Maximum buyer budget ceiling in cents."
+        },
+        {
+          "name": "--before",
+          "value": "<rfq_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "rfq_01hq3k5m7n9p6",
+          "description": "Exclusive newest-first pagination cursor returning active RFQs strictly older than this RFQ ID (from X-BBA-Next-Cursor / stderr)."
         },
         {
           "name": "--limit",

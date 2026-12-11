@@ -34468,6 +34468,16 @@
         "operationId": "rfqs.list_rfqs",
         "parameters": [
           {
+            "description": "Optional `rfq_...` cursor returning active RFQs strictly older than this RFQ ID.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "default": null,
+              "type": "string"
+            }
+          },
+          {
             "description": "Filter by city or town (case/diacritic/hyphen folded).",
             "in": "query",
             "name": "city",

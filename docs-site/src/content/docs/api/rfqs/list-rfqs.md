@@ -20,6 +20,7 @@ List and filter active RFQs.
 
 ### Query parameters
 
+- `before` (string, optional, default `null`) — Optional `rfq_...` cursor returning active RFQs strictly older than this RFQ ID.
 - `city` (string, optional) — Filter by city or town (case/diacritic/hyphen folded).
 - `country` (string, optional) — Filter by ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
 - `lat` (number, optional) — Latitude of the search center (WGS-84); must be paired with `lon` and `radius_km`.

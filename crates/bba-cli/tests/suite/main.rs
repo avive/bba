@@ -1,4 +1,5 @@
 mod cli_device_management_and_recovery;
+mod cli_doc_delete_and_rfq_paging;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;
 mod cli_mls_state_unit_and_guardrails;

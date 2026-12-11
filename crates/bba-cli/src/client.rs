@@ -555,6 +555,25 @@ impl BbaHttpClient {
         .await
     }
 
+    pub async fn authed_delete_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<T, CliError> {
+        self.authed_request_json(
+            Method::DELETE,
+            path_and_query,
+            Some(body),
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
+    }
+
     pub async fn authed_get_json_with_response_headers<T: DeserializeOwned>(
         &self,
         path_and_query: &str,

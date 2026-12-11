@@ -479,6 +479,40 @@ pub fn canonical_living_doc_access_v2_bytes(input: &LivingDocAccessV2SignInput<'
     out
 }
 
+/// Borrowed field bundle for `DELETE /v1/channels/{id}/docs/{name}` and
+/// `POST /v1/channels/{id}/docs/{name}/delete` (`bba-living-doc-delete-v2`).
+#[derive(Debug, Clone, Copy)]
+pub struct LivingDocDeleteV2SignInput<'a> {
+    pub protocol_version: u16,
+    pub signature_suite: CipherSuiteId,
+    pub channel_id: u64,
+    pub doc_name: &'a str,
+    pub expected_version: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Full-field `protocol_version = 2` canonical signing input for permanently deleting a Shared
+/// Living Markdown Doc (`DELETE /v1/channels/{id}/docs/{name}`, label
+/// `bba-living-doc-delete-v2`):
+/// `HDR("bba-living-doc-delete-v2", protocol_version, signature_suite) || channel_id (u64 BE)
+/// || LP(doc_name_utf8) || opt_u64(expected_version) || signed_at_ms (u64 BE)
+/// || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_living_doc_delete_v2_bytes(input: &LivingDocDeleteV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header(
+        "bba-living-doc-delete-v2",
+        input.protocol_version,
+        input.signature_suite,
+    );
+    out.extend_from_slice(&input.channel_id.to_be_bytes());
+    push_lp(&mut out, input.doc_name.as_bytes());
+    push_opt_u64(&mut out, input.expected_version);
+    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
+    push_lp(&mut out, input.client_nonce);
+    out
+}
+
 /// Borrowed field bundle for `POST /v1/channels/{id}/topics` (`bba-channel-topic-create-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelTopicCreateV2SignInput<'a> {

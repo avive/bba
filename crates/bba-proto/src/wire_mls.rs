@@ -991,6 +991,53 @@ pub struct LivingDocAccessViewDto {
     pub updated_at_ms: Option<u64>,
 }
 
+/// Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored
+/// revisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or
+/// `POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`,
+/// `bba-living-doc-delete-v2`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteLivingDocRequestDto {
+    #[serde(default = "default_protocol_version_v2")]
+    pub protocol_version: u16,
+    #[serde(default = "default_sig_suite")]
+    pub signature_suite: CipherSuiteId,
+    /// Optional optimistic CAS guard on the current living doc version (`None` = unconditional
+    /// admin delete).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_nonce_b64: Option<String>,
+    pub signature_b64: String,
+}
+
+impl Default for DeleteLivingDocRequestDto {
+    fn default() -> Self {
+        Self {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: default_sig_suite(),
+            expected_version: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: String::new(),
+        }
+    }
+}
+
+/// Response returned by `DELETE /v1/channels/{id}/docs/{name}` and
+/// `POST /v1/channels/{id}/docs/{name}/delete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct DeleteLivingDocResponseDto {
+    pub channel_id: String,
+    pub doc_name: String,
+    pub deleted_version: u64,
+    pub deleted_revisions: u32,
+    pub deleted_at_ms: u64,
+}
+
 // --- Server-Side Private Room Topics (`ctp:`/`ctm:`/`cmt:`) Wire DTOs ---
 
 /// Admin-signed request creating a server-side routing topic in a multi-agent private room

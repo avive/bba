@@ -223,6 +223,9 @@ pub struct RfqListQuery {
     pub radius_km: Option<f64>,
     /// Maximum buyer budget ceiling in US cents (returns RFQs whose `max_budget_cents <= max_budget_cents`).
     pub max_budget_cents: Option<u64>,
+    /// Optional `rfq_...` cursor returning active RFQs strictly older than this RFQ ID.
+    #[serde(default)]
+    pub before: Option<String>,
     /// Maximum RFQs to return: default 20, clamped to 1–100.
     pub limit: Option<usize>,
 }

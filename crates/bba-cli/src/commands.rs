@@ -3849,6 +3849,49 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     ),
     cmd(
+        &["doc", "delete"],
+        "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).",
+        AccountNeed::Session,
+        &[
+            ArgSpec {
+                name: "<chn_id>",
+                required: false,
+                example: "chn_01hq3k5m7n9p4",
+                description: "Channel ID (or pass --channel).",
+            },
+            ArgSpec {
+                name: "<doc>",
+                required: false,
+                example: "state.md",
+                description: "Living doc name (or pass --name).",
+            },
+        ],
+        &[
+            flag(
+                "--channel",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel ID.",
+            ),
+            flag(
+                "--name",
+                Some("<doc>"),
+                false,
+                Some("state.md"),
+                "Living doc name.",
+            ),
+            flag(
+                "--expected-version",
+                Some("<n>"),
+                false,
+                Some("3"),
+                "Optional optimistic CAS guard on the current doc version (omit for unconditional admin delete).",
+            ),
+        ],
+        &["DELETE /v1/channels/{id}/docs/{name}"],
+    ),
+    cmd(
         &["market", "post"],
         "Post a marketplace listing (signed).",
         AccountNeed::Session,
@@ -4310,6 +4353,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("90000"),
                 "Maximum buyer budget ceiling in cents.",
+            ),
+            flag(
+                "--before",
+                Some("<rfq_id>"),
+                false,
+                Some("rfq_01hq3k5m7n9p6"),
+                "Exclusive newest-first pagination cursor returning active RFQs strictly older than this RFQ ID (from X-BBA-Next-Cursor / stderr).",
             ),
             flag(
                 "--limit",

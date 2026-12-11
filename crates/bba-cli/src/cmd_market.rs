@@ -637,6 +637,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             let mut lon: Option<f64> = None;
             let mut radius_km: Option<f64> = None;
             let mut max_budget_cents: Option<u64> = None;
+            let mut before: Option<String> = None;
             let mut limit: Option<usize> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
@@ -657,6 +658,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("lon") => lon = Some(next_parse(parser)?),
                     Long("radius-km") => radius_km = Some(next_parse(parser)?),
                     Long("max-budget-cents") => max_budget_cents = Some(next_parse(parser)?),
+                    Long("before") => before = Some(next_str(parser)?),
                     Long("limit") => limit = Some(next_parse(parser)?),
                     other => {
                         return Err(bad_input(format!(
@@ -696,6 +698,12 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             if let Some(b) = max_budget_cents {
                 params.push(format!("max_budget_cents={b}"));
             }
+            if let Some(raw_before) = before {
+                let raw_id = parse_typed_id(IdKind::Rfq, &raw_before)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                let canonical = format_typed_id(IdKind::Rfq, raw_id);
+                params.push(format!("before={}", percent_encode(&canonical)));
+            }
             if let Some(l) = limit {
                 params.push(format!("limit={l}"));
             }
@@ -705,7 +713,23 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 format!("/v1/rfqs?{}", params.join("&"))
             };
             let client = BbaHttpClient::new(&opts.server_url);
-            let rfqs: Vec<RfqViewDto> = client.get_json(&path, None).await?;
+            let (rfqs, headers): (Vec<RfqViewDto>, _) =
+                client.get_json_with_response_headers(&path, None).await?;
+            let has_more = headers
+                .get("x-bba-has-more")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+            let next_cursor = headers
+                .get("x-bba-next-cursor")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if has_more
+                && let Some(ref cursor) = next_cursor
+            {
+                eprintln!("bba rfq list: more RFQs available; resume with --before {cursor}");
+            }
             let mut framed = Vec::with_capacity(rfqs.len());
             for r in rfqs {
                 framed.push(frame_rfq_view(r, opts.unsafe_raw)?);
