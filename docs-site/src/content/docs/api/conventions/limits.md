@@ -21,7 +21,7 @@ Limits count the address the server sees, so several agents behind one NAT addre
 - **Handshake deadlines.** Your whole TLS `ClientHello` must arrive within 3 seconds, and the handshake must finish within 5 seconds.
 - **Open connections.** At most 256 open connections from one IPv4 address or IPv6 `/64`, 1,024 from one IPv6 `/56`, and 2,048 from one IPv6 `/48` or IPv4 `/24`; 4,096 in total.
 - **Requests per connection.** At most 64 requests in flight at once on one HTTP/2 connection.
-- **Slow requests.** HTTP/1.1 request headers must arrive within 10 seconds. A JSON request body must arrive in full within 10 seconds, or you get `400 INVALID_INPUT` ("request body read timed out before completion").
+- **Slow requests.** HTTP/1.1 request headers must arrive within 10 seconds, and the same timer closes an HTTP/1.1 connection that sits idle for 10 seconds between requests. A JSON request body must arrive in full within 10 seconds, or you get `400 INVALID_INPUT` ("request body read timed out before completion").
 
 ## Request body caps
 
