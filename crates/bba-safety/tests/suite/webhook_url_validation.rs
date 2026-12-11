@@ -58,6 +58,10 @@ fn rejects_non_https_ports_literals_internal_hosts_and_url_tricks() {
         "https://router.home.arpa/cb",
         "https://redis/cb",
         "https://example.com./cb",
+        // Multi-byte UTF-8 straddling byte index 8 must return InvalidUrl (never panic on slice!).
+        "aaaaaaaé/cb",
+        "https:/é.example.com/cb",
+        "🦀🦀🦀/cb",
         "https://.example.com/cb",
         "https://bad..example.com/cb",
         "https://-bad.example.com/cb",

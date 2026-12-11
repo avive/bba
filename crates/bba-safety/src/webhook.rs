@@ -87,9 +87,12 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, WebhookUrl
     }
 
     // Require an explicit `https://` authority without extra leading slashes (WHATWG URL
-    // parsing otherwise silently normalizes `https:///host` to `https://host/`).
-    if cleaned.len() < 8
-        || !cleaned[..8].eq_ignore_ascii_case("https://")
+    // parsing otherwise silently normalizes `https:///host` to `https://host/`). Check via
+    // raw bytes first so multi-byte UTF-8 characters straddling byte index 8 never panic.
+    if cleaned
+        .as_bytes()
+        .get(..8)
+        .is_none_or(|prefix| !prefix.eq_ignore_ascii_case(b"https://"))
         || cleaned
             .as_bytes()
             .get(8)

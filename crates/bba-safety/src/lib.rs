@@ -41,7 +41,7 @@ pub use webhook::{
     MAX_WEBHOOK_URL_CLEAN_BYTES, MAX_WEBHOOK_URL_RAW_BYTES,
 };
 
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -120,9 +120,11 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
 }
 
 /// Detect RFC 2397 `data:` URIs inside parsed CommonMark link destinations AND inside raw
-/// CommonMark `Event::Html` / `Event::InlineHtml` fragments (each tokenized independently so
-/// Markdown code spans, comments, and processing instructions can never leak quote state).
+/// CommonMark `Event::Html` (concatenating all lines of each `Tag::HtmlBlock` so multi-line
+/// start tags are tokenized intact) and `Event::InlineHtml` fragments (each tokenized
+/// independently so Markdown code spans never leak quote state).
 fn contains_markdown_or_html_data_uri(s: &str) -> bool {
+    let mut html_block_buf: Option<String> = None;
     for ev in Parser::new_ext(s, Options::empty()) {
         match ev {
             Event::Start(Tag::Link { dest_url, .. }) => {
@@ -134,7 +136,7 @@ fn contains_markdown_or_html_data_uri(s: &str) -> bool {
                 };
                 let trimmed: String = decoded
                     .chars()
-                    .filter(|c| !c.is_ascii_whitespace() && !is_deceptive_control(*c))
+                    .filter(|c| !c.is_ascii_whitespace() && *c > ' ' && !is_deceptive_control(*c))
                     .collect();
                 // Any `data:` scheme inside a parsed link destination is disallowed outright
                 // (including slashless MIME forms such as `data:application;base64,...` and
@@ -143,14 +145,35 @@ fn contains_markdown_or_html_data_uri(s: &str) -> bool {
                     return true;
                 }
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                let html_lower = html.to_ascii_lowercase();
-                if contains_html_fragment_data_uri(&html_lower) {
+            Event::Start(Tag::HtmlBlock) => {
+                html_block_buf = Some(String::new());
+            }
+            Event::Html(html) => {
+                if let Some(buf) = html_block_buf.as_mut() {
+                    buf.push_str(&html);
+                } else if contains_html_fragment_data_uri(&html.to_ascii_lowercase()) {
                     return true;
                 }
             }
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some(buf) = html_block_buf.take()
+                    && contains_html_fragment_data_uri(&buf.to_ascii_lowercase())
+                {
+                    return true;
+                }
+            }
+            Event::InlineHtml(html)
+                if contains_html_fragment_data_uri(&html.to_ascii_lowercase()) =>
+            {
+                return true;
+            }
             _ => {}
         }
+    }
+    if let Some(buf) = html_block_buf
+        && contains_html_fragment_data_uri(&buf.to_ascii_lowercase())
+    {
+        return true;
     }
     false
 }
@@ -188,10 +211,13 @@ fn decode_html_entities_ascii_lower(lower: &str) -> (String, String) {
                     .to_ascii_lowercase(),
                 _ => entity_ch.to_ascii_lowercase(),
             };
-            if folded != '\0' && !is_deceptive_control(folded) {
-                decoded.push(folded);
-                if !matches!(folded, '\t' | '\r' | '\n') {
-                    decoded_no_entity_ws.push(folded);
+            // Normalize entity-decoded form feed (`&#12;`) to ASCII space matching Stage-0 raw
+            // normalization, and drop deceptive controls.
+            let normalized = if folded == '\u{000C}' { ' ' } else { folded };
+            if normalized != '\0' && !is_deceptive_control(normalized) {
+                decoded.push(normalized);
+                if !matches!(normalized, '\t' | '\r' | '\n') {
+                    decoded_no_entity_ws.push(normalized);
                 }
             }
             i = next_i;
@@ -281,8 +307,11 @@ fn contains_entity_encoded_data_uri(lower: &str) -> bool {
 }
 
 /// Detect `data:` schemes obfuscated by inserting raw ASCII `\t`/`\r`/`\n` inside the word `data:`
-/// itself (e.g. `da\tta:text/html,...`, `d\nata:,payload`, `data\t:text/html,...`) anywhere in the
-/// document. Ordinary prose never splits the letters of `data:` with tab/CR/LF.
+/// itself (`da\tta:text/html,...`, `d\nata:,payload`, `data\t:text/html,...`) anywhere in the
+/// document. Mid-word splits (`da\tta:`) are rejected unconditionally; whitespace solely between
+/// `data` and `:` (`data\n:` / `data\t:`) requires a data-URI tail after `:` so definition lists
+/// (`Raw data\n: values`), tab-aligned tables (`Data\t: 42`), and emoji shortcodes (`data\n:rocket:`)
+/// never false-positive.
 fn contains_split_data_scheme(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     const TARGET: &[u8; 5] = b"data:";
@@ -296,10 +325,15 @@ fn contains_split_data_scheme(lower: &str) -> bool {
             if !preceded_by_ident {
                 let mut pos = i + 1;
                 let mut t = 1usize;
-                let mut saw_ws = false;
+                let mut saw_ws_inside_word = false;
+                let mut saw_ws_before_colon = false;
                 while pos < bytes.len() && t < TARGET.len() {
                     if matches!(bytes[pos], b'\t' | b'\r' | b'\n') {
-                        saw_ws = true;
+                        if t < 4 {
+                            saw_ws_inside_word = true;
+                        } else {
+                            saw_ws_before_colon = true;
+                        }
                         pos += 1;
                         continue;
                     }
@@ -310,7 +344,10 @@ fn contains_split_data_scheme(lower: &str) -> bool {
                         break;
                     }
                 }
-                if t == TARGET.len() && saw_ws {
+                if t == TARGET.len()
+                    && (saw_ws_inside_word
+                        || (saw_ws_before_colon && is_data_uri_tail(&lower[pos..])))
+                {
                     return true;
                 }
             }
@@ -321,7 +358,7 @@ fn contains_split_data_scheme(lower: &str) -> bool {
 }
 
 /// Return whether an ASCII-lowercased HTML/SVG attribute name (including namespaced forms such as
-/// `xlink:href`) can carry a navigable or loadable URL.
+/// `xlink:href`) can carry a navigable, loadable, or meta-refresh URL.
 fn is_url_attr_name(name: &[u8]) -> bool {
     let local = name.rsplit(|&b| b == b':').next().unwrap_or(name);
     matches!(
@@ -329,6 +366,7 @@ fn is_url_attr_name(name: &[u8]) -> bool {
         b"href"
             | b"src"
             | b"srcset"
+            | b"imagesrcset"
             | b"action"
             | b"formaction"
             | b"data"
@@ -345,16 +383,85 @@ fn is_url_attr_name(name: &[u8]) -> bool {
             | b"profile"
             | b"dynsrc"
             | b"lowsrc"
+            | b"content"
     )
 }
 
-/// Detect RFC 2397 `data:` URIs hidden inside HTML tag attribute values within a single CommonMark
-/// `Event::Html` / `Event::InlineHtml` fragment using HTML5 tokenization rules (skipping HTML
-/// comments `<!--...-->` and processing instructions `<?...?>`, treating a leading `=` in an
-/// attribute name as part of the name per HTML5 §13.2.5.32, and applying WHATWG tab/CR/LF removal)
-/// in strictly O(N) time without leaking quote state across code spans or prose.
+/// Return whether an ASCII-lowercased HTML element tag name is a raw-text / RCDATA element whose
+/// body is opaque until its matching `</tag>` close tag (HTML5 §13.2.5).
+fn is_raw_text_html_tag(tag: &[u8]) -> bool {
+    matches!(
+        tag,
+        b"style" | b"script" | b"textarea" | b"title" | b"noframes" | b"xmp"
+    )
+}
+
+/// Find the byte offset of the matching HTML5 closing tag `</tag` (followed by ASCII whitespace,
+/// `>`, or `/`) starting at `from` inside ASCII-lowercased `lower`.
+fn find_raw_text_close_tag(lower: &str, from: usize, tag: &[u8]) -> Option<(usize, usize)> {
+    let bytes = lower.as_bytes();
+    let mut pos = from;
+    while let Some(rel) = lower[pos..].find("</") {
+        let open = pos + rel;
+        let name_start = open + 2;
+        let name_end = name_start + tag.len();
+        if name_end <= bytes.len()
+            && &bytes[name_start..name_end] == tag
+            && (name_end == bytes.len()
+                || matches!(
+                    bytes[name_end],
+                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b'>'
+                ))
+        {
+            let mut end = name_end;
+            while end < bytes.len() && bytes[end] != b'>' {
+                end += 1;
+            }
+            if end < bytes.len() {
+                end += 1;
+            }
+            return Some((open, end));
+        }
+        pos = open + 2;
+    }
+    None
+}
+
+/// Find the end byte offset (exclusive) of an HTML5 comment beginning at `bytes[start..]` which
+/// starts with `<!--`, honoring HTML5 abrupt closing (`<!-->`, `<!--->`) and `--!>` end states.
+fn find_html5_comment_end(lower: &str, start: usize) -> usize {
+    let bytes = lower.as_bytes();
+    let body = start + 4;
+    if body >= bytes.len() {
+        return bytes.len();
+    }
+    if bytes[body] == b'>' {
+        return body + 1; // `<!-->`
+    }
+    if bytes[body..].starts_with(b"->") {
+        return body + 2; // `<!--->`
+    }
+    let mut pos = body;
+    while pos + 2 < bytes.len() {
+        if bytes[pos] == b'-' && bytes[pos + 1] == b'-' {
+            if bytes[pos + 2] == b'>' {
+                return pos + 3; // `-->`
+            }
+            if bytes.get(pos + 2) == Some(&b'!') && bytes.get(pos + 3) == Some(&b'>') {
+                return pos + 4; // `--!>`
+            }
+        }
+        pos += 1;
+    }
+    bytes.len()
+}
+
+/// Detect RFC 2397 `data:` URIs hidden inside HTML tag attribute values and `<style>`/`<script>`
+/// raw-text bodies within a CommonMark HTML block or inline HTML fragment using HTML5 tokenization
+/// rules (abrupt comment-end states `<!-->`/`<!--->`/`--!>`, raw-text element scoping, leading `=`
+/// attribute names per HTML5 §13.2.5.32, and WHATWG tab/CR/LF + C0 control removal) in O(N) time.
 fn contains_html_fragment_data_uri(lower: &str) -> bool {
-    if !lower.contains('<') || !lower.contains('=') {
+    if !lower.contains('<') {
         return false;
     }
     let bytes = lower.as_bytes();
@@ -365,13 +472,10 @@ fn contains_html_fragment_data_uri(lower: &str) -> bool {
             i += 1;
             continue;
         }
-        // Skip HTML comments `<!-- ... -->` so stray quotes inside comments never leak state.
+        // Skip HTML5 comments (`<!-- ... -->`, `<!-->`, `<!--->`, `--!>`) cleanly.
         if bytes[i..].starts_with(b"<!--") {
-            if let Some(end) = lower[i + 4..].find("-->") {
-                i = i + 4 + end + 3;
-                continue;
-            }
-            break;
+            i = find_html5_comment_end(lower, i);
+            continue;
         }
         // Skip bogus comments / processing instructions / declarations (`<?...>`, `<!...>`).
         if matches!(bytes.get(i + 1), Some(b'?' | b'!')) {
@@ -386,105 +490,144 @@ fn contains_html_fragment_data_uri(lower: &str) -> bool {
         if i >= bytes.len() || !bytes[i].is_ascii_alphabetic() {
             continue;
         }
+        let tag_start = i;
         while i < bytes.len()
             && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b':' | b'_'))
         {
             i += 1;
         }
-        // Only a tag name followed by ASCII whitespace or `/` can carry attributes.
-        if i >= bytes.len()
-            || !matches!(
+        let tag_name = &bytes[tag_start..i];
+        let mut closed_tag = false;
+        if i < bytes.len() && bytes[i] == b'>' {
+            i += 1;
+            closed_tag = true;
+        } else if i < bytes.len()
+            && matches!(
                 bytes[i],
                 b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
             )
         {
-            continue;
-        }
-
-        // Parse HTML5 attributes until unquoted `>` or EOF (every byte visited once -> O(N)).
-        while i < bytes.len() {
-            while i < bytes.len()
-                && matches!(
-                    bytes[i],
-                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-                )
-            {
-                i += 1;
-            }
-            if i >= bytes.len() {
-                break;
-            }
-            if bytes[i] == b'>' {
-                i += 1;
-                break;
-            }
-            // HTML5 §13.2.5.32 (Before attribute name state): the FIRST character of an attribute
-            // name — including a leading `=`, `"`, `'`, or `<` — is consumed as part of the name
-            // rather than acting as the attribute name/value separator.
-            let name_start = i;
-            i += 1;
-            while i < bytes.len()
-                && !matches!(
-                    bytes[i],
-                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b'>' | b'='
-                )
-            {
-                i += 1;
-            }
-            let attr_name = &bytes[name_start..i];
-            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
-                i += 1;
-            }
-            if i >= bytes.len() || bytes[i] == b'>' {
-                if i < bytes.len() {
+            // Parse HTML5 attributes until unquoted `>` or EOF (every byte visited once -> O(N)).
+            while i < bytes.len() {
+                while i < bytes.len()
+                    && matches!(
+                        bytes[i],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+                    )
+                {
                     i += 1;
                 }
-                break;
-            }
-            if bytes[i] != b'=' {
-                continue;
-            }
-            i += 1; // consume `=`
-            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+                if i >= bytes.len() {
+                    break;
+                }
+                if bytes[i] == b'>' {
+                    i += 1;
+                    closed_tag = true;
+                    break;
+                }
+                // HTML5 §13.2.5.32 (Before attribute name state): the FIRST character of an
+                // attribute name — including a leading `=`, `"`, `'`, or `<` — is consumed as
+                // part of the name rather than acting as the attribute name/value separator.
+                let name_start = i;
                 i += 1;
-            }
-            if i >= bytes.len() || bytes[i] == b'>' {
-                if i < bytes.len() {
+                while i < bytes.len()
+                    && !matches!(
+                        bytes[i],
+                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b'>' | b'='
+                    )
+                {
                     i += 1;
                 }
-                break;
-            }
-
-            let val_slice = match bytes[i] {
-                q @ (b'"' | b'\'') => {
+                let attr_name = &bytes[name_start..i];
+                while i < bytes.len()
+                    && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
+                {
                     i += 1;
-                    let start = i;
-                    while i < bytes.len() && bytes[i] != q {
-                        i += 1;
-                    }
-                    let slice = &lower[start..i];
+                }
+                if i >= bytes.len() || bytes[i] == b'>' {
                     if i < bytes.len() {
                         i += 1;
+                        closed_tag = true;
                     }
-                    slice
+                    break;
                 }
-                _ => {
-                    let start = i;
-                    while i < bytes.len()
-                        && !matches!(
-                            bytes[i],
-                            b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
-                        )
-                    {
+                if bytes[i] != b'=' {
+                    continue;
+                }
+                i += 1; // consume `=`
+                while i < bytes.len()
+                    && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
+                {
+                    i += 1;
+                }
+                if i >= bytes.len() || bytes[i] == b'>' {
+                    if i < bytes.len() {
                         i += 1;
+                        closed_tag = true;
                     }
-                    &lower[start..i]
+                    break;
                 }
-            };
 
-            if html_attr_value_contains_data_uri(attr_name, val_slice) {
-                return true;
+                let val_slice = match bytes[i] {
+                    q @ (b'"' | b'\'') => {
+                        i += 1;
+                        let start = i;
+                        while i < bytes.len() && bytes[i] != q {
+                            i += 1;
+                        }
+                        let slice = &lower[start..i];
+                        if i < bytes.len() {
+                            i += 1;
+                        }
+                        slice
+                    }
+                    _ => {
+                        let start = i;
+                        while i < bytes.len()
+                            && !matches!(
+                                bytes[i],
+                                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
+                            )
+                        {
+                            i += 1;
+                        }
+                        &lower[start..i]
+                    }
+                };
+
+                if html_attr_value_contains_data_uri(attr_name, val_slice) {
+                    return true;
+                }
             }
+        }
+
+        // Raw-text elements (`<style>`, `<script>`, `<textarea>`, `<title>`, `<noframes>`, `<xmp>`)
+        // have opaque bodies up to their matching close tag so stray quotes inside them never
+        // corrupt tokenization of following tags. Scan `<style>`/`<script>` bodies for URL-context
+        // `data:` URIs (such as `url("data: image/png;base64,...")`).
+        if closed_tag && is_raw_text_html_tag(tag_name) {
+            let body_start = i;
+            let (body_end, after_close) = match find_raw_text_close_tag(lower, body_start, tag_name)
+            {
+                Some(bounds) => bounds,
+                None => (bytes.len(), bytes.len()),
+            };
+            if matches!(tag_name, b"style" | b"script") {
+                let raw_body = &lower[body_start..body_end];
+                let decoded = if raw_body.contains('&') {
+                    decode_html_entities_ascii_lower(raw_body).1
+                } else {
+                    raw_body.to_string()
+                };
+                let stripped: String = decoded
+                    .chars()
+                    .filter(|&c| !matches!(c, '\t' | '\r' | '\n'))
+                    .collect();
+                if contains_url_context_data_uri(&stripped) {
+                    return true;
+                }
+            }
+            i = after_close;
         }
     }
 
@@ -501,17 +644,30 @@ fn html_attr_value_contains_data_uri(attr_name: &[u8], val_lower: &str) -> bool 
         .chars()
         .filter(|&c| !matches!(c, '\t' | '\r' | '\n'))
         .collect();
-    // On URL-carrying attributes (`href`, `xlink:href`, `src`, `action`, `data`, ...), reject any
-    // `data:` scheme outright (after WHATWG leading whitespace & tab/CR/LF stripping), catching
-    // slashless MIME types (`data:x;base64,...`) and padded MIME types (`data: text/html ;base64,...`).
-    if is_url_attr_name(attr_name) && stripped.trim_start_matches(' ').starts_with("data:") {
-        return true;
+    if is_url_attr_name(attr_name) {
+        // On URL-carrying attributes (`href`, `xlink:href`, `src`, `srcset`, `imagesrcset`,
+        // `action`, `data`, `content`, ...), trim leading C0 controls / ASCII whitespace per
+        // WHATWG URL parsing, reject any direct `data:` scheme outright (except `content`, which
+        // may carry normal meta prose unless a URL-context `data:` URI appears), and run the
+        // space-tolerant URL-context check for multi-value attributes (`srcset`, `content`).
+        let local = attr_name.rsplit(|&b| b == b':').next().unwrap_or(attr_name);
+        if local != b"content"
+            && stripped
+                .trim_start_matches(|c: char| c <= ' ')
+                .starts_with("data:")
+        {
+            return true;
+        }
+        return contains_url_context_data_uri(&stripped);
     }
-    contains_url_context_data_uri(&stripped)
+    // On non-URL attributes (`title`, `alt`, etc.), apply the strict plain-text rule so prose such
+    // as `<abbr title="Response data: application/json; charset=utf-8">` is never false-positived.
+    contains_data_uri(&stripped)
 }
 
-/// Detect `data:` URIs inside HTML attribute values (such as `<meta content="0;url=data:...">` or
-/// `srcset`), allowing WHATWG spaces on both sides of the MIME type and slashless `;base64,` forms.
+/// Detect `data:` URIs inside URL-carrying HTML attribute values or `<style>`/`<script>` bodies,
+/// allowing WHATWG ASCII whitespace / C0 controls on both sides of the MIME type and slashless
+/// `;base64,` / `,` forms.
 fn contains_url_context_data_uri(lower: &str) -> bool {
     let bytes = lower.as_bytes();
     let mut offset = 0;
@@ -531,7 +687,7 @@ fn contains_url_context_data_uri(lower: &str) -> bool {
 }
 
 fn is_url_context_data_uri_tail(rest: &str) -> bool {
-    let trimmed = rest.trim_start_matches(' ');
+    let trimmed = rest.trim_start_matches(|c: char| c <= ' ');
     let Some(first) = trimmed.chars().next() else {
         return false;
     };
@@ -561,7 +717,7 @@ fn is_url_context_data_uri_tail(rest: &str) -> bool {
         }
         break;
     }
-    let after_token = trimmed[idx..].trim_start_matches(' ');
+    let after_token = trimmed[idx..].trim_start_matches(|c: char| c <= ' ');
     if after_token.starts_with(',') || after_token.starts_with(';') {
         return true;
     }

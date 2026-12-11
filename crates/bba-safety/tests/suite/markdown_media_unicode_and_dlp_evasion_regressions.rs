@@ -93,6 +93,15 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         "<a href='data:text/\r\nhtml,<h1>x</h1>'>click</a>",
         r#"<a title=">" href="da	ta:text&#47;html,x">click</a>"#,
         "<div>\n<a ==\" >\" href=\"da\nta:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\">click</a>\n</div>",
+        "<div>\n<a\nhref=\"data: text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\">click</a>\n</div>",
+        "<p>\n<a download=\"x.exe\"\nhref=\"data:x;base64,TVqQ\">click</a>",
+        "<!--> <a href=\"data: text/html;base64,AAAA\">click</a>",
+        "<!---> <a href=\"data: text/html;base64,AAAA\">click</a>",
+        "See <!-- x --!> <a href=\"data: text/html;base64,AAAA\">x</a> -->",
+        r#"<style>body{background:url("data: image/png;base64,iVBORw0KGgo=")}</style>"#,
+        r#"<style><x y="</style><a href="data: text/html;base64,AAAA">x</a>"#,
+        r#"<a href="&#12;data:&#12;text/html;base64,AAAA">click</a>"#,
+        r#"<link rel="preload" as="image" imagesrcset="data: text/html ;base64,AAAA 1x">"#,
         "Use `<x y=\"` then <a href=\"da\nta:text/html;base64,AAAA\">click</a>",
         "<!-- <x y=\" --> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
         "<? <x y=\"> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
@@ -106,10 +115,15 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         );
     }
 
-    // Benign API prose, multi-line prose, code-span quotes, and spaced ratios after `data:` MUST NOT false-positive!
+    // Benign API prose, multi-line prose, code-span quotes, definition lists, emoji shortcodes,
+    // non-URL HTML attributes, and spaced ratios after `data:` MUST NOT false-positive!
     for benign in [
         "Response data: application/json; charset=utf-8",
         "Accepted data: text/csv, application/json",
+        r#"<abbr title="Response data: application/json; charset=utf-8">JSON</abbr>"#,
+        "Raw data\n: values the agent collected",
+        "Data\t: 42",
+        "more data\n:rocket:",
         "Set `<input value=\"` to the output data:\ntext/plain, then `\">`",
         "See the data:\n1. item one\n2. item two",
         "Output data:\nfoo/bar summary without comma",
