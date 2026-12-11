@@ -1484,8 +1484,10 @@ impl MlsSession {
                     ));
                 }
                 joined_via_external_commit = true;
-                self.join_via_external_commit(client, ks, opts, passphrase, channel_id, None, None)
-                    .await?
+                self.join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await?
             }
             Err(err) if err.body.code == ErrorCode::NotFound && allow_bootstrap => {
                 match self
@@ -1533,7 +1535,7 @@ impl MlsSession {
                         } else if allow_external_join {
                             joined_via_external_commit = true;
                             self.join_via_external_commit(
-                                client, ks, opts, passphrase, channel_id, None, None,
+                                client, ks, opts, passphrase, channel_id, None, None, None,
                             )
                             .await?
                         } else {

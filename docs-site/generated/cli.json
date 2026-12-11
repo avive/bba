@@ -3452,6 +3452,26 @@
           "env": null,
           "example": "30",
           "description": "Quoted subscription period in days bound with --payment-proof."
+        },
+        {
+          "name": "--amount-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
+        },
+        {
+          "name": "--yes-confirm-pay",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -8264,6 +8284,26 @@
           "env": null,
           "example": "30",
           "description": "Expected subscription billing period in days with --payment-proof."
+        },
+        {
+          "name": "--amount-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
+        },
+        {
+          "name": "--yes-confirm-pay",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [

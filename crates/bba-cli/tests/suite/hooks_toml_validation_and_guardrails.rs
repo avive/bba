@@ -616,6 +616,39 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 hooks_pay.to_string_lossy().as_ref(),
             ],
         ),
+        (
+            "channel join inline opaque with hint",
+            vec![
+                "channel",
+                "join",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--payment-proof",
+                "opaque-test-proof",
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "social stream join inline opaque with hint",
+            vec![
+                "social",
+                "stream",
+                "join",
+                "@alice",
+                "--payment-proof",
+                "opaque-test-proof",
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
     ] {
         let out = run_bba(&dir, &probe_url, &[], &args).await?;
         assert_eq!(
@@ -665,6 +698,39 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "--pay-mode",
                 "pay_to_join",
                 "--proof",
+                large_x402_proof.as_str(),
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "channel join inline conflicting/over-cap proof",
+            vec![
+                "channel",
+                "join",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--payment-proof",
+                large_x402_proof.as_str(),
+                "--amount-cents",
+                "1",
+                "--yes-confirm-pay",
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "social stream join inline conflicting/over-cap proof",
+            vec![
+                "social",
+                "stream",
+                "join",
+                "@alice",
+                "--payment-proof",
                 large_x402_proof.as_str(),
                 "--amount-cents",
                 "1",
@@ -888,6 +954,123 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             String::from_utf8_lossy(&out.stderr)
         );
     }
+
+    // Inline paid `channel join` & `social stream join` MUST enforce `confirm_above_cents`
+    // (45c > 40c without `--yes-confirm-pay`) fail-closed exit 4 before any network I/O, AND
+    // cleanly release pre-dispatch ledger holds when an allowed under-cap payment fails locally
+    // before HTTP dispatch (e.g. missing keystore passphrase).
+    let confirm_needed_proof = serde_json::json!({
+        "x402Version": 2,
+        "accepted": {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "amount": "450000",
+            "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "payTo": "0x1111111111111111111111111111111111111111"
+        },
+        "payload": {
+            "authorization": {
+                "from": "0x2222222222222222222222222222222222222222",
+                "to": "0x1111111111111111111111111111111111111111",
+                "value": "450000",
+                "nonce": "0x1212121212121212121212121212121212121212121212121212121212121212"
+            }
+        }
+    })
+    .to_string();
+    for (label, args) in [
+        (
+            "channel join confirm_above_cents without yes",
+            vec![
+                "channel",
+                "join",
+                "chn_0000000000001",
+                "--pay-mode",
+                "paid_subscription",
+                "--period-days",
+                "30",
+                "--payment-proof",
+                confirm_needed_proof.as_str(),
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+        (
+            "social stream join confirm_above_cents without yes",
+            vec![
+                "social",
+                "stream",
+                "join",
+                "@alice",
+                "--payment-proof",
+                confirm_needed_proof.as_str(),
+                "--hooks-config",
+                hooks_pay.to_string_lossy().as_ref(),
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} must fail closed exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Allowed under-cap inline proof (10c <= 40c) whose local keystore passphrase is missing must
+    // fail locally AND release its pre-dispatch reservation so spend-ledger.json keeps no stuck hold.
+    let small_ok_proof = serde_json::json!({
+        "x402Version": 2,
+        "accepted": {
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "amount": "100000",
+            "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "payTo": "0x1111111111111111111111111111111111111111"
+        },
+        "payload": {
+            "authorization": {
+                "from": "0x2222222222222222222222222222222222222222",
+                "to": "0x1111111111111111111111111111111111111111",
+                "value": "100000",
+                "nonce": "0x3434343434343434343434343434343434343434343434343434343434343434"
+            }
+        }
+    })
+    .to_string();
+    let pre_dispatch_fail = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "join",
+            "chn_0000000000001",
+            "--pay-mode",
+            "pay_to_join",
+            "--payment-proof",
+            small_ok_proof.as_str(),
+            "--hooks-config",
+            hooks_pay.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_ne!(
+        pre_dispatch_fail.status.code(),
+        Some(4),
+        "under-cap inline proof should pass pre_pay and fail on missing passphrase: {}",
+        String::from_utf8_lossy(&pre_dispatch_fail.stderr)
+    );
+    let ledger_after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger_path)?)?;
+    assert!(
+        ledger_after
+            .get("pending")
+            .and_then(|v| v.as_object())
+            .is_none_or(|m| m.is_empty()),
+        "pre-dispatch failure on inline channel join must release spend-ledger hold: {ledger_after}"
+    );
 
     // Group/world-writable spend-ledger.json MUST fail closed exit 4 on Unix.
     #[cfg(unix)]

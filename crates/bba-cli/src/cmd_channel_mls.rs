@@ -266,6 +266,8 @@ pub(crate) async fn cmd_channel_join(
     let mut payment_proof: Option<String> = None;
     let mut pay_mode: Option<ChannelPayMode> = None;
     let mut period_days: Option<u32> = None;
+    let mut amount_cents_override: Option<u64> = None;
+    let mut yes_confirm_pay = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -279,6 +281,8 @@ pub(crate) async fn cmd_channel_join(
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
             Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
             Long("period-days") => period_days = Some(next_parse(parser)?),
+            Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
+            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
@@ -296,7 +300,11 @@ pub(crate) async fn cmd_channel_join(
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let pay_opts = match payment_proof {
-        Some(proof) => {
+        Some(raw_proof) => {
+            let proof = raw_proof.trim().to_string();
+            if proof.is_empty() {
+                return Err(bad_input("--payment-proof must not be empty"));
+            }
             let mode = pay_mode.ok_or_else(|| {
                 bad_input(
                     "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
@@ -317,6 +325,32 @@ pub(crate) async fn cmd_channel_join(
             None
         }
     };
+
+    // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
+    // keystore decryption or HTTP traffic whenever an inline x402 payment proof is supplied.
+    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref pay) =
+        pay_opts
+    {
+        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+            &opts.server_url,
+            &pay.payment_proof,
+            amount_cents_override,
+            false,
+        )?;
+        crate::hooks_runtime::check_pre_pay_guardrail(
+            opts,
+            "channel join",
+            &channel_id,
+            resolved_pay.amount_cents,
+            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+            resolved_pay.pay_to.as_deref().unwrap_or(&channel_id),
+            &resolved_pay.auth_key,
+            yes_confirm_pay,
+        )
+        .await?
+    } else {
+        None
+    });
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -361,6 +395,7 @@ pub(crate) async fn cmd_channel_join(
                         &channel_id,
                         invite_token.as_deref(),
                         pay_opts.as_ref(),
+                        pre_pay_guard.take(),
                     )
                     .await?;
                 (g, "external_commit")
@@ -377,10 +412,12 @@ pub(crate) async fn cmd_channel_join(
                 &channel_id,
                 invite_token.as_deref(),
                 pay_opts.as_ref(),
+                pre_pay_guard.take(),
             )
             .await?;
         (g, "external_commit")
     };
+    drop(pre_pay_guard);
     let out = json!({
         "channel_id": channel_id,
         "mls_epoch": group.epoch().as_u64(),

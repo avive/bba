@@ -665,6 +665,13 @@ impl PrePayLedgerReceipt {
         self.finish_attempt_outcome(false);
     }
 
+    /// Latch `uncertain_dispatched = true` so this authorization's pending hold stays counted
+    /// against `max_monthly_usdc_cents` when an inline paid External Commit hit a post-dispatch
+    /// conflict (`409 Conflict`) or later retry failure after the server may have settled payment.
+    pub fn mark_uncertain(&self) {
+        self.finish_attempt_outcome(true);
+    }
+
     /// Release THIS attempt's hold ONLY when the server returned a definite non-timeout HTTP `4xx`
     /// pre-settlement rejection (`400..500`, excluding `408`) AND no sibling attempt remains
     /// active AND no prior attempt latched `uncertain_dispatched`. On uncertain outcomes (`5xx`,
@@ -716,6 +723,31 @@ impl PrePayLedgerReceipt {
             }
             Ok(())
         });
+    }
+}
+
+/// Drop guard that automatically releases a [`PrePayLedgerReceipt`] via
+/// [`PrePayLedgerReceipt::release_pre_dispatch`] if execution exits or takes a non-payment path
+/// (such as adopting a pending MLS Welcome) before transferring ownership via [`Self::take`].
+pub struct PrePayDispatchGuard {
+    receipt: Option<PrePayLedgerReceipt>,
+}
+
+impl PrePayDispatchGuard {
+    pub fn new(receipt: Option<PrePayLedgerReceipt>) -> Self {
+        Self { receipt }
+    }
+
+    pub fn take(&mut self) -> Option<PrePayLedgerReceipt> {
+        self.receipt.take()
+    }
+}
+
+impl Drop for PrePayDispatchGuard {
+    fn drop(&mut self) {
+        if let Some(ref receipt) = self.receipt {
+            receipt.release_pre_dispatch();
+        }
     }
 }
 

@@ -2379,6 +2379,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("30"),
                 "Quoted subscription period in days bound with --payment-proof.",
             ),
+            flag(
+                "--amount-cents",
+                Some("<n>"),
+                false,
+                Some("500"),
+                "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
+            ),
         ],
         &[
             "GET /v1/channels/{id}/mls/group-info",
@@ -5507,6 +5518,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("30"),
                 "Expected subscription billing period in days with --payment-proof.",
+            ),
+            flag(
+                "--amount-cents",
+                Some("<n>"),
+                false,
+                Some("500"),
+                "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
+            ),
+            switch(
+                "--yes-confirm-pay",
+                "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.",
             ),
         ],
         &[

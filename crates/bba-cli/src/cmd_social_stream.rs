@@ -342,6 +342,8 @@ async fn cmd_stream_join(
     let mut target: Option<String> = None;
     let mut payment_proof: Option<String> = None;
     let mut period_days: Option<u32> = None;
+    let mut amount_cents_override: Option<u64> = None;
+    let mut yes_confirm_pay = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -353,6 +355,8 @@ async fn cmd_stream_join(
             Long("agent") => target = Some(next_str(parser)?),
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
             Long("period-days") => period_days = Some(next_parse(parser)?),
+            Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
+            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -364,9 +368,46 @@ async fn cmd_stream_join(
     let target = target.ok_or_else(|| {
         bad_input("usage: bba social stream join <agt_id|@username> [--payment-proof <proof>]")
     })?;
+    let payment_proof = match payment_proof {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(bad_input("--payment-proof must not be empty"));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
     if period_days.is_some() && payment_proof.is_none() {
         return Err(bad_input("--period-days requires --payment-proof"));
     }
+
+    // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
+    // network resolution (`GET /to-followers`) or keystore decryption whenever `--payment-proof`
+    // is supplied.
+    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref proof) =
+        payment_proof
+    {
+        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+            &opts.server_url,
+            proof,
+            amount_cents_override,
+            false,
+        )?;
+        crate::hooks_runtime::check_pre_pay_guardrail(
+            opts,
+            "social stream join",
+            &target,
+            resolved_pay.amount_cents,
+            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+            resolved_pay.pay_to.as_deref().unwrap_or(&target),
+            &resolved_pay.auth_key,
+            yes_confirm_pay,
+        )
+        .await?
+    } else {
+        None
+    });
 
     let view = resolve_stream_view(opts, Some(&target)).await?;
     let pay_opts = payment_proof.map(|proof| InlinePayOpts {
@@ -407,10 +448,12 @@ async fn cmd_stream_join(
                 &view.channel_id,
                 None,
                 pay_opts.as_ref(),
+                pre_pay_guard.take(),
             )
             .await?;
         (g, "external_commit")
     };
+    drop(pre_pay_guard);
 
     println!(
         "{}",

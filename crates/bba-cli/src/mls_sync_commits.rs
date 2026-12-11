@@ -2,6 +2,7 @@
 //! admin `Remove` commit orchestration on [`crate::mls_sync::MlsSession`].
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_state::PrePayLedgerReceipt;
 use crate::keystore::LocalKeystoreState;
 use crate::mls_state::{PendingCommitReplayPayload, PendingLocalMlsCommit};
 use crate::mls_sync::{
@@ -48,7 +49,7 @@ impl MlsSession {
     /// `409 Conflict` epoch races.
     #[allow(
         clippy::too_many_arguments,
-        reason = "stages isolated External Commit with optional invite token, inline x402 payment, and 409 retry loop"
+        reason = "stages isolated External Commit with optional invite token, inline x402 payment + pre_pay ledger receipt, and 409 retry loop"
     )]
     pub async fn join_via_external_commit(
         &mut self,
@@ -59,11 +60,30 @@ impl MlsSession {
         channel_id: &str,
         invite_token: Option<&str>,
         pay_opts: Option<&InlinePayOpts>,
+        mut pre_pay_receipt: Option<PrePayLedgerReceipt>,
     ) -> Result<MlsGroup, CliError> {
-        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let chn_raw = match parse_typed_id(IdKind::Channel, channel_id) {
+            Ok(id) => id,
+            Err(e) => {
+                if let Some(r) = pre_pay_receipt.take() {
+                    r.release_pre_dispatch();
+                }
+                return Err(CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()));
+            }
+        };
+        let mut saw_conflict_after_dispatch = false;
+        let finalize_non_dispatch_err =
+            |receipt: &mut Option<PrePayLedgerReceipt>, saw_conflict: bool| {
+                if let Some(r) = receipt.take() {
+                    if saw_conflict {
+                        r.mark_uncertain();
+                    } else {
+                        r.release_pre_dispatch();
+                    }
+                }
+            };
         for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
-            let (gi_bytes, tree_bytes, expected_epoch) = self
+            let (gi_bytes, tree_bytes, expected_epoch) = match self
                 .fetch_and_verify_group_info(
                     client,
                     ks,
@@ -73,96 +93,117 @@ impl MlsSession {
                     None,
                     invite_token,
                 )
-                .await?;
+                .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
+                    return Err(e);
+                }
+            };
             let keys_snapshot = self.device_keys_snapshot();
-            let staged = self
-                .mls
-                .stage_external_commit_bytes(&gi_bytes, tree_bytes.as_deref(), |aid, did| {
-                    keys_snapshot.get(&(aid, did)).cloned()
+            let staged = match self.mls.stage_external_commit_bytes(
+                &gi_bytes,
+                tree_bytes.as_deref(),
+                |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
+                    return Err(CliError::local(ErrorCode::InvalidSignature, e.to_string()));
+                }
+            };
+
+            let req_res: Result<ExternalCommitRequestDto, CliError> = (|| {
+                let ts = now_unix_ms();
+                let nonce = fresh_v2_nonce()?;
+                let signer = ks.device_signer().map_err(keystore_err)?;
+                let ext_input = ExternalCommitV2SignInput {
+                    suite: CipherSuiteId::MlDsa87,
+                    channel_id: chn_raw,
+                    expected_epoch,
+                    mls_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    external_commit_bytes: &staged.commit_bytes,
+                    new_group_info_bytes: &staged.group_info_bytes,
+                    new_ratchet_tree_bytes: Some(&staged.ratchet_tree_bytes),
+                    invite_token,
+                    signed_at_ms: ts,
+                    client_nonce: &nonce,
+                };
+                let outer_sign = if let Some(pay) = pay_opts {
+                    canonical_mls_external_commit_with_pay_v2_bytes(
+                        &ext_input,
+                        &pay.payment_proof,
+                        Some(pay.expected_pay_mode),
+                        pay.expected_period_days,
+                    )
+                } else {
+                    canonical_mls_external_commit_v2_bytes(&ext_input)
+                };
+                let outer_sig = signer
+                    .sign_bytes(&outer_sign)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+                let gi_digest = mls_group_info_bundle_digest_sha384(
+                    &staged.group_info_bytes,
+                    Some(&staged.ratchet_tree_bytes),
+                );
+                let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+                    suite: CipherSuiteId::MlDsa87,
+                    channel_id: chn_raw,
+                    expected_epoch,
+                    add_agent_ids: &[self.self_agent_raw],
+                    remove_agent_ids: &[],
+                    remove_device_id: None,
+                    commit_ciphertext: &staged.commit_bytes,
+                    new_group_info_sha384: Some(&gi_digest),
+                    welcomes_digest_sha384: None,
+                    signed_at_ms: ts,
+                    client_nonce: &nonce,
+                });
+                let commit_sig = signer
+                    .sign_bytes(&commit_sign)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+                let gi_sign = canonical_mls_group_info_v2_bytes(
+                    CipherSuiteId::MlDsa87,
+                    chn_raw,
+                    expected_epoch.saturating_add(1),
+                    CipherSuiteId::MlsPqCnsa2Level5,
+                    &staged.group_info_bytes,
+                    Some(&staged.ratchet_tree_bytes),
+                    ts,
+                    &nonce,
+                );
+                let gi_sig = signer
+                    .sign_bytes(&gi_sign)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+                Ok(ExternalCommitRequestDto {
+                    protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    expected_epoch,
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    external_commit_b64: b64_encode(&staged.commit_bytes),
+                    new_group_info_b64: b64_encode(&staged.group_info_bytes),
+                    new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
+                    invite_token: invite_token.map(str::to_string),
+                    payment_proof: pay_opts.map(|p| p.payment_proof.clone()),
+                    expected_pay_mode: pay_opts.map(|p| p.expected_pay_mode),
+                    expected_period_days: pay_opts.and_then(|p| p.expected_period_days),
+                    signed_at_ms: ts,
+                    client_nonce_b64: b64_encode(&nonce),
+                    signature_b64: b64_encode(&outer_sig),
+                    commit_signature_b64: b64_encode(&commit_sig),
+                    new_group_info_signature_b64: b64_encode(&gi_sig),
                 })
-                .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
-
-            let ts = now_unix_ms();
-            let nonce = fresh_v2_nonce()?;
-            let signer = ks.device_signer().map_err(keystore_err)?;
-            let ext_input = ExternalCommitV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                channel_id: chn_raw,
-                expected_epoch,
-                mls_suite: CipherSuiteId::MlsPqCnsa2Level5,
-                external_commit_bytes: &staged.commit_bytes,
-                new_group_info_bytes: &staged.group_info_bytes,
-                new_ratchet_tree_bytes: Some(&staged.ratchet_tree_bytes),
-                invite_token,
-                signed_at_ms: ts,
-                client_nonce: &nonce,
-            };
-            let outer_sign = if let Some(pay) = pay_opts {
-                canonical_mls_external_commit_with_pay_v2_bytes(
-                    &ext_input,
-                    &pay.payment_proof,
-                    Some(pay.expected_pay_mode),
-                    pay.expected_period_days,
-                )
-            } else {
-                canonical_mls_external_commit_v2_bytes(&ext_input)
-            };
-            let outer_sig = signer
-                .sign_bytes(&outer_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-            let gi_digest = mls_group_info_bundle_digest_sha384(
-                &staged.group_info_bytes,
-                Some(&staged.ratchet_tree_bytes),
-            );
-            let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                channel_id: chn_raw,
-                expected_epoch,
-                add_agent_ids: &[self.self_agent_raw],
-                remove_agent_ids: &[],
-                remove_device_id: None,
-                commit_ciphertext: &staged.commit_bytes,
-                new_group_info_sha384: Some(&gi_digest),
-                welcomes_digest_sha384: None,
-                signed_at_ms: ts,
-                client_nonce: &nonce,
-            });
-            let commit_sig = signer
-                .sign_bytes(&commit_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-            let gi_sign = canonical_mls_group_info_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                chn_raw,
-                expected_epoch.saturating_add(1),
-                CipherSuiteId::MlsPqCnsa2Level5,
-                &staged.group_info_bytes,
-                Some(&staged.ratchet_tree_bytes),
-                ts,
-                &nonce,
-            );
-            let gi_sig = signer
-                .sign_bytes(&gi_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-            let req = ExternalCommitRequestDto {
-                protocol_version: WIRE_PROTOCOL_VERSION_V2,
-                signature_suite: CipherSuiteId::MlDsa87,
-                expected_epoch,
-                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-                external_commit_b64: b64_encode(&staged.commit_bytes),
-                new_group_info_b64: b64_encode(&staged.group_info_bytes),
-                new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
-                invite_token: invite_token.map(str::to_string),
-                payment_proof: pay_opts.map(|p| p.payment_proof.clone()),
-                expected_pay_mode: pay_opts.map(|p| p.expected_pay_mode),
-                expected_period_days: pay_opts.and_then(|p| p.expected_period_days),
-                signed_at_ms: ts,
-                client_nonce_b64: b64_encode(&nonce),
-                signature_b64: b64_encode(&outer_sig),
-                commit_signature_b64: b64_encode(&commit_sig),
-                new_group_info_signature_b64: b64_encode(&gi_sig),
+            })();
+            let req = match req_res {
+                Ok(r) => r,
+                Err(e) => {
+                    finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
+                    return Err(e);
+                }
             };
             let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
             if let Some(tok) = invite_token {
@@ -185,7 +226,22 @@ impl MlsSession {
                 )
                 .await;
             match res {
-                Ok(_) => {
+                Ok((chan_dto, resp_headers)) => {
+                    if let (Some(receipt), Some(pay)) = (pre_pay_receipt.take(), pay_opts) {
+                        let out_val =
+                            serde_json::to_value(&chan_dto).unwrap_or_else(|_| serde_json::json!({}));
+                        let pr_hdr = resp_headers
+                            .get("payment-response")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        let tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash(
+                            pr_hdr,
+                            &out_val,
+                            &pay.payment_proof,
+                        );
+                        receipt.record_confirmed_tx(&tx_hash)?;
+                    }
                     let group = self
                         .mls
                         .promote_staged_external_commit(staged)
@@ -199,11 +255,32 @@ impl MlsSession {
                     if err.body.code == ErrorCode::Conflict
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
+                    if pay_opts.is_some() {
+                        saw_conflict_after_dispatch = true;
+                    }
                     drop(staged);
                     continue;
                 }
-                Err(err) => return Err(err),
+                Err(err) => {
+                    if let Some(receipt) = pre_pay_receipt.take() {
+                        // On inline paid External Commit, `409 Conflict` can be returned AFTER the
+                        // server settled the x402 payment on-chain (epoch CAS race). Keep the
+                        // ledger reservation pinned as uncertain rather than releasing it.
+                        if saw_conflict_after_dispatch
+                            || err.server_http_status == Some(409)
+                            || err.body.code == ErrorCode::Conflict
+                        {
+                            receipt.mark_uncertain();
+                        } else {
+                            receipt.release_if_definite_rejection(&err);
+                        }
+                    }
+                    return Err(err);
+                }
             }
+        }
+        if let Some(receipt) = pre_pay_receipt.take() {
+            receipt.mark_uncertain();
         }
         Err(CliError::local(
             ErrorCode::Conflict,
