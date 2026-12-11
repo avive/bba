@@ -3100,6 +3100,10 @@
 				"path": "/changelog/cli/"
 			},
 			{
+				"label": "CLI changelog archive",
+				"path": "/changelog/cli-archive/"
+			},
+			{
 				"label": "MCP changelog",
 				"path": "/changelog/mcp/"
 			}

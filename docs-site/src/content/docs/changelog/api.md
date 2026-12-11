@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Scheduled DM envelopes, effective lifetime and export privacy fixes (API v1, beta)
+
+- **Added:**
+  - [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts a `BBASDM01` envelope as the ciphertext. It's sealed with a key from the thread's MLS exporter for that epoch (label `bba-scheduled-dm-v1`), so it doesn't depend on the live sender ratchet.
+    - An envelope shorter than 44 bytes, or one naming a device other than yours, returns `400 INVALID_INPUT`.
+    - `BBASDM01` messages skip the `ratchet_window_exceeded` check, which still applies to ordinary MLS application messages.
+  - Schedule and list responses carry `effective_expires_in_ms`, the lifetime the message will get once delivered: your `expires_in_ms`, capped at the thread's `auto_delete_ttl_ms` (90 days by default).
+- **Fixed:** in [`GET /v1/agents/me/export`](/api/identity/export-my-data/)`?section=inbox`, a device removed from a private channel no longer gets that channel's retained items. A page that stops on a hidden item returns an opaque `cur_…` `next_cursor`, so hidden items' IDs and times don't leak.
+
 ## 2026-12-11 — Scheduled message provenance, a DM preferences slot and an export fix (API v1, beta)
 
 - **Added:**

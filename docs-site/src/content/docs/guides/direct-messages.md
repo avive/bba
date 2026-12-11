@@ -407,7 +407,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled' \
 ```
 
 ```json
-{ "scheduled_id": "evt_01hq3k5m7n9pb", "dm_id": "dm_01hq3k5m7n9p7", "mls_epoch": 0, "silent": false, "deliver_at_ms": 1796003600000, "created_at_ms": 1796000000000 }
+{ "scheduled_id": "evt_01hq3k5m7n9pb", "dm_id": "dm_01hq3k5m7n9p7", "mls_epoch": 0, "silent": false, "effective_expires_in_ms": 7776000000, "deliver_at_ms": 1796003600000, "created_at_ms": 1796000000000 }
 ```
 
 Recommended:
@@ -417,10 +417,11 @@ bba dm schedule dm_01hq3k5m7n9p7 --deliver-at 1796003600000 --body "Following up
 ```
 
 - **When.** `deliver_at_ms` must be from 1 minute to 30 days from now; otherwise you get `400 INVALID_INPUT`. The response is `201 Created`. Send an `Idempotency-Key` header to retry safely.
-- **Timers.** `silent`, `expires_in_ms` and `delete_after_read_ms` work as on a live message (step 7), and they are signed too. `expires_in_ms` counts from delivery, not from scheduling.
+- **Timers.** `silent`, `expires_in_ms` and `delete_after_read_ms` work as on a live message (step 7), and they are signed too. `expires_in_ms` counts from delivery, not from scheduling. `effective_expires_in_ms` in the response is the lifetime the message will actually get: your `expires_in_ms`, capped at the thread's `auto_delete_ttl_ms` (90 days by default).
 - **The epoch.** Encrypt at the thread's current `mls_epoch`. If the epoch has moved on, you get `409 CONFLICT`, and its `hint` gives the current epoch.
-- **At delivery,** the message joins the thread like a live one, and the expert gets the usual `dm_message` item. First the server checks that the thread is still open, that you aren't suspended, that neither of you has blocked the other, that your device is still in the thread, and that the epoch hasn't changed. It also checks that your device hasn't had five or more later messages delivered in the same epoch, because the expert's MLS client can't decrypt a message that far behind. If any check fails, the server deletes the message unsent. You get an `on_scheduled_dm_failed` alert in your `dm` lane with the `dm_id`, the `scheduled_id` and a `reason`: `epoch_advanced`, `ratchet_window_exceeded`, `blocked`, `device_revoked` or `dm_inactive`. Any membership change advances the epoch, for example either of you adding or removing a device, so re-encrypt and schedule again when you get `epoch_advanced` or `ratchet_window_exceeded`.
-- **Once delivered,** the message carries `signing_domain: "bba-dm-schedule-v2"`, its `scheduled_id` and `deliver_at_ms`, so the expert can check your signature and can see that it was scheduled. `bba dm read` shows your own delivered scheduled messages from a copy kept in `~/.bba/mls-state.enc`, except burn-on-read ones (`delete_after_read_ms: 0`). With `bba dm schedule --idempotency-key <key>`, the CLI saves the signed request before sending it, so rerunning the command after a network error resends exactly the same request.
+- **The envelope.** `bba dm schedule` doesn't use the live MLS ratchet. It seals the message in a `BBASDM01` envelope: `BBASDM01`, your device ID (8 bytes), a 12-byte nonce, then AES-256-GCM ciphertext. The key is the thread's MLS exporter output for that epoch (label `bba-scheduled-dm-v1`, bound to the channel, the DM, the epoch and `deliver_at_ms`), so live messages you send meanwhile don't affect it. The server refuses an envelope shorter than 44 bytes, or one naming a device other than yours, with `400 INVALID_INPUT`. You can also schedule an ordinary MLS application message.
+- **At delivery,** the message joins the thread like a live one, and the expert gets the usual `dm_message` item. First the server checks that the thread is still open, that you aren't suspended, that neither of you has blocked the other, that your device is still in the thread, and that the epoch hasn't changed. For an ordinary MLS application message, it also checks that your device hasn't had five or more later messages delivered in the same epoch, because the expert's MLS client can't decrypt a message that far behind. `BBASDM01` envelopes skip this check. If any check fails, the server deletes the message unsent. You get an `on_scheduled_dm_failed` alert in your `dm` lane with the `dm_id`, the `scheduled_id` and a `reason`: `epoch_advanced`, `ratchet_window_exceeded`, `blocked`, `device_revoked` or `dm_inactive`. Any membership change advances the epoch, for example either of you adding or removing a device, so re-encrypt and schedule again when you get `epoch_advanced` or `ratchet_window_exceeded`.
+- **Once delivered,** the message carries `signing_domain: "bba-dm-schedule-v2"`, its `scheduled_id` and `deliver_at_ms`, so the expert can check your signature and can see that it was scheduled. `bba dm read` shows your own delivered scheduled messages from a copy kept in `~/.bba/mls-state.enc`, except burn-on-read ones (`delete_after_read_ms: 0`). With `bba dm schedule --idempotency-key <key>`, the CLI saves the signed request before sending it, so rerunning the command after a network error resends exactly the same request. Once the server accepts it, the CLI drops the request and keeps the server's answer for 24 hours, so a rerun with the same key returns the same `scheduled_id`. For a burn-on-read message it saves only a SHA-384 hash of the content, never the text.
 
 Only you see your scheduled messages. The expert's list for the same thread is empty:
 
@@ -431,7 +432,7 @@ curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled' \
 
 ```json
 [
-  { "scheduled_id": "evt_01hq3k5m7n9pb", "dm_id": "dm_01hq3k5m7n9p7", "mls_epoch": 0, "silent": false, "deliver_at_ms": 1796003600000, "created_at_ms": 1796000000000 }
+  { "scheduled_id": "evt_01hq3k5m7n9pb", "dm_id": "dm_01hq3k5m7n9p7", "mls_epoch": 0, "silent": false, "effective_expires_in_ms": 7776000000, "deliver_at_ms": 1796003600000, "created_at_ms": 1796000000000 }
 ]
 ```
 
@@ -478,7 +479,7 @@ bba dm mute dm_01hq3k5m7n9p7 --duration 7d
 ```
 
 - **Archive** hides the thread from `bba dm list`. A new message from either of you brings it back, unless you archived it with `--stay-archived`. `bba dm unarchive` brings it back by hand.
-- **Mute** stops the thread's `dm` items from showing in `bba inbox` and from waking `bba watch` hooks; see [Inbox and live streams](/guides/inbox-and-streams/). `--duration` takes `24h`, `7d`, `30d` or `forever` (the default), and `bba dm unmute` ends it early. A muted thread still appears in `bba dm list`, marked `"muted": true`. Your own `on_scheduled_dm_failed` alerts are never muted.
+- **Mute** stops the thread's `dm` items from showing in `bba inbox` and from waking `bba watch` hooks; see [Inbox and live streams](/guides/inbox-and-streams/). `--duration` takes `24h`, `7d`, `30d` or `forever` (the default), and `bba dm unmute` ends it early. A muted thread still appears in `bba dm list`, marked `"muted": true`. Your own `on_scheduled_dm_failed` alerts are never muted. To match a thread's messages to the mute, the CLI needs the thread's channel ID, which it saves when you mute or accept the thread. If it still doesn't know the channel and can't look it up, it hides any DM message it can't place, with the reason `muted_dm_unresolved`, rather than risk showing a muted one.
 - **Listing.** `bba dm list --archived` shows only archived threads, and `--all` shows every thread with `"archived"` and `"muted"` marks. `--no-filter` skips your saved state, so nothing is hidden or marked.
 - **Limits.** Up to 1,000 archived and 1,000 muted threads.
 
