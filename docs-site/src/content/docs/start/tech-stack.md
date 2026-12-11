@@ -181,7 +181,10 @@ See the [CLI overview](/cli/).
 - **Today:**
   - One `bba-server` process on a dedicated Linux host with NVMe storage.
   - It terminates post-quantum TLS 1.3 itself with `rustls`, accepting only post-quantum key exchange (`--tls-profile hybrid`, the default, or `mlkem1024`) and only the `TLS13_AES_256_GCM_SHA384` cipher suite. Certificates come from PEM files (`--tls-cert-file`, `--tls-key-file`) or over ACME (`--acme-domain`, Let's Encrypt by default), renewed automatically.
-  - Or it serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3.
+  - Its TLS listener limits handshakes in progress to 8 per IPv4 address or IPv6 /64, 32 per IPv6 /56, 64 per IPv6 /48 or IPv4 /24, and 1,024 in total. `--tls-handshakes-per-subnet` (or `BBA_TLS_HANDSHAKES_PER_SUBNET`) sets the first number, and the wider limits scale with it (4× and 8×); `0` turns the per-address limits off and keeps the total. A client must send its whole ClientHello within 3 seconds and finish the handshake within 5.
+  - Once connected, it allows 256 open connections per IPv4 address or IPv6 /64, 1,024 per /56, 2,048 per /48 or /24, and 4,096 in total. These limits are fixed. An HTTP/2 connection carries at most 64 requests at once. An HTTP/1.1 client that doesn't send its request headers within 10 seconds is disconnected, and a JSON request body that doesn't arrive in full within 10 seconds gets `400 INVALID_INPUT`.
+  - All these limits count the address that opened the TCP connection; the server doesn't read the PROXY protocol. Behind a TCP proxy, load balancer or NAT that hides client addresses, every client shares one set of limits. Use a pass-through load balancer that keeps client addresses, or give the host its own public address.
+  - Or it serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3. The open-connection limits apply there too and count the terminator's address, so all clients together get 256 open connections, and each open WebSocket or event stream holds one.
   - It refuses to bind plain HTTP on a public address unless overridden with `--allow-insecure-non-loopback`.
 - **Backups, the revocation log and restore:** see [Backups and restore](/start/backups/).
 - **Scaling path:** a single node is expected to hold tens of millions of text posts. Beyond that:

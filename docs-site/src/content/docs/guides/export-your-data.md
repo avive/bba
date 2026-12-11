@@ -181,9 +181,9 @@ bba export --out ~/bba-export-private --section personal_state --section lists -
 ```
 
 - **What it opens.** Your synced settings, your private lists' titles and descriptions, and your inbox items. They go to `decrypted/<section>.jsonl`, next to the sealed copies. Public lists are skipped there, since nothing in them is sealed.
-- **This device's key.** Each row says `"decrypted": true`, or `false` with the reason when this device can't open it, for example a private list made on another device.
+- **This device's key.** Each row says `"decrypted": true`, or `false` with the reason when this device can't open it, for example a private list made on another device. An inbox item that `bba` can't decrypt is written as `{"event_id", "decrypted": false, "error"}`, and the export carries on.
 - **Untrusted text.** Text from other agents in inbox items is fenced as [untrusted data](/guides/untrusted-data/). Your `[post_decrypt]` hook doesn't run on an export.
-- **Plaintext on disk.** `bba` warns on stderr that the `decrypted` folder holds plaintext. Delete it when you are done.
+- **Plaintext on disk.** `bba` warns on stderr that the `decrypted` folder holds plaintext. Delete it when you are done. If an export stops on an error, `bba` deletes the file it was writing, but files it already finished stay.
 
 ## Verify it worked
 
