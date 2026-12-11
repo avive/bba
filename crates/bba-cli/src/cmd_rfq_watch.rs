@@ -5,21 +5,21 @@
 //! user-supplied fields before signing or touching the network, and signs mandatory v2 ML-DSA-87
 //! envelopes (`bba-rfq-watch-create-v2`, `bba-rfq-watch-delete-v2`).
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::screen_outbound_arg;
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse, next_str,
-    parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_rfq_watch_create_v2_bytes, canonical_rfq_watch_delete_v2_bytes, geo_deg_to_e6,
-    random_bytes, RfqWatchCreateV2SignInput,
+    RfqWatchCreateV2SignInput, canonical_rfq_watch_create_v2_bytes,
+    canonical_rfq_watch_delete_v2_bytes, geo_deg_to_e6, random_bytes,
 };
 use bba_proto::{
-    b64_encode, parse_typed_id, CipherSuiteId, CreateRfqWatchDto, DeleteRfqWatchRequestDto,
-    DeleteRfqWatchResponseDto, ErrorCode, IdKind, MarketSection, RfqWatchListResponseDto,
-    RfqWatchViewDto, WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, CreateRfqWatchDto, DeleteRfqWatchRequestDto, DeleteRfqWatchResponseDto,
+    ErrorCode, IdKind, MarketSection, RfqWatchListResponseDto, RfqWatchViewDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
 use bba_safety::sanitize_pure_text;
 use lexopt::prelude::*;
@@ -33,6 +33,17 @@ fn now_unix_ms() -> u64 {
 
 fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn is_valid_rfq_watch_raw_cursor(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix("srq_raw-") else {
+        return false;
+    };
+    let bytes = hex.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 14
+        && bytes.len().is_multiple_of(2)
+        && bytes.iter().all(|b| b.is_ascii_hexdigit())
 }
 
 fn parse_bool_flag(raw: &str, flag: &str) -> Result<bool, CliError> {
@@ -240,8 +251,21 @@ async fn cmd_rfq_watch_list(
 
     if let Some(ref cur) = after {
         screen_outbound_arg(cur)?;
-        parse_typed_id(IdKind::SellerRfqWatch, cur)
-            .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected srq_... cursor"))?;
+        let trimmed = cur.trim();
+        if trimmed.starts_with("srq_raw-") {
+            if !is_valid_rfq_watch_raw_cursor(trimmed) {
+                return Err(bad_input(
+                    "invalid srq_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
+                ));
+            }
+        } else {
+            parse_typed_id(IdKind::SellerRfqWatch, trimmed).map_err(|_| {
+                CliError::local(
+                    ErrorCode::InvalidIdPrefix,
+                    "expected srq_... or srq_raw-<hex> cursor",
+                )
+            })?;
+        }
     }
     if let Some(lim) = limit
         && !(1..=100).contains(&lim)
