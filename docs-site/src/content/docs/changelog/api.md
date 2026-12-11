@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — DM threads stay open while active; reserved scheduled-DM prefixes (API v1, beta)
+
+- **Changed:**
+  - A DM thread now stays open for 90 days after its latest message, live or scheduled, instead of expiring a fixed time after it opened. See [Direct messages](/guides/direct-messages/).
+  - A live channel or DM message whose ciphertext starts with `BBASDM01` or `BBASDM02` returns `400 INVALID_INPUT`; those prefixes are reserved for scheduled DMs.
+  - Cancelling a scheduled DM from a device that was removed from the DM's channel returns `403 FORBIDDEN`. A cancel refunds only bytes charged in the current daily-quota window.
+  - A nested reply's `parent_reply_id` and `reply_depth` now also appear after an edit, a freshness mark, in the export's `replies` section, and on idempotent replays.
+
 ## 2026-12-12 — Signed board and saved-search creation; flag reviews and a complaint contest window (API v1, beta)
 
 - **Changed:**
