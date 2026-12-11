@@ -230,6 +230,49 @@ where
     )
 }
 
+/// Enforce BBA's strict RFC 9420 commit proposal allowlist so neither a co-admin nor a 1:1 DM
+/// peer can poison a group with `GroupContextExtensions` (`RequiredCapabilities`), `PreSharedKey`,
+/// `ReInit`, `SelfRemove`, or custom proposals that would permanently brick future evictions,
+/// revoked-device removals, or PCS key rotations.
+fn validate_allowed_commit_proposals(
+    sender: &Sender,
+    staged: &StagedCommit,
+) -> Result<(), CryptoError> {
+    match sender {
+        Sender::Member(_) => {
+            for queued in staged.queued_proposals() {
+                match queued.proposal() {
+                    Proposal::Add(_) | Proposal::Update(_) | Proposal::Remove(_) => {}
+                    other => {
+                        return Err(CryptoError::Mls(format!(
+                            "disallowed proposal type {:?} in BBA member MLS commit",
+                            other.proposal_type()
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
+        Sender::NewMemberCommit => {
+            for queued in staged.queued_proposals() {
+                match queued.proposal() {
+                    Proposal::ExternalInit(_) | Proposal::Remove(_) => {}
+                    other => {
+                        return Err(CryptoError::Mls(format!(
+                            "disallowed proposal type {:?} in BBA External Commit",
+                            other.proposal_type()
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        }
+        other => Err(CryptoError::Mls(format!(
+            "unexpected MLS commit sender kind: {other:?}"
+        ))),
+    }
+}
+
 fn verify_member_leaf_with_resolver<F>(
     credential: &Credential,
     signature_key: &[u8],
@@ -686,6 +729,11 @@ impl MlsAgentClient {
         }
 
         let welcome_ctx = staged.group_context();
+        if welcome_ctx.extensions().iter().next().is_some() {
+            return Err(CryptoError::Mls(
+                "Welcome GroupContext extensions are forbidden in BBA PQ-MLS groups".into(),
+            ));
+        }
         let gid_obj = welcome_ctx.group_id().clone();
         let gid = gid_obj.as_slice().to_vec();
         let welcome_epoch = welcome_ctx.epoch();
@@ -861,6 +909,18 @@ impl MlsAgentClient {
             .map_err(|e| {
                 CryptoError::Mls(format!("external_commit_builder finalize failed: {e:?}"))
             })?;
+        if group
+            .public_group()
+            .group_context()
+            .extensions()
+            .iter()
+            .next()
+            .is_some()
+        {
+            return Err(CryptoError::Mls(
+                "External Commit GroupContext extensions are forbidden in BBA PQ-MLS groups".into(),
+            ));
+        }
         for member in group.members() {
             verify_member_leaf_with_resolver(
                 &member.credential,
@@ -997,11 +1057,7 @@ impl MlsAgentClient {
         let sender = processed.sender().clone();
         match processed.into_content() {
             ProcessedMessageContent::StagedCommitMessage(staged) => {
-                if staged.psk_proposals().next().is_some() || staged.reinit_proposal().is_some() {
-                    return Err(CryptoError::Mls(
-                        "unexpected PSK or ReInit proposal in BBA MLS commit".into(),
-                    ));
-                }
+                validate_allowed_commit_proposals(&sender, &staged)?;
                 match &sender {
                     Sender::Member(leaf_idx) => {
                         let sender_leaf =
@@ -1214,8 +1270,10 @@ impl MlsAgentClient {
         let processed = group
             .process_message(prov, proto)
             .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
+        let sender = processed.sender().clone();
         match processed.into_content() {
             ProcessedMessageContent::StagedCommitMessage(staged) => {
+                validate_allowed_commit_proposals(&sender, &staged)?;
                 for add in staged.add_proposals() {
                     let leaf = add.add_proposal().key_package().leaf_node();
                     verify_member_leaf_with_resolver(

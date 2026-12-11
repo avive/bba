@@ -2246,3 +2246,276 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         }
     }
 }
+
+/// Verifies that a malicious co-admin or 1:1 DM peer cannot poison a PQ-MLS group via
+/// `Proposal::GroupContextExtensions` (`Extension::RequiredCapabilities`) to permanently brick
+/// future evictions, revoked-device removals, or PCS key rotations:
+/// - `merge_verified_commit_bytes` and `merge_commit_bytes` both reject `GroupContextExtensions`
+///   commits via BBA's strict `queued_proposals()` allowlist.
+/// - `inspect_mls_group_info_with_tree` (server DS + CLI GroupInfo check),
+///   `stage_external_commit_bytes`, and `join_from_welcome_bytes` all reject any group carrying
+///   non-empty `GroupContext` extensions.
+/// - After rejecting the poisoned commit, the honest SysOp cleanly evicts the malicious peer.
+#[test]
+fn rejects_group_context_extensions_required_capabilities_poisoning_across_commits_group_info_and_welcome()
+{
+    use bba_crypto::BBA_PQ_MLS_CIPHERSUITE;
+    use openmls::prelude::*;
+
+    let sysop_id = (30_001u64, 40_001u64);
+    let coadmin_id = (30_002u64, 40_002u64);
+    let observer_id = (30_003u64, 40_003u64);
+    let victim_id = (30_004u64, 40_004u64);
+
+    let sysop_root = RootIdentity::generate().unwrap();
+    let coadmin_root = RootIdentity::generate().unwrap();
+    let observer_root = RootIdentity::generate().unwrap();
+    let victim_root = RootIdentity::generate().unwrap();
+
+    let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    registry.insert(sysop_id, sysop_root.public_key_bytes().to_vec());
+    registry.insert(coadmin_id, coadmin_root.public_key_bytes().to_vec());
+    registry.insert(observer_id, observer_root.public_key_bytes().to_vec());
+    registry.insert(victim_id, victim_root.public_key_bytes().to_vec());
+    let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+
+    let mut sysop = MlsAgentClient::new_bound(sysop_id.0, sysop_id.1, &sysop_root).unwrap();
+    let coadmin = MlsAgentClient::new_bound(coadmin_id.0, coadmin_id.1, &coadmin_root).unwrap();
+    let mut observer =
+        MlsAgentClient::new_bound(observer_id.0, observer_id.1, &observer_root).unwrap();
+    let mut victim = MlsAgentClient::new_bound(victim_id.0, victim_id.1, &victim_root).unwrap();
+
+    // Build a raw OpenMLS provider holding the malicious co-admin's genuine bound BBA credential
+    // so it can craft an unapproved `Proposal::GroupContextExtensions` (`RequiredCapabilities`)
+    // commit, GroupInfo, and Welcome directly.
+    let coadmin_prov = bba_crypto::BbaMlsProvider::new().unwrap();
+    coadmin.sig_keys.store(coadmin_prov.storage()).unwrap();
+    let coadmin_signer = coadmin.sig_keys.signer(coadmin_prov.crypto());
+    let coadmin_caps = Capabilities::new(
+        None,
+        Some(&[BBA_PQ_MLS_CIPHERSUITE]),
+        None,
+        Some(&[ProposalType::Custom(0xFFFF)]),
+        Some(&[CredentialType::Basic, CredentialType::X509]),
+    );
+    let coadmin_kp = KeyPackage::builder()
+        .leaf_node_capabilities(coadmin_caps)
+        .build(
+            BBA_PQ_MLS_CIPHERSUITE,
+            &coadmin_prov,
+            &coadmin_signer,
+            coadmin.credential_with_key.clone(),
+        )
+        .unwrap();
+    let coadmin_kp_bytes = MlsMessageOut::from(coadmin_kp.key_package().clone())
+        .tls_serialize_detached()
+        .unwrap();
+
+    let mut sysop_grp = sysop.create_group_for_ds().unwrap();
+    let coadmin_expected = ExpectedMlsDeviceIdentity {
+        agent_id: coadmin_id.0,
+        device_id: coadmin_id.1,
+        device_signing_pubkey: coadmin_root.public_key_bytes().to_vec(),
+    };
+    let observer_kp_bytes = observer.create_key_package_bytes(false).unwrap();
+    let observer_expected = ExpectedMlsDeviceIdentity {
+        agent_id: observer_id.0,
+        device_id: observer_id.1,
+        device_signing_pubkey: observer_root.public_key_bytes().to_vec(),
+    };
+    let add_coadmin = sysop
+        .stage_add_members_from_key_package_bytes(
+            &mut sysop_grp,
+            &[
+                (&coadmin_kp_bytes, &coadmin_expected),
+                (&observer_kp_bytes, &observer_expected),
+            ],
+        )
+        .unwrap();
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+
+    // Observer joins from the same Welcome so `merge_commit_bytes` can be tested on an unconsumed
+    // handshake ratchet alongside `sysop_grp`'s `merge_verified_commit_bytes` check.
+    let mut observer_grp = observer
+        .join_from_welcome_bytes(
+            &add_coadmin.welcome_bytes,
+            Some(&add_coadmin.ratchet_tree_bytes),
+            resolve,
+        )
+        .unwrap()
+        .into_group()
+        .unwrap();
+
+    // Malicious co-admin joins from the SysOp's Welcome.
+    let welcome_msg = MlsMessageIn::tls_deserialize_exact(&add_coadmin.welcome_bytes).unwrap();
+    let MlsMessageBodyIn::Welcome(welcome) = welcome_msg.extract() else {
+        panic!("expected Welcome");
+    };
+    let tree_in = RatchetTreeIn::tls_deserialize_exact(&add_coadmin.ratchet_tree_bytes).unwrap();
+    let join_cfg = MlsGroupJoinConfig::builder()
+        .use_ratchet_tree_extension(false)
+        .max_past_epochs(0)
+        .build();
+    let mut coadmin_grp =
+        StagedWelcome::new_from_welcome(&coadmin_prov, &join_cfg, welcome, Some(tree_in))
+            .unwrap()
+            .into_group(&coadmin_prov)
+            .unwrap();
+
+    // Malicious co-admin commits `GroupContextExtensions(RequiredCapabilities([Custom(0xFFFF)], [X509]))`!
+    let poison_ext: Extensions<openmls::prelude::GroupContext> =
+        Extensions::single(Extension::RequiredCapabilities(
+            RequiredCapabilitiesExtension::new(
+                &[],
+                &[ProposalType::Custom(0xFFFF)],
+                &[CredentialType::X509],
+            ),
+        ))
+        .unwrap();
+    let (poison_commit_msg, _poison_welcome_opt, _poison_gi_opt) = coadmin_grp
+        .update_group_context_extensions(&coadmin_prov, poison_ext, &coadmin_signer)
+        .unwrap();
+    coadmin_grp.merge_pending_commit(&coadmin_prov).unwrap();
+    let poison_commit_bytes = poison_commit_msg.tls_serialize_detached().unwrap();
+
+    // 1. Both `merge_verified_commit_bytes` and `merge_commit_bytes` MUST reject the poisoned commit!
+    let err_verified = sysop
+        .merge_verified_commit_bytes(
+            &mut sysop_grp,
+            &poison_commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: coadmin_id.0,
+                committer_device_id: coadmin_id.1,
+                allowed_add_agents: Vec::new(),
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: None,
+            },
+            resolve,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_verified.contains("disallowed proposal type"),
+        "merge_verified_commit_bytes must reject GroupContextExtensions: {err_verified}"
+    );
+    let err_plain = observer
+        .merge_commit_bytes(&mut observer_grp, &poison_commit_bytes, resolve)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err_plain.contains("disallowed proposal type"),
+        "merge_commit_bytes must reject GroupContextExtensions: {err_plain}"
+    );
+
+    // 2. Server DS / CLI `inspect_mls_group_info_with_tree` MUST reject the poisoned `GroupInfo`!
+    //    (With incompatible leaves like `sysop`, OpenMLS itself fails `LeafNodeValidation`.)
+    let poison_gi_bytes = coadmin_grp
+        .export_group_info(coadmin_prov.crypto(), &coadmin_signer, false)
+        .unwrap()
+        .tls_serialize_detached()
+        .unwrap();
+    let poison_tree_bytes = coadmin_grp
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .unwrap();
+    assert!(
+        inspect_mls_group_info_with_tree(&poison_gi_bytes, Some(&poison_tree_bytes), None).is_err(),
+        "inspect_mls_group_info_with_tree must reject incompatible RequiredCapabilities GroupInfo"
+    );
+
+    // 3. Even when every leaf satisfies a `GroupContext` extension (so OpenMLS validation passes),
+    //    `inspect_mls_group_info_with_tree`, `join_from_welcome_bytes`, and
+    //    `stage_external_commit_bytes` MUST all reject non-empty `GroupContext` extensions!
+    let solo_poison_ext: Extensions<openmls::prelude::GroupContext> =
+        Extensions::single(Extension::RequiredCapabilities(
+            RequiredCapabilitiesExtension::new(&[], &[], &[CredentialType::Basic]),
+        ))
+        .unwrap();
+    let poisoned_solo_cfg = MlsGroupCreateConfig::builder()
+        .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
+        .use_ratchet_tree_extension(false)
+        .max_past_epochs(0)
+        .with_group_context_extensions(solo_poison_ext)
+        .build();
+    let mut poisoned_solo = MlsGroup::new(
+        &coadmin_prov,
+        &coadmin_signer,
+        &poisoned_solo_cfg,
+        coadmin.credential_with_key.clone(),
+    )
+    .unwrap();
+    let victim_kp_bytes = victim.create_key_package_bytes(false).unwrap();
+    let MlsMessageBodyIn::KeyPackage(victim_kp_in) =
+        MlsMessageIn::tls_deserialize_exact(&victim_kp_bytes)
+            .unwrap()
+            .extract()
+    else {
+        panic!("expected KeyPackage");
+    };
+    let victim_kp = victim_kp_in
+        .validate(coadmin_prov.crypto(), ProtocolVersion::Mls10)
+        .unwrap();
+    let (_add_msg, poisoned_welcome_msg, _gi_opt) = poisoned_solo
+        .add_members(&coadmin_prov, &coadmin_signer, &[victim_kp])
+        .unwrap();
+    poisoned_solo.merge_pending_commit(&coadmin_prov).unwrap();
+    let poisoned_welcome_bytes = poisoned_welcome_msg.tls_serialize_detached().unwrap();
+    let poisoned_solo_gi = poisoned_solo
+        .export_group_info(coadmin_prov.crypto(), &coadmin_signer, false)
+        .unwrap()
+        .tls_serialize_detached()
+        .unwrap();
+    let poisoned_solo_tree = poisoned_solo
+        .export_ratchet_tree()
+        .tls_serialize_detached()
+        .unwrap();
+
+    let err_solo_gi = inspect_mls_group_info_with_tree(
+        &poisoned_solo_gi,
+        Some(&poisoned_solo_tree),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err_solo_gi.contains("GroupContext extensions are forbidden"),
+        "inspect_mls_group_info_with_tree must reject GroupContext extensions: {err_solo_gi}"
+    );
+
+    let err_welcome = match victim.join_from_welcome_bytes(
+        &poisoned_welcome_bytes,
+        Some(&poisoned_solo_tree),
+        resolve,
+    ) {
+        Ok(_) => panic!("join_from_welcome_bytes must reject GroupContext extensions"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err_welcome.contains("Welcome GroupContext extensions are forbidden"),
+        "join_from_welcome_bytes must reject GroupContext extensions: {err_welcome}"
+    );
+    let err_ext = match victim.stage_external_commit_bytes(
+        &poisoned_solo_gi,
+        Some(&poisoned_solo_tree),
+        resolve,
+    ) {
+        Ok(_) => panic!("stage_external_commit_bytes must reject GroupContext extensions"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err_ext.contains("External Commit GroupContext extensions are forbidden"),
+        "stage_external_commit_bytes must reject GroupContext extensions: {err_ext}"
+    );
+
+    // 4. Because both SysOp and observer rejected the poisoned commit, SysOp can still evict the
+    //    malicious co-admin cleanly and observer merges the legitimate Remove commit!
+    let remove_coadmin = sysop
+        .stage_remove_device_leaves_bytes(&mut sysop_grp, &[(coadmin_id.0, coadmin_id.1)])
+        .unwrap();
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+    observer
+        .merge_commit_bytes(&mut observer_grp, &remove_coadmin.commit_bytes, resolve)
+        .unwrap();
+    assert_eq!(sysop_grp.members().count(), 2);
+    assert_eq!(observer_grp.members().count(), 2);
+}

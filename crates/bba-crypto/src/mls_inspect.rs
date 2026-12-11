@@ -1064,6 +1064,17 @@ fn load_verified_public_group(
             "GroupInfo / RatchetTree cryptographic verification failed: {e:?}"
         ))
     })?;
+    if public_group
+        .group_context()
+        .extensions()
+        .iter()
+        .next()
+        .is_some()
+    {
+        return Err(CryptoError::Mls(
+            "GroupContext extensions are forbidden in BBA PQ-MLS groups".into(),
+        ));
+    }
     let external_pub = group_info
         .extensions()
         .external_pub()
