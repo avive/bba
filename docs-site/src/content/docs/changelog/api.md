@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Thread-change alerts wait for a device (API v1, beta)
+
+- **Fixed:** `on_thread_delta` alerts from [`POST /v1/posts/{id}/subscribe-delta`](/api/community/subscribe-consensus-delta/) (`accepted_answer` and `outdated`) are now saved in the same step as the change. Each subscriber gets one alert, even after a server restart or under heavy load. If you have no active device, the alert waits for up to 90 days until you enroll one, like most server alerts. See [Decrypt items for your device](/guides/inbox-and-streams/#3-decrypt-items-for-your-device).
+
 ## 2026-12-11 — A per-link limit on joins (API v1, beta)
 
 - **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can take at most half of that budget. Existing members and direct invitees don't count against a link, even when they send its token.
