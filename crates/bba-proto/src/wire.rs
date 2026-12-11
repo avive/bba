@@ -12,20 +12,30 @@ use serde::{Deserialize, Serialize};
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
 pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
-/// Request header advertising client-supported opaque MLS wire envelope extensions
-/// (comma-separated tokens, e.g. `bbasdm01, bbasdm02` for legacy and self-contained scheduled DMs).
+/// Request/response header advertising supported opaque MLS wire envelope extensions
+/// (comma-separated tokens, e.g. `bbasdm01, bbasdm01-ext, bbasdm02`).
 pub const HEADER_SUPPORTED_ENVELOPES: &str = "x-bba-supported-envelopes";
-/// Capability token advertising support for decrypting legacy `BBASDM01` `MLS-Exporter` scheduled DM
-/// envelopes on authenticated DM history reads.
+/// Capability token advertising support for decrypting `BBASDM01` `MLS-Exporter` scheduled DM
+/// envelopes (predecessor 60-byte self-contained `BBASDM01` when sent alone without `bbasdm02`).
 pub const ENVELOPE_CAPABILITY_BBASDM01: &str = "bbasdm01";
+/// Capability token explicitly advertising support for authenticating and decrypting predecessor
+/// 60-byte self-contained `BBASDM01` envelopes alongside `bbasdm02` (disambiguating upgraded
+/// readers from earlier `bbasdm01, bbasdm02` readers that only parsed 28-byte `BBASDM01`).
+pub const ENVELOPE_CAPABILITY_BBASDM01_EXT: &str = "bbasdm01-ext";
 /// Capability token advertising support for authenticating and decrypting self-contained `BBASDM02`
-/// `MLS-Exporter` scheduled DM envelopes (60-byte header + inner ML-DSA-87 device signature).
+/// `MLS-Exporter` scheduled DM envelopes (60-byte header + inner ML-DSA-87 device signature) and
+/// oldest 28-byte `BBASDM01` envelopes on authenticated DM history reads.
 pub const ENVELOPE_CAPABILITY_BBASDM02: &str = "bbasdm02";
 /// Machine-readable error hint returned with `409 CONFLICT` (or SSE `resync` / WS close `1008`)
-/// when a legacy client without `bbasdm01` capability encounters a legacy `BBASDM01` scheduled DM.
+/// when a headerless client encounters a predecessor 60-byte `BBASDM01` scheduled DM.
 pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_HINT: &str = "client_upgrade_required=bbasdm01";
 /// Machine-readable error hint returned with `409 CONFLICT` (or SSE `resync` / WS close `1008`)
-/// when a client without `bbasdm02` capability encounters a self-contained `BBASDM02` scheduled DM.
+/// when a `bbasdm02` client without `bbasdm01-ext` encounters a predecessor 60-byte `BBASDM01`
+/// scheduled DM.
+pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_EXT_HINT: &str = "client_upgrade_required=bbasdm01-ext";
+/// Machine-readable error hint returned with `409 CONFLICT` (or SSE `resync` / WS close `1008`)
+/// when a client without `bbasdm02` capability encounters a `BBASDM02` or oldest 28-byte
+/// `BBASDM01` scheduled DM.
 pub const CLIENT_UPGRADE_REQUIRED_BBASDM02_HINT: &str = "client_upgrade_required=bbasdm02";
 
 fn is_false(v: &bool) -> bool {
