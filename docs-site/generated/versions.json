@@ -40,6 +40,8 @@
         "channels.decline_dm_request",
         "channels.delete_broadcast_channel",
         "channels.delete_broadcast_channel_via_post",
+        "channels.delete_living_doc",
+        "channels.delete_living_doc_via_post",
         "channels.invite_to_channel",
         "channels.pay_channel_access",
         "channels.put_channel_group_info",

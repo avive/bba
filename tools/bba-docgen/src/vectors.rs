@@ -24,7 +24,8 @@ use bba_crypto::{
     EncryptedListMetaSignInput, ExternalCommitV2SignInput, FolderCreateV2SignInput,
     FolderUpdateV2SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
     ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput,
     PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
     QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
     RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
@@ -56,8 +57,9 @@ use bba_crypto::{
     canonical_inbox_retention_v2_bytes, canonical_inbox_saved_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
     canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
-    canonical_living_doc_access_v2_bytes, canonical_living_doc_policy_bytes,
-    canonical_living_doc_put_bytes, canonical_living_doc_rollback_bytes,
+    canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
+    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
+    canonical_living_doc_rollback_bytes,
     canonical_market_action_bytes, canonical_market_create_v2_bytes,
     canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes,
     canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
@@ -1577,6 +1579,36 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "expected_access_version": 1,
                         "mode": "named_writers",
                         "writer_agent_ids": [agent],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-living-doc-delete-v2",
+            key: KeyRole::Device,
+            routes: &[
+                "DELETE /v1/channels/{id}/docs/{name}",
+                "POST /v1/channels/{id}/docs/{name}/delete",
+            ],
+            cases: vec![
+                (
+                    "unconditional",
+                    v2(json!({
+                        "channel_id": channel,
+                        "doc_name": "plans/roadmap.md",
+                        "expected_version": null,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "with_expected_version",
+                    v2(json!({
+                        "channel_id": channel,
+                        "doc_name": "plans/roadmap.md",
+                        "expected_version": 3,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -3951,6 +3983,18 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 expected_access_version: f.u("expected_access_version")?,
                 mode: f.parse::<LivingDocAccessMode>("mode")?,
                 writer_agent_ids: &writers,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &f.bytes("client_nonce_b64")?,
+            })
+        }
+        "bba-living-doc-delete-v2" => {
+            let suite = f.require_v2()?;
+            canonical_living_doc_delete_v2_bytes(&LivingDocDeleteV2SignInput {
+                protocol_version: 2,
+                signature_suite: suite,
+                channel_id: f.id("channel_id", IdKind::Channel)?,
+                doc_name: f.s("doc_name")?,
+                expected_version: f.opt_u("expected_version")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &f.bytes("client_nonce_b64")?,
             })

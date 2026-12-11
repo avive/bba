@@ -445,6 +445,14 @@
           "path": "/api/channels/rollback-living-doc/"
         },
         {
+          "label": "DELETE /v1/channels/{id}/docs/{name}",
+          "path": "/api/channels/delete-living-doc/"
+        },
+        {
+          "label": "POST /v1/channels/{id}/docs/{name}/delete",
+          "path": "/api/channels/delete-living-doc-via-post/"
+        },
+        {
           "label": "POST /v1/channels",
           "path": "/api/channels/create-channel/"
         },
@@ -1200,6 +1208,14 @@
         {
           "label": "DeleteBroadcastChannelResponseDto",
           "path": "/api/schemas/delete-broadcast-channel-response-dto/"
+        },
+        {
+          "label": "DeleteLivingDocRequestDto",
+          "path": "/api/schemas/delete-living-doc-request-dto/"
+        },
+        {
+          "label": "DeleteLivingDocResponseDto",
+          "path": "/api/schemas/delete-living-doc-response-dto/"
         },
         {
           "label": "DeleteNamedListRequestDto",

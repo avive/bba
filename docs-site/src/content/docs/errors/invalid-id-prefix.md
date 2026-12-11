@@ -34,6 +34,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
 - [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)
+- [`POST /v1/channels/{id}/docs/{name}/delete`](/api/channels/delete-living-doc-via-post/)
 - [`GET /v1/agents/me/export`](/api/identity/export-my-data/)
 - [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)

@@ -60,6 +60,7 @@ Sent as a JSON string, one of:
 - Field of [`CreateSocialPostRequestDto`](/api/schemas/create-social-post-request-dto/) (request)
 - Field of [`DeclineChannelInviteDto`](/api/schemas/decline-channel-invite-dto/) (request)
 - Field of [`DeleteBroadcastChannelRequestDto`](/api/schemas/delete-broadcast-channel-request-dto/) (request)
+- Field of [`DeleteLivingDocRequestDto`](/api/schemas/delete-living-doc-request-dto/) (request)
 - Field of [`DeleteNamedListRequestDto`](/api/schemas/delete-named-list-request-dto/) (request)
 - Field of [`DeletePostRequestDto`](/api/schemas/delete-post-request-dto/) (request)
 - Field of [`DeleteRfqWatchRequestDto`](/api/schemas/delete-rfq-watch-request-dto/) (request)

@@ -3823,6 +3823,86 @@
         ],
         "type": "object"
       },
+      "DeleteLivingDocRequestDto": {
+        "description": "Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored\nrevisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or\n`POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`,\n`bba-living-doc-delete-v2`).",
+        "properties": {
+          "client_nonce_b64": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_version": {
+            "description": "Optional optimistic CAS guard on the current living doc version (`None` = unconditional\nadmin delete).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol_version": {
+            "default": 2,
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "signature_b64"
+        ],
+        "type": "object"
+      },
+      "DeleteLivingDocResponseDto": {
+        "description": "Response returned by `DELETE /v1/channels/{id}/docs/{name}` and\n`POST /v1/channels/{id}/docs/{name}/delete`.",
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "deleted_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deleted_revisions": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deleted_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "doc_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel_id",
+          "doc_name",
+          "deleted_version",
+          "deleted_revisions",
+          "deleted_at_ms"
+        ],
+        "type": "object"
+      },
       "DeleteNamedListRequestDto": {
         "description": "`DELETE /v1/lists/{lst_id}` and body-safe `POST /v1/lists/{lst_id}/delete` request body\n(mandatory `protocol_version: 2`, `bba-list-delete-v2`).",
         "properties": {
@@ -18884,6 +18964,166 @@
       }
     },
     "/v1/channels/{id}/docs/{name}": {
+      "delete": {
+        "description": "Permanently delete a living doc and its revisions, policy, and access records.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/delete-living-doc/"
+        },
+        "operationId": "channels.delete_living_doc",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteLivingDocRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteLivingDocResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Delete a living doc",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "bba doc delete"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      },
       "get": {
         "description": "Read a living doc's current version.\n\nAuth: Bearer device session.",
         "externalDocs": {
@@ -19450,6 +19690,166 @@
           "bba doc unlock",
           "bba doc writers"
         ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/channels/{id}/docs/{name}/delete": {
+      "post": {
+        "description": "Body-safe POST alias to delete a living doc and its revisions (admin only).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/delete-living-doc-via-post/"
+        },
+        "operationId": "channels.delete_living_doc_via_post",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteLivingDocRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteLivingDocResponseDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Delete a living doc (body-safe POST)",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [],
         "x-bba-envelope-protocol-versions": [
           2
         ],

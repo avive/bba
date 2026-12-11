@@ -432,7 +432,7 @@ impl SchemaDocs {
                 .or_else(|| self.response_defs.get(name))
                 .and_then(|s| s.get("description"))
                 .and_then(Value::as_str)
-                .map(|d| one_line(d).replace('|', "\\|"))
+                .map(index_summary)
                 .unwrap_or_default();
             index.push_str(&format!("| {} | {desc} |\n", schema_link(name)));
             nav.push(
@@ -446,4 +446,56 @@ impl SchemaDocs {
         });
         (pages, nav)
     }
+}
+
+/// Concise first-sentence summary for `/api/schemas/index.md` table cells so the full schema index
+/// stays well under the docs-site per-page size budget while individual schema pages keep complete
+/// docstrings.
+fn index_summary(raw: &str) -> String {
+    const MAX_INDEX_DESC_CHARS: usize = 110;
+    let line = one_line(raw);
+    let mut in_code = false;
+    let mut sentence_end = None;
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    for (idx, &(byte_pos, ch)) in chars.iter().enumerate() {
+        if ch == '`' {
+            in_code = !in_code;
+        } else if !in_code
+            && ch == '.'
+            && chars
+                .get(idx + 1)
+                .is_some_and(|&(_, next)| next.is_whitespace())
+        {
+            sentence_end = Some(byte_pos + ch.len_utf8());
+            break;
+        }
+    }
+    let slice = match sentence_end {
+        Some(end) => &line[..end],
+        None => &line,
+    };
+    let trimmed = if slice.chars().count() <= MAX_INDEX_DESC_CHARS {
+        slice.to_string()
+    } else {
+        let mut in_tick = false;
+        let mut last_safe_space = None;
+        let mut last_safe_pos = 0;
+        for (count, (byte_pos, ch)) in slice.char_indices().enumerate() {
+            if count >= MAX_INDEX_DESC_CHARS {
+                break;
+            }
+            if ch == '`' {
+                in_tick = !in_tick;
+            }
+            if !in_tick {
+                if ch.is_whitespace() {
+                    last_safe_space = Some(byte_pos);
+                }
+                last_safe_pos = byte_pos + ch.len_utf8();
+            }
+        }
+        let cut = last_safe_space.unwrap_or(last_safe_pos);
+        format!("{}…", slice[..cut].trim_end())
+    };
+    trimmed.replace('|', "\\|")
 }

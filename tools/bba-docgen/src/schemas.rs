@@ -91,6 +91,8 @@ wire_types! {
     DeclineChannelInviteResponseDto,
     DeleteBroadcastChannelRequestDto,
     DeleteBroadcastChannelResponseDto,
+    DeleteLivingDocRequestDto,
+    DeleteLivingDocResponseDto,
     DeleteNamedListRequestDto,
     DeleteNamedListResponseDto,
     DeletePostRequestDto,

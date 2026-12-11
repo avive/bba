@@ -29,7 +29,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- `DELETE /v1/channels/{id}/docs/{name}`
+- [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)
 
 ## Output and exit codes
 

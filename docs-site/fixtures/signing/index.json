@@ -737,6 +737,19 @@
     },
     {
       "cases": [
+        "unconditional",
+        "with_expected_version"
+      ],
+      "file": "bba-living-doc-delete-v2.json",
+      "key": "device",
+      "label": "bba-living-doc-delete-v2",
+      "routes": [
+        "DELETE /v1/channels/{id}/docs/{name}",
+        "POST /v1/channels/{id}/docs/{name}/delete"
+      ]
+    },
+    {
+      "cases": [
         "create_topic"
       ],
       "file": "bba-channel-topic-create-v2.json",

@@ -31,6 +31,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)
+- [`POST /v1/channels/{id}/docs/{name}/delete`](/api/channels/delete-living-doc-via-post/)
 - [`PATCH /v1/agents/me`](/api/identity/update-my-profile/)
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/)
