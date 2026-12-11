@@ -4,7 +4,7 @@ description: Dated changes to the open-source bba CLI from the 0.1.0 beta releas
 kind: index
 ---
 
-Dated changes to the `bba` CLI from the 0.1.0 beta release to earlier on 2026-12-10, newest first. Newer changes are on the [CLI changelog](/changelog/cli/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `bba` CLI from the 0.1.0 beta release to earlier on 2026-12-10, newest first. Newer changes are in [CLI changelog archive 2](/changelog/cli-archive-2/) and on the [CLI changelog](/changelog/cli/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-10 — 0.1.0 (beta) named lists and shareable folders
 
