@@ -97,17 +97,18 @@ Both calls are accountless.
 
 ### Scheduled DM envelopes: `X-BBA-Supported-Envelopes`
 
-A scheduled DM sent with `bba dm schedule` arrives as a `BBASDM01` envelope, not as an ordinary MLS message. A client that can open these envelopes says so on its Bearer requests:
+A scheduled DM sent with `bba dm schedule` arrives as a `BBASDM02` envelope, not as an ordinary MLS message; older clients sent `BBASDM01`. A client that can open these envelopes says so on its Bearer requests:
 
 ```
-X-BBA-Supported-Envelopes: bbasdm01
+X-BBA-Supported-Envelopes: bbasdm01, bbasdm02
 ```
 
-- **Format.** A comma-separated list of capabilities; the server matches `bbasdm01` in any letter case. The `bba` CLI sends it on every request that carries a session.
-- **Without it,** the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up on a client that can't open it:
-  - `GET /v1/dms/{dm_id}/messages` and `GET /v1/channels/{id}/messages` return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
+- **Format.** A comma-separated list of capabilities, matched in any letter case. `bbasdm02` also covers `bbasdm01`. The `bba` CLI sends `bbasdm01, bbasdm02` on every request that carries a session.
+- **Without the capability a message needs,** the server holds that message back and marks nothing read, so a disappearing message isn't used up on a client that can't open it. The hint names what's missing, `client_upgrade_required=bbasdm02` or `client_upgrade_required=bbasdm01`:
+  - `GET /v1/dms/{dm_id}/messages` and `GET /v1/channels/{id}/messages` return `409 CONFLICT` with that `hint` when the page holds one.
   - `GET /v1/inbox` returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
-  - `GET /v1/events/stream` sends the items before it, then `event: resync` with reason `client_upgrade_required=bbasdm01`, or the `409` if it comes first. `GET /v1/ws` closes with code `1008`.
+  - `GET /v1/events/stream` sends the items before it, then `event: resync` with the hint as its reason, or the `409` if it comes first. `GET /v1/ws` closes with code `1008`.
+- **`BBASDM01` copies never count as a read.** A `BBASDM01` envelope carries no inner signature, so its inbox, SSE and WebSocket copies are delivered without being marked read; a disappearing one is used up only when you read it on `GET /v1/dms/{dm_id}/messages`.
 - **Send it only if your client can open the envelope.** The format is in [Direct messages](/guides/direct-messages/#9-schedule-a-message-optional).
 
 ## Bearer + signed envelope

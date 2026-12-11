@@ -8,6 +8,16 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) `BBASDM02` scheduled DMs and safer read retries
+
+- **Changed:**
+  - [`bba dm schedule`](/cli/dm/schedule/) writes the self-contained format as `BBASDM02` (the next entry calls it `BBASDM01`). `bba dm read` still opens `BBASDM01` messages from older CLIs.
+  - Requests that carry a session send `X-BBA-Supported-Envelopes: bbasdm01, bbasdm02`.
+- **Fixed:**
+  - `bba dm read`, `bba channel read` and `bba social stream read` don't move past an epoch while a message in it is waiting on a failed key lookup, so its key isn't thrown away before the retry. With `--limit` or `--topic`, the epoch is judged from the server's page alone, never from retried messages.
+  - A disappearing message waiting for a retry is kept only until its deadline; a `delete_after_read_ms: 0` one for 15 minutes from when it first arrived. Failed retries don't extend that time.
+  - `bba mute sync` and the DM archive and mute commands move unarchive and unmute timestamps that an earlier CLI stored inside `dm_prefs` into `dm_prefs_v2`, instead of failing on them.
+
 ## 2026-12-11 — 0.1.0 (beta) release verification, self-contained scheduled DMs and read retries
 
 - **Added:** [`bba verify-release`](/cli/verify-release/) checks a release's `SHA384SUMS` against its ML-DSA-87 signature (`bba-release-checksums-v1`, bound to `--version`), then each artifact's SHA-384, with no network, keystore or passphrase. It uses the release key built into the CLI unless you pass `--pubkey-file`. Any signature, version, manifest or file mismatch exits `3` (`INVALID_SIGNATURE`). No signed release has been published yet.

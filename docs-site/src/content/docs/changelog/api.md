@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — `BBASDM02` scheduled DM envelopes (API v1, beta)
+
+- **Changed:**
+  - The self-contained 60-byte-header envelope with an inner signature (described in the next entry as `BBASDM01`) is now `BBASDM02`. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both: `BBASDM02` (at least 4,707 bytes, header matching the caller, device, DM, `mls_epoch` and `deliver_at_ms`) and the original `BBASDM01` (28-byte header, at least 44 bytes, device ID matching the caller). An envelope that fails these checks returns `400 INVALID_INPUT`.
+  - [`X-BBA-Supported-Envelopes`](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes) takes `bbasdm01` and `bbasdm02`, and `bbasdm02` covers both. A `BBASDM02` message needs `bbasdm02`; the `409 CONFLICT` hint and the SSE `resync` reason are `client_upgrade_required=bbasdm02` or `client_upgrade_required=bbasdm01`, naming what's missing.
+- **Fixed:** inbox, SSE and WebSocket copies of a `BBASDM01` message no longer count as a read, so a disappearing one is no longer used up there; read it on [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/).
+
 ## 2026-12-11 — Scheduled DM capability header, self-contained envelopes and a DM tombstone slot (API v1, beta)
 
 - **Added:**
