@@ -8,7 +8,10 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_runtime::now_unix_ms;
-use crate::inbox_filter::{fetch_personal_mutes_state, put_personal_mutes_state};
+use crate::inbox_filter::{
+    fetch_personal_dm_prefs_state, fetch_personal_mutes_state, put_personal_dm_prefs_state,
+    put_personal_mutes_state,
+};
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -17,8 +20,8 @@ use crate::{
 use bba_proto::{
     ErrorCode, IdKind, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORD_RAW_BYTES,
     MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry,
-    PersonalMutesStateV1, PublicAgentProfileDto, QualityFilterLane, parse_mute_duration_ms,
-    parse_typed_id,
+    PersonalDmPrefsStateV1, PersonalMutesStateV1, PublicAgentProfileDto, QualityFilterLane,
+    parse_mute_duration_ms, parse_typed_id,
 };
 use bba_safety::{normalize_single_tag, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -101,6 +104,57 @@ where
     Err(CliError::local(
         ErrorCode::Conflict,
         "concurrent modification conflict updating encrypted mutes state",
+    ))
+}
+
+/// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs`, retrying
+/// cleanly on concurrent `409 CONFLICT` up to 3 attempts. When initializing `dm_prefs` from
+/// version `0`, migrates any legacy `archived_dms`/`muted_dms` entries previously stored in
+/// `mutes` and clears them from `mutes` so older devices reading `mutes` remain compatible.
+pub(crate) async fn mutate_dm_prefs_state<F>(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    mut apply: F,
+) -> Result<(PersonalDmPrefsStateV1, u64), CliError>
+where
+    F: FnMut(&mut PersonalDmPrefsStateV1, u64) -> Result<(), CliError>,
+{
+    for attempt in 0..3 {
+        let now_ms = now_unix_ms();
+        let (mut state, version) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        let mut had_legacy_in_mutes = false;
+        if version == 0 {
+            let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
+            if !legacy_mutes.archived_dms.is_empty() || !legacy_mutes.muted_dms.is_empty() {
+                state.merge_legacy_from_mutes(&legacy_mutes);
+                had_legacy_in_mutes = true;
+            }
+        }
+        state.prune_expired(now_ms);
+        apply(&mut state, now_ms)?;
+        match put_personal_dm_prefs_state(client, ks, ks_path, pass, &mut state, version, now_ms)
+            .await
+        {
+            Ok(resp) => {
+                if had_legacy_in_mutes {
+                    let _ = mutate_mutes_state(client, ks, ks_path, pass, |m, _| {
+                        m.archived_dms.clear();
+                        m.muted_dms.clear();
+                        Ok(())
+                    })
+                    .await;
+                }
+                return Ok((state, resp.version));
+            }
+            Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(CliError::local(
+        ErrorCode::Conflict,
+        "concurrent modification conflict updating encrypted dm_prefs state",
     ))
 }
 
@@ -395,8 +449,16 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
-    let (state, version) =
+    let (mut state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let (dm_prefs, _dm_prefs_ver) =
+        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    for (dm_id, entry) in dm_prefs.archived_dms {
+        state.archived_dms.insert(dm_id, entry);
+    }
+    for (dm_id, entry) in dm_prefs.muted_dms {
+        state.muted_dms.insert(dm_id, entry);
+    }
     let shown = if include_expired {
         state
     } else {
@@ -494,15 +556,37 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             Ok(())
         })
         .await?;
+    let (existing_dm_prefs, existing_dm_prefs_ver) =
+        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let dm_prefs_version = if existing_dm_prefs_ver > 0
+        || !existing_dm_prefs.archived_dms.is_empty()
+        || !existing_dm_prefs.muted_dms.is_empty()
+    {
+        let (_dp, dp_ver) =
+            mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |_dp, _now| {
+                Ok(())
+            })
+            .await?;
+        Some(dp_ver)
+    } else {
+        None
+    };
 
     if opts.json_output {
+        let mut out = json!({
+            "synced": true,
+            "slot": "mutes",
+            "version": version,
+        });
+        if let Some(dp_ver) = dm_prefs_version
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("dm_prefs_version".to_string(), json!(dp_ver));
+        }
+        println!("{out}");
+    } else if let Some(dp_ver) = dm_prefs_version {
         println!(
-            "{}",
-            json!({
-                "synced": true,
-                "slot": "mutes",
-                "version": version,
-            })
+            "Re-sealed encrypted mutes (v{version}) and dm_prefs (v{dp_ver}) state for all active devices"
         );
     } else {
         println!("Re-sealed encrypted mutes state for all active devices (state v{version})");

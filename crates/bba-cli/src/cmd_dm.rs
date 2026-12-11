@@ -303,12 +303,16 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     const MAX_DM_FOLLOW_PAGES: usize = 8;
 
     let client = BbaHttpClient::new(&opts.server_url);
-    let mutes_state = if no_filter && !only_archived {
-        bba_proto::PersonalMutesStateV1::default()
+    let dm_prefs = if no_filter && !only_archived {
+        bba_proto::PersonalDmPrefsStateV1::default()
     } else {
-        crate::inbox_filter::fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass)
-            .await?
-            .0
+        crate::inbox_filter::fetch_merged_dm_prefs_state(
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?
     };
     let now_ms = now_unix_ms();
 
@@ -332,10 +336,10 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             .await?;
         let page_empty = resp.dms.is_empty();
         for dm in resp.dms {
-            let is_archived = mutes_state.archived_dms.get(&dm.dm_id).is_some_and(|e| {
+            let is_archived = dm_prefs.archived_dms.get(&dm.dm_id).is_some_and(|e| {
                 !(e.unarchive_on_new_message && dm.updated_at_ms > e.archived_at_ms)
             });
-            let is_muted = mutes_state
+            let is_muted = dm_prefs
                 .muted_dms
                 .get(&dm.dm_id)
                 .is_some_and(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));

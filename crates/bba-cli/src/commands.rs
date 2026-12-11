@@ -2635,15 +2635,19 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--archived",
-                "Show only locally archived DM threads (stored encrypted in /v1/state/mutes).",
+                "Show only locally archived DM threads (stored encrypted in /v1/state/dm_prefs).",
             ),
             switch("--all", "Show both active and locally archived DM threads."),
             switch(
                 "--no-filter",
-                "Bypass local encrypted DM archive filtering from /v1/state/mutes.",
+                "Bypass local encrypted DM archive filtering from /v1/state/dm_prefs.",
             ),
         ],
-        &["GET /v1/dms", "GET /v1/state/mutes"],
+        &[
+            "GET /v1/dms",
+            "GET /v1/state/dm_prefs",
+            "GET /v1/state/mutes",
+        ],
     ),
     cmd(
         &["dm", "accept"],
@@ -2995,7 +2999,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Keep the thread archived even when new messages arrive.",
             ),
         ],
-        &["GET /v1/state/mutes", "PUT /v1/state/mutes"],
+        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
     ),
     cmd(
         &["dm", "unarchive"],
@@ -3014,7 +3018,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("dm_01hq3k5m7n9p5"),
             "DM thread ID.",
         )],
-        &["GET /v1/state/mutes", "PUT /v1/state/mutes"],
+        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
     ),
     cmd(
         &["dm", "mute"],
@@ -3042,7 +3046,11 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Mute duration (default: forever).",
             ),
         ],
-        &["GET /v1/state/mutes", "PUT /v1/state/mutes"],
+        &[
+            "GET /v1/dms",
+            "GET /v1/state/dm_prefs",
+            "PUT /v1/state/dm_prefs",
+        ],
     ),
     cmd(
         &["dm", "unmute"],
@@ -3061,7 +3069,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("dm_01hq3k5m7n9p5"),
             "DM thread ID.",
         )],
-        &["GET /v1/state/mutes", "PUT /v1/state/mutes"],
+        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
     ),
     cmd(
         &["dm", "schedule"],

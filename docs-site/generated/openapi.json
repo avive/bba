@@ -4817,7 +4817,7 @@
         "description": "One item of `GET /v1/channels/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque\nPQ-MLS ciphertext and its metadata.",
         "properties": {
           "author_signature_b64": {
-            "description": "The sender's device ML-DSA-87 signature (`bba-channel-msg-v1` or `bba-channel-msg-v2`), Base64.",
+            "description": "The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`, `bba-channel-msg-v2`,\n`bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM), Base64.",
             "type": "string"
           },
           "cipher_suite": {
@@ -4840,6 +4840,15 @@
           },
           "delete_after_read_ms": {
             "description": "Sender-specified post-delivery disappearance timer in ms when sent under `bba-channel-msg-v2`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "deliver_at_ms": {
+            "description": "Sender-signed scheduled delivery timestamp in Unix ms when `signing_domain` is\n`\"bba-dm-schedule-v2\"`, enabling offline verification of `author_signature_b64`.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -4881,6 +4890,13 @@
               "null"
             ]
           },
+          "scheduled_id": {
+            "description": "Original scheduled DM identifier (`evt_…`) when promoted from `POST /v1/dms/{dm_id}/scheduled`,\nenabling the sending device to correlate its local plaintext cache.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sender_agent_id": {
             "type": "string"
           },
@@ -4890,6 +4906,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "signing_domain": {
+            "description": "Exact outer signing domain when promoted from a sender-scheduled DM (`\"bba-dm-schedule-v2\"`).\nAbsent for ordinary live messages.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -7840,7 +7863,7 @@
         "type": "object"
       },
       "PutEncryptedPersonalStateDto": {
-        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).",
+        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).",
         "properties": {
           "cipher_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
@@ -23494,7 +23517,8 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
-          "bba dm list"
+          "bba dm list",
+          "bba dm mute"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -36891,7 +36915,7 @@
         "operationId": "inbox.get_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,
@@ -36983,7 +37007,7 @@
         "operationId": "inbox.put_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,

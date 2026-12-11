@@ -14,7 +14,7 @@ source: generated
 
 List your pending DM requests and open 1:1 threads.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba dm list`](/cli/dm/list/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba dm list`](/cli/dm/list/), [`bba dm mute`](/cli/dm/mute/)
 
 ## Request
 

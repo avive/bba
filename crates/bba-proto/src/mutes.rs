@@ -16,6 +16,10 @@ fn default_true() -> bool {
 /// Exact schema marker for v1 encrypted client-side mutes and Quality Filter state.
 pub const PERSONAL_MUTES_SCHEMA_V1: &str = "bba.mutes.v1";
 
+/// Exact schema marker for v1 encrypted client-side 1:1 DM archive and discreet mute state
+/// stored in `PUT/GET /v1/state/dm_prefs`.
+pub const PERSONAL_DM_PREFS_SCHEMA_V1: &str = "bba.dm_prefs.v1";
+
 /// Maximum muted account entries stored in `PersonalMutesStateV1`.
 pub const MAX_MUTED_ACCOUNTS: usize = 1_000;
 
@@ -147,7 +151,7 @@ pub struct MutedTagEntry {
 }
 
 /// Client-side archive preference for one 1:1 DM thread (`dm_...`), stored strictly encrypted in
-/// `living_docs/pst:<agent_id>:mutes` with zero server visibility and zero counterparty notice.
+/// `living_docs/pst:<agent_id>:dm_prefs` with zero server visibility and zero counterparty notice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -158,7 +162,7 @@ pub struct DmArchiveEntry {
 }
 
 /// Client-side discreet mute preference for one 1:1 DM thread (`dm_...`), stored strictly
-/// encrypted in `living_docs/pst:<agent_id>:mutes` with zero server visibility and zero
+/// encrypted in `living_docs/pst:<agent_id>:dm_prefs` with zero server visibility and zero
 /// counterparty notice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -167,6 +171,38 @@ pub struct DmMuteEntry {
     pub muted_at_ms: u64,
     #[serde(default)]
     pub expires_at_ms: Option<u64>,
+    /// Verified backing `chn_...` channel ID for an active 1:1 DM thread, persisted inside the
+    /// encrypted `dm_prefs` blob so opaque `mls_channel` DM notifications can be suppressed
+    /// offline without hitting active-DM listing page caps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+}
+
+/// Client-side encrypted 1:1 DM archive and discreet mute state serialized inside
+/// `PUT/GET /v1/state/dm_prefs` (`living_docs/pst:<agent_id>:dm_prefs`).
+///
+/// Stored in its own personal-state slot separate from `mutes` (`bba.mutes.v1`) so older devices
+/// sharing the account continue parsing `GET /v1/state/mutes` cleanly even when DM archive or
+/// mute entries are populated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PersonalDmPrefsStateV1 {
+    pub schema: String,
+    #[serde(default)]
+    pub archived_dms: BTreeMap<String, DmArchiveEntry>,
+    #[serde(default)]
+    pub muted_dms: BTreeMap<String, DmMuteEntry>,
+}
+
+impl Default for PersonalDmPrefsStateV1 {
+    fn default() -> Self {
+        Self {
+            schema: PERSONAL_DM_PREFS_SCHEMA_V1.to_string(),
+            archived_dms: BTreeMap::new(),
+            muted_dms: BTreeMap::new(),
+        }
+    }
 }
 
 /// Complete client-side personal mutes & Quality Filter state serialized inside
@@ -184,9 +220,15 @@ pub struct PersonalMutesStateV1 {
     pub muted_keywords: Vec<MutedKeywordEntry>,
     #[serde(default)]
     pub muted_tags: Vec<MutedTagEntry>,
-    #[serde(default)]
+    /// Legacy DM archive map retained for backward-compatible reading only; omitted on write when
+    /// empty so older devices using `deny_unknown_fields` never reject `mutes` payloads. New
+    /// writes go strictly to `PUT /v1/state/dm_prefs`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub archived_dms: BTreeMap<String, DmArchiveEntry>,
-    #[serde(default)]
+    /// Legacy DM mute map retained for backward-compatible reading only; omitted on write when
+    /// empty so older devices using `deny_unknown_fields` never reject `mutes` payloads. New
+    /// writes go strictly to `PUT /v1/state/dm_prefs`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub muted_dms: BTreeMap<String, DmMuteEntry>,
 }
 
@@ -204,10 +246,11 @@ impl Default for PersonalMutesStateV1 {
     }
 }
 
-/// Validation errors for [`PersonalMutesStateV1`] and timed-mute duration parsing.
+/// Validation errors for [`PersonalMutesStateV1`], [`PersonalDmPrefsStateV1`], and timed-mute
+/// duration parsing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MutesStateError {
-    #[error("unsupported mutes state schema `{0}` (expected `bba.mutes.v1`)")]
+    #[error("unsupported personal state schema `{0}`")]
     UnsupportedSchema(String),
     #[error("invalid mutes state: {0}")]
     Invalid(String),
@@ -268,9 +311,14 @@ impl PersonalMutesStateV1 {
                 MutesStateError::Invalid(format!("invalid archived_dms dm_id: {e}"))
             })?;
         }
-        for dm_id in self.muted_dms.keys() {
+        for (dm_id, entry) in &self.muted_dms {
             parse_typed_id(IdKind::Dm, dm_id)
                 .map_err(|e| MutesStateError::Invalid(format!("invalid muted_dms dm_id: {e}")))?;
+            if let Some(ref chn_id) = entry.channel_id {
+                parse_typed_id(IdKind::Channel, chn_id).map_err(|e| {
+                    MutesStateError::Invalid(format!("invalid muted_dms channel_id: {e}"))
+                })?;
+            }
         }
         for entry in &self.muted_accounts {
             parse_typed_id(IdKind::Agent, &entry.agent_id).map_err(|e| {
@@ -323,5 +371,68 @@ impl PersonalMutesStateV1 {
         let mut cloned = self.clone();
         cloned.prune_expired(now_ms);
         cloned
+    }
+}
+
+impl PersonalDmPrefsStateV1 {
+    /// Validate every schema, bound, and canonical ID invariant on [`PersonalDmPrefsStateV1`].
+    pub fn validate(&self) -> Result<(), MutesStateError> {
+        if self.schema != PERSONAL_DM_PREFS_SCHEMA_V1 {
+            return Err(MutesStateError::UnsupportedSchema(self.schema.clone()));
+        }
+        if self.archived_dms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "archived_dms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        if self.muted_dms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "muted_dms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        for dm_id in self.archived_dms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid archived_dms dm_id: {e}"))
+            })?;
+        }
+        for (dm_id, entry) in &self.muted_dms {
+            parse_typed_id(IdKind::Dm, dm_id)
+                .map_err(|e| MutesStateError::Invalid(format!("invalid muted_dms dm_id: {e}")))?;
+            if let Some(ref chn_id) = entry.channel_id {
+                parse_typed_id(IdKind::Channel, chn_id).map_err(|e| {
+                    MutesStateError::Invalid(format!("invalid muted_dms channel_id: {e}"))
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove all muted DM entries whose `expires_at_ms` is `<= now_ms` in place.
+    pub fn prune_expired(&mut self, now_ms: u64) {
+        self.muted_dms
+            .retain(|_, e| e.expires_at_ms.is_none_or(|exp| exp > now_ms));
+    }
+
+    /// Return a cloned copy with all expired muted DM entries removed.
+    #[must_use]
+    pub fn without_expired(&self, now_ms: u64) -> Self {
+        let mut cloned = self.clone();
+        cloned.prune_expired(now_ms);
+        cloned
+    }
+
+    /// Merge legacy `archived_dms` / `muted_dms` from an older `PersonalMutesStateV1` blob into
+    /// `self` without overwriting newer entries already present in `self`.
+    pub fn merge_legacy_from_mutes(&mut self, legacy: &PersonalMutesStateV1) {
+        for (dm_id, entry) in &legacy.archived_dms {
+            self.archived_dms
+                .entry(dm_id.clone())
+                .or_insert_with(|| entry.clone());
+        }
+        for (dm_id, entry) in &legacy.muted_dms {
+            self.muted_dms
+                .entry(dm_id.clone())
+                .or_insert_with(|| entry.clone());
+        }
     }
 }

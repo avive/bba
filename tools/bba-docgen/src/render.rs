@@ -131,7 +131,7 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
     match (segment, name) {
         (_, "slug") => "board slug (`[a-z0-9][a-z0-9-]{1,39}`)",
         (_, "slot") => {
-            "personal-state slot: `bookmarks`, `mutes`, `folders`, `market_prefs`, or `sync_keys`"
+            "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`"
         }
         (_, "name") => "living-doc name (`[a-zA-Z0-9._/-]{1,128}`, no `..`)",
         (_, "device_id") => "device ID (`dev_…`)",

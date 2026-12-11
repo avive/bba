@@ -311,14 +311,12 @@ pub(crate) async fn cmd_doc(
             let plain = body.ok_or_else(|| bad_input("--body <markdown> required for doc put"))?;
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
-            crate::hooks_runtime::enforce_pre_send_hook(
+            crate::mls_doc_rewrap::enforce_living_doc_pre_send_hook(
                 opts,
-                "doc put",
                 &channel,
-                json!({
-                    "name": clean_name,
-                    "body": clean,
-                }),
+                &clean_name,
+                &clean,
+                false,
             )
             .await?;
             let pass = require_passphrase(opts)?;
@@ -447,11 +445,15 @@ pub(crate) async fn cmd_doc(
                 .unwrap_or_else(|_| "[quarantined: living doc failed pure-text validation]".into());
             let pi_warnings = scan_local_prompt_injection(&text);
             let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
-            let doc_src = format!("{channel}/{name}:v{}", view.version);
+            let doc_src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(
+                &channel,
+                &name,
+                view.version,
+            );
             let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
                 post_decrypt_cfg.as_ref(),
                 &doc_src,
-                "living_doc",
+                crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
                 &doc_src,
                 &text,
                 &pi_warnings,
@@ -507,13 +509,17 @@ pub(crate) async fn cmd_doc(
                             signer_device_revoked,
                         } => {
                             let pol_src =
-                                format!("{channel}/{name}:policy:v{}", pol.policy_version);
+                                crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
+                                    &channel,
+                                    &name,
+                                    pol.policy_version,
+                                );
                             let pol_warn_refs: Vec<&str> =
                                 pol_warnings.iter().map(String::as_str).collect();
                             let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
                                 post_decrypt_cfg.as_ref(),
                                 &pol_src,
-                                "living_doc",
+                                crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
                                 &pol_src,
                                 &pol_text,
                                 &pol_warn_refs,
@@ -750,11 +756,12 @@ pub(crate) async fn cmd_doc(
                 body.ok_or_else(|| bad_input("--body <markdown> required for doc policy-put"))?;
             let clean = sanitize_pure_text(&plain)?;
             scan_outbound_dlp(&clean)?;
-            crate::hooks_runtime::enforce_pre_send_hook(
+            crate::mls_doc_rewrap::enforce_living_doc_policy_pre_send_hook(
                 opts,
-                "doc policy-put",
-                &format!("{channel}/{clean_name}"),
-                json!({ "name": clean_name, "body": clean }),
+                &channel,
+                &clean_name,
+                &clean,
+                false,
             )
             .await?;
             let pass = require_passphrase(opts)?;

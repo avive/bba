@@ -3852,7 +3852,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Show only locally archived DM threads (stored encrypted in /v1/state/mutes)."
+          "description": "Show only locally archived DM threads (stored encrypted in /v1/state/dm_prefs)."
         },
         {
           "name": "--all",
@@ -3872,11 +3872,12 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Bypass local encrypted DM archive filtering from /v1/state/mutes."
+          "description": "Bypass local encrypted DM archive filtering from /v1/state/dm_prefs."
         }
       ],
       "api": [
         "GET /v1/dms",
+        "GET /v1/state/dm_prefs",
         "GET /v1/state/mutes"
       ],
       "status": "beta",
@@ -4446,8 +4447,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/mutes",
-        "PUT /v1/state/mutes"
+        "GET /v1/state/dm_prefs",
+        "PUT /v1/state/dm_prefs"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -4480,8 +4481,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/mutes",
-        "PUT /v1/state/mutes"
+        "GET /v1/state/dm_prefs",
+        "PUT /v1/state/dm_prefs"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -4524,8 +4525,9 @@
         }
       ],
       "api": [
-        "GET /v1/state/mutes",
-        "PUT /v1/state/mutes"
+        "GET /v1/dms",
+        "GET /v1/state/dm_prefs",
+        "PUT /v1/state/dm_prefs"
       ],
       "status": "beta",
       "since": "0.1.0"
@@ -4558,8 +4560,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/mutes",
-        "PUT /v1/state/mutes"
+        "GET /v1/state/dm_prefs",
+        "PUT /v1/state/dm_prefs"
       ],
       "status": "beta",
       "since": "0.1.0"

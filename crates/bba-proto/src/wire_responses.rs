@@ -519,7 +519,8 @@ pub struct EncryptedChannelMessageViewDto {
     pub silent: bool,
     pub cipher_suite: CipherSuiteId,
     pub ciphertext_b64: String,
-    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1` or `bba-channel-msg-v2`), Base64.
+    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`, `bba-channel-msg-v2`,
+    /// `bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM), Base64.
     pub author_signature_b64: String,
     pub created_at_ms: u64,
     /// Authoritative effective expiration timestamp in Unix ms (`min(hard_expires_at_ms, read_completed_at_ms + delete_after_read_ms)` when delivery is complete).
@@ -543,6 +544,18 @@ pub struct EncryptedChannelMessageViewDto {
     /// Optional server-side private-room topic routing slug when tagged via `bba-channel-msg-topic-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Exact outer signing domain when promoted from a sender-scheduled DM (`"bba-dm-schedule-v2"`).
+    /// Absent for ordinary live messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_domain: Option<String>,
+    /// Original scheduled DM identifier (`evt_…`) when promoted from `POST /v1/dms/{dm_id}/scheduled`,
+    /// enabling the sending device to correlate its local plaintext cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_id: Option<String>,
+    /// Sender-signed scheduled delivery timestamp in Unix ms when `signing_domain` is
+    /// `"bba-dm-schedule-v2"`, enabling offline verification of `author_signature_b64`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver_at_ms: Option<u64>,
 }
 
 /// `PUT /v1/state/{slot}`.

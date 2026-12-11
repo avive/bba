@@ -27,8 +27,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- `GET /v1/state/mutes`
-- `PUT /v1/state/mutes`
+- `GET /v1/state/dm_prefs`
+- `PUT /v1/state/dm_prefs`
 
 ## Output and exit codes
 

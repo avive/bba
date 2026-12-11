@@ -45,6 +45,12 @@ pub const MAX_LOCAL_DOC_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_CACHED_MLS_MESSAGES: usize = 512;
 /// Maximum aggregate payload bytes across cached decrypted application messages (4 MiB).
 pub const MAX_CACHED_MLS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum persisted idempotent scheduled-DM request envelopes retained locally for safe
+/// byte-identical CLI retries after ambiguous transport errors.
+pub const MAX_PENDING_SCHEDULED_DM_REQUESTS: usize = 64;
+/// Retention window (24 h, matching the server's idempotency cache TTL) for persisted
+/// idempotent scheduled-DM request envelopes.
+pub const PENDING_SCHEDULED_DM_TTL_MS: u64 = 24 * 60 * 60 * 1_000;
 
 /// Structured error produced by local `mls-state.enc` operations, mapping deterministically to
 /// BBA CLI error codes and exit codes (`2` for local device/origin conflict or corrupt file,
@@ -221,6 +227,50 @@ pub struct PendingCommitReplayPayload {
     pub welcomes: Vec<(String, Vec<u8>)>,
 }
 
+/// Persisted exact wire JSON body and plaintext for an in-flight
+/// `bba dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
+/// transport error replays the exact signed bytes without advancing the live MLS sender ratchet
+/// or minting a fresh nonce.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingScheduledDmRequest {
+    pub dm_id: String,
+    pub channel_id: String,
+    pub idempotency_key: String,
+    pub mls_epoch: u64,
+    pub deliver_at_ms: u64,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub silent: bool,
+    pub request_json_bytes: Vec<u8>,
+    pub raw_payload_bytes: Vec<u8>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+impl Drop for PendingScheduledDmRequest {
+    fn drop(&mut self) {
+        self.request_json_bytes.zeroize();
+        self.raw_payload_bytes.zeroize();
+    }
+}
+
+impl std::fmt::Debug for PendingScheduledDmRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingScheduledDmRequest")
+            .field("dm_id", &self.dm_id)
+            .field("channel_id", &self.channel_id)
+            .field("idempotency_key", &self.idempotency_key)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("deliver_at_ms", &self.deliver_at_ms)
+            .field("request_len", &self.request_json_bytes.len())
+            .field("payload_len", &self.raw_payload_bytes.len())
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+
 /// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
@@ -242,10 +292,59 @@ pub struct LocalMlsStateV1 {
     pub cached_messages: BTreeMap<String, CachedMlsMessage>,
     pub pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
     pub pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pub pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
 }
 
-/// Predecessor positional Postcard layout of `LocalMlsStateV1` without `pending_commit_payloads`,
-/// retained so existing on-disk `mls-state.enc` files upgrade seamlessly without breaking.
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_commit_payloads`
+/// and without `pending_scheduled_dm_requests`, retained so existing on-disk `mls-state.enc`
+/// files upgrade seamlessly without breaking.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithCommitPayloads {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+}
+
+impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithCommitPayloads) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: BTreeMap::new(),
+        }
+    }
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` without `pending_commit_payloads`
+/// or `pending_scheduled_dm_requests`, retained so existing on-disk `mls-state.enc` files
+/// upgrade seamlessly without breaking.
 #[derive(Deserialize)]
 struct LegacyLocalMlsStateV1 {
     schema_version: u16,
@@ -284,6 +383,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             cached_messages: old.cached_messages,
             pending_commits: old.pending_commits,
             pending_commit_payloads: BTreeMap::new(),
+            pending_scheduled_dm_requests: BTreeMap::new(),
         }
     }
 }
@@ -299,6 +399,7 @@ impl Drop for LocalMlsStateV1 {
         self.living_doc_snapshots.clear();
         self.living_doc_policies.clear();
         self.cached_messages.clear();
+        self.pending_scheduled_dm_requests.clear();
     }
 }
 
@@ -316,6 +417,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field("doc_cache_count", &self.living_doc_snapshots.len())
             .field("policy_cache_count", &self.living_doc_policies.len())
             .field("cached_message_count", &self.cached_messages.len())
+            .field(
+                "pending_scheduled_dm_request_count",
+                &self.pending_scheduled_dm_requests.len(),
+            )
             .finish()
     }
 }
@@ -625,6 +730,7 @@ impl LocalMlsStateV1 {
             cached_messages: BTreeMap::new(),
             pending_commits: BTreeMap::new(),
             pending_commit_payloads: BTreeMap::new(),
+            pending_scheduled_dm_requests: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -966,6 +1072,70 @@ impl LocalMlsStateV1 {
         self.cached_messages.insert(msg.event_id.clone(), msg);
         self.prune_cached_messages(now_ms);
     }
+
+    /// Remove one cached message entry (for example when cancelling a pending scheduled DM).
+    pub fn remove_cached_message(&mut self, event_id: &str) -> bool {
+        self.cached_messages.remove(event_id).is_some()
+    }
+
+    fn pending_scheduled_dm_key(dm_id: &str, idempotency_key: &str) -> String {
+        format!("{dm_id}:{idempotency_key}")
+    }
+
+    /// Prune expired pending idempotent scheduled-DM requests and enforce bounded count.
+    pub fn prune_pending_scheduled_dm_requests(&mut self, now_ms: u64) {
+        self.pending_scheduled_dm_requests
+            .retain(|_, req| req.expires_at_ms > now_ms);
+        while self.pending_scheduled_dm_requests.len() > MAX_PENDING_SCHEDULED_DM_REQUESTS {
+            let victim = self
+                .pending_scheduled_dm_requests
+                .iter()
+                .min_by_key(|(_, r)| (r.created_at_ms, r.idempotency_key.clone()))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.pending_scheduled_dm_requests.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Persist an in-flight signed scheduled-DM request envelope for byte-identical retry under
+    /// `--idempotency-key` before transmitting it to the server.
+    pub fn record_pending_scheduled_dm_request(
+        &mut self,
+        req: PendingScheduledDmRequest,
+        now_ms: u64,
+    ) {
+        let key = Self::pending_scheduled_dm_key(&req.dm_id, &req.idempotency_key);
+        self.pending_scheduled_dm_requests.insert(key, req);
+        self.prune_pending_scheduled_dm_requests(now_ms);
+    }
+
+    /// Look up a non-expired persisted signed scheduled-DM request for `(dm_id, idempotency_key)`.
+    #[must_use]
+    pub fn get_pending_scheduled_dm_request(
+        &self,
+        dm_id: &str,
+        idempotency_key: &str,
+        now_ms: u64,
+    ) -> Option<&PendingScheduledDmRequest> {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        self.pending_scheduled_dm_requests
+            .get(&key)
+            .filter(|req| req.expires_at_ms > now_ms)
+    }
+
+    /// Remove a completed or definitively rejected pending scheduled-DM request.
+    pub fn remove_pending_scheduled_dm_request(
+        &mut self,
+        dm_id: &str,
+        idempotency_key: &str,
+    ) -> bool {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        self.pending_scheduled_dm_requests.remove(&key).is_some()
+    }
 }
 
 /// Load an existing encrypted `mls-state.enc` OR initialize a fresh in-memory state if missing,
@@ -1006,8 +1176,11 @@ pub fn load_or_init_mls_state(
     })?);
     let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
         Ok(s) => s,
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain)
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
             .map(LocalMlsStateV1::from)
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
+            })
             .map_err(|_| {
                 MlsStateError::new(
                     ErrorCode::InvalidInput,
@@ -1034,6 +1207,7 @@ pub fn load_or_init_mls_state(
         ));
     }
     state.prune_cached_messages(now_ms);
+    state.prune_pending_scheduled_dm_requests(now_ms);
     let client = state.build_client(device_signer)?;
     Ok((state, client, true))
 }

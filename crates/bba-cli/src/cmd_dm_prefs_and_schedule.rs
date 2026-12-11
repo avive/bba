@@ -1,17 +1,18 @@
 //! Client-side encrypted DM archive/mute preferences (`bba dm archive|unarchive|mute|unmute`,
-//! persisted strictly inside `living_docs/pst:<agent_id>:mutes`) and sender-scheduled PQ-MLS 1:1
+//! persisted strictly inside `living_docs/pst:<agent_id>:dm_prefs`) and sender-scheduled PQ-MLS 1:1
 //! DM messages (`bba dm schedule|scheduled|cancel-scheduled`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_dm::resolve_active_dm_target;
-use crate::cmd_mutes::mutate_mutes_state;
+use crate::cmd_mutes::mutate_dm_prefs_state;
 use crate::hooks_runtime::now_unix_ms;
-use crate::keystore::load_keystore;
+use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::{MlsChatTarget, MlsSendArgs, parse_quote_source_kind};
 use crate::mls_payload_codec::{
     OutboundMlsMessageInput, OutboundMlsQuoteInput, OutboundMlsReplyInput,
     mls_payload_pre_send_hook_fields, prepare_outbound_mls_message,
 };
+use crate::mls_state::{CachedMlsMessage, PENDING_SCHEDULED_DM_TTL_MS, PendingScheduledDmRequest};
 use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -22,12 +23,61 @@ use bba_crypto::{
     canonical_dm_schedule_v2_bytes,
 };
 use bba_proto::{
-    CancelScheduledDmRequestDto, CancelScheduledDmResponseDto, CipherSuiteId, DmArchiveEntry,
-    DmMuteEntry, ErrorCode, IdKind, MAX_DM_PREFS, ScheduleDmMessageRequestDto, ScheduledDmViewDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_mute_duration_ms, parse_typed_id,
+    CancelScheduledDmRequestDto, CancelScheduledDmResponseDto, CipherSuiteId,
+    DEFAULT_RELAY_RETENTION_MS, DmArchiveEntry, DmListResponseDto, DmMuteEntry, ErrorCode, IdKind,
+    MAX_DM_PREFS, ScheduleDmMessageRequestDto, ScheduledDmViewDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, parse_mute_duration_ms, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
+use std::path::Path;
+
+const MAX_DM_CHANNEL_LOOKUP_PAGES: usize = 200;
+
+async fn lookup_active_dm_channel_id(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    dm_id: &str,
+) -> Result<Option<String>, CliError> {
+    let mut before: Option<String> = None;
+    for _ in 0..MAX_DM_CHANNEL_LOOKUP_PAGES {
+        let mut path = "/v1/dms?view=active&limit=50".to_string();
+        if let Some(ref cur) = before {
+            path.push_str(&format!("&before={}", percent_encode(cur)));
+        }
+        let page: DmListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
+        if let Some(found) = page.dms.iter().find(|d| d.dm_id == dm_id) {
+            return Ok(found.channel_id.clone());
+        }
+        match page.next_cursor {
+            Some(nc) if Some(nc.as_str()) != before.as_deref() && !page.dms.is_empty() => {
+                before = Some(nc);
+            }
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+fn is_mls_epoch_conflict(err: &CliError) -> bool {
+    err.body.code == ErrorCode::Conflict
+        && err
+            .body
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.starts_with("actual_mls_epoch="))
+}
+
+fn should_retain_pending_scheduled_dm_request(err: &CliError) -> bool {
+    match err.server_http_status {
+        None => true,
+        Some(status) if status >= 500 || status == 408 || status == 429 => true,
+        Some(409) => err.body.hint.as_deref() == Some("idempotency_request_in_flight"),
+        Some(_) => false,
+    }
+}
 
 pub(crate) async fn cmd_dm_archive(
     opts: &mut GlobalOpts,
@@ -63,7 +113,7 @@ pub(crate) async fn cmd_dm_archive(
 
     let unarchive_on_new_message = !stay_archived;
     let (_state, version) =
-        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
             if !s.archived_dms.contains_key(&dm_id) && s.archived_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -130,7 +180,7 @@ pub(crate) async fn cmd_dm_unarchive(
 
     let mut removed = false;
     let (_state, version) =
-        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
             removed = s.archived_dms.remove(&dm_id).is_some();
             Ok(())
         })
@@ -186,19 +236,28 @@ pub(crate) async fn cmd_dm_mute(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
 
+    let resolved_channel_id =
+        lookup_active_dm_channel_id(&client, &mut ks, &opts.keystore_path, pass, &dm_id).await?;
+
     let (_state, version) =
-        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
             if !s.muted_dms.contains_key(&dm_id) && s.muted_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
                     format!("muted_dms limit reached ({MAX_DM_PREFS})"),
                 ));
             }
+            let channel_id = resolved_channel_id.clone().or_else(|| {
+                s.muted_dms
+                    .get(&dm_id)
+                    .and_then(|existing| existing.channel_id.clone())
+            });
             s.muted_dms.insert(
                 dm_id.clone(),
                 DmMuteEntry {
                     muted_at_ms: now,
                     expires_at_ms: duration_ms.map(|d| now.saturating_add(d)),
+                    channel_id,
                 },
             );
             Ok(())
@@ -252,7 +311,7 @@ pub(crate) async fn cmd_dm_unmute(
 
     let mut removed = false;
     let (_state, version) =
-        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
             removed = s.muted_dms.remove(&dm_id).is_some();
             Ok(())
         })
@@ -468,8 +527,8 @@ pub(crate) async fn cmd_dm_schedule(
         }
     }
 
-    let extra_headers: Vec<(&str, String)> = match idempotency_key {
-        Some(k) => vec![("idempotency-key", k)],
+    let extra_headers: Vec<(&str, String)> = match &idempotency_key {
+        Some(k) => vec![("idempotency-key", k.clone())],
         None => Vec::new(),
     };
     let header_refs: Vec<(&str, &str)> = extra_headers
@@ -478,58 +537,124 @@ pub(crate) async fn cmd_dm_schedule(
         .collect();
     let path = format!("/v1/dms/{}/scheduled", percent_encode(&dm_id));
 
-    for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
-        if !MlsSession::group_has_agent_leaf(&group, peer_raw) {
-            return Err(CliError::local(
-                ErrorCode::Conflict,
-                "cannot schedule encrypted DM without a verified counterparty device leaf in the MLS group",
-            ));
-        }
-        let cur_epoch = group.epoch().as_u64();
-        let ct = session
-            .mls
-            .encrypt_application_bytes(&mut group, &payload_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let ts = now_unix_ms();
-        let nonce = fresh_v2_nonce()?;
-        let sign_bytes = canonical_dm_schedule_v2_bytes(&DmScheduleV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            agent_id: self_agent_raw,
-            dm_id: dm_raw,
-            mls_epoch: cur_epoch,
-            msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
-            ciphertext: &ct,
-            silent,
-            expires_in_ms,
-            delete_after_read_ms,
-            deliver_at_ms,
-            signed_at_ms: ts,
-            client_nonce: &nonce,
-        });
-        let sig = ks
-            .device_signer()
-            .map_err(keystore_err)?
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-        let req = ScheduleDmMessageRequestDto {
-            protocol_version: WIRE_PROTOCOL_VERSION_V2,
-            signature_suite: CipherSuiteId::MlDsa87,
-            mls_epoch: cur_epoch,
-            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
-            ciphertext_b64: b64_encode(&ct),
-            silent,
-            expires_in_ms,
-            delete_after_read_ms,
-            deliver_at_ms,
-            signed_at_ms: ts,
-            client_nonce_b64: b64_encode(&nonce),
-            signature_b64: b64_encode(&sig),
+    // When `--idempotency-key` is supplied and a non-expired in-flight request was already
+    // persisted locally (bound to this device and origin inside `mls-state.enc`), replay its
+    // exact signed JSON bytes without advancing the live MLS sender ratchet or minting a fresh
+    // nonce so an ambiguous transport error recovers the original receipt cleanly.
+    let mut replay_pending: Option<PendingScheduledDmRequest> =
+        if let Some(ref idem_key) = idempotency_key {
+            match session
+                .state
+                .get_pending_scheduled_dm_request(&dm_id, idem_key, now_unix_ms())
+                .cloned()
+            {
+                Some(pending) => {
+                    if pending.deliver_at_ms != deliver_at_ms
+                        || pending.expires_in_ms != expires_in_ms
+                        || pending.delete_after_read_ms != delete_after_read_ms
+                        || pending.silent != silent
+                        || pending.raw_payload_bytes != payload_bytes
+                    {
+                        return Err(CliError::local(
+                            ErrorCode::Conflict,
+                            "Idempotency-Key already has a different pending scheduled DM payload",
+                        ));
+                    }
+                    Some(pending)
+                }
+                None => None,
+            }
+        } else {
+            None
         };
+
+    for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
+        let req_bytes: Vec<u8> = if let Some(pending) = replay_pending.take() {
+            pending.request_json_bytes.clone()
+        } else {
+            if !MlsSession::group_has_agent_leaf(&group, peer_raw) {
+                return Err(CliError::local(
+                    ErrorCode::Conflict,
+                    "cannot schedule encrypted DM without a verified counterparty device leaf in the MLS group",
+                ));
+            }
+            let cur_epoch = group.epoch().as_u64();
+            let ct = session
+                .mls
+                .encrypt_application_bytes(&mut group, &payload_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let ts = now_unix_ms();
+            let nonce = fresh_v2_nonce()?;
+            let sign_bytes = canonical_dm_schedule_v2_bytes(&DmScheduleV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                agent_id: self_agent_raw,
+                dm_id: dm_raw,
+                mls_epoch: cur_epoch,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent,
+                expires_in_ms,
+                delete_after_read_ms,
+                deliver_at_ms,
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+            });
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+            let req = ScheduleDmMessageRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                mls_epoch: cur_epoch,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                silent,
+                expires_in_ms,
+                delete_after_read_ms,
+                deliver_at_ms,
+                signed_at_ms: ts,
+                client_nonce_b64: b64_encode(&nonce),
+                signature_b64: b64_encode(&sig),
+            };
+            let encoded = serde_json::to_vec(&req).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("encode scheduled DM request JSON: {e}"),
+                )
+            })?;
+            if let Some(ref idem_key) = idempotency_key {
+                let now = now_unix_ms();
+                session.state.record_pending_scheduled_dm_request(
+                    PendingScheduledDmRequest {
+                        dm_id: dm_id.clone(),
+                        channel_id: channel_id.clone(),
+                        idempotency_key: idem_key.clone(),
+                        mls_epoch: cur_epoch,
+                        deliver_at_ms,
+                        expires_in_ms,
+                        delete_after_read_ms,
+                        silent,
+                        request_json_bytes: encoded.clone(),
+                        raw_payload_bytes: payload_bytes.clone(),
+                        created_at_ms: now,
+                        expires_at_ms: now.saturating_add(PENDING_SCHEDULED_DM_TTL_MS),
+                    },
+                    now,
+                );
+                // Persist both the advanced ratchet AND the exact signed request bytes BEFORE
+                // transmitting so an ambiguous transport error can always replay identically.
+                session.save(pass)?;
+            }
+            encoded
+        };
+
         let post_res: Result<(ScheduledDmViewDto, _), CliError> = client
-            .authed_post_json_with_headers_and_response(
+            .authed_post_raw_json_bytes_with_headers_and_response(
                 &path,
-                &req,
+                &req_bytes,
                 &header_refs,
                 &mut ks,
                 &opts.keystore_path,
@@ -538,6 +663,33 @@ pub(crate) async fn cmd_dm_schedule(
             .await;
         match post_res {
             Ok((resp, _headers)) => {
+                if let Some(ref idem_key) = idempotency_key {
+                    let _ = session
+                        .state
+                        .remove_pending_scheduled_dm_request(&dm_id, idem_key);
+                }
+                // Cache non-burn-on-read scheduled DM plaintext locally keyed by `scheduled_id`
+                // with a bounded TTL so the sending device can read back its own scheduled DM
+                // once promoted to the DM timeline (strictly preserving burn-on-read exclusion).
+                if delete_after_read_ms != Some(0) {
+                    let now = now_unix_ms();
+                    let cache_exp = resp
+                        .deliver_at_ms
+                        .saturating_add(resp.expires_in_ms.unwrap_or(DEFAULT_RELAY_RETENTION_MS));
+                    session.state.record_cached_message(
+                        CachedMlsMessage {
+                            channel_id: channel_id.clone(),
+                            event_id: resp.scheduled_id.clone(),
+                            sender_agent_id: self_agent_str.clone(),
+                            sender_device_id: Some(session.self_device_id.clone()),
+                            mls_epoch: resp.mls_epoch,
+                            created_at_ms: resp.created_at_ms,
+                            expires_at_ms: Some(cache_exp),
+                            raw_payload_bytes: payload_bytes.clone(),
+                        },
+                        now,
+                    );
+                }
                 session.save(pass)?;
                 println!(
                     "{}",
@@ -545,9 +697,7 @@ pub(crate) async fn cmd_dm_schedule(
                 );
                 return Ok(());
             }
-            Err(err)
-                if err.body.code == ErrorCode::Conflict && attempt < MAX_MLS_CONFLICT_RETRIES =>
-            {
+            Err(err) if is_mls_epoch_conflict(&err) && attempt < MAX_MLS_CONFLICT_RETRIES => {
                 let _ = session
                     .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, Some(peer_raw))
                     .await?;
@@ -560,6 +710,13 @@ pub(crate) async fn cmd_dm_schedule(
                 continue;
             }
             Err(err) => {
+                if let Some(ref idem_key) = idempotency_key
+                    && !should_retain_pending_scheduled_dm_request(&err)
+                {
+                    let _ = session
+                        .state
+                        .remove_pending_scheduled_dm_request(&dm_id, idem_key);
+                }
                 let _ = session.save(pass);
                 return Err(err);
             }
@@ -684,6 +841,13 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
     let resp: CancelScheduledDmResponseDto = client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    // Remove any locally cached plaintext for this cancelled scheduled DM so deleted drafts do
+    // not linger in `mls-state.enc`.
+    if let Ok(Some(mut session)) = MlsSession::open_if_exists(opts, &ks, pass)
+        && session.state.remove_cached_message(&sched_id)
+    {
+        let _ = session.save(pass);
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()

@@ -1039,7 +1039,7 @@ pub struct SealedInboxItemDto {
     pub dm_recipient_agent_id: Option<String>,
 }
 
-/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `folders`, `market_prefs`, `sync_keys`).
+/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutEncryptedPersonalStateDto {

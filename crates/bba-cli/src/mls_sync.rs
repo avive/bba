@@ -156,10 +156,27 @@ impl MlsSession {
         })
     }
 
+    /// Acquire `.bba-mls-state.lock` and open an existing `mls-state.enc` if present on disk,
+    /// returning `Ok(None)` without initializing a new file when `mls-state.enc` does not exist.
+    pub fn open_if_exists(
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        passphrase: &[u8],
+    ) -> Result<Option<Self>, CliError> {
+        let path = resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => Self::open(opts, ks, passphrase).map(Some),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Self::open(opts, ks, passphrase).map(Some),
+        }
+    }
+
     /// Synchronize live `MlsAgentClient` providers into `self.state` and atomically write
     /// `mls-state.enc` while holding `.bba-mls-state.lock`.
     pub fn save(&mut self, passphrase: &[u8]) -> Result<(), CliError> {
-        self.state.prune_cached_messages(now_unix_ms());
+        let now = now_unix_ms();
+        self.state.prune_cached_messages(now);
+        self.state.prune_pending_scheduled_dm_requests(now);
         self.state
             .sync_from_client(&self.mls, &self.channel_group_ids)?;
         save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;

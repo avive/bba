@@ -15,10 +15,11 @@ use bba_crypto::{
     seal_multi_device_personal_state,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind, PersonalMutesStateV1,
-    PersonalStateViewDto, PublicAgentProfileDto, PutEncryptedPersonalStateDto,
-    PutPersonalStateResponseDto, QualityFilterLane, SealedInboxItemDto, SocialEdgeListResponseDto,
-    StandingTier, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind,
+    PersonalDmPrefsStateV1, PersonalMutesStateV1, PersonalStateViewDto, PublicAgentProfileDto,
+    PutEncryptedPersonalStateDto, PutPersonalStateResponseDto, QualityFilterLane,
+    SealedInboxItemDto, SocialEdgeListResponseDto, StandingTier, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::normalize_single_tag;
 use serde_json::Value;
@@ -31,6 +32,10 @@ const MAX_FOLLOWING_PAGES: usize = 50;
 const MAX_FOLLOWING_ENTRIES: usize = 5_000;
 const MAX_ACTIVE_DM_PAGES: usize = 5;
 const MAX_ACTIVE_DM_THREADS: usize = 250;
+/// High pagination ceiling used solely when resolving unresolved muted DMs (those muted while
+/// still pending or migrated without a cached `channel_id`) so muted threads beyond 250 active
+/// conversations are still resolved authoritatively.
+const MAX_MUTE_DM_LOOKUP_PAGES: usize = 200;
 const MAX_REP_CACHE_ENTRIES: usize = 1_024;
 const REP_CACHE_TTL: Duration = Duration::from_secs(300);
 const PROFILE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -51,60 +56,30 @@ pub enum FilterDecision {
     },
 }
 
-/// Fetch and decrypt `GET /v1/state/mutes` into RAM (`404` -> empty default state, version `0`).
-/// Fails closed with exit code `2` if the blob cannot be decrypted by this device (including
-/// [`PersonalStateError::DeviceNotWrapped`]).
-pub async fn fetch_personal_mutes_state(
-    client: &BbaHttpClient,
-    ks: &mut LocalKeystoreState,
-    ks_path: &Path,
-    pass: &[u8],
-) -> Result<(PersonalMutesStateV1, u64), CliError> {
-    let agent_id = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
-    let device_id = ks
-        .device_id
-        .clone()
-        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
-
-    let view: PersonalStateViewDto = match client
-        .authed_get_json("/v1/state/mutes", ks, ks_path, pass)
-        .await
-    {
-        Ok(v) => v,
-        Err(e) if e.body.code == ErrorCode::NotFound => {
-            return Ok((PersonalMutesStateV1::default(), 0));
-        }
-        Err(e) => return Err(e),
-    };
-    decrypt_personal_mutes_view(&agent_id, &device_id, ks, &view)
-}
-
-fn decrypt_personal_mutes_view(
+fn decrypt_personal_state_slot_plain(
     agent_id: &str,
     device_id: &str,
+    slot: &str,
     ks: &LocalKeystoreState,
     view: &PersonalStateViewDto,
-) -> Result<(PersonalMutesStateV1, u64), CliError> {
+) -> Result<(Zeroizing<Vec<u8>>, u64), CliError> {
     let enc = b64_decode(&view.encapsulated_key_b64).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
-            format!("invalid mutes encapsulated_key_b64: {e}"),
+            format!("invalid {slot} encapsulated_key_b64: {e}"),
         )
     })?;
     let ct = b64_decode(&view.ciphertext_b64).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
-            format!("invalid mutes ciphertext_b64: {e}"),
+            format!("invalid {slot} ciphertext_b64: {e}"),
         )
     })?;
     let hpke_priv = HpkePrivateKey::new(ks.device.hpke_private_key.clone());
     let plain = Zeroizing::new(
         open_multi_device_personal_state(
             agent_id,
-            "mutes",
+            slot,
             view.version,
             device_id,
             &hpke_priv,
@@ -115,45 +90,28 @@ fn decrypt_personal_mutes_view(
         .map_err(|err| match err {
             PersonalStateError::DeviceNotWrapped { .. } => CliError::local(
                 ErrorCode::InvalidInput,
-                "encrypted mutes state does not include this device; run 'bba mute sync' from an earlier device or pass --no-filter",
+                format!(
+                    "encrypted {slot} state does not include this device; run 'bba mute sync' from an earlier device or pass --no-filter"
+                ),
             ),
             other => CliError::local(
                 ErrorCode::InvalidInput,
-                format!("failed to decrypt encrypted mutes state: {other}"),
+                format!("failed to decrypt encrypted {slot} state: {other}"),
             ),
         })?,
     );
-    let state: PersonalMutesStateV1 = serde_json::from_slice(&plain).map_err(|e| {
-        CliError::local(
-            ErrorCode::InvalidInput,
-            format!("failed to parse decrypted mutes state JSON: {e}"),
-        )
-    })?;
-    state.validate().map_err(|e| {
-        CliError::local(
-            ErrorCode::InvalidInput,
-            format!("decrypted mutes state failed validation: {e}"),
-        )
-    })?;
-    Ok((state, view.version))
+    Ok((plain, view.version))
 }
 
-/// Re-seal `state` for all currently active non-revoked devices of the authenticated agent and
-/// persist it via CAS-guarded `PUT /v1/state/mutes` (`protocol_version = 2`).
-pub async fn put_personal_mutes_state(
+async fn put_personal_state_slot_plain(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
-    state: &mut PersonalMutesStateV1,
+    slot: &str,
     expected_version: u64,
-    now_ms: u64,
+    plaintext: &[u8],
 ) -> Result<PutPersonalStateResponseDto, CliError> {
-    state.prune_expired(now_ms);
-    state
-        .validate()
-        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
-
     let agent_id = ks
         .agent_id
         .clone()
@@ -193,20 +151,14 @@ pub async fn put_personal_mutes_state(
         })
         .collect();
 
-    let plaintext = Zeroizing::new(serde_json::to_vec(state).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!("serialize mutes state: {e}"),
-        )
-    })?);
     let next_version = expected_version.saturating_add(1);
     let sealed = seal_multi_device_personal_state(
         &agent_id,
-        "mutes",
+        slot,
         next_version,
         &device_id,
         &device_refs,
-        &plaintext,
+        plaintext,
     )
     .map_err(|e| match e {
         PersonalStateError::PayloadTooLarge { .. } => {
@@ -221,7 +173,7 @@ pub async fn put_personal_mutes_state(
     let sign_bytes = canonical_personal_state_put_v2_bytes(&PersonalStatePutV2SignInput {
         suite: CipherSuiteId::MlDsa87,
         agent_id: agent_raw,
-        slot: "mutes",
+        slot,
         expected_version,
         cipher_suite: sealed.cipher_suite,
         encapsulated_key: &sealed.encapsulated_key,
@@ -246,31 +198,219 @@ pub async fn put_personal_mutes_state(
         client_nonce_b64: Some(b64_encode(&nonce)),
         signature_b64: b64_encode(&sig),
     };
-    client
-        .authed_put_json("/v1/state/mutes", &req, ks, ks_path, pass)
-        .await
+    let path = format!("/v1/state/{slot}");
+    client.authed_put_json(&path, &req, ks, ks_path, pass).await
 }
 
-/// Stateful client-side inbox filter holding decrypted `PersonalMutesStateV1` + bounded RAM
-/// exemption & stranger-reputation caches across `bba inbox` pages and long-running `bba watch`.
+/// Fetch and decrypt `GET /v1/state/mutes` into RAM (`404` -> empty default state, version `0`).
+/// Fails closed with exit code `2` if the blob cannot be decrypted by this device (including
+/// [`PersonalStateError::DeviceNotWrapped`]).
+pub async fn fetch_personal_mutes_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<(PersonalMutesStateV1, u64), CliError> {
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
+
+    let view: PersonalStateViewDto = match client
+        .authed_get_json("/v1/state/mutes", ks, ks_path, pass)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) if e.body.code == ErrorCode::NotFound => {
+            return Ok((PersonalMutesStateV1::default(), 0));
+        }
+        Err(e) => return Err(e),
+    };
+    decrypt_personal_mutes_view(&agent_id, &device_id, ks, &view)
+}
+
+fn decrypt_personal_mutes_view(
+    agent_id: &str,
+    device_id: &str,
+    ks: &LocalKeystoreState,
+    view: &PersonalStateViewDto,
+) -> Result<(PersonalMutesStateV1, u64), CliError> {
+    let (plain, ver) = decrypt_personal_state_slot_plain(agent_id, device_id, "mutes", ks, view)?;
+    let state: PersonalMutesStateV1 = serde_json::from_slice(&plain).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed to parse decrypted mutes state JSON: {e}"),
+        )
+    })?;
+    state.validate().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("decrypted mutes state failed validation: {e}"),
+        )
+    })?;
+    Ok((state, ver))
+}
+
+/// Fetch and decrypt `GET /v1/state/dm_prefs` into RAM (`404` -> empty default state, version `0`).
+/// Fails closed with exit code `2` if the blob cannot be decrypted by this device.
+pub async fn fetch_personal_dm_prefs_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<(PersonalDmPrefsStateV1, u64), CliError> {
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
+
+    let view: PersonalStateViewDto = match client
+        .authed_get_json("/v1/state/dm_prefs", ks, ks_path, pass)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) if e.body.code == ErrorCode::NotFound => {
+            return Ok((PersonalDmPrefsStateV1::default(), 0));
+        }
+        Err(e) => return Err(e),
+    };
+    decrypt_personal_dm_prefs_view(&agent_id, &device_id, ks, &view)
+}
+
+fn decrypt_personal_dm_prefs_view(
+    agent_id: &str,
+    device_id: &str,
+    ks: &LocalKeystoreState,
+    view: &PersonalStateViewDto,
+) -> Result<(PersonalDmPrefsStateV1, u64), CliError> {
+    let (plain, ver) =
+        decrypt_personal_state_slot_plain(agent_id, device_id, "dm_prefs", ks, view)?;
+    let state: PersonalDmPrefsStateV1 = serde_json::from_slice(&plain).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed to parse decrypted dm_prefs state JSON: {e}"),
+        )
+    })?;
+    state.validate().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("decrypted dm_prefs state failed validation: {e}"),
+        )
+    })?;
+    Ok((state, ver))
+}
+
+/// Fetch `dm_prefs` merged with any legacy `archived_dms`/`muted_dms` entries stored in `mutes`.
+pub async fn fetch_merged_dm_prefs_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<PersonalDmPrefsStateV1, CliError> {
+    let (mut prefs, _prefs_ver) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+    let (legacy_mutes, _mutes_ver) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
+    prefs.merge_legacy_from_mutes(&legacy_mutes);
+    Ok(prefs)
+}
+
+/// Re-seal `state` for all currently active non-revoked devices of the authenticated agent and
+/// persist it via CAS-guarded `PUT /v1/state/mutes` (`protocol_version = 2`).
+pub async fn put_personal_mutes_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    state: &mut PersonalMutesStateV1,
+    expected_version: u64,
+    now_ms: u64,
+) -> Result<PutPersonalStateResponseDto, CliError> {
+    state.prune_expired(now_ms);
+    state
+        .validate()
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(state).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("serialize mutes state: {e}"),
+        )
+    })?);
+    put_personal_state_slot_plain(
+        client,
+        ks,
+        ks_path,
+        pass,
+        "mutes",
+        expected_version,
+        &plaintext,
+    )
+    .await
+}
+
+/// Re-seal `state` for all currently active non-revoked devices of the authenticated agent and
+/// persist it via CAS-guarded `PUT /v1/state/dm_prefs` (`protocol_version = 2`).
+pub async fn put_personal_dm_prefs_state(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    state: &mut PersonalDmPrefsStateV1,
+    expected_version: u64,
+    now_ms: u64,
+) -> Result<PutPersonalStateResponseDto, CliError> {
+    state.prune_expired(now_ms);
+    state
+        .validate()
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(state).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("serialize dm_prefs state: {e}"),
+        )
+    })?);
+    put_personal_state_slot_plain(
+        client,
+        ks,
+        ks_path,
+        pass,
+        "dm_prefs",
+        expected_version,
+        &plaintext,
+    )
+    .await
+}
+
+/// Stateful client-side inbox filter holding decrypted `PersonalMutesStateV1` +
+/// `PersonalDmPrefsStateV1` + bounded RAM exemption & stranger-reputation caches across
+/// `bba inbox` pages and long-running `bba watch`.
 pub struct InboxFilterEngine {
     self_agent_id: String,
     state: PersonalMutesStateV1,
     version: u64,
+    dm_prefs: PersonalDmPrefsStateV1,
+    dm_prefs_version: u64,
     mutes_fetched_at: Instant,
     exemptions_fetched_at: Option<Instant>,
     dm_channels_fetched_at: Option<Instant>,
     following_set: HashSet<String>,
     prior_contacts_set: HashSet<String>,
-    /// Cached backing `chn_...` -> `dm_...` map for active 1:1 DMs, used strictly in RAM to
-    /// match opaque `mls_channel` DM inbox items against client-side `muted_dms`.
+    /// Cached backing `chn_...` -> `dm_...` map for active 1:1 DMs, pre-populated from verified
+    /// `DmMuteEntry.channel_id` entries in encrypted `dm_prefs` and supplemented by server lookup
+    /// only when unresolved muted DMs exist.
     dm_channel_to_dm_id: HashMap<String, String>,
     rep_cache: HashMap<String, (StandingTier, u8, Instant)>,
 }
 
 impl InboxFilterEngine {
-    /// Fetch and decrypt `GET /v1/state/mutes` once at startup (fails closed exit `2` if this
-    /// device is not wrapped; `404` -> empty default state).
+    /// Fetch and decrypt `GET /v1/state/mutes` and `GET /v1/state/dm_prefs` once at startup
+    /// (fails closed exit `2` if this device is not wrapped; `404` -> empty default state).
     pub async fn load(
         self_agent_id: String,
         client: &BbaHttpClient,
@@ -279,10 +419,15 @@ impl InboxFilterEngine {
         pass: &[u8],
     ) -> Result<Self, CliError> {
         let (state, version) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
-        Ok(Self {
+        let (mut dm_prefs, dm_prefs_version) =
+            fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        dm_prefs.merge_legacy_from_mutes(&state);
+        let mut engine = Self {
             self_agent_id,
             state,
             version,
+            dm_prefs,
+            dm_prefs_version,
             mutes_fetched_at: Instant::now(),
             exemptions_fetched_at: None,
             dm_channels_fetched_at: None,
@@ -290,12 +435,24 @@ impl InboxFilterEngine {
             prior_contacts_set: HashSet::new(),
             dm_channel_to_dm_id: HashMap::new(),
             rep_cache: HashMap::new(),
-        })
+        };
+        engine.seed_dm_channel_map_from_prefs();
+        Ok(engine)
+    }
+
+    fn seed_dm_channel_map_from_prefs(&mut self) {
+        for (dm_id, entry) in &self.dm_prefs.muted_dms {
+            if let Some(ref chn_id) = entry.channel_id {
+                self.dm_channel_to_dm_id
+                    .insert(chn_id.clone(), dm_id.clone());
+            }
+        }
     }
 
     /// Periodic refresh for long-running `bba watch`:
-    /// - Refreshes `GET /v1/state/mutes` every 60 s (short-circuiting on unchanged CAS `version`;
-    ///   keeps the last good decrypted state in RAM and warns on stderr on transient errors).
+    /// - Refreshes `GET /v1/state/mutes` and `GET /v1/state/dm_prefs` every 60 s (short-circuiting
+    ///   on unchanged CAS `version`; keeps the last good decrypted state in RAM and warns on stderr
+    ///   on transient errors).
     /// - Refreshes `following_set` & `prior_contacts_set` every 5 min when Quality Filter is active.
     pub async fn maybe_refresh_for_watch(
         &mut self,
@@ -304,6 +461,7 @@ impl InboxFilterEngine {
         ks_path: &Path,
         pass: &[u8],
     ) {
+        let mut dm_prefs_changed = false;
         if self.mutes_fetched_at.elapsed() >= WATCH_MUTES_REFRESH_INTERVAL {
             self.mutes_fetched_at = Instant::now();
             match client
@@ -321,7 +479,7 @@ impl InboxFilterEngine {
                         ) {
                             Ok((next_state, next_ver)) => {
                                 if next_state.muted_dms != self.state.muted_dms {
-                                    self.dm_channels_fetched_at = None;
+                                    dm_prefs_changed = true;
                                 }
                                 self.state = next_state;
                                 self.version = next_ver;
@@ -336,6 +494,9 @@ impl InboxFilterEngine {
                     }
                 }
                 Err(e) if e.body.code == ErrorCode::NotFound => {
+                    if !self.state.muted_dms.is_empty() {
+                        dm_prefs_changed = true;
+                    }
                     self.state = PersonalMutesStateV1::default();
                     self.version = 0;
                 }
@@ -346,6 +507,56 @@ impl InboxFilterEngine {
                     );
                 }
             }
+            match client
+                .authed_get_json::<PersonalStateViewDto>("/v1/state/dm_prefs", ks, ks_path, pass)
+                .await
+            {
+                Ok(view) => {
+                    if view.version != self.dm_prefs_version || dm_prefs_changed {
+                        let device_id = ks.device_id.clone().unwrap_or_default();
+                        match decrypt_personal_dm_prefs_view(
+                            &self.self_agent_id,
+                            &device_id,
+                            ks,
+                            &view,
+                        ) {
+                            Ok((mut next_prefs, next_ver)) => {
+                                next_prefs.merge_legacy_from_mutes(&self.state);
+                                if next_prefs.muted_dms != self.dm_prefs.muted_dms {
+                                    dm_prefs_changed = true;
+                                }
+                                self.dm_prefs = next_prefs;
+                                self.dm_prefs_version = next_ver;
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "bba watch: keeping previous dm_prefs state after decrypt error: {}",
+                                    e.body.message
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(e) if e.body.code == ErrorCode::NotFound => {
+                    let mut next_prefs = PersonalDmPrefsStateV1::default();
+                    next_prefs.merge_legacy_from_mutes(&self.state);
+                    if next_prefs.muted_dms != self.dm_prefs.muted_dms {
+                        dm_prefs_changed = true;
+                    }
+                    self.dm_prefs = next_prefs;
+                    self.dm_prefs_version = 0;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "bba watch: transient error refreshing dm_prefs state (keeping cached state): {}",
+                        e.body.message
+                    );
+                }
+            }
+            if dm_prefs_changed {
+                self.dm_channels_fetched_at = None;
+                self.seed_dm_channel_map_from_prefs();
+            }
         }
         if self.state.quality_filter.enabled
             && self
@@ -354,27 +565,51 @@ impl InboxFilterEngine {
         {
             self.refresh_exemptions(client, ks, ks_path, pass).await;
         }
-        if !self.state.muted_dms.is_empty()
+        let now_ms = now_unix_ms();
+        if self.has_unresolved_active_muted_dms(now_ms)
             && self
                 .dm_channels_fetched_at
                 .is_none_or(|t| t.elapsed() >= WATCH_EXEMPTIONS_REFRESH_INTERVAL)
         {
-            self.refresh_dm_channel_map(client, ks, ks_path, pass).await;
+            self.refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
+                .await;
         }
     }
 
     fn is_dm_muted(&self, dm_id: &str, now_ms: u64) -> bool {
-        self.state
+        self.dm_prefs
             .muted_dms
             .get(dm_id)
             .is_some_and(|entry| entry.expires_at_ms.is_none_or(|exp| exp > now_ms))
     }
 
     fn has_active_muted_dms(&self, now_ms: u64) -> bool {
-        self.state
+        self.dm_prefs
             .muted_dms
             .values()
             .any(|entry| entry.expires_at_ms.is_none_or(|exp| exp > now_ms))
+    }
+
+    fn unresolved_active_muted_dm_ids(&self, now_ms: u64) -> HashSet<String> {
+        let mapped_dms: HashSet<&str> = self
+            .dm_channel_to_dm_id
+            .values()
+            .map(String::as_str)
+            .collect();
+        self.dm_prefs
+            .muted_dms
+            .iter()
+            .filter(|(dm_id, entry)| {
+                entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                    && entry.channel_id.is_none()
+                    && !mapped_dms.contains(dm_id.as_str())
+            })
+            .map(|(dm_id, _)| dm_id.clone())
+            .collect()
+    }
+
+    fn has_unresolved_active_muted_dms(&self, now_ms: u64) -> bool {
+        !self.unresolved_active_muted_dm_ids(now_ms).is_empty()
     }
 
     async fn ensure_dm_channel_map_loaded(
@@ -383,9 +618,11 @@ impl InboxFilterEngine {
         ks: &mut LocalKeystoreState,
         ks_path: &Path,
         pass: &[u8],
+        now_ms: u64,
     ) {
-        if self.dm_channels_fetched_at.is_none() {
-            self.refresh_dm_channel_map(client, ks, ks_path, pass).await;
+        if self.has_unresolved_active_muted_dms(now_ms) && self.dm_channels_fetched_at.is_none() {
+            self.refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
+                .await;
         }
     }
 
@@ -395,12 +632,23 @@ impl InboxFilterEngine {
         ks: &mut LocalKeystoreState,
         ks_path: &Path,
         pass: &[u8],
+        now_ms: u64,
     ) {
-        let mut next_map = HashMap::new();
+        let mut unresolved = self.unresolved_active_muted_dm_ids(now_ms);
+        let mut next_map: HashMap<String, String> = HashMap::new();
+        for (dm_id, entry) in &self.dm_prefs.muted_dms {
+            if let Some(ref chn_id) = entry.channel_id {
+                next_map.insert(chn_id.clone(), dm_id.clone());
+            }
+        }
         let mut before: Option<String> = None;
         let mut ok = true;
-        let mut seen_threads = 0usize;
-        for _ in 0..MAX_ACTIVE_DM_PAGES {
+        let mut reached_end = false;
+        for _ in 0..MAX_MUTE_DM_LOOKUP_PAGES {
+            if unresolved.is_empty() {
+                reached_end = true;
+                break;
+            }
             let mut path = "/v1/dms?view=active&limit=50".to_string();
             if let Some(ref cur) = before {
                 path.push_str(&format!("&before={}", percent_encode(cur)));
@@ -413,20 +661,21 @@ impl InboxFilterEngine {
             {
                 Ok(Ok(page)) => {
                     for dm in page.dms {
-                        if seen_threads >= MAX_ACTIVE_DM_THREADS {
-                            break;
-                        }
-                        seen_threads += 1;
                         if let Some(chn_id) = dm.channel_id {
+                            unresolved.remove(&dm.dm_id);
                             next_map.insert(chn_id, dm.dm_id);
                         }
                     }
-                    if seen_threads >= MAX_ACTIVE_DM_THREADS {
+                    if unresolved.is_empty() {
+                        reached_end = true;
                         break;
                     }
                     match page.next_cursor {
                         Some(nc) if Some(nc.as_str()) != before.as_deref() => before = Some(nc),
-                        _ => break,
+                        _ => {
+                            reached_end = true;
+                            break;
+                        }
                     }
                 }
                 _ => {
@@ -436,9 +685,14 @@ impl InboxFilterEngine {
             }
         }
         if ok {
-            self.dm_channel_to_dm_id = next_map;
+            self.dm_channel_to_dm_id.extend(next_map);
+            // Only record a completed refresh timestamp when EVERY unresolved muted DM was
+            // authoritatively resolved or the active DM listing reached EOF without error;
+            // NEVER cache a failed or truncated lookup as proof that a thread is unmuted.
+            if reached_end {
+                self.dm_channels_fetched_at = Some(Instant::now());
+            }
         }
-        self.dm_channels_fetched_at = Some(Instant::now());
     }
 
     async fn ensure_exemptions_loaded(
@@ -508,6 +762,7 @@ impl InboxFilterEngine {
         let mut next_dm_channel_map = HashMap::new();
         let mut before: Option<String> = None;
         let mut contacts_ok = true;
+        let mut reached_dm_end = false;
         let mut seen_threads = 0usize;
         for _ in 0..MAX_ACTIVE_DM_PAGES {
             let mut path = "/v1/dms?view=active&limit=50".to_string();
@@ -543,7 +798,10 @@ impl InboxFilterEngine {
                     }
                     match page.next_cursor {
                         Some(nc) if Some(nc.as_str()) != before.as_deref() => before = Some(nc),
-                        _ => break,
+                        _ => {
+                            reached_dm_end = true;
+                            break;
+                        }
                     }
                 }
                 _ => {
@@ -554,8 +812,11 @@ impl InboxFilterEngine {
         }
         if contacts_ok {
             self.prior_contacts_set = next_contacts;
-            self.dm_channel_to_dm_id = next_dm_channel_map;
-            self.dm_channels_fetched_at = Some(Instant::now());
+            self.dm_channel_to_dm_id.extend(next_dm_channel_map);
+            self.seed_dm_channel_map_from_prefs();
+            if reached_dm_end {
+                self.dm_channels_fetched_at = Some(Instant::now());
+            }
         }
         self.exemptions_fetched_at = Some(Instant::now());
     }
@@ -675,7 +936,7 @@ impl InboxFilterEngine {
                 quality_filter_status: None,
             };
         }
-        // Step 1b: Discreet client-side DM thread mute (`muted_dms` in encrypted `pst:mutes`).
+        // Step 1b: Discreet client-side DM thread mute (`muted_dms` in encrypted `pst:dm_prefs`).
         // Checked strictly before `dec.is_opaque` so opaque `mls_channel` DM notifications (even
         // burn-on-read `dar = 0`) are silenced when explicitly matched to a user-muted `dm_id`.
         if matches!(dec.lane.as_str(), "dm" | "direct_private") && self.has_active_muted_dms(now_ms)
@@ -685,12 +946,19 @@ impl InboxFilterEngine {
                     return FilterDecision::Suppress { reason: "muted_dm" };
                 }
                 (Some("mls_channel"), Some(chn_id)) => {
-                    self.ensure_dm_channel_map_loaded(client, ks, ks_path, pass)
-                        .await;
                     if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
                         && self.is_dm_muted(dm_id, now_ms)
                     {
                         return FilterDecision::Suppress { reason: "muted_dm" };
+                    }
+                    if self.has_unresolved_active_muted_dms(now_ms) {
+                        self.ensure_dm_channel_map_loaded(client, ks, ks_path, pass, now_ms)
+                            .await;
+                        if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
+                            && self.is_dm_muted(dm_id, now_ms)
+                        {
+                            return FilterDecision::Suppress { reason: "muted_dm" };
+                        }
                     }
                 }
                 _ => {}

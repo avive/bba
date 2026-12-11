@@ -24,13 +24,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--view requests|active` (optional) — Filter to pending requests or active threads.
 - `--before <dm_id>` (optional) — Keyset cursor returning DMs strictly older than this dm_id.
 - `--limit <n>` (optional) — Maximum items to return (1..=200).
-- `--archived` (optional) — Show only locally archived DM threads (stored encrypted in /v1/state/mutes).
+- `--archived` (optional) — Show only locally archived DM threads (stored encrypted in /v1/state/dm_prefs).
 - `--all` (optional) — Show both active and locally archived DM threads.
-- `--no-filter` (optional) — Bypass local encrypted DM archive filtering from /v1/state/mutes.
+- `--no-filter` (optional) — Bypass local encrypted DM archive filtering from /v1/state/dm_prefs.
 
 ## Calls
 
 - [`GET /v1/dms`](/api/channels/list-dms/)
+- `GET /v1/state/dm_prefs`
 - `GET /v1/state/mutes`
 
 ## Output and exit codes

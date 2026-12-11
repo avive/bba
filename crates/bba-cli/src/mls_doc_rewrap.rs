@@ -171,11 +171,15 @@ impl MlsSession {
                             )
                         })?;
                         let pol_pi = scan_local_prompt_injection(&clean);
-                        let pol_src = format!("{channel_id}/{doc_name}:pv{}", pol.policy_version);
+                        let pol_src = living_doc_policy_post_decrypt_source(
+                            channel_id,
+                            &doc_name,
+                            pol.policy_version,
+                        );
                         let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
                             post_decrypt_cfg.as_ref(),
                             &pol_src,
-                            "living_doc_policy",
+                            LIVING_DOC_HOOK_LANE,
                             &pol_src,
                             &clean,
                             &pol_pi,
@@ -347,11 +351,12 @@ impl MlsSession {
                                 )
                             })?;
                             let doc_pi = scan_local_prompt_injection(&clean);
-                            let doc_src = format!("{channel_id}/{doc_name}:v{}", doc.version);
+                            let doc_src =
+                                living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
                             let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
                                 post_decrypt_cfg.as_ref(),
                                 &doc_src,
-                                "living_doc",
+                                LIVING_DOC_HOOK_LANE,
                                 &doc_src,
                                 &clean,
                                 &doc_pi,
@@ -697,6 +702,77 @@ impl MlsSession {
     }
 }
 
+/// Shared `[post_decrypt]` hook lane for both Living Doc heads and admin `edit_instructions`
+/// policies so owner policies scoped to `"living_doc"` govern direct reads and automatic re-wraps
+/// identically.
+pub(crate) const LIVING_DOC_HOOK_LANE: &str = "living_doc";
+
+/// Shared `[post_decrypt]` hook source identity for a Living Doc head version.
+pub(crate) fn living_doc_post_decrypt_source(
+    channel_id: &str,
+    doc_name: &str,
+    version: u64,
+) -> String {
+    format!("{channel_id}/{doc_name}:v{version}")
+}
+
+/// Shared `[post_decrypt]` hook source identity for an admin `edit_instructions` policy version.
+pub(crate) fn living_doc_policy_post_decrypt_source(
+    channel_id: &str,
+    doc_name: &str,
+    policy_version: u64,
+) -> String {
+    format!("{channel_id}/{doc_name}:policy:v{policy_version}")
+}
+
+/// Shared `[pre_send]` hook invocation for `doc put` (both direct writes and epoch re-wraps).
+pub(crate) async fn enforce_living_doc_pre_send_hook(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    clean_name: &str,
+    clean_body: &str,
+    rewrap: bool,
+) -> Result<(), CliError> {
+    let payload = if rewrap {
+        json!({
+            "name": clean_name,
+            "body": clean_body,
+            "rewrap": true,
+        })
+    } else {
+        json!({
+            "name": clean_name,
+            "body": clean_body,
+        })
+    };
+    crate::hooks_runtime::enforce_pre_send_hook(opts, "doc put", channel_id, payload).await
+}
+
+/// Shared `[pre_send]` hook invocation for `doc policy-put` (both direct writes and epoch
+/// re-wraps), preserving the exact `<channel_id>/<doc_name>` target identity across both paths.
+pub(crate) async fn enforce_living_doc_policy_pre_send_hook(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    clean_name: &str,
+    clean_body: &str,
+    rewrap: bool,
+) -> Result<(), CliError> {
+    let target = format!("{channel_id}/{clean_name}");
+    let payload = if rewrap {
+        json!({
+            "name": clean_name,
+            "body": clean_body,
+            "rewrap": true,
+        })
+    } else {
+        json!({
+            "name": clean_name,
+            "body": clean_body,
+        })
+    };
+    crate::hooks_runtime::enforce_pre_send_hook(opts, "doc policy-put", &target, payload).await
+}
+
 /// Enforce pure-text sanitization, local outbound DLP, and the owner `[pre_send]` hook before
 /// re-signing and republishing any Living Doc head or admin policy under a new MLS epoch.
 async fn screen_outbound_rewrap(
@@ -710,15 +786,10 @@ async fn screen_outbound_rewrap(
     scan_outbound_dlp(&clean_name)?;
     let clean_body = sanitize_pure_text(body)?;
     scan_outbound_dlp(&clean_body)?;
-    crate::hooks_runtime::enforce_pre_send_hook(
-        opts,
-        command,
-        channel_id,
-        json!({
-            "name": clean_name,
-            "body": clean_body,
-            "rewrap": true,
-        }),
-    )
-    .await
+    if command == "doc policy-put" {
+        enforce_living_doc_policy_pre_send_hook(opts, channel_id, &clean_name, &clean_body, true)
+            .await
+    } else {
+        enforce_living_doc_pre_send_hook(opts, channel_id, &clean_name, &clean_body, true).await
+    }
 }

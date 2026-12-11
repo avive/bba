@@ -609,14 +609,44 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<(T, HeaderMap), CliError> {
+        let payload = serde_json::to_vec(body).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode request JSON: {e}"),
+            )
+        })?;
+        self.authed_post_raw_json_bytes_with_headers_and_response(
+            path_and_query,
+            &payload,
+            extra_headers,
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
+    }
+
+    /// Transmit pre-serialized exact JSON request bytes with Bearer authentication, optional extra
+    /// headers (such as `Idempotency-Key`), and automatic session refresh on `SESSION_EXPIRED`.
+    /// Preserves bit-for-bit request bytes across idempotent CLI retries.
+    pub async fn authed_post_raw_json_bytes_with_headers_and_response<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        raw_json: &[u8],
+        extra_headers: &[(&str, &str)],
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap), CliError> {
         let token = self.ensure_session(ks, ks_path, passphrase).await?;
         match self
-            .request_json_with_headers_and_response::<B, T>(
+            .request_raw_json_with_headers_response_and_cap::<T>(
                 Method::POST,
                 path_and_query,
-                Some(body),
+                Some(raw_json),
                 Some(&token),
                 extra_headers,
+                MAX_RESPONSE_BYTES,
             )
             .await
         {
@@ -625,12 +655,13 @@ impl BbaHttpClient {
                 let fresh = self
                     .authenticate_device_session(ks, ks_path, passphrase)
                     .await?;
-                self.request_json_with_headers_and_response::<B, T>(
+                self.request_raw_json_with_headers_response_and_cap::<T>(
                     Method::POST,
                     path_and_query,
-                    Some(body),
+                    Some(raw_json),
                     Some(&fresh),
                     extra_headers,
+                    MAX_RESPONSE_BYTES,
                 )
                 .await
             }
@@ -722,23 +753,44 @@ impl BbaHttpClient {
         extra_headers: &[(&str, &str)],
         max_response_bytes: usize,
     ) -> Result<(T, HeaderMap), CliError> {
-        self.validate_transport_policy()?;
-        let url = format!("{}{}", self.base_url, path_and_query);
         let payload = match body {
-            Some(b) => serde_json::to_vec(b).map_err(|e| {
+            Some(b) => Some(serde_json::to_vec(b).map_err(|e| {
                 CliError::local(
                     ErrorCode::InternalError,
                     format!("encode request JSON: {e}"),
                 )
-            })?,
-            None => Vec::new(),
+            })?),
+            None => None,
         };
+        self.request_raw_json_with_headers_response_and_cap(
+            method,
+            path_and_query,
+            payload.as_deref(),
+            bearer,
+            extra_headers,
+            max_response_bytes,
+        )
+        .await
+    }
+
+    async fn request_raw_json_with_headers_response_and_cap<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        raw_body: Option<&[u8]>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+    ) -> Result<(T, HeaderMap), CliError> {
+        self.validate_transport_policy()?;
+        let url = format!("{}{}", self.base_url, path_and_query);
+        let payload = raw_body.map(ToOwned::to_owned).unwrap_or_default();
 
         let mut builder = Request::builder()
             .method(method)
             .uri(&url)
             .header("accept", "application/json");
-        if body.is_some() {
+        if raw_body.is_some() {
             builder = builder.header("content-type", "application/json");
         }
         if let Some(tok) = bearer {

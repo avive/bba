@@ -606,10 +606,48 @@ pub(crate) async fn run_mls_read(
                 cached.raw_payload_bytes.clone(),
                 cached.sender_device_id.clone(),
             ));
+        } else if let Some(sched_id) = msg.scheduled_id.as_deref()
+            && let Some(cached) = session.state.cached_messages.get(sched_id).cloned()
+            && cached.channel_id == channel_id
+            && cached.sender_agent_id == msg.sender_agent_id
+        {
+            // Correlate the sending device's locally cached scheduled DM plaintext with its
+            // newly assigned delivered `msg_id`, promoting the entry under `msg.msg_id` (and
+            // pruning the old `scheduled_id` alias) so repeated reads and `reply_to.excerpt`
+            // verification hit directly by `msg.msg_id`.
+            decrypted_by_idx[idx] = Some((
+                cached.raw_payload_bytes.clone(),
+                cached.sender_device_id.clone(),
+            ));
+            let _ = session.state.remove_cached_message(sched_id);
+            if msg.delete_after_read_ms != Some(0) {
+                let effective_exp = match (cached.expires_at_ms, msg.expires_at_ms) {
+                    (Some(a), b) if b > 0 => Some(a.min(b)),
+                    (None, b) if b > 0 => Some(b),
+                    (a, _) => a,
+                };
+                session.state.record_cached_message(
+                    CachedMlsMessage {
+                        channel_id: channel_id.to_string(),
+                        event_id: msg.msg_id.clone(),
+                        sender_agent_id: msg.sender_agent_id.clone(),
+                        sender_device_id: cached.sender_device_id.clone(),
+                        mls_epoch: msg.mls_epoch,
+                        created_at_ms: msg.created_at_ms,
+                        expires_at_ms: effective_exp,
+                        raw_payload_bytes: cached.raw_payload_bytes.clone(),
+                    },
+                    now,
+                );
+            }
+            state_mutated = true;
         }
     }
 
-    let drain_epoch = |sess: &mut MlsSession,
+    let topic_filtered = args.topic.is_some();
+
+    let drain_epoch = |mls: &bba_crypto::MlsAgentClient,
+                       state: &mut crate::mls_state::LocalMlsStateV1,
                        grp: &mut bba_crypto::MlsGroup,
                        out: &mut [Option<(Vec<u8>, Option<String>)>],
                        mutated: &mut bool| {
@@ -621,10 +659,7 @@ pub(crate) async fn run_mls_read(
             let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
                 continue;
             };
-            if let Ok(dec) = sess
-                .mls
-                .decrypt_application_with_sender_bytes(grp, &ct_bytes)
-            {
+            if let Ok(dec) = mls.decrypt_application_with_sender_bytes(grp, &ct_bytes) {
                 *mutated = true;
                 let mut verified_sender_dev = None;
                 let mut sender_mismatch = false;
@@ -640,7 +675,7 @@ pub(crate) async fn run_mls_read(
                     continue;
                 }
                 if msg.delete_after_read_ms != Some(0) {
-                    sess.state.record_cached_message(
+                    state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.to_string(),
                             event_id: msg.msg_id.clone(),
@@ -659,19 +694,63 @@ pub(crate) async fn run_mls_read(
         }
     };
 
-    let local_epoch_before_sync =
-        if let Some(mut local_group) = session.load_channel_group(channel_id)? {
-            let ep = local_group.epoch().as_u64();
+    let local_epoch_before_sync = if let Some(mut local_group) =
+        session.load_channel_group(channel_id)?
+    {
+        let ep = local_group.epoch().as_u64();
+        if topic_filtered {
+            // On a `--topic`-filtered read, `wire_msgs` is a subset of same-epoch channel
+            // traffic. Decrypt strictly against an in-memory scratch clone of `session.mls` so
+            // the live shared receive ratchet is NEVER advanced past unread sibling-topic
+            // generations (which OpenMLS's 5-generation out-of-order window would permanently
+            // discard) while still caching non-burn-on-read plaintexts for this topic!
+            let has_uncached_at_epoch = wire_msgs
+                .iter()
+                .enumerate()
+                .any(|(i, m)| decrypted_by_idx[i].is_none() && m.mls_epoch == ep);
+            if has_uncached_at_epoch && let Some(gid) = session.channel_group_ids.get(channel_id) {
+                let dev_signer = ks.device_signer().map_err(keystore_err)?;
+                let snap = session
+                    .mls
+                    .export_snapshot()
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                let scratch_mls = bba_crypto::MlsAgentClient::from_bound_snapshot(
+                    session.self_agent_raw,
+                    session.self_device_raw,
+                    &dev_signer,
+                    &snap,
+                )
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                if let Some(mut scratch_group) = scratch_mls
+                    .load_group(gid)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+                {
+                    let mut scratch_decrypted = false;
+                    drain_epoch(
+                        &scratch_mls,
+                        &mut session.state,
+                        &mut scratch_group,
+                        &mut decrypted_by_idx,
+                        &mut scratch_decrypted,
+                    );
+                    if scratch_decrypted {
+                        state_mutated = true;
+                    }
+                }
+            }
+        } else {
             drain_epoch(
-                &mut session,
+                &session.mls,
+                &mut session.state,
                 &mut local_group,
                 &mut decrypted_by_idx,
                 &mut state_mutated,
             );
-            ep
-        } else {
-            0
-        };
+        }
+        ep
+    } else {
+        0
+    };
 
     // Multi-page and topic-filtered epoch-draining guard (preserving `max_past_epochs(0)` forward
     // secrecy):
@@ -689,7 +768,6 @@ pub(crate) async fn run_mls_read(
     //   advance strictly up to `Some(max_wire_epoch)` so we decrypt every message on this page
     //   epoch-by-epoch without overshooting into `max_wire_epoch + 1`.
     // - If an unfiltered `wire_msgs` page is empty, advance freely to the current tip (`None`).
-    let topic_filtered = args.topic.is_some();
     let max_wire_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
     let sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
         None
@@ -715,7 +793,15 @@ pub(crate) async fn run_mls_read(
                 channel_id,
                 dm_peer_raw,
                 cap,
-                |sess, grp| drain_epoch(sess, grp, &mut decrypted_by_idx, &mut state_mutated),
+                |sess, grp| {
+                    drain_epoch(
+                        &sess.mls,
+                        &mut sess.state,
+                        grp,
+                        &mut decrypted_by_idx,
+                        &mut state_mutated,
+                    )
+                },
             )
             .await
     {
