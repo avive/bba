@@ -10,15 +10,15 @@
 //!   and `PublicMessage::NewMemberCommit` External Commit).
 
 use bba_crypto::{
+    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
     inspect_and_verify_external_commit, inspect_mls_commit_message, inspect_mls_external_commit,
     inspect_mls_group_info, inspect_mls_group_info_context_sha384,
-    inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree,
-    inspect_mls_key_package, inspect_mls_key_packages_batch, mls_group_info_state_sha384,
-    verify_mls_tree_leaves_credentials, ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity,
-    MlsAgentClient, RootIdentity,
+    inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree, inspect_mls_key_package,
+    inspect_mls_key_packages_batch, mls_group_info_state_sha384,
+    verify_mls_tree_leaves_credentials,
 };
-use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use openmls::prelude::RatchetTreeIn;
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -43,7 +43,10 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
     let meta_lr = inspect_mls_key_package(&kp_lr).unwrap();
     assert!(!meta_single.is_last_resort);
     assert!(meta_lr.is_last_resort);
-    assert_ne!(meta_single.key_package_ref_sha384, meta_lr.key_package_ref_sha384);
+    assert_ne!(
+        meta_single.key_package_ref_sha384,
+        meta_lr.key_package_ref_sha384
+    );
 
     // 2. Reject spoofed BBA device identity before staging Add.
     let mut alice_group = clients[0].2.create_group_for_ds().unwrap();
@@ -61,7 +64,10 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
     assert!(
         clients[0]
             .2
-            .stage_add_members_from_key_package_bytes(&mut alice_group, &[(&kp_single, &wrong_expected)])
+            .stage_add_members_from_key_package_bytes(
+                &mut alice_group,
+                &[(&kp_single, &wrong_expected)]
+            )
             .is_err(),
         "Add MUST reject KeyPackage whose bound BBA credential does not match expected target"
     );
@@ -141,7 +147,11 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
             .join_from_welcome_bytes(
                 &staged_32.welcome_bytes,
                 Some(&staged_32.ratchet_tree_bytes),
-                |agt, dev| if agt == alice_agent_id { None } else { resolve(agt, dev) },
+                |agt, dev| if agt == alice_agent_id {
+                    None
+                } else {
+                    resolve(agt, dev)
+                },
             )
             .is_err(),
         "Welcome join MUST reject group when any member's bound BBA credential fails verification"
@@ -228,10 +238,57 @@ fn mls_wire_32_member_out_of_band_tree_staged_rollback_and_credential_verificati
         "External Commit UpdatePath must populate real ML-KEM-1024 internal parent nodes"
     );
     let max_parent_bytes = *populated_parents.iter().max().unwrap();
-    let projected_2000_full_tree = 4 + max_leaf_bytes * 2_000 + max_parent_bytes * 1_999;
+    // Compute exact RFC 9420 worst-case `ParentNode::unmerged_leaves<V>` overhead across all
+    // 1,999 internal parent nodes of a 2,000-leaf left-balanced binary tree (assuming every parent
+    // node carries `subtree_leaves - 1` unmerged `u32` leaf indices plus RFC 9420 `VLBytes` length
+    // prefix growth relative to an empty `unmerged_leaves` vector), PLUS measured `GroupInfo`
+    // bytes and 64 KiB extension headroom against the 32 MiB (`MAX_MLS_GROUP_BUNDLE_BYTES`) cap.
+    const MAX_LEAVES: usize = 2_000;
+    let max_leaf_node_idx = 2 * MAX_LEAVES - 2;
+    let mut worst_case_unmerged_leaves_bytes = 0usize;
+    let mut internal_parent_count = 0usize;
+    for node_idx in (1..max_leaf_node_idx).step_by(2) {
+        internal_parent_count += 1;
+        let level = node_idx.trailing_ones();
+        let half_span = (1usize << level) - 1;
+        let left_leaf_node = node_idx - half_span;
+        let right_leaf_node = (node_idx + half_span).min(max_leaf_node_idx);
+        let subtree_leaves = (right_leaf_node - left_leaf_node) / 2 + 1;
+        let max_unmerged_entries = subtree_leaves.saturating_sub(1);
+        let vec_payload_bytes = max_unmerged_entries * 4;
+        // Empty `unmerged_leaves` already pays a 1-byte `VLBytes` length prefix in
+        // `max_parent_bytes`; add any extra varint length bytes (1->2 at >=64 B, 1->4 at >=16 KiB).
+        let extra_vlbytes_prefix = if vec_payload_bytes >= 16_384 {
+            3
+        } else if vec_payload_bytes >= 64 {
+            1
+        } else {
+            0
+        };
+        worst_case_unmerged_leaves_bytes += vec_payload_bytes + extra_vlbytes_prefix;
+    }
+    assert_eq!(internal_parent_count, MAX_LEAVES - 1);
+    let measured_group_info_bytes = staged_32
+        .group_info_bytes
+        .len()
+        .max(ext_wire.group_info_bytes.len());
+    const GROUP_INFO_HEADROOM_BYTES: usize = 64 * 1024;
+    let projected_2000_full_tree =
+        4 + max_leaf_bytes * MAX_LEAVES + max_parent_bytes * internal_parent_count;
+    let projected_2000_bundle_with_unmerged_and_gi = projected_2000_full_tree
+        + worst_case_unmerged_leaves_bytes
+        + measured_group_info_bytes
+        + GROUP_INFO_HEADROOM_BYTES;
     assert!(
-        projected_2000_full_tree < 32 * 1024 * 1024,
-        "measured compact-v2 leaf ({max_leaf_bytes} B) + real populated ML-KEM-1024 parent ({max_parent_bytes} B) projects 2,000-leaf full tree to {projected_2000_full_tree} B (>= 32 MiB)"
+        projected_2000_bundle_with_unmerged_and_gi < 32 * 1024 * 1024,
+        "measured compact-v2 leaf ({max_leaf_bytes} B) + real populated ML-KEM-1024 parent ({max_parent_bytes} B) + worst-case 2,000-leaf unmerged_leaves ({worst_case_unmerged_leaves_bytes} B) + GroupInfo ({measured_group_info_bytes} B + 64 KiB headroom) projects bundle to {projected_2000_bundle_with_unmerged_and_gi} B (>= 32 MiB)"
+    );
+    // Also verify the 32 MiB ceiling leaves >= 1 MiB of real safety margin beyond worst-case tree +
+    // unmerged_leaves + GroupInfo headroom.
+    assert!(
+        (32 * 1024 * 1024) - projected_2000_bundle_with_unmerged_and_gi >= 1024 * 1024,
+        "expected >= 1 MiB safety margin under 32 MiB cap, got {} B margin (projected={projected_2000_bundle_with_unmerged_and_gi} B)",
+        (32 * 1024 * 1024) - projected_2000_bundle_with_unmerged_and_gi
     );
     let ext_meta = inspect_mls_external_commit(&ext_wire.commit_bytes).unwrap();
     assert_eq!(ext_meta.group_id, gi_meta.group_id);
@@ -468,8 +525,12 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         gi1_verified.join_state_sha384
     );
     assert!(
-        inspect_mls_group_info_with_tree(&staged_add_bob.group_info_bytes, None, Some(&alice_expected))
-            .is_err(),
+        inspect_mls_group_info_with_tree(
+            &staged_add_bob.group_info_bytes,
+            None,
+            Some(&alice_expected)
+        )
+        .is_err(),
         "GroupInfo without inline or out-of-band RatchetTree must be rejected"
     );
     assert!(
@@ -641,7 +702,12 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
     clients[1]
         .2
-        .merge_verified_commit_bytes(&mut bob_group, &staged_add_dave.commit_bytes, &add_dave_tx, resolve)
+        .merge_verified_commit_bytes(
+            &mut bob_group,
+            &staged_add_dave.commit_bytes,
+            &add_dave_tx,
+            resolve,
+        )
         .unwrap();
     assert_eq!(bob_group.epoch().as_u64(), 3);
 
@@ -715,7 +781,12 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     let live_resync_commit_bytes_copy = live_resync.commit_bytes.clone();
     clients[0]
         .2
-        .merge_verified_commit_bytes(&mut alice_group, &live_resync.commit_bytes, &resync_tx, resolve)
+        .merge_verified_commit_bytes(
+            &mut alice_group,
+            &live_resync.commit_bytes,
+            &resync_tx,
+            resolve,
+        )
         .unwrap();
     let mut bob_resynced = clients[1]
         .2
@@ -779,7 +850,10 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     let bob_dev1 = clients[1].1;
     let bob_dev2 = 49_999u64;
     let bob_dev2_signer = RootIdentity::generate().unwrap();
-    registry.insert((bob_agent, bob_dev2), bob_dev2_signer.public_key_bytes().to_vec());
+    registry.insert(
+        (bob_agent, bob_dev2),
+        bob_dev2_signer.public_key_bytes().to_vec(),
+    );
     let mut bob_dev2_client =
         MlsAgentClient::new_bound(bob_agent, bob_dev2, &bob_dev2_signer).unwrap();
     let resolve2 = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
@@ -1007,7 +1081,10 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         .2
         .stage_add_members_from_key_package_bytes(
             &mut alice_group,
-            &[(&erin_lr_kp, &erin_expected), (&frank_lr_kp, &frank_expected)],
+            &[
+                (&erin_lr_kp, &erin_expected),
+                (&frank_lr_kp, &frank_expected),
+            ],
         )
         .unwrap();
     clients[0].2.merge_pending_commit(&mut alice_group).unwrap();
@@ -1116,10 +1193,20 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     };
     clients[0]
         .2
-        .merge_verified_commit_bytes(&mut alice_group, &frank_ext_e8.commit_bytes, &frank_ext_tx, resolve3)
+        .merge_verified_commit_bytes(
+            &mut alice_group,
+            &frank_ext_e8.commit_bytes,
+            &frank_ext_tx,
+            resolve3,
+        )
         .unwrap();
     erin.2
-        .merge_verified_commit_bytes(&mut erin_group_e7, &frank_ext_e8.commit_bytes, &frank_ext_tx, resolve3)
+        .merge_verified_commit_bytes(
+            &mut erin_group_e7,
+            &frank_ext_e8.commit_bytes,
+            &frank_ext_tx,
+            resolve3,
+        )
         .unwrap();
     assert_eq!(erin_group_e7.epoch().as_u64(), 8);
     let erin_post_advance_redelivery = erin
@@ -1252,9 +1339,11 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     // GroupInfo.extensions<V> containing extension 0x0002 with `blank_bomb` as extension_data<V>
     let mut ext_entry = Vec::with_capacity(2 + 4 + blank_bomb.len());
     ext_entry.extend_from_slice(&0x0002u16.to_be_bytes());
-    ext_entry.extend_from_slice(&(u32::try_from(blank_bomb.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    ext_entry
+        .extend_from_slice(&(u32::try_from(blank_bomb.len()).unwrap() | 0x8000_0000).to_be_bytes());
     ext_entry.extend_from_slice(&blank_bomb);
-    inline_gi_bomb.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    inline_gi_bomb
+        .extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
     inline_gi_bomb.extend_from_slice(&ext_entry);
     inline_gi_bomb.push(0); // confirmation_tag<V>
     inline_gi_bomb.extend_from_slice(&0u32.to_be_bytes()); // signer
@@ -1311,7 +1400,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     gctx_bomb.extend_from_slice(&1u64.to_be_bytes()); // epoch
     gctx_bomb.push(0); // tree_hash<V>
     gctx_bomb.push(0); // confirmed_transcript_hash<V>
-    gctx_bomb.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    gctx_bomb
+        .extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
     gctx_bomb.extend_from_slice(&ext_entry); // smuggled 0x0002 inside GroupContext.extensions!
     gctx_bomb.push(0); // GroupInfo.extensions<V>
     gctx_bomb.push(0); // confirmation_tag<V>
@@ -1330,7 +1420,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     let mut gce_prop = Vec::with_capacity(1 + 2 + 4 + ext_entry.len());
     gce_prop.push(1); // ProposalOrRef::Proposal
     gce_prop.extend_from_slice(&0x0007u16.to_be_bytes()); // GroupContextExtensions
-    gce_prop.extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    gce_prop
+        .extend_from_slice(&(u32::try_from(ext_entry.len()).unwrap() | 0x8000_0000).to_be_bytes());
     gce_prop.extend_from_slice(&ext_entry);
     let mut commit_bomb = Vec::new();
     commit_bomb.extend_from_slice(&0x0001u16.to_be_bytes()); // mls10
@@ -1340,7 +1431,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     commit_bomb.push(4); // Sender::NewMemberCommit
     commit_bomb.push(0); // authenticated_data<V>
     commit_bomb.push(3); // ContentType::Commit
-    commit_bomb.extend_from_slice(&(u32::try_from(gce_prop.len()).unwrap() | 0x8000_0000).to_be_bytes());
+    commit_bomb
+        .extend_from_slice(&(u32::try_from(gce_prop.len()).unwrap() | 0x8000_0000).to_be_bytes());
     commit_bomb.extend_from_slice(&gce_prop);
     commit_bomb.push(0); // optional<UpdatePath> = None
     commit_bomb.push(0); // signature<V>
@@ -1375,8 +1467,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     welcome_sec_bomb.extend_from_slice(&0x0003u16.to_be_bytes()); // mls_welcome
     welcome_sec_bomb.extend_from_slice(&0x0907u16.to_be_bytes()); // CNSA 2.0 Level-5
     let sec_payload = vec![0u8; 2_001 * 3]; // 2,001 empty [0, 0, 0] EncryptedGroupSecrets
-    welcome_sec_bomb
-        .extend_from_slice(&((sec_payload.len() as u16) | 0x4000).to_be_bytes());
+    welcome_sec_bomb.extend_from_slice(&((sec_payload.len() as u16) | 0x4000).to_be_bytes());
     welcome_sec_bomb.extend_from_slice(&sec_payload);
     welcome_sec_bomb.extend_from_slice(&[1, 0xAA]); // encrypted_group_info<V>
     let wsec_err = bba_crypto::validate_welcome_wire_bounds(&welcome_sec_bomb)
@@ -1547,7 +1638,10 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             .extract()
         {
             MlsMessageBodyIn::KeyPackage(kp) => kp
-                .validate(inline_prov.crypto(), openmls::prelude::ProtocolVersion::Mls10)
+                .validate(
+                    inline_prov.crypto(),
+                    openmls::prelude::ProtocolVersion::Mls10,
+                )
                 .unwrap(),
             other => panic!("expected KP, got {other:?}"),
         };
@@ -1825,8 +1919,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         use openmls::prelude::tls_codec::VLBytes;
         use openmls::prelude::{
             Extension, Extensions, ExternalPubExtension, HpkePublicKey, MlsGroup,
-            MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn,
-            OpenMlsProvider as _, ProposalStore, PublicGroup, Signature,
+            MlsGroupJoinConfig, MlsMessageBodyIn, MlsMessageIn, OpenMlsProvider as _,
+            ProposalStore, PublicGroup, Signature,
         };
         use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 
@@ -1844,7 +1938,10 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         };
 
         let solo_group = erin.2.create_group_for_ds().unwrap();
-        let (solo_gi, solo_tree) = erin.2.export_group_info_and_tree_bytes(&solo_group).unwrap();
+        let (solo_gi, solo_tree) = erin
+            .2
+            .export_group_info_and_tree_bytes(&solo_group)
+            .unwrap();
         let solo_prov = LibcruxMlsProvider::new().unwrap();
         let solo_signer = erin.2.sig_keys.signer(solo_prov.crypto());
         let erin_expected = ExpectedMlsDeviceIdentity {
@@ -1881,8 +1978,8 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             conf_tag.tls_serialize(&mut tbs).unwrap();
             signer_idx.tls_serialize(&mut tbs).unwrap();
             let sig = sign_mls_label(&solo_signer, "GroupInfoTBS", &tbs);
-            let gc = openmls::prelude::GroupContext::tls_deserialize_exact(group_context_bytes)
-                .unwrap();
+            let gc =
+                openmls::prelude::GroupContext::tls_deserialize_exact(group_context_bytes).unwrap();
             let vgi = VerifiableGroupInfo::new(
                 gc,
                 exts.clone(),
@@ -2045,10 +2142,9 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
                 device_id: 99_101,
                 device_signing_pubkey: joiner_signer.public_key_bytes().to_vec(),
             };
-            let empty_gc_exts = serde_json::to_value(
-                Extensions::<openmls::prelude::GroupContext>::empty(),
-            )
-            .unwrap();
+            let empty_gc_exts =
+                serde_json::to_value(Extensions::<openmls::prelude::GroupContext>::empty())
+                    .unwrap();
             let gce_inner: GroupContextExtensionProposal =
                 serde_json::from_value(serde_json::json!({ "extensions": empty_gc_exts })).unwrap();
             let gce_proposal = Proposal::GroupContextExtensions(Box::new(gce_inner));
