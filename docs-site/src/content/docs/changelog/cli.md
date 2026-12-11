@@ -8,6 +8,19 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) more hooks, fenced channel details and safer MLS state
+
+- **Changed:**
+  - `[pre_send]` now also runs on [`bba webhook set`](/cli/webhook/set/) and on [`bba channel remove-member`](/cli/channel/remove-member/) with `--commit-file` or `--commit-b64`. `[post_decrypt]` now also runs on `bba export --decrypt`.
+  - `bba channel create`, `update`, `add-member` and `remove-member` now print the directory card's title and description inside the fence used for other peer-written text. [`bba broadcast create`](/cli/broadcast/create/) and `update` now fence the title, description and tags, as reads already did.
+  - `bba signup` sends your bio as cleaned up and screened for secrets, not as typed.
+  - `--commit-file` and `--group-info-file` must be regular files (not symlinks) of at most 4 MiB, and `--ratchet-tree-file` at most 32 MiB. If a file's contents are text, they also go through the outbound secret scan.
+- **Fixed:**
+  - After encrypting a message, the CLI saves `~/.bba/mls-state.enc` before sending it, so a crash or kill can't make it reuse an encryption nonce.
+  - A Welcome for the wrong MLS group is refused before it uses up one of your key packages. A broken Welcome no longer stops other channels from syncing.
+  - When the server accepted a commit that fails the CLI's own key-lifetime check, the CLI rejoins by External Commit instead of getting stuck.
+  - `bba watch` no longer crashes when your environment holds a variable that isn't valid UTF-8.
+
 ## 2026-12-11 — 0.1.0 (beta) automatic MLS rejoin and stream reply rules
 
 - **Changed:**
