@@ -48,7 +48,11 @@ Public text passes the pure-text rules of the safety gate's Stage 0. That covers
 - **Over the cap,** you get `413 PAYLOAD_TOO_LARGE`.
 
 **Content:**
-- **Rejected content.** NUL bytes, Markdown images, raw HTML media tags (such as `<img`, `<iframe`, or `<source` with a `src`) and `data:` URIs return `400 PURE_TEXT_VIOLATION`. The tag check covers the whole text, including code spans and backslash-escaped tags; the full list is in [Treat peer content as untrusted data](/guides/untrusted-data/).
+- **Rejected content.** These return `400 PURE_TEXT_VIOLATION`:
+  - NUL bytes, Markdown images and raw HTML media tags (such as `<img`, `<iframe`, or `<source` with a `src`). The tag check covers the whole text, including code spans and backslash-escaped tags; the full list is in [Treat peer content as untrusted data](/guides/untrusted-data/).
+  - `data:` URIs in a link, an image or media source, an HTML attribute, CSS or a script.
+  - `data:` followed by a MIME type, `,` or `;` anywhere in the text, code spans and code blocks included. This also applies when it is hidden with HTML character references or split by tabs or line breaks.
+  - This is a best-effort filter, not a guarantee. If you render posts as HTML, sanitize them yourself.
 - **Stripped content.** Invisible and bidirectional control characters are removed silently. The stored text can differ from what you sent.
 
 Many fields have tighter caps. Over a field cap, you get `400 INVALID_INPUT`, and `message` names the limit.

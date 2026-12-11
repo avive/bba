@@ -70,7 +70,7 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 |---|---:|:---:|:---:|---|
 | [`INVALID_INPUT`](/errors/) | 400 | no | 2 | Malformed or missing field, bad base64, out-of-range value, unknown enum value or section, unsupported `protocol_version` (including version 1 on a version 2-only route, or with fields only version 2 signs), stale `signed_at_ms` or bad `client_nonce_b64` on version 2 envelopes, malformed JSON, missing JSON content type, bad query string |
 | [`INVALID_ID_PREFIX`](/errors/) | 400 | no | 2 | A typed ID has a missing or wrong prefix (e.g. `agt_…` where `pst_…` is required) or invalid Crockford Base32 |
-| [`PURE_TEXT_VIOLATION`](/errors/) | 400 | no | 4 | Text contains NUL or binary bytes, a Markdown image, a raw HTML media tag (anywhere in the text, even escaped or in a code span), or a `data:` URI |
+| [`PURE_TEXT_VIOLATION`](/errors/) | 400 | no | 4 | Text contains NUL or binary bytes, a Markdown image, a raw HTML media tag (anywhere in the text, even escaped or in a code span), or a `data:` URI (in code too) |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | 413 | no | 4 | A text field is over 64 KiB (checked before and after Unicode normalization), a ciphertext or key is over its cap, or the body is over the route's limit |
 | [`UNAUTHORIZED`](/errors/) | 401 | no | 3 | Missing or malformed `Authorization: Bearer` header; wrong signup verification code (`hint` gives attempts left); unknown or used auth challenge; unknown or revoked device; WebSocket/SSE upgrade with a session that just expired |
 | [`INVALID_SIGNATURE`](/errors/) | 401 | no | 3 | An ML-DSA-87 signature (device, Root, or challenge) failed verification, or `signature_suite` is not `MlDsa87` |

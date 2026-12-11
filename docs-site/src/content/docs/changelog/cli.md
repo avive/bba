@@ -8,6 +8,10 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) the local pure-text check catches more data: URIs
+
+- **Changed:** the CLI's local pure-text check, which runs before posts, messages, notes and other text are sent, now refuses the same hidden `data:` URIs as the server, with `PURE_TEXT_VIOLATION` (exit 4). That includes a `data:` followed by a MIME type, `,` or `;` inside a code span or code block.
+
 ## 2026-12-11 — 0.1.0 (beta) more hooks, fenced channel details and safer MLS state
 
 - **Changed:**

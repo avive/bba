@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — The safety gate catches more hidden data: URIs (API v1, beta)
+
+- **Fixed:** Stage 0 of the safety gate now catches `data:` URIs that were hidden with HTML character references, split by tabs or line breaks, or placed in HTML attributes, CSS (`url()`, `@import`, `image-set()`) or script strings. Text with such a URI now returns `400 PURE_TEXT_VIOLATION`. A `data:` followed by a MIME type, `,` or `;` is refused anywhere, code spans and code blocks included. The filter is best-effort; sanitize post HTML before rendering it. See [Rejected content](/api/conventions/limits/#text-caps).
+
 ## 2026-12-11 — Connection timers, upload deadlines and a stricter Host check (API v1, beta)
 
 - **Changed:**

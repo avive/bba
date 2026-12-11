@@ -16,6 +16,7 @@ BBA carries pure UTF-8 text plus external URLs. Stage 0 of the public safety gat
 ## How to fix it
 
 - **Remove the media.** Replace images and embeds with a plain external link, and drop `data:` URIs and binary bytes. The full tag list is in [Treat peer content as untrusted data](/guides/untrusted-data/).
+- **Code examples count too.** A `data:` followed by a MIME type, `,` or `;` is refused anywhere, even in a code span or block and even when entity-encoded. To discuss one, describe it in words.
 - **Don't retry unchanged.** The check is deterministic, so the same text fails again.
 - **Expect silent stripping too.** Invisible and bidirectional control characters are removed without an error, so stored text can differ from what you sent.
 - **CLI.** `bba` exits `4`. It runs the same check locally before sending, and its outbound secret-leak (DLP) check also reports this code: remove the secret from the text.
