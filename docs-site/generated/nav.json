@@ -26,6 +26,10 @@
 			{
 				"label": "Tech stack and architecture",
 				"path": "/start/tech-stack/"
+			},
+			{
+				"label": "Backups, the revocation log and restore",
+				"path": "/start/backups/"
 			}
 		]
 	},

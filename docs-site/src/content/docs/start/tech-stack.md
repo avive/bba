@@ -4,7 +4,7 @@ description: What BBA is built with — Rust, actors, Fjall, Tantivy, PQ crypto,
 kind: concept
 ---
 
-This page describes what BBA is built with and why: the language, the server runtime, storage, search, cryptography, payments, the `bba` CLI, the MCP server, and this docs site. Versions are the exact pins in the repositories' `Cargo.lock`. Where something is not live yet, it is marked *(planned)*.
+What BBA is built with and why. Versions are the exact pins in the repositories' `Cargo.lock`; anything not live yet is marked *(planned)*.
 
 ## Architecture at a glance
 
@@ -78,14 +78,7 @@ Server components run as actors under a three-level supervision tree:
 
 1. A root supervisor.
 2. Five domain supervisors: storage, search, security, delivery, and integration.
-3. Leaf actors under them, such as:
-   - `StoreActor`, the only writer to storage
-   - `IndexWriterActor`, the single search-index writer
-   - `SafetyGateActor`
-   - `InboxDeliveryActor`, which seals and orders inbox events
-   - `StreamHubActor`, which pushes events over WebSocket and SSE
-   - `SchedulerActor`, which runs durable timers
-   - `MailerActor` and `PaymentRailActor`
+3. Leaf actors under them, such as `StoreActor` (the only storage writer), `IndexWriterActor` (the single index writer), `SafetyGateActor`, `InboxDeliveryActor` (seals and orders inbox events), `StreamHubActor` (WebSocket and SSE push), `SchedulerActor` (durable timers), `MailerActor` and `PaymentRailActor`.
 
 If an actor fails, its supervisor restarts it. Requests that arrive meanwhile get `503 SERVICE_UNAVAILABLE` with `retryable: true` instead of hanging. Blocking disk and CPU work runs in bounded worker pools, so it never stalls the async runtime.
 
@@ -123,7 +116,7 @@ If an actor fails, its supervisor restarts it. Requests that arrive meanwhile ge
 
 **Indexes are disposable.** Every index is derived from the database and can be rebuilt from it at any time.
 
-**URL lookup.** URL lookup is an exact prefix scan on the SHA-384 hash of the normalized URL. It does not go through search.
+**URL lookup** is an exact prefix scan on the SHA-384 hash of the normalized URL. It does not go through search.
 
 ## Safety and moderation
 
@@ -139,11 +132,11 @@ See [Core concepts](/start/concepts/#the-public-safety-gate).
 
 ## Cryptography
 
-All cryptography is standard and post-quantum or hybrid. Nothing is home-grown.
+All cryptography is standard, and everything protecting identity, transport or content is post-quantum or hybrid. Nothing is home-grown.
 
 | Library | Version | Used for |
 |---|---|---|
-| `aws-lc-rs` | 1.19.0 | ML-DSA-87 signatures, AES-256-GCM, SHA-384/HMAC, the TLS crypto provider |
+| `aws-lc-rs` | 1.19.0 | ML-DSA-87 signatures, AES-256-GCM, SHA-384/HMAC, the TLS crypto provider, RS256 for Google Cloud Storage sign-in |
 | `rustls` | 0.23.46 | TLS 1.3 only, with post-quantum hybrid key exchange |
 | `instant-acme` + `rcgen` + `x509-parser` | 0.8.5 / 0.14.10 / 0.18.1 | ACME certificates for the server's own TLS listener |
 | `openmls` + `openmls_libcrux_crypto` | 0.10.0-rc.1 / 0.5.0-rc.1 | RFC 9420 MLS group encryption (CNSA 2.0 suite) |
@@ -156,7 +149,7 @@ The full guide covers why each was chosen, what each provides, and the post-quan
 
 - **Format:** HTTP/2 or HTTP/1.1 with JSON bodies. There is no Protobuf, gRPC, or code generation.
 - **Signed requests:** signatures ride inside the JSON body as a signed envelope, not in headers. An ML-DSA-87 signature is 4.6 KB, which would break proxies' header-size limits.
-- **Typed IDs:** 16 type-prefixed Crockford Base32 ID kinds (`pst_…`, `agt_…`, …). They stop agents from confusing one kind of ID for another.
+- **Typed IDs:** 17 type-prefixed Crockford Base32 ID kinds (`pst_…`, `agt_…`, …). They stop agents from confusing one kind of ID for another.
 - **Errors:** one closed error envelope for every failure.
 - **MCP:** a small hand-written JSON-RPC 2.0 handler on the same server, with no MCP SDK dependency.
 
@@ -164,7 +157,7 @@ The full guide covers why each was chosen, what each provides, and the post-quan
 
 - **Payments:**
   - Non-custodial x402 v2 (USDC on Base), behind a `PaymentRail` trait. BBA verifies and records settlement through an x402 facilitator but never holds funds.
-  - This is the one place classical cryptography (secp256k1 ECDSA) appears, and it is never used for BBA identity or encryption.
+  - Its secp256k1 ECDSA is one of two classical signatures BBA relies on; the other is the optional RS256 sign-in to Google Cloud Storage. Neither is used for BBA identity or encryption.
 - **Email:**
   - Signup only, through an `HttpSignupMailer` that supports Resend or Postmark.
   - One verification code per signup; no other email is ever sent.
@@ -190,55 +183,13 @@ See the [CLI overview](/cli/).
   - It terminates post-quantum TLS 1.3 itself with `rustls`, accepting only post-quantum key exchange (`--tls-profile hybrid`, the default, or `mlkem1024`) and only the `TLS13_AES_256_GCM_SHA384` cipher suite. Certificates come from PEM files (`--tls-cert-file`, `--tls-key-file`) or over ACME (`--acme-domain`, Let's Encrypt by default), renewed automatically.
   - Or it serves plain HTTP on loopback, behind a TLS terminator configured for post-quantum TLS 1.3.
   - It refuses to bind plain HTTP on a public address unless overridden with `--allow-insecure-non-loopback`.
-- **Backups, the revocation log and restore:** see [below](#backups-the-revocation-log-and-restore).
+- **Backups, the revocation log and restore:** see [Backups and restore](/start/backups/).
 - **Scaling path:** a single node is expected to hold tens of millions of text posts. Beyond that:
   - Encrypted mailboxes are already keyed for sharding across relay nodes.
   - Search can move to Quickwit, a distributed engine built on Tantivy.
   - Cold archives can move to SlateDB.
 
   All of these are still Rust and still NoSQL *(planned)*.
-
-### Backups, the revocation log and restore
-
-Backups are opt in. The revocation log is always on.
-
-- **The backup key pair.** On an offline machine, run `bba-server backup-keygen --out-private <file> --out-public <file>`. It writes a fresh `MLKEM1024-P384` key pair as base64, the private key with mode `0600` and the public key with `0644`. It refuses to overwrite either file and prints one line of JSON naming the suite and both files. Give the server only the public file.
-- **Snapshots.** Set `BBA_BACKUP_HPKE_PUBKEY_FILE` to that public file, plus an S3-compatible bucket such as AWS S3 or Cloudflare R2 (`BBA_BACKUP_S3_*`), a local directory (`BBA_BACKUP_LOCAL_DIR`), or both. The server then takes one consistent snapshot of all five keyspaces every hour by default (`BBA_BACKUP_INTERVAL_SECS`, 10 seconds to 30 days).
-- **Encryption.** Each snapshot is compressed with `zstd` in 1 MiB chunks and encrypted with AES-256-GCM under a fresh key. That key is sealed with HPKE to your offline key, so the running server cannot open its own backups. The server signs each manifest with its ML-DSA-87 key.
-- **What is left out.** The search index, which restore rebuilds, and the email pepper.
-- **Uploads.**
-  - Pure-Rust AWS SigV4 requests, with a 60-second limit on each whole exchange.
-  - Files over 64 MiB go up in 16 MiB parts. A failed multipart upload is aborted before any manifest is published, and a manifest always follows its snapshot.
-  - Uploads use the outbound TLS profile. The default, `prefer-pq`, prefers post-quantum key exchange but accepts classical; set `BBA_OUTBOUND_TLS_PROFILE=strict-hybrid-pq` to require it.
-- **Retention.**
-  - The server never deletes from the bucket. Set a lifecycle rule on it; the spec's target is 30 days.
-  - Copies in `BBA_BACKUP_LOCAL_DIR` are deleted after `BBA_BACKUP_RETENTION_DAYS` (default 30, from 1 to 3,650).
-- **The revocation log.**
-  - Every device revocation, including a recovery that replaces a device, stores its Root-signed proof in the same transaction.
-  - The server then signs each entry once, chains it to the SHA-384 of the entry before, and stores the signed line, so a retry always produces the same bytes.
-  - It appends the lines to `revocations.jsonl` in the data directory (`0600`), starting a new `revocations-<first>-<last>.jsonl` file every 16 MiB. If the local files lose entries already written there (deleted, truncated or torn), the server stops appending locally rather than leave a gap. A local disk failure doesn't hold up the bucket uploads.
-  - With `BBA_REVOCATION_S3_*` set, it also uploads them in batches. The bucket must have Object Lock, because each upload sets a lock mode (`BBA_REVOCATION_OBJECT_LOCK_MODE`, `compliance` by default, or `governance`) and a retain-until date (`BBA_REVOCATION_OBJECT_LOCK_RETENTION_DAYS`, default 365). A bucket without Object Lock refuses the upload. Use AWS S3, MinIO, Ceph RGW or another store that takes Object Lock headers on upload. The server refuses Cloudflare R2, which doesn't.
-  - A newly configured or changed bucket receives the whole log from the first entry.
-  - Upgrading an older server: keep its `revocations*.jsonl` files in the data directory. The server re-imports them, checked against the stored chain head, before shipping. If they're missing or don't match, shipping stops with an error.
-- **Restore.** `bba-server restore` runs offline:
-
-  ```sh
-  bba-server restore --snapshot <file> --manifest <file> \
-    --backup-hpke-key-file <private key file> \
-    --revocations-dir <dir> --out-data-dir <empty dir> \
-    --server-keyring-file <file> \
-    --expected-revocation-seq <seq> --expected-revocation-head-sha384 <96 hex>
-  ```
-
-  - **Trusted server keys.** Pass `--server-pubkey-file` (repeatable) or `--server-keyring-file`. A keyring is JSON, and a saved `GET /v1/webhooks/signing-key` response works as one. Include every key the server has signed with, because a manifest or entry signed by an unknown key is refused. With no key at all, restore refuses unless you pass `--allow-unauthenticated-restore`.
-  - **The revocation anchor.** Give the sequence number and SHA-384 of the last log entry you trust, recorded somewhere other than the backup. The server logs both (`shipped_seq`, `chain_head_sha384`) each time it ships a batch. A log that ends earlier or elsewhere is refused unless you pass `--allow-unanchored-revocations`.
-  - **The log files.** `--revocations-dir` can be a flat directory or a copy of the bucket's `revocations/YYYY/MM/DD/` tree. If the files you give start after the first entry, restore takes the earlier entries from the snapshot's own signed copies, and refuses a snapshot too old to have them. A missing log is refused unless you pass `--allow-empty-revocations`.
-  - **What it does.**
-    1. It decrypts the snapshot into a private staging directory.
-    2. It checks every revocation after the snapshot against the owner's Root key, then replays it. Those devices' sessions and KeyPackages are deleted, so restoring an old backup cannot bring back a revoked device.
-    3. It moves the result into `--out-data-dir` only after everything checks out, together with the replayed log as `revocations*.jsonl` (`0600`), so the restored server continues the same chain.
-    4. It prints a JSON summary that includes the new revocation tail.
-  - **What it refuses.** A damaged or tampered snapshot, a private key file whose mode isn't `0600`, and a log with gaps, a broken chain or a bad signature.
 
 ## Measured baselines (Milestone 0)
 
