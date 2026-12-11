@@ -2519,3 +2519,198 @@ fn rejects_group_context_extensions_required_capabilities_poisoning_across_commi
     assert_eq!(sysop_grp.members().count(), 2);
     assert_eq!(observer_grp.members().count(), 2);
 }
+
+#[test]
+fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welcome_or_remove() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let sysop_id = (40_001u64, 50_001u64);
+    let short_id = (40_002u64, 50_002u64);
+    let ext_id = (40_003u64, 50_003u64);
+    let late_id = (40_004u64, 50_004u64);
+
+    let sysop_root = RootIdentity::generate().unwrap();
+    let short_root = RootIdentity::generate().unwrap();
+    let ext_root = RootIdentity::generate().unwrap();
+    let late_root = RootIdentity::generate().unwrap();
+
+    let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    registry.insert(sysop_id, sysop_root.public_key_bytes().to_vec());
+    registry.insert(short_id, short_root.public_key_bytes().to_vec());
+    registry.insert(ext_id, ext_root.public_key_bytes().to_vec());
+    registry.insert(late_id, late_root.public_key_bytes().to_vec());
+    let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+
+    let mut sysop = MlsAgentClient::new_bound(sysop_id.0, sysop_id.1, &sysop_root).unwrap();
+    let mut short_member = MlsAgentClient::new_bound(short_id.0, short_id.1, &short_root).unwrap();
+    let mut ext_joiner = MlsAgentClient::new_bound(ext_id.0, ext_id.1, &ext_root).unwrap();
+    let mut late_member = MlsAgentClient::new_bound(late_id.0, late_id.1, &late_root).unwrap();
+
+    // 1. Add `short_member` with a 1-second KeyPackage lifetime window while valid now.
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let short_kp_bytes = short_member
+        .create_key_package_with_lifetime_bytes(false, now_secs.saturating_sub(5), now_secs + 1)
+        .unwrap();
+    let short_expected = ExpectedMlsDeviceIdentity {
+        agent_id: short_id.0,
+        device_id: short_id.1,
+        device_signing_pubkey: short_root.public_key_bytes().to_vec(),
+    };
+    inspect_mls_key_package(&short_kp_bytes).unwrap();
+
+    let mut sysop_grp = sysop.create_group_for_ds().unwrap();
+    let add_short = sysop
+        .stage_add_members_from_key_package_bytes(
+            &mut sysop_grp,
+            &[(&short_kp_bytes, &short_expected)],
+        )
+        .unwrap();
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+    let mut short_grp = short_member
+        .join_from_welcome_bytes(
+            &add_short.welcome_bytes,
+            Some(&add_short.ratchet_tree_bytes),
+            resolve,
+        )
+        .unwrap()
+        .into_group()
+        .unwrap();
+
+    // 2. Wait until `short_member`'s leaf KeyPackage lifetime (`not_after = now_secs + 1`) has
+    //    genuinely expired against wall-clock time!
+    let (_wait_tx, wait_rx) = std::sync::mpsc::channel::<()>();
+    loop {
+        let cur = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        if cur > now_secs + 1 {
+            break;
+        }
+        let _ = wait_rx.recv_timeout(Duration::from_millis(150));
+    }
+
+    // Negative control: an ALREADY-EXPIRED fresh KeyPackage MUST still be refused at upload AND Add!
+    assert!(
+        inspect_mls_key_package(&short_kp_bytes).is_err(),
+        "expired KeyPackage must still be refused at upload inspection"
+    );
+    assert!(
+        sysop
+            .stage_add_members_from_key_package_bytes(
+                &mut sysop_grp,
+                &[(&short_kp_bytes, &short_expected)],
+            )
+            .is_err(),
+        "expired KeyPackage must still be refused when staging Add"
+    );
+
+    // 3. Server DS `GroupInfo` inspection (`PUT /mls/group-info`) MUST still succeed with the
+    //    expired pre-existing leaf in the ratchet tree!
+    let (gi_e1, tree_e1) = sysop.export_group_info_and_tree_bytes(&sysop_grp).unwrap();
+    let sysop_expected = ExpectedMlsDeviceIdentity {
+        agent_id: sysop_id.0,
+        device_id: sysop_id.1,
+        device_signing_pubkey: sysop_root.public_key_bytes().to_vec(),
+    };
+    let meta_e1 = inspect_mls_group_info_with_tree(&gi_e1, Some(&tree_e1), Some(&sysop_expected))
+        .expect("GroupInfo verification must succeed even when an existing leaf lifetime expired");
+    assert_eq!(meta_e1.epoch, 1);
+
+    // 4. Client External Commit + server DS `inspect_and_verify_external_commit` + existing member
+    //    merge MUST ALL succeed while `short_member`'s leaf lifetime is expired!
+    let staged_ext = ext_joiner
+        .stage_external_commit_bytes(&gi_e1, Some(&tree_e1), resolve)
+        .expect("stage_external_commit_bytes must succeed despite expired existing leaf");
+    let ext_expected = ExpectedMlsDeviceIdentity {
+        agent_id: ext_id.0,
+        device_id: ext_id.1,
+        device_signing_pubkey: ext_root.public_key_bytes().to_vec(),
+    };
+    let verified_ext = inspect_and_verify_external_commit(
+        &gi_e1,
+        Some(&tree_e1),
+        &staged_ext.commit_bytes,
+        &staged_ext.group_info_bytes,
+        Some(&staged_ext.ratchet_tree_bytes),
+        &ext_expected,
+    )
+    .expect("server External Commit verification must succeed despite expired existing leaf");
+    assert_eq!(verified_ext.new_epoch, 2);
+    let ext_commit_bytes = staged_ext.commit_bytes.clone();
+    let mut ext_grp = ext_joiner
+        .promote_staged_external_commit(staged_ext)
+        .unwrap();
+    sysop
+        .merge_verified_commit_bytes(
+            &mut sysop_grp,
+            &ext_commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: ext_id.0,
+                committer_device_id: ext_id.1,
+                allowed_add_agents: vec![ext_id.0],
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: None,
+            },
+            resolve,
+        )
+        .expect("sysop merge_verified_commit_bytes must succeed despite expired existing leaf");
+    short_member
+        .merge_commit_bytes(&mut short_grp, &ext_commit_bytes, resolve)
+        .expect("member merge_commit_bytes must succeed despite expired existing leaf");
+
+    // 5. Admin Add + Welcome join for `late_member` MUST still succeed while `short_member`'s
+    //    leaf lifetime is expired!
+    let late_kp_bytes = late_member.create_key_package_bytes(false).unwrap();
+    let late_expected = ExpectedMlsDeviceIdentity {
+        agent_id: late_id.0,
+        device_id: late_id.1,
+        device_signing_pubkey: late_root.public_key_bytes().to_vec(),
+    };
+    let add_late = sysop
+        .stage_add_members_from_key_package_bytes(
+            &mut sysop_grp,
+            &[(&late_kp_bytes, &late_expected)],
+        )
+        .expect("stage Add must succeed with fresh KeyPackage despite expired existing leaf");
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+    let _meta_e3 = inspect_mls_group_info_with_tree(
+        &add_late.group_info_bytes,
+        Some(&add_late.ratchet_tree_bytes),
+        Some(&sysop_expected),
+    )
+    .expect("post-Add GroupInfo must verify despite expired existing leaf");
+    let mut late_grp = late_member
+        .join_from_welcome_bytes(
+            &add_late.welcome_bytes,
+            Some(&add_late.ratchet_tree_bytes),
+            resolve,
+        )
+        .expect("Welcome join must succeed despite expired existing leaf")
+        .into_group()
+        .unwrap();
+    ext_joiner
+        .merge_commit_bytes(&mut ext_grp, &add_late.commit_bytes, resolve)
+        .unwrap();
+    short_member
+        .merge_commit_bytes(&mut short_grp, &add_late.commit_bytes, resolve)
+        .unwrap();
+
+    // 6. Admin Remove of `short_member` (or another member) MUST still succeed cleanly!
+    let remove_short = sysop
+        .stage_remove_device_leaves_bytes(&mut sysop_grp, &[(short_id.0, short_id.1)])
+        .expect("stage Remove must succeed despite expired existing leaf");
+    sysop.merge_pending_commit(&mut sysop_grp).unwrap();
+    ext_joiner
+        .merge_commit_bytes(&mut ext_grp, &remove_short.commit_bytes, resolve)
+        .unwrap();
+    late_member
+        .merge_commit_bytes(&mut late_grp, &remove_short.commit_bytes, resolve)
+        .unwrap();
+    assert_eq!(sysop_grp.members().count(), 3);
+    assert_eq!(ext_grp.members().count(), 3);
+    assert_eq!(late_grp.members().count(), 3);
+}

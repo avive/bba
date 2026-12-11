@@ -7,6 +7,7 @@ use crate::{
     sha384, verify_bound_mls_credential, CryptoError, ExpectedMlsDeviceIdentity,
     MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
 };
+use openmls::group::LeafNodeLifetimePolicy;
 use openmls::messages::{group_info::GroupInfo, proposals::Proposal, ConfirmationTag};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _, VLBytes};
 use openmls::prelude::*;
@@ -1052,12 +1053,13 @@ fn load_verified_public_group(
             .clone(),
         (false, Some(raw_tree)) => inspect_ratchet_tree(raw_tree)?,
     };
-    let (public_group, group_info) = PublicGroup::from_external(
+    let (public_group, group_info) = PublicGroup::from_external_with_lifetime_policy(
         provider.crypto(),
         provider.storage(),
         tree_in,
         vgi,
         ProposalStore::default(),
+        LeafNodeLifetimePolicy::Skip,
     )
     .map_err(|e| {
         CryptoError::Mls(format!(
@@ -1499,7 +1501,11 @@ pub fn inspect_and_verify_external_commit(
     let parent_join_state_sha384 =
         mls_group_info_state_sha384(&parent_ctx_bytes, parent_ext_pub, &parent_conf_tag);
     let processed = current_pg
-        .process_message(provider.crypto(), pub_msg)
+        .process_message_with_lifetime_policy(
+            provider.crypto(),
+            pub_msg,
+            LeafNodeLifetimePolicy::Skip,
+        )
         .map_err(|e| CryptoError::Mls(format!("External Commit validation failed: {e:?}")))?;
     let staged = match processed.into_content() {
         ProcessedMessageContent::StagedCommitMessage(s) => s,

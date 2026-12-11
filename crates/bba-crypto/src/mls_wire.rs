@@ -702,12 +702,16 @@ impl MlsAgentClient {
             .use_ratchet_tree_extension(false)
             .max_past_epochs(0)
             .build();
-        // Decrypt via OpenMLS's own `ProcessedWelcome::new_from_welcome` (zero custom key
-        // schedule) and refuse any inline `ratchet_tree` extension before `TreeSync` builds,
-        // since BBA always ships ratchet trees out-of-band.
-        let processed = ProcessedWelcome::new_from_welcome(&grp_provider, &join_cfg, welcome)
-            .map_err(|e| CryptoError::Mls(format!("process Welcome failed: {e:?}")))?;
-        if processed
+        // Decrypt via OpenMLS's own `StagedWelcome::build_from_welcome` (zero custom key
+        // schedule), refuse any inline `ratchet_tree` extension before `TreeSync` builds (BBA
+        // always ships ratchet trees out-of-band), and skip historical leaf-node KeyPackage
+        // lifetime validation so an 84-day-old member leaf in the existing tree never freezes
+        // future Welcome joins (fresh KeyPackage lifetimes remain enforced at upload/claim/Add).
+        let mut join_builder =
+            StagedWelcome::build_from_welcome(&grp_provider, &join_cfg, welcome)
+                .map_err(|e| CryptoError::Mls(format!("process Welcome failed: {e:?}")))?;
+        if join_builder
+            .processed_welcome()
             .unverified_group_info()
             .extensions()
             .ratchet_tree()
@@ -717,8 +721,12 @@ impl MlsAgentClient {
                 "Welcome GroupInfo must not carry an inline ratchet_tree extension (BBA delivers ratchet trees out-of-band)".into(),
             ));
         }
-        let staged = processed
-            .into_staged_welcome(&grp_provider, tree_in)
+        join_builder = join_builder.skip_lifetime_validation();
+        if let Some(tree) = tree_in {
+            join_builder = join_builder.with_ratchet_tree(tree);
+        }
+        let staged = join_builder
+            .build()
             .map_err(|e| CryptoError::Mls(format!("stage Welcome failed: {e:?}")))?;
         for member in staged.members() {
             verify_member_leaf_with_resolver(
@@ -879,7 +887,9 @@ impl MlsAgentClient {
             .store(staging_provider.storage())
             .map_err(|e| CryptoError::Mls(format!("store staging sig_keys failed: {e:?}")))?;
         let signer = self.sig_keys.signer(staging_provider.crypto());
-        let mut ext_builder = MlsGroup::external_commit_builder().with_config(join_cfg);
+        let mut ext_builder = MlsGroup::external_commit_builder()
+            .with_config(join_cfg)
+            .skip_lifetime_validation();
         if let Some(raw_tree) = ratchet_tree_bytes {
             ext_builder = ext_builder.with_ratchet_tree(inspect_ratchet_tree(raw_tree)?);
         }
@@ -1052,7 +1062,11 @@ impl MlsAgentClient {
             .try_into_protocol_message()
             .map_err(|e| CryptoError::Mls(format!("commit into protocol message failed: {e:?}")))?;
         let processed = group
-            .process_message(prov, proto)
+            .process_message_with_lifetime_policy(
+                prov,
+                proto,
+                openmls::group::LeafNodeLifetimePolicy::Skip,
+            )
             .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
         let sender = processed.sender().clone();
         match processed.into_content() {
@@ -1268,7 +1282,11 @@ impl MlsAgentClient {
             .try_into_protocol_message()
             .map_err(|e| CryptoError::Mls(format!("commit into protocol message failed: {e:?}")))?;
         let processed = group
-            .process_message(prov, proto)
+            .process_message_with_lifetime_policy(
+                prov,
+                proto,
+                openmls::group::LeafNodeLifetimePolicy::Skip,
+            )
             .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
         let sender = processed.sender().clone();
         match processed.into_content() {
