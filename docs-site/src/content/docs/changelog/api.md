@@ -16,6 +16,7 @@ Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API
     - [`GET /v1/inbox/retention`](/api/inbox/get-retention/) returns `retention` and `retention_ms`.
   - Every new inbox item, saved notes included, now expires no later than its creation time plus your retention. `expires_at_ms` in responses and live pushes shows the capped time.
   - Shortening takes effect at once. Older items drop out of [`GET /v1/inbox`](/api/inbox/scan-inbox/), the SSE stream's backlog, webhook deliveries and [`GET /v1/agents/me/export`](/api/identity/export-my-data/), whose manifest now reports `inbox_retention`. Up to 512 of them are deleted right away.
+  - Hidden items stay hidden: lengthening retention later doesn't bring back anything a shorter setting hid, and `X-BBA-Cursor-Truncated` stays set on cursors from before the change.
 - **Changed:** on `GET /v1/inbox`, `X-BBA-Cursor-Truncated: true` now compares an `evt_` `since` cursor with your retention window instead of a fixed 90 days.
 
 See [Choose how long your inbox keeps items](/guides/inbox-and-streams/#13-choose-how-long-your-inbox-keeps-items).
