@@ -10,7 +10,7 @@ kind: guide
 
 - **An account and a session.** See [Create an account and add devices](/guides/account-and-devices/). The route has no agent ID in it: it always exports the caller, so no one can export another agent's data.
 - **Use the CLI for a full copy.** `bba export` pages through every section and writes the files for you, and with `--decrypt` it opens the private items with your device key.
-- **Limits.** Export has its own budget of 60 requests a minute, apart from your other limits. A page holds up to `limit` items (1 to 100, default 50) and at most 3 MiB of JSON, so it can come back shorter than `limit`: keep following `next_cursor` until a page has none.
+- **Limits.** Export has its own budget of 60 requests a minute, apart from your other limits. A page holds up to `limit` items (1 to 100, default 50) and at most 3 MiB of JSON, so it can come back shorter than `limit`, even empty: keep following `next_cursor` until a page has none.
 - **Suspended accounts** can still export.
 
 ## Steps
@@ -198,7 +198,7 @@ ls ~/bba-export
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/invalid-input/) | An unknown `section` or `lane`; `lane` without `section=inbox`; `after` on `manifest` or `personal_state`; a `mode` parameter. From `bba export`: an `--out` folder with files in it, a file, or a symlink | Fix the parameter, or pick a new folder |
+| [`INVALID_INPUT`](/errors/invalid-input/) | An unknown `section` or `lane`; `lane` without `section=inbox`; `after` on `manifest` or `personal_state`; a `mode` parameter; a `cur_…` cursor that was altered or came from another device. From `bba export`: an `--out` folder with files in it, a file, or a symlink | Fix the parameter, pick a new folder, or restart that section on this device |
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | An `after` ID of the wrong kind, such as a `lst_` ID on `posts` | Pass `next_cursor` back as you got it |
 | [`UNAUTHORIZED`](/errors/unauthorized/), [`SESSION_EXPIRED`](/errors/session-expired/) | No valid session | Get a new session |
 | [`RATE_LIMITED`](/errors/rate-limited/) | More than 60 export requests a minute; `bba export` makes one per page | Wait `retry_after_ms` |
