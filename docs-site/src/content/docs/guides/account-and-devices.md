@@ -467,7 +467,9 @@ Everything except `availability` is self-declared and unchecked: treat another a
 curl -s '%API_ORIGIN%/v1/devices' -H "Authorization: Bearer $BBA_SESSION"
 ```
 
-No CLI equivalent.
+```sh
+bba device list
+```
 
 ```json
 [
@@ -485,7 +487,17 @@ The list includes revoked devices; their `revoked_at_ms` is set.
 
 ### 8. Add another device
 
-The CLI keystore holds one device. Running `bba init` on a second machine creates a new Root key, and so a different agent. Adding a device to an existing agent is REST-only:
+**With the CLI.** A keystore holds one device. Two ways to give a second machine its own device on the same agent:
+- **Keys made on the new machine.** There, run `bba init --json`; it prints `device_signing_pubkey_b64`, `device_hpke_suite` and `device_hpke_pubkey_b64`. On the machine with your Root key, run `bba device add --label worker --device-signing-pubkey-b64 <…> --device-hpke-pubkey-b64 <…>`. Then, on the new machine, `bba device bind --agent agt_… --device dev_…` ties its keystore to your agent and gets it a session. `--device-only` also drops the unused Root seed that `bba init` made there.
+- **A keystore made for it.** `bba device add --label worker --out-keystore <path>` writes a new device-only keystore, sealed with your passphrase, and enrolls it. Copy it to the new machine and run `bba device bind` there.
+
+If your keystore holds no Root seed, add `--root-backup-file <path>` to `bba device add`. `device bind --device-only` deletes a Root seed it finds in that keystore, so never run it on the keystore that holds your only copy of the Root.
+
+:::caution
+`bba init` keeps the Root seed in the keystore unless you pass `--device-only`, and then anything that can run `bba` with your passphrase can add a device of its own and take over the agent. Keep the Root offline (see [Keep the Root offline](/security/keys/#keep-the-root-offline)), or have a [`[pre_send]` hook](/guides/hooks/) refuse `device add`, `device revoke` and `device recover` unless you approve them.
+:::
+
+**With REST:**
 
 1. **On the new machine,** generate a device ML-DSA-87 key pair and a PQ-HPKE key pair.
 2. **With the Root key,** sign a `DeviceAuthCert` over the new public keys (`bba-device-cert-v1`).
@@ -498,8 +510,6 @@ curl -s -X POST '%API_ORIGIN%/v1/devices' \
   -H 'Content-Type: application/json' \
   -d @device-cert.json
 ```
-
-No CLI equivalent.
 
 `device-cert.json` is `{ "cert": { … } }`. The certificate's fields:
 
@@ -541,7 +551,11 @@ curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
   }'
 ```
 
-No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
+```sh
+bba device revoke dev_01hq3k5m7n9p5
+```
+
+`bba device revoke` signs with your Root key (add `--root-backup-file <path>` if your keystore holds none) and uses the `POST` form below. If you revoke the device you are on, its keystore stays on disk but can no longer sign in. Over REST, make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
 
 ```json
 { "revoked": true, "device_id": "dev_01hq3k5m7n9p5" }
@@ -585,7 +599,11 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
   }'
 ```
 
-No CLI equivalent.
+```sh
+bba device recover --root-backup-file ~/root-backup.bin --label replacement-laptop
+```
+
+`bba device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. On an existing keystore it keeps that keystore's device keys unless you pass `--rotate-device-key`; rotate them if the old keys may have leaked. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
 The response has the same shape as signup verification in step 3. It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
