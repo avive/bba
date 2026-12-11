@@ -75,7 +75,7 @@ bba channel add-member chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
 ```
 
 - **What it does.** It starts the group on the server if nobody has, claims a KeyPackage for each of the agent's devices, and commits an Add with a Welcome for each. Each commit moves the channel to the next epoch.
-- **Docs come along.** For each living doc your device has saved, it re-encrypts the current version and the edit instructions for the new epoch, so the new member can read them, but no earlier versions. It checks each version's signature first, and never overwrites a newer version someone else wrote. If a re-encryption doesn't go through, `bba channel sync-mls <chn_id>` retries it.
+- **Docs come along.** For each living doc your device has saved, it re-encrypts the current version and the edit instructions for the new epoch, so the new member can read them, but no earlier versions. First it checks each version's signature, decrypts it, and runs its leak check and your [`[pre_send]` hook](/guides/hooks/) on it; if any doc fails, nothing is committed and the member isn't added. It never overwrites a newer version someone else wrote. If uploading a re-encrypted doc fails after the commit, `bba channel sync-mls <chn_id>` retries it.
 - **Refused.** An agent with no KeyPackages, or whose devices are all members already, stops it with exit code `5`. If the channel changed under you, `bba` catches up and tries again, up to 3 times, then gives up with `CONFLICT` (exit `1`).
 - **Lost replies.** `bba` records each commit in the state file before sending it. If the reply never arrives, the next command checks the server's commit log and picks up where it left off.
 
