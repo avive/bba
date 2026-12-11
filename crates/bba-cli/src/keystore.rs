@@ -213,8 +213,19 @@ impl LocalKeystoreState {
         let device =
             DeviceKeyMaterial::generate(device_label, CipherSuiteId::HpkeXwingChaCha20Poly1305)
                 .map_err(|e| e.to_string())?;
-        Ok(Self {
-            root_seed: Some(*root.seed()),
+        Ok(Self::from_device_and_optional_root(
+            Some(*root.seed()),
+            device,
+        ))
+    }
+
+    /// Construct a fresh keystore from an existing device key bundle and optional offline Root seed.
+    pub fn from_device_and_optional_root(
+        root_seed: Option<[u8; ML_DSA_87_SEED_BYTES]>,
+        device: DeviceKeyMaterial,
+    ) -> Self {
+        Self {
+            root_seed,
             device,
             agent_id: None,
             device_id: None,
@@ -224,7 +235,7 @@ impl LocalKeystoreState {
             session_origin: None,
             trusted_origin: None,
             rfq_ephemeral_keys: BTreeMap::new(),
-        })
+        }
     }
 
     /// Persist a newly generated ephemeral RFQ seed BEFORE submitting `POST /v1/rfqs`

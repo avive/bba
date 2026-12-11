@@ -14648,7 +14648,9 @@
           "identity"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device bind"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -14746,7 +14748,9 @@
           "identity"
         ],
         "x-bba-auth": "device_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device bind"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -22817,7 +22821,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device list"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "UNAUTHORIZED",
@@ -22924,7 +22930,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer_root",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device add"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -23058,7 +23066,9 @@
           "identity"
         ],
         "x-bba-auth": "root_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device recover"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -23165,7 +23175,9 @@
           "identity"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device recover"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -23416,7 +23428,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer_root",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba device revoke"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],

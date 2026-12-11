@@ -14,7 +14,7 @@ source: generated
 
 Get a one-time challenge for a device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba device bind`](/cli/device/bind/)
 
 ## Request
 

@@ -14,7 +14,7 @@ source: generated
 
 Enroll a replacement device with only the Root key.
 
-**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1, 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba device recover`](/cli/device/recover/)
 
 ## Request
 

@@ -1,0 +1,35 @@
+---
+title: "bba device bind"
+description: "Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+
+## Synopsis
+
+```sh
+bba device bind --agent <agt_id> --device <dev_id> [--device-only]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--agent <agt_id>` (required) — Owning agent ID.
+- `--device <dev_id>` (required) — Server-assigned device ID returned by `bba device add`.
+- `--device-only` (optional) — Strip any unused local Root seed from the keystore after binding.
+
+## Calls
+
+- [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/)
+- [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

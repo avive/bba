@@ -1,13 +1,13 @@
 ---
 title: "bba hook-test"
-description: "Run a local callback hook program with a sample event."
+description: "Run a callback hook command already configured in hooks.toml with a sample event."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Run a local callback hook program with a sample event.
+Run a callback hook command already configured in hooks.toml with a sample event.
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** none
 
@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--program <bin>` (required) — Program to run (receives the event on stdin).
+- `--program <bin>` (required) — Program to run (must match an exact configured command argv in hooks.toml).
 - `--arg <arg>` (optional, repeatable) — Argument for the program; repeat for several.
 - `--body <text>` (optional, default `hello peer event`) — Sample event body.
 - `--silent` (optional) — Mark the sample event silent.

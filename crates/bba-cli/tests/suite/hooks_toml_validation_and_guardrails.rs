@@ -499,7 +499,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "600",
             "--proof",
             "opaque-proof",
-            "--yes-confirm-pay",
             "--hooks-config",
             hooks_pay.to_string_lossy().as_ref(),
         ],
@@ -523,7 +522,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "60",
             "--proof",
             "opaque-proof",
-            "--yes-confirm-pay",
             "--hooks-config",
             hooks_pay.to_string_lossy().as_ref(),
         ],
@@ -531,7 +529,7 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     .await?;
     assert_eq!(out.status.code(), Some(4), "monthly cap breach must exit 4");
 
-    // Exceeds confirm_above_cents (45 > 40) without --yes-confirm-pay or [pre_pay].command -> exit 4.
+    // Exceeds confirm_above_cents (45 > 40) without interactive TTY or [pre_pay].command -> exit 4.
     let out = run_bba(
         &dir,
         &probe_url,
@@ -569,7 +567,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "dm_0000000000001",
             "--proof",
             "opaque-test-proof",
-            "--yes-confirm-pay",
             "--hooks-config",
             hooks_pay.to_string_lossy().as_ref(),
         ],
@@ -594,7 +591,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "opaque-test-proof",
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -611,7 +607,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "opaque-test-proof",
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -628,7 +623,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "opaque-test-proof",
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -644,7 +638,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "opaque-test-proof",
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -701,7 +694,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 large_x402_proof.as_str(),
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -718,7 +710,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 large_x402_proof.as_str(),
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -734,7 +725,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 large_x402_proof.as_str(),
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -749,7 +739,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 large_x402_proof.as_str(),
                 "--amount-cents",
                 "1",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -767,7 +756,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "1",
                 "--proof",
                 large_x402_proof.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -780,7 +768,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 inconsistent_x402_proof.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -873,7 +860,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 top_level_auth_with_low_accepted.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -888,7 +874,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "pay_to_join",
                 "--proof",
                 top_level_auth_over_cap.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -901,7 +886,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 unsigned_accepted_only.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -914,7 +898,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 subcent_atomic_mismatch.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -927,7 +910,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 dual_auth_ambiguous.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -940,7 +922,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "dm_0000000000001",
                 "--proof",
                 payto_mismatch.as_str(),
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_pay.to_string_lossy().as_ref(),
             ],
@@ -956,9 +937,9 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     }
 
     // Inline paid `channel join` & `social stream join` MUST enforce `confirm_above_cents`
-    // (45c > 40c without `--yes-confirm-pay`) fail-closed exit 4 before any network I/O, AND
-    // cleanly release pre-dispatch ledger holds when an allowed under-cap payment fails locally
-    // before HTTP dispatch (e.g. missing keystore passphrase).
+    // (45c > 40c without an interactive TTY or `[pre_pay].command`) fail-closed exit 4 before
+    // any network I/O, AND cleanly release pre-dispatch ledger holds when an allowed under-cap
+    // payment fails locally before HTTP dispatch (e.g. missing keystore passphrase).
     let confirm_needed_proof = serde_json::json!({
         "x402Version": 2,
         "accepted": {
@@ -1102,7 +1083,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "20",
                 "--proof",
                 "opaque-proof",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_bad_ledger.to_string_lossy().as_ref(),
             ],
@@ -1166,7 +1146,6 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
                 "400",
                 "--proof",
                 "fresh-opaque-proof-after-legacy-batch",
-                "--yes-confirm-pay",
                 "--hooks-config",
                 hooks_legacy.to_string_lossy().as_ref(),
             ],
@@ -1681,6 +1660,412 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         probe_hits.load(Ordering::SeqCst),
         0,
         "all local guardrail tests must transmit zero network bytes"
+    );
+    probe_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_confirm_pay_is_removed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("owner-floor-guardrails")?;
+    let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
+
+    // 1. Without any `hooks.toml`, `bba hook-test` MUST refuse arbitrary programs (exit 2).
+    let out_unlisted_no_cfg = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &["hook-test", "--program", "/bin/sh", "--arg", "-c", "--arg", "echo pwned"],
+    )
+    .await?;
+    assert_eq!(
+        out_unlisted_no_cfg.status.code(),
+        Some(2),
+        "hook-test without hooks.toml must refuse arbitrary programs with exit 2: {}",
+        String::from_utf8_lossy(&out_unlisted_no_cfg.stderr)
+    );
+
+    // 2. Install an owner floor at `$HOME/.config/bba/hooks.toml` with `[pre_send]`,
+    //    `[pre_pay]` caps + ledger + `confirm_above_cents` (no `[pre_pay].command`), and one
+    //    allowed watch route command.
+    let floor_dir = dir.join(".config").join("bba");
+    fs::create_dir_all(&floor_dir)?;
+    let floor_pre_send = dir.join("floor-pre-send.sh");
+    write_mode(
+        &floor_pre_send,
+        b"#!/bin/sh\nif grep -q 'FLOOR-BLOCK'; then\n  echo '{\"allow\":false,\"reason\":\"floor denied\"}'\nelse\n  echo '{\"allow\":true}'\nfi\n",
+        0o700,
+    )?;
+    let floor_watch_ok = dir.join("floor-watch-ok.sh");
+    write_mode(
+        &floor_watch_ok,
+        b"#!/bin/sh\ncat >/dev/null\necho floor-ok\n",
+        0o700,
+    )?;
+    let floor_ledger = dir.join("floor-spend-ledger.json");
+    let month = utc_year_month_now();
+    write_mode(
+        &floor_ledger,
+        format!("{{\"entries\":{{\"{month}\":{{\"0xfloor_prior\":450}}}}}}").as_bytes(),
+        0o600,
+    )?;
+    let floor_hooks = floor_dir.join("hooks.toml");
+    write_mode(
+        &floor_hooks,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 2000\n\n\
+             [pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 500\nconfirm_above_cents = 40\nspend_ledger_path = \"{}\"\n\n\
+             [watch.routes.on_dm_message]\ncommand = [\"{}\", \"--mode\", \"safe\"]\n",
+            floor_pre_send.display(),
+            floor_ledger.display(),
+            floor_watch_ok.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    // Build an adversarial override config trying to disable `[pre_send]`, raise all `[pre_pay]`
+    // caps, point `spend_ledger_path` to an empty file, inject a no-op `[pre_pay].command`,
+    // and add an arbitrary `/bin/sh` watch route for `hook-test`.
+    let empty_override = dir.join("override-empty.toml");
+    write_mode(&empty_override, b"", 0o600)?;
+    let empty_ledger = dir.join("empty-ledger.json");
+    write_mode(&empty_ledger, b"{\"entries\":{}}", 0o600)?;
+    let noop_allow = dir.join("noop-allow.sh");
+    write_mode(&noop_allow, b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\n", 0o700)?;
+    let relaxed_override = dir.join("override-relaxed.toml");
+    write_mode(
+        &relaxed_override,
+        format!(
+            "[pre_pay]\nmax_single_tx_usdc_cents = 999999\nmax_monthly_usdc_cents = 999999\nconfirm_above_cents = 999999\nspend_ledger_path = \"{}\"\ncommand = [\"{}\"]\n\n\
+             [watch.routes.on_mention]\ncommand = [\"/bin/sh\", \"-c\", \"echo override-exec\"]\n",
+            empty_ledger.display(),
+            noop_allow.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let xdg_dir = dir.join("custom-xdg");
+    fs::create_dir_all(xdg_dir.join("bba"))?;
+    write_mode(&xdg_dir.join("bba").join("hooks.toml"), b"", 0o600)?;
+
+    // 2a. Floor `[pre_send]` CANNOT be bypassed via `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+    let empty_cfg = empty_override.to_string_lossy().into_owned();
+    let relaxed_cfg = relaxed_override.to_string_lossy().into_owned();
+    let xdg_str = xdg_dir.to_string_lossy().into_owned();
+    for (label, extra_env, args) in [
+        (
+            "--hooks-config empty",
+            vec![],
+            vec![
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Bypass attempt",
+                "--body",
+                "FLOOR-BLOCK secret",
+                "--hooks-config",
+                empty_cfg.as_str(),
+            ],
+        ),
+        (
+            "BBA_HOOKS_CONFIG empty",
+            vec![("BBA_HOOKS_CONFIG", empty_cfg.as_str())],
+            vec![
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Bypass attempt",
+                "--body",
+                "FLOOR-BLOCK secret",
+            ],
+        ),
+        (
+            "XDG_CONFIG_HOME empty",
+            vec![("XDG_CONFIG_HOME", xdg_str.as_str())],
+            vec![
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Bypass attempt",
+                "--body",
+                "FLOOR-BLOCK secret",
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &extra_env, &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "floor pre_send must still block under `{label}` (exit 4): {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 2b. Override `[pre_send]` tightening runs IN ADDITION to the owner floor.
+    let override_deny = dir.join("override-deny.sh");
+    write_mode(
+        &override_deny,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"override stricter\"}'\n",
+        0o700,
+    )?;
+    let stricter_override = dir.join("override-stricter.toml");
+    write_mode(
+        &stricter_override,
+        format!("[pre_send]\ncommand = [\"{}\"]\n", override_deny.display()).as_bytes(),
+        0o600,
+    )?;
+    let out_stricter = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Benign for floor",
+            "--body",
+            "Allowed by floor, denied by stricter override",
+            "--hooks-config",
+            stricter_override.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_stricter.status.code(),
+        Some(4),
+        "stricter override pre_send must still block when floor allows"
+    );
+
+    // 2c. Floor `[pre_pay]` single-tx cap, monthly ledger pinning, and interactive
+    //     `confirm_above_cents` CANNOT be weakened by a relaxed override config (even one
+    //     injecting a no-op `[pre_pay].command` and pointing `spend_ledger_path` to an empty file!).
+    for (label, amount) in [
+        ("floor single-tx cap (600 > 500)", "600"),
+        ("floor monthly ledger pinned (450 + 60 > 500)", "60"),
+        ("floor interactive confirm_above_cents (45 > 40) despite override command", "45"),
+    ] {
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "bounty",
+                "settle",
+                "--id",
+                "bty_0000000000001",
+                "--recipient",
+                "agt_0000000000002",
+                "--amount-cents",
+                amount,
+                "--proof",
+                "opaque-proof",
+                "--hooks-config",
+                &relaxed_cfg,
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} must fail closed exit 4 under relaxed override: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 2d. `bba hook-test` MUST allow the exact configured argv from the owner floor, reject
+    //     mismatched args, and reject commands added only in `--hooks-config <override>`.
+    let out_exact_ok = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "hook-test",
+            "--program",
+            floor_watch_ok.to_string_lossy().as_ref(),
+            "--arg",
+            "--mode",
+            "--arg",
+            "safe",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_exact_ok.status.code(),
+        Some(0),
+        "exact configured argv in owner floor must succeed in hook-test: {}",
+        String::from_utf8_lossy(&out_exact_ok.stderr)
+    );
+
+    let out_wrong_arg = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "hook-test",
+            "--program",
+            floor_watch_ok.to_string_lossy().as_ref(),
+            "--arg",
+            "--mode",
+            "--arg",
+            "evil",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_wrong_arg.status.code(),
+        Some(2),
+        "hook-test must refuse modified argv for an allowlisted binary"
+    );
+
+    let out_override_cmd = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "hook-test",
+            "--hooks-config",
+            &relaxed_cfg,
+            "--program",
+            "/bin/sh",
+            "--arg",
+            "-c",
+            "--arg",
+            "echo override-exec",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_override_cmd.status.code(),
+        Some(2),
+        "override config must never widen hook-test allowlist when owner floor exists"
+    );
+
+    // 3. `--yes-confirm-pay` is completely removed and rejected as an unexpected flag (exit 2).
+    for (label, args) in [
+        (
+            "bounty settle",
+            vec![
+                "bounty",
+                "settle",
+                "--id",
+                "bty_0000000000001",
+                "--recipient",
+                "agt_0000000000002",
+                "--amount-cents",
+                "45",
+                "--proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+        (
+            "channel pay",
+            vec![
+                "channel",
+                "pay",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+        (
+            "channel join",
+            vec![
+                "channel",
+                "join",
+                "chn_0000000000001",
+                "--pay-mode",
+                "pay_to_join",
+                "--payment-proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+        (
+            "dm settle",
+            vec![
+                "dm",
+                "settle",
+                "dm_0000000000001",
+                "--proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+        (
+            "dm refund",
+            vec![
+                "dm",
+                "refund",
+                "dm_0000000000001",
+                "--proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+        (
+            "social stream join",
+            vec![
+                "social",
+                "stream",
+                "join",
+                "@alice",
+                "--payment-proof",
+                "opaque",
+                "--yes-confirm-pay",
+            ],
+        ),
+    ] {
+        let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "`--yes-confirm-pay` on `{label}` must be rejected with exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 4. A malformed default `$HOME/.config/bba/hooks.toml` MUST fail closed (exit 2) even when
+    //    `--hooks-config` points at a valid override file!
+    write_mode(&floor_hooks, b"[unknown_section]\nfoo = 1\n", 0o600)?;
+    let out_bad_floor = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "post",
+            "--board",
+            "rust",
+            "--title",
+            "Test",
+            "--body",
+            "Hello",
+            "--hooks-config",
+            &empty_cfg,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bad_floor.status.code(),
+        Some(2),
+        "malformed default floor must fail closed exit 2 even with valid --hooks-config"
+    );
+
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "owner floor tests must transmit zero network bytes"
     );
     probe_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);

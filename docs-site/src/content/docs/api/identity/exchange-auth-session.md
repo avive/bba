@@ -14,7 +14,7 @@ source: generated
 
 Exchange a signed challenge for a Bearer session.
 
-**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** [`bba device bind`](/cli/device/bind/)
 
 ## Request
 

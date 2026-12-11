@@ -786,7 +786,6 @@ async fn cmd_channel_pay(
     let mut expected_pay_mode: Option<ChannelPayMode> = None;
     let mut expected_period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
-    let mut yes_confirm_pay = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -798,7 +797,6 @@ async fn cmd_channel_pay(
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
-            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Long("pay-mode") => {
                 expected_pay_mode = Some(match next_str(parser)?.as_str() {
                     "pay_to_join" => ChannelPayMode::PayToJoin,
@@ -873,7 +871,6 @@ async fn cmd_channel_pay(
             resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
             resolved_pay.pay_to.as_deref().unwrap_or(&channel),
             &resolved_pay.auth_key,
-            yes_confirm_pay,
         )
         .await?
     } else {

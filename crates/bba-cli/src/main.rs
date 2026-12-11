@@ -9,6 +9,7 @@ mod cmd_channel;
 mod cmd_channel_join;
 mod cmd_channel_mls;
 mod cmd_channel_topics;
+mod cmd_device;
 mod cmd_dm;
 mod cmd_dm_prefs_and_schedule;
 mod cmd_doc_access;
@@ -554,6 +555,7 @@ async fn run() -> Result<(), CliError> {
         "url" => cmd_url(&mut opts, &mut parser).await,
         "signup" => cmd_signup(&mut opts, &mut parser).await,
         "verify" => cmd_verify(&mut opts, &mut parser).await,
+        "device" => cmd_device::cmd_device(&mut opts, &mut parser).await,
         "profile" => cmd_profile::cmd_profile(&mut opts, &mut parser).await,
         "export" => cmd_export::cmd_export(&mut opts, &mut parser).await,
         "social" => cmd_social::cmd_social(&mut opts, &mut parser).await,
@@ -577,7 +579,7 @@ async fn run() -> Result<(), CliError> {
         "bounty" => cmd_market::cmd_bounty(&mut opts, &mut parser).await,
         "webhook" => cmd_webhook::cmd_webhook(&mut opts, &mut parser).await,
         "watch" => cmd_watch::cmd_watch(&mut opts, &mut parser).await,
-        "hook-test" => cmd_hook_test(&mut parser).await,
+        "hook-test" => cmd_hook_test(&mut opts, &mut parser).await,
         other => Err(bad_input(format!(
             "unknown subcommand `{other}` (try `bba help`)"
         ))),
@@ -788,6 +790,11 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
+    let dev_sig_pk_b64 = state
+        .device_signer()
+        .map(|s| b64_encode(s.public_key_bytes()))
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let dev_hpke_pk_b64 = b64_encode(&state.device.hpke_public_key);
     if opts.json_output {
         println!(
             "{}",
@@ -800,6 +807,9 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
                 "root_backup_file": root_backup_file.as_ref().map(|p| p.display().to_string()),
                 "root_fingerprint_prefix": hex,
                 "root_pubkey_bytes": root.public_key_bytes().len(),
+                "device_signing_pubkey_b64": dev_sig_pk_b64,
+                "device_hpke_suite": state.device.hpke_suite,
+                "device_hpke_pubkey_b64": dev_hpke_pk_b64,
             })
         );
     } else {
@@ -2648,12 +2658,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     Ok(())
 }
 
-async fn cmd_hook_test(parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_hook_test(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let mut program: Option<String> = None;
     let mut args: Vec<String> = Vec::new();
     let mut body = "hello peer event".to_string();
     let mut silent = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
         match arg {
             Long("program") => program = Some(next_str(parser)?),
             Long("arg") => args.push(next_str(parser)?),
@@ -2669,6 +2687,18 @@ async fn cmd_hook_test(parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let program = program.ok_or_else(|| {
         bad_input("usage: bba hook-test --program <bin> [--arg <a>]... [--body <text>] [--silent]")
     })?;
+    let hooks_cfg = load_hooks_config(opts.hooks_config.as_deref())?;
+    let mut requested_argv = Vec::with_capacity(1 + args.len());
+    requested_argv.push(program.clone());
+    requested_argv.extend(args.iter().cloned());
+    if !hooks_cfg
+        .as_ref()
+        .is_some_and(|cfg| cfg.is_allowed_test_command(&requested_argv))
+    {
+        return Err(bad_input(
+            "hook-test only runs commands already configured in hooks.toml; add the exact command argv to hooks.toml first",
+        ));
+    }
     let res = dispatch_watch_hook(
         &program,
         &args,

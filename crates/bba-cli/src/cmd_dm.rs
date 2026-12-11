@@ -572,7 +572,6 @@ async fn cmd_dm_payment(
     let mut dm_id_str: Option<String> = None;
     let mut proof: Option<String> = None;
     let mut amount_cents_override: Option<u64> = None;
-    let mut yes_confirm_pay = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -583,7 +582,6 @@ async fn cmd_dm_payment(
             Long("dm") | Long("id") => dm_id_str = Some(next_str(parser)?),
             Long("proof") => proof = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(crate::next_parse(parser)?),
-            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Value(v) if dm_id_str.is_none() => dm_id_str = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -594,7 +592,7 @@ async fn cmd_dm_payment(
     }
     let dm_id_str = dm_id_str.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>] [--yes-confirm-pay]"
+            "usage: bba dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>]"
         ))
     })?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
@@ -616,7 +614,6 @@ async fn cmd_dm_payment(
             resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
             resolved_pay.pay_to.as_deref().unwrap_or(&dm_id_str),
             &resolved_pay.auth_key,
-            yes_confirm_pay,
         )
         .await?
     } else {

@@ -14,7 +14,7 @@ Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, sig
 ## Synopsis
 
 ```sh
-bba dm settle [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>] [--amount-cents <n>] [--yes-confirm-pay]
+bba dm settle [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,7 +25,6 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--dm <dm_id>` (optional) — Accepted DM ID.
 - `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms).
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
-- `--yes-confirm-pay` (optional) — Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.
 
 ## Calls
 

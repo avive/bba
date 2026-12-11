@@ -2,9 +2,15 @@
 //!
 //! Enforces every owner-guardrail security invariant fail-closed with exit code `2`
 //! (`ErrorCode::InvalidInput`):
-//! - Resolution order: `--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
-//!   `$XDG_CONFIG_HOME/bba/hooks.toml` > `~/.config/bba/hooks.toml`.
-//!   Explicitly configured missing files fail closed; absent default files disable hooks cleanly.
+//! - Mandatory owner floor: `$HOME/.config/bba/hooks.toml` is always loaded first when present
+//!   (and fails closed if unreadable, symlinked, writable by group/other, oversized, or invalid),
+//!   even when `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME` points elsewhere.
+//! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
+//!   `$XDG_CONFIG_HOME/bba/hooks.toml`) merge monotonically on top of the floor so an override can
+//!   only tighten spend caps, append additional `[pre_send]` / `[pre_pay]` / `[post_decrypt]`
+//!   checks, and never bypass the floor's hooks, interactive confirmation threshold, or
+//!   `spend_ledger_path`.
+//! - Explicitly configured missing files fail closed; absent default files disable hooks cleanly.
 //! - Rejects symlinks, non-regular files, Unix group/world-writable modes (`mode & 0o022 != 0`),
 //!   and files larger than `65_536` bytes (`64 KiB`), checking both before and after `open`.
 //! - Rejects unknown sections, unknown keys, duplicate sections or keys, out-of-range numeric
@@ -75,19 +81,36 @@ pub struct PreSendHookConfig {
 }
 
 #[derive(Debug, Clone)]
+pub struct PrePayCommandHook {
+    pub command: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone)]
 pub struct PrePayHookConfig {
     pub max_single_tx_usdc_cents: Option<u64>,
     pub max_monthly_usdc_cents: Option<u64>,
     pub confirm_above_cents: Option<u64>,
-    pub command: Option<Vec<String>>,
-    pub timeout_ms: u64,
+    /// Interactive TTY confirmation threshold enforced whenever the floor or override sets
+    /// `confirm_above_cents` without configuring its own `[pre_pay].command`. Tracking this
+    /// separately prevents an override from injecting a no-op `[pre_pay].command` to bypass
+    /// the owner floor's interactive confirmation requirement.
+    pub tty_confirm_above_cents: Option<u64>,
+    /// Ordered fail-closed `[pre_pay]` command hooks (owner floor first, then distinct override).
+    pub commands: Vec<PrePayCommandHook>,
     pub spend_ledger_path: PathBuf,
 }
 
 #[derive(Debug, Clone)]
-pub struct PostDecryptHookConfig {
+pub struct PostDecryptHookEntry {
     pub command: Vec<String>,
     pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct PostDecryptHookConfig {
+    /// Ordered fail-closed `[post_decrypt]` hooks (owner floor first, then distinct override).
+    pub hooks: Vec<PostDecryptHookEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,11 +163,28 @@ impl Default for WatchDaemonConfig {
 
 #[derive(Debug, Clone, Default)]
 pub struct HooksConfig {
-    pub pre_send: Option<PreSendHookConfig>,
+    /// Ordered fail-closed `[pre_send]` hooks (owner floor first, then distinct override).
+    pub pre_send: Vec<PreSendHookConfig>,
     pub pre_pay: Option<PrePayHookConfig>,
     pub post_decrypt: Option<PostDecryptHookConfig>,
     pub on_availability_heartbeat: Option<AvailabilityHeartbeatConfig>,
     pub watch: WatchDaemonConfig,
+    /// Tracks whether this file explicitly declared `[watch]` or any `[watch.routes.*]` table.
+    pub has_watch_config: bool,
+    /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
+    /// `$HOME/.config/bba/hooks.toml` exists so an override config cannot introduce arbitrary
+    /// executables into `bba hook-test`.
+    pub allowed_test_commands: Vec<Vec<String>>,
+}
+
+impl HooksConfig {
+    /// Return `true` when `argv` matches an exact command argv configured in trusted `hooks.toml`.
+    #[must_use]
+    pub fn is_allowed_test_command(&self, argv: &[String]) -> bool {
+        self.allowed_test_commands
+            .iter()
+            .any(|configured| configured.as_slice() == argv)
+    }
 }
 
 pub fn default_bba_state_path(file_name: &str) -> PathBuf {
@@ -187,6 +227,23 @@ pub fn expand_tilde_path(raw: &str) -> Result<PathBuf, CliError> {
     Ok(PathBuf::from(trimmed))
 }
 
+/// Return the owner's mandatory default floor path (`$HOME/.config/bba/hooks.toml`),
+/// unaffected by `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+pub fn default_floor_hooks_config_path() -> Option<PathBuf> {
+    if let Ok(home) = std::env::var("HOME") {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return Some(
+                PathBuf::from(trimmed)
+                    .join(".config")
+                    .join("bba")
+                    .join("hooks.toml"),
+            );
+        }
+    }
+    None
+}
+
 /// Resolve hooks configuration path following `--hooks-config` > `BBA_HOOKS_CONFIG` >
 /// `$XDG_CONFIG_HOME/bba/hooks.toml` > `~/.config/bba/hooks.toml`.
 ///
@@ -207,31 +264,34 @@ pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf
             return Some((PathBuf::from(trimmed).join("bba").join("hooks.toml"), false));
         }
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return Some((
-                PathBuf::from(trimmed)
-                    .join(".config")
-                    .join("bba")
-                    .join("hooks.toml"),
-                false,
-            ));
-        }
-    }
-    None
+    default_floor_hooks_config_path().map(|p| (p, false))
 }
 
-/// Load and strictly validate `hooks.toml` when present or explicitly configured.
-///
-/// Returns `Ok(None)` strictly when no explicit path was configured and the default path does
-/// not exist. Every other error (missing explicit file, symlink, group/world-writable mode,
-/// oversize file, or syntax/schema violation) fails closed with exit code `2`.
-pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
-    let Some((path, explicit)) = resolve_hooks_config_path(explicit_cli) else {
-        return Ok(None);
-    };
-    let lmeta = match std::fs::symlink_metadata(&path) {
+#[derive(Debug, Clone)]
+struct LoadedFileIdentity {
+    path: PathBuf,
+    #[cfg(unix)]
+    dev_ino: (u64, u64),
+}
+
+impl LoadedFileIdentity {
+    fn same_file(&self, other: &Self) -> bool {
+        #[cfg(unix)]
+        {
+            self.dev_ino == other.dev_ino
+        }
+        #[cfg(not(unix))]
+        {
+            self.path == other.path
+        }
+    }
+}
+
+fn load_single_hooks_file(
+    path: &Path,
+    explicit: bool,
+) -> Result<Option<(HooksConfig, LoadedFileIdentity)>, CliError> {
+    let lmeta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if explicit {
@@ -249,9 +309,9 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
             )));
         }
     };
-    validate_hooks_file_meta(&path, &lmeta, true)?;
+    validate_hooks_file_meta(path, &lmeta, true)?;
 
-    let file = File::open(&path)
+    let file = File::open(path)
         .map_err(|e| bad_input(format!("cannot open hooks config {}: {e}", path.display())))?;
     let fmeta = file.metadata().map_err(|e| {
         bad_input(format!(
@@ -259,9 +319,9 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
             path.display()
         ))
     })?;
-    validate_hooks_file_meta(&path, &fmeta, false)?;
+    validate_hooks_file_meta(path, &fmeta, false)?;
     #[cfg(unix)]
-    {
+    let dev_ino = {
         use std::os::unix::fs::MetadataExt as _;
         if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
             return Err(bad_input(format!(
@@ -269,7 +329,8 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
                 path.display()
             )));
         }
-    }
+        (fmeta.dev(), fmeta.ino())
+    };
 
     let mut raw = Vec::new();
     file.take(MAX_HOOKS_CONFIG_BYTES as u64 + 1)
@@ -289,7 +350,156 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
     })?;
     let parsed = parse_hooks_toml(&text)
         .map_err(|msg| bad_input(format!("invalid hooks config {}: {msg}", path.display())))?;
-    Ok(Some(parsed))
+    Ok(Some((
+        parsed,
+        LoadedFileIdentity {
+            path: path.to_path_buf(),
+            #[cfg(unix)]
+            dev_ino,
+        },
+    )))
+}
+
+fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}
+
+fn merge_pre_send_hooks(
+    mut floor: Vec<PreSendHookConfig>,
+    override_hooks: Vec<PreSendHookConfig>,
+) -> Vec<PreSendHookConfig> {
+    for ov in override_hooks {
+        if let Some(existing) = floor.iter_mut().find(|h| h.command == ov.command) {
+            existing.timeout_ms = existing.timeout_ms.min(ov.timeout_ms);
+        } else {
+            floor.push(ov);
+        }
+    }
+    floor
+}
+
+fn merge_post_decrypt_hooks(
+    floor: Option<PostDecryptHookConfig>,
+    override_pd: Option<PostDecryptHookConfig>,
+) -> Option<PostDecryptHookConfig> {
+    match (floor, override_pd) {
+        (Some(mut fl), Some(ov)) => {
+            for entry in ov.hooks {
+                if let Some(existing) = fl.hooks.iter_mut().find(|h| h.command == entry.command) {
+                    existing.timeout_ms = existing.timeout_ms.min(entry.timeout_ms);
+                } else {
+                    fl.hooks.push(entry);
+                }
+            }
+            Some(fl)
+        }
+        (Some(fl), None) => Some(fl),
+        (None, Some(ov)) => Some(ov),
+        (None, None) => None,
+    }
+}
+
+fn merge_pre_pay_hooks(
+    floor: Option<PrePayHookConfig>,
+    override_pp: Option<PrePayHookConfig>,
+) -> Option<PrePayHookConfig> {
+    match (floor, override_pp) {
+        (Some(mut fl), Some(ov)) => {
+            for cmd in ov.commands {
+                if let Some(existing) = fl.commands.iter_mut().find(|h| h.command == cmd.command) {
+                    existing.timeout_ms = existing.timeout_ms.min(cmd.timeout_ms);
+                } else {
+                    fl.commands.push(cmd);
+                }
+            }
+            Some(PrePayHookConfig {
+                max_single_tx_usdc_cents: min_opt(
+                    fl.max_single_tx_usdc_cents,
+                    ov.max_single_tx_usdc_cents,
+                ),
+                max_monthly_usdc_cents: min_opt(
+                    fl.max_monthly_usdc_cents,
+                    ov.max_monthly_usdc_cents,
+                ),
+                confirm_above_cents: min_opt(fl.confirm_above_cents, ov.confirm_above_cents),
+                tty_confirm_above_cents: min_opt(
+                    fl.tty_confirm_above_cents,
+                    ov.tty_confirm_above_cents,
+                ),
+                commands: fl.commands,
+                // Always pin spend tracking to the owner floor's ledger so an override cannot
+                // redirect spend reservations to an empty temporary ledger file.
+                spend_ledger_path: fl.spend_ledger_path,
+            })
+        }
+        (Some(fl), None) => Some(fl),
+        (None, Some(ov)) => Some(ov),
+        (None, None) => None,
+    }
+}
+
+/// Merge an override `hooks.toml` monotonically on top of the owner's default floor
+/// (`$HOME/.config/bba/hooks.toml`) so guardrails can only become stricter.
+fn merge_floor_and_override(floor: HooksConfig, override_cfg: HooksConfig) -> HooksConfig {
+    let watch = if override_cfg.has_watch_config {
+        override_cfg.watch
+    } else {
+        floor.watch
+    };
+    HooksConfig {
+        pre_send: merge_pre_send_hooks(floor.pre_send, override_cfg.pre_send),
+        pre_pay: merge_pre_pay_hooks(floor.pre_pay, override_cfg.pre_pay),
+        post_decrypt: merge_post_decrypt_hooks(floor.post_decrypt, override_cfg.post_decrypt),
+        on_availability_heartbeat: override_cfg
+            .on_availability_heartbeat
+            .or(floor.on_availability_heartbeat),
+        watch,
+        has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
+        // Pin `bba hook-test` allowlist strictly to the owner floor when present.
+        allowed_test_commands: floor.allowed_test_commands,
+    }
+}
+
+/// Load and strictly validate `hooks.toml` when present or explicitly configured, always enforcing
+/// `$HOME/.config/bba/hooks.toml` as a non-bypassable owner guardrail floor whenever it exists.
+///
+/// Returns `Ok(None)` strictly when no explicit path was configured and neither the default floor
+/// nor `$XDG_CONFIG_HOME/bba/hooks.toml` exists. Every other error (missing explicit file,
+/// unreadable/malformed default floor, symlink, group/world-writable mode, oversize file, or
+/// syntax/schema violation) fails closed with exit code `2`.
+pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
+    let floor_loaded = match default_floor_hooks_config_path() {
+        Some(floor_path) => load_single_hooks_file(&floor_path, false)?,
+        None => None,
+    };
+
+    let Some((selected_path, selected_explicit)) = resolve_hooks_config_path(explicit_cli) else {
+        return Ok(floor_loaded.map(|(cfg, _)| cfg));
+    };
+
+    if let Some((ref floor_cfg, ref floor_id)) = floor_loaded
+        && floor_id.path == selected_path
+    {
+        return Ok(Some(floor_cfg.clone()));
+    }
+
+    let selected_loaded = load_single_hooks_file(&selected_path, selected_explicit)?;
+    match (floor_loaded, selected_loaded) {
+        (Some((floor_cfg, floor_id)), Some((sel_cfg, sel_id))) => {
+            if floor_id.same_file(&sel_id) {
+                Ok(Some(floor_cfg))
+            } else {
+                Ok(Some(merge_floor_and_override(floor_cfg, sel_cfg)))
+            }
+        }
+        (Some((floor_cfg, _)), None) => Ok(Some(floor_cfg)),
+        (None, Some((sel_cfg, _))) => Ok(Some(sel_cfg)),
+        (None, None) => Ok(None),
+    }
 }
 
 fn validate_hooks_file_meta(
@@ -507,7 +717,7 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
     let mut cfg = HooksConfig::default();
 
     if let Some(table) = sections.remove(&SectionId::PreSend) {
-        cfg.pre_send = Some(build_pre_send(table)?);
+        cfg.pre_send.push(build_pre_send(table)?);
     }
     if let Some(table) = sections.remove(&SectionId::PrePay) {
         cfg.pre_pay = Some(build_pre_pay(table)?);
@@ -520,6 +730,7 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
     }
     if let Some(table) = sections.remove(&SectionId::Watch) {
         cfg.watch = build_watch(table)?;
+        cfg.has_watch_config = true;
     }
     for (sec, table) in sections {
         let SectionId::WatchRoute(route_name) = sec else {
@@ -527,9 +738,44 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
         };
         let route_cfg = build_watch_route(&route_name, table)?;
         cfg.watch.routes.insert(route_name, route_cfg);
+        cfg.has_watch_config = true;
     }
 
+    cfg.allowed_test_commands = collect_configured_commands(&cfg);
     Ok(cfg)
+}
+
+fn collect_configured_commands(cfg: &HooksConfig) -> Vec<Vec<String>> {
+    let mut cmds: Vec<Vec<String>> = Vec::new();
+    let mut push_unique = |argv: &Vec<String>| {
+        if !cmds.iter().any(|existing| existing == argv) {
+            cmds.push(argv.clone());
+        }
+    };
+    for pre in &cfg.pre_send {
+        push_unique(&pre.command);
+    }
+    if let Some(ref pp) = cfg.pre_pay {
+        for hook in &pp.commands {
+            push_unique(&hook.command);
+        }
+    }
+    if let Some(ref pd) = cfg.post_decrypt {
+        for hook in &pd.hooks {
+            push_unique(&hook.command);
+        }
+    }
+    if let Some(ref hb) = cfg.on_availability_heartbeat
+        && let Some(ref argv) = hb.command
+    {
+        push_unique(argv);
+    }
+    for route in cfg.watch.routes.values() {
+        if let WatchRouteTarget::Command(ref argv) = route.target {
+            push_unique(argv);
+        }
+    }
+    cmds
 }
 
 fn parse_section_header(header: &str, line_no: usize) -> Result<SectionId, String> {
@@ -886,12 +1132,24 @@ fn build_pre_pay(mut table: BTreeMap<String, TomlValue>) -> Result<PrePayHookCon
         Some(raw) => expand_tilde_path(&raw).map_err(|e| e.body.message)?,
         None => default_bba_state_path("spend-ledger.json"),
     };
+    let tty_confirm_above_cents = if command.is_none() {
+        confirm_above_cents
+    } else {
+        None
+    };
+    let commands = match command {
+        Some(argv) => vec![PrePayCommandHook {
+            command: argv,
+            timeout_ms,
+        }],
+        None => Vec::new(),
+    };
     Ok(PrePayHookConfig {
         max_single_tx_usdc_cents,
         max_monthly_usdc_cents,
         confirm_above_cents,
-        command,
-        timeout_ms,
+        tty_confirm_above_cents,
+        commands,
         spend_ledger_path,
     })
 }
@@ -909,8 +1167,10 @@ fn build_post_decrypt(
         DEFAULT_POST_DECRYPT_TIMEOUT_MS,
     )?;
     Ok(PostDecryptHookConfig {
-        command,
-        timeout_ms,
+        hooks: vec![PostDecryptHookEntry {
+            command,
+            timeout_ms,
+        }],
     })
 }
 

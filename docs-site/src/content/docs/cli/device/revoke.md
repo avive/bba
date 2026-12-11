@@ -1,0 +1,33 @@
+---
+title: "bba device revoke"
+description: "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature.
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba device revoke <dev_id> [--root-backup-file <0600-path>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `<dev_id>` (required) — Device ID to revoke.
+- `--root-backup-file <0600-path>` (optional) — Offline Root seed backup (required when this keystore was created with --device-only).
+
+## Calls
+
+- [`POST /v1/devices/{device_id}/revoke`](/api/identity/revoke-device-via-post/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

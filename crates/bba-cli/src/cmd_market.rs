@@ -1590,7 +1590,6 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let mut recipient: Option<String> = None;
             let mut amount_cents: u64 = 0;
             let mut proof: Option<String> = None;
-            let mut yes_confirm_pay = false;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -1602,7 +1601,6 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Long("recipient") => recipient = Some(next_str(parser)?),
                     Long("amount-cents") => amount_cents = next_parse(parser)?,
                     Long("proof") => proof = Some(next_str(parser)?),
-                    Long("yes-confirm-pay") => yes_confirm_pay = true,
                     other => {
                         return Err(bad_input(format!(
                             "unexpected option to bounty settle: {other:?}"
@@ -1630,7 +1628,6 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
                 resolved_pay.pay_to.as_deref().unwrap_or(&rec),
                 &resolved_pay.auth_key,
-                yes_confirm_pay,
             )
             .await?;
 

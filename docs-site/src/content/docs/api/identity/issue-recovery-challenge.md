@@ -14,7 +14,7 @@ source: generated
 
 Start offline Root-key recovery.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba device recover`](/cli/device/recover/)
 
 ## Request
 

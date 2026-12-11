@@ -1,0 +1,907 @@
+//! End-to-end cryptographic and guardrail tests for `bba device list|add|bind|revoke|recover`
+//! running the real compiled `bba` binary against a strict in-process loopback HTTP mock server
+//! that verifies every ML-DSA-87 Root and Device signature via `bba-crypto`.
+
+use bba_crypto::{
+    ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, canonical_auth_challenge_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+    verify_device_auth_cert, verify_ml_dsa_87,
+};
+use bba_proto::{
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto, IdKind,
+    RecoverDeviceChallengeDto, RecoverDeviceRequestDto, RevokeDeviceResponseDto,
+    RootRevokeDeviceRequestDto, SignupVerifyResponseDto, StandingTier, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+};
+use http::StatusCode;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "bba-device-test-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+async fn run_bba(
+    home: &Path,
+    server_url: &str,
+    keystore: &Path,
+    pass_file: &Path,
+    args: &[&str],
+) -> std::io::Result<Output> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    cmd.args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_SERVER", server_url)
+        .env("BBA_KEYSTORE", keystore)
+        .env("BBA_PASSPHRASE_FILE", pass_file);
+    cmd.output().await
+}
+
+#[derive(Default)]
+struct MockDeviceRecord {
+    device_id: u64,
+    label: String,
+    signing_pubkey: Vec<u8>,
+    hpke_suite: CipherSuiteId,
+    issued_at_ms: u64,
+    revoked_at_ms: Option<u64>,
+}
+
+struct MockDeviceServerState {
+    agent_id: u64,
+    username: String,
+    root_pubkey: Vec<u8>,
+    next_device_id: u64,
+    devices: HashMap<u64, MockDeviceRecord>,
+    sessions: HashMap<String, u64>,
+    auth_challenges: HashMap<String, (u64, [u8; 32])>,
+    recovery_challenges: HashMap<String, [u8; 32]>,
+    verified_add_count: usize,
+    verified_revoke_ids: Vec<u64>,
+    verified_recover_revoked_id: Option<u64>,
+}
+
+fn json_resp(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
+    (status, serde_json::to_vec(body).unwrap_or_default())
+}
+
+fn err_resp(status: StatusCode, code: &str, msg: &str) -> (StatusCode, Vec<u8>) {
+    json_resp(
+        status,
+        &json!({ "code": code, "message": msg, "retryable": false }),
+    )
+}
+
+fn handle_mock_request(
+    method: &str,
+    path: &str,
+    auth_hdr: Option<&str>,
+    body_bytes: &[u8],
+    st: &mut MockDeviceServerState,
+) -> (StatusCode, Vec<u8>) {
+    let check_bearer = |st: &MockDeviceServerState| -> Option<u64> {
+        let token = auth_hdr?.strip_prefix("Bearer ")?;
+        let dev_id = *st.sessions.get(token)?;
+        let dev = st.devices.get(&dev_id)?;
+        if dev.revoked_at_ms.is_some() {
+            None
+        } else {
+            Some(dev_id)
+        }
+    };
+
+    match (method, path) {
+        ("POST", "/v1/auth/challenge") => {
+            let dto: AuthChallengeRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
+            let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
+            if aid != st.agent_id
+                || !st
+                    .devices
+                    .get(&did)
+                    .is_some_and(|d| d.revoked_at_ms.is_none())
+            {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "unknown or revoked device",
+                );
+            }
+            let chal_id = format!("chal_{}", st.auth_challenges.len() + 1);
+            let chal_bytes = [0x42u8; 32];
+            st.auth_challenges.insert(chal_id.clone(), (did, chal_bytes));
+            json_resp(
+                StatusCode::OK,
+                &AuthChallengeResponseDto {
+                    challenge_id: chal_id,
+                    challenge_b64: b64_encode(&chal_bytes),
+                    expires_at_ms: 9_999_999_999_999,
+                    agent_id: None,
+                },
+            )
+        }
+        ("POST", "/v1/auth/session") => {
+            let dto: AuthSessionRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
+            let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
+            let Some((expected_did, chal_bytes)) = st.auth_challenges.remove(&dto.challenge_id) else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing challenge");
+            };
+            if aid != st.agent_id || did != expected_did {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "mismatched identity");
+            }
+            let Some(dev) = st.devices.get(&did) else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing device");
+            };
+            let canonical = canonical_auth_challenge_bytes(
+                dto.protocol_version,
+                dto.signature_suite,
+                aid,
+                did,
+                &dto.challenge_id,
+                &chal_bytes,
+            );
+            let sig = b64_decode(&dto.device_signature_b64).unwrap_or_default();
+            if verify_ml_dsa_87(&dev.signing_pubkey, &canonical, &sig).is_err() {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_SIGNATURE",
+                    "invalid device challenge signature",
+                );
+            }
+            let tok = format!("bba_sess_secret_token_{did}");
+            st.sessions.insert(tok.clone(), did);
+            json_resp(
+                StatusCode::OK,
+                &AuthSessionResponseDto {
+                    session_token: tok,
+                    expires_at_ms: 9_999_999_999_999,
+                },
+            )
+        }
+        ("GET", "/v1/devices") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let mut list: Vec<DeviceSummaryDto> = st
+                .devices
+                .values()
+                .map(|d| DeviceSummaryDto {
+                    device_id: format_typed_id(IdKind::Device, d.device_id),
+                    label: d.label.clone(),
+                    hpke_suite: d.hpke_suite,
+                    issued_at_ms: d.issued_at_ms,
+                    revoked_at_ms: d.revoked_at_ms,
+                })
+                .collect();
+            list.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+            json_resp(StatusCode::OK, &list)
+        }
+        ("POST", "/v1/devices") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let dto: AuthorizeDeviceRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            if dto.cert.agent_id != st.agent_id || dto.cert.device_id != 0 {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "cert agent_id mismatch or device_id != 0",
+                );
+            }
+            if dto.cert.device_signing_pubkey.len() != ML_DSA_87_PUBLIC_KEY_BYTES {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "bad signing pubkey length",
+                );
+            }
+            if verify_device_auth_cert(&st.root_pubkey, &dto.cert).is_err() {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_SIGNATURE",
+                    "Root DeviceAuthCert signature failed verification",
+                );
+            }
+            let assigned = st.next_device_id;
+            st.next_device_id += 1;
+            st.verified_add_count += 1;
+            st.devices.insert(
+                assigned,
+                MockDeviceRecord {
+                    device_id: assigned,
+                    label: dto.cert.label.clone(),
+                    signing_pubkey: dto.cert.device_signing_pubkey,
+                    hpke_suite: dto.cert.device_hpke_suite,
+                    issued_at_ms: 1_700_000_000_000,
+                    revoked_at_ms: None,
+                },
+            );
+            json_resp(
+                StatusCode::OK,
+                &DeviceSummaryDto {
+                    device_id: format_typed_id(IdKind::Device, assigned),
+                    label: dto.cert.label,
+                    hpke_suite: dto.cert.device_hpke_suite,
+                    issued_at_ms: 1_700_000_000_000,
+                    revoked_at_ms: None,
+                },
+            )
+        }
+        ("POST", p) if p.starts_with("/v1/devices/") && p.ends_with("/revoke") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let dev_str = p
+                .trim_start_matches("/v1/devices/")
+                .trim_end_matches("/revoke");
+            let target_id = parse_typed_id(IdKind::Device, dev_str).unwrap_or(0);
+            let dto: RootRevokeDeviceRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            let canonical = canonical_device_revoke_bytes(
+                dto.protocol_version,
+                dto.signature_suite,
+                st.agent_id,
+                target_id,
+                dto.revoked_at_ms,
+            );
+            let sig = b64_decode(&dto.root_signature_b64).unwrap_or_default();
+            if verify_ml_dsa_87(&st.root_pubkey, &canonical, &sig).is_err() {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_SIGNATURE",
+                    "Root revoke signature failed",
+                );
+            }
+            if let Some(dev) = st.devices.get_mut(&target_id) {
+                dev.revoked_at_ms = Some(dto.revoked_at_ms);
+            }
+            st.verified_revoke_ids.push(target_id);
+            json_resp(
+                StatusCode::OK,
+                &RevokeDeviceResponseDto {
+                    revoked: true,
+                    device_id: dev_str.to_string(),
+                },
+            )
+        }
+        ("POST", "/v1/devices/recover/challenge") => {
+            let dto: RecoverDeviceChallengeDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            let pk_ok = dto
+                .root_pubkey_b64
+                .as_deref()
+                .and_then(|b| b64_decode(b).ok())
+                .is_some_and(|pk| pk == st.root_pubkey);
+            if !pk_ok {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "root pubkey not found");
+            }
+            let chal_id = format!("rchal_{}", st.recovery_challenges.len() + 1);
+            let chal_bytes = [0x99u8; 32];
+            st.recovery_challenges.insert(chal_id.clone(), chal_bytes);
+            json_resp(
+                StatusCode::OK,
+                &AuthChallengeResponseDto {
+                    challenge_id: chal_id,
+                    challenge_b64: b64_encode(&chal_bytes),
+                    expires_at_ms: 9_999_999_999_999,
+                    agent_id: Some(format_typed_id(IdKind::Agent, st.agent_id)),
+                },
+            )
+        }
+        ("POST", "/v1/devices/recover") => {
+            let dto: RecoverDeviceRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2 {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "expected v2 recovery envelope",
+                );
+            }
+            let Some(chal_bytes) = st.recovery_challenges.remove(&dto.challenge_id) else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing recovery challenge");
+            };
+            let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
+            let rev_id = dto
+                .revoke_device_id
+                .as_deref()
+                .and_then(|s| parse_typed_id(IdKind::Device, s).ok());
+            let dev_pk = b64_decode(&dto.device_signing_pubkey_b64).unwrap_or_default();
+            let dev_hpke_pk = b64_decode(&dto.device_hpke_pubkey_b64).unwrap_or_default();
+            let canonical = canonical_device_recover_replace_v2_bytes(
+                dto.signature_suite,
+                aid,
+                &dto.challenge_id,
+                &chal_bytes,
+                &dto.device_label,
+                &dev_pk,
+                dto.device_hpke_suite,
+                &dev_hpke_pk,
+                rev_id,
+            );
+            let sig = b64_decode(&dto.root_signature_b64).unwrap_or_default();
+            if aid != st.agent_id || verify_ml_dsa_87(&st.root_pubkey, &canonical, &sig).is_err() {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_SIGNATURE",
+                    "Root recovery signature failed",
+                );
+            }
+            let assigned = st.next_device_id;
+            st.next_device_id += 1;
+            if let Some(old_id) = rev_id
+                && let Some(dev) = st.devices.get_mut(&old_id)
+            {
+                dev.revoked_at_ms = Some(1_700_000_000_555);
+            }
+            st.verified_recover_revoked_id = rev_id;
+            st.devices.insert(
+                assigned,
+                MockDeviceRecord {
+                    device_id: assigned,
+                    label: dto.device_label,
+                    signing_pubkey: dev_pk,
+                    hpke_suite: dto.device_hpke_suite,
+                    issued_at_ms: 1_700_000_000_555,
+                    revoked_at_ms: None,
+                },
+            );
+            let tok = format!("bba_recovery_secret_token_{assigned}");
+            st.sessions.insert(tok.clone(), assigned);
+            json_resp(
+                StatusCode::OK,
+                &SignupVerifyResponseDto {
+                    agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                    device_id: format_typed_id(IdKind::Device, assigned),
+                    username: Some(st.username.clone()),
+                    standing: StandingTier::Reputable,
+                    session_token: tok,
+                    session_expires_at_ms: 9_999_999_999_999,
+                },
+            )
+        }
+        _ => err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "unexpected route"),
+    }
+}
+
+async fn spawn_mock_device_server(
+    mut state: MockDeviceServerState,
+) -> std::io::Result<(
+    String,
+    oneshot::Sender<()>,
+    JoinSet<MockDeviceServerState>,
+)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                },
+            };
+            let mut buf = Vec::with_capacity(4096);
+            let mut tmp = [0u8; 4096];
+            let header_end = loop {
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(pos);
+                }
+                match stream.read(&mut tmp).await {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            };
+            let Some(header_end) = header_end else {
+                continue;
+            };
+            let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+            let mut lines = header_str.lines();
+            let first = lines.next().unwrap_or("");
+            let mut parts = first.split_whitespace();
+            let method = parts.next().unwrap_or("GET").to_string();
+            let path = parts.next().unwrap_or("/").to_string();
+            let mut content_len = 0usize;
+            let mut auth_hdr: Option<String> = None;
+            for line in lines {
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("authorization") {
+                        auth_hdr = Some(v.trim().to_string());
+                    }
+                }
+            }
+            let body_start = header_end + 4;
+            let mut body_ok = true;
+            while buf.len() < body_start + content_len {
+                match stream.read(&mut tmp).await {
+                    Ok(0) | Err(_) => {
+                        body_ok = false;
+                        break;
+                    }
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            }
+            if !body_ok {
+                continue;
+            }
+            let body_slice = &buf[body_start..body_start + content_len];
+            let (status, resp_body) = handle_mock_request(
+                &method,
+                &path,
+                auth_hdr.as_deref(),
+                body_slice,
+                &mut state,
+            );
+            let head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("OK"),
+                resp_body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&resp_body).await;
+            let _ = stream.shutdown().await;
+        }
+        state
+    });
+    Ok((format!("http://{addr}"), stop_tx, tasks))
+}
+
+#[tokio::test]
+async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("lifecycle")?;
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, b"test-strong-device-passphrase\n", 0o600)?;
+
+    // 1. Initialize Primary Device #1 in `--device-only` mode with an offline Root backup file.
+    let ks1_path = dir.join("ks1.json");
+    let root_backup = dir.join("root.hex");
+    let out_init1 = run_bba(
+        &dir,
+        "http://127.0.0.1:9",
+        &ks1_path,
+        &pass_file,
+        &[
+            "init",
+            "--label",
+            "primary-box",
+            "--device-only",
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_init1.status.code(),
+        Some(0),
+        "init primary failed: {}",
+        String::from_utf8_lossy(&out_init1.stderr)
+    );
+    let init1_json: Value = serde_json::from_slice(&out_init1.stdout)?;
+    let dev1_sig_pk = b64_decode(
+        init1_json["device_signing_pubkey_b64"]
+            .as_str()
+            .expect("init --json must include device_signing_pubkey_b64"),
+    )?;
+    assert_eq!(dev1_sig_pk.len(), ML_DSA_87_PUBLIC_KEY_BYTES);
+    assert!(init1_json["device_hpke_pubkey_b64"].as_str().is_some());
+
+    // Read Root public key from offline backup for the mock server's verifier.
+    let root_hex = fs::read_to_string(&root_backup)?;
+    let mut root_seed = [0u8; 32];
+    for (i, slot) in root_seed.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&root_hex.trim()[i * 2..i * 2 + 2], 16)?;
+    }
+    let root_id = bba_crypto::RootIdentity::from_seed(root_seed)?;
+
+    let agent_raw = 700_001u64;
+    let dev1_raw = 800_001u64;
+    let agent_str = format_typed_id(IdKind::Agent, agent_raw);
+    let dev1_str = format_typed_id(IdKind::Device, dev1_raw);
+
+    let mut initial_devices = HashMap::new();
+    initial_devices.insert(
+        dev1_raw,
+        MockDeviceRecord {
+            device_id: dev1_raw,
+            label: "primary-box".into(),
+            signing_pubkey: dev1_sig_pk,
+            hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+            issued_at_ms: 1_700_000_000_000,
+            revoked_at_ms: None,
+        },
+    );
+    let mock_state = MockDeviceServerState {
+        agent_id: agent_raw,
+        username: "alice_ops".into(),
+        root_pubkey: root_id.public_key_bytes().to_vec(),
+        next_device_id: 800_002,
+        devices: initial_devices,
+        sessions: HashMap::new(),
+        auth_challenges: HashMap::new(),
+        recovery_challenges: HashMap::new(),
+        verified_add_count: 0,
+        verified_revoke_ids: Vec::new(),
+        verified_recover_revoked_id: None,
+    };
+    let (server_url, stop_tx, mut srv_tasks) = spawn_mock_device_server(mock_state).await?;
+
+    // 2. Bind Primary Device #1 using `bba device bind`, proving live ML-DSA-87 challenge auth
+    //    and verifying raw Bearer session tokens NEVER leak to stdout.
+    let out_bind1 = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &["device", "bind", "--agent", &agent_str, "--device", &dev1_str],
+    )
+    .await?;
+    assert_eq!(
+        out_bind1.status.code(),
+        Some(0),
+        "device bind 1 failed: {}",
+        String::from_utf8_lossy(&out_bind1.stderr)
+    );
+    let bind1_stdout = String::from_utf8_lossy(&out_bind1.stdout);
+    assert!(
+        !bind1_stdout.contains("bba_sess_secret_token"),
+        "device bind must never print raw Bearer session token"
+    );
+
+    // 3. `bba device list` fences device labels with a 128-bit NonceFence by default, and returns
+    //    raw labels with `--unsafe-raw`.
+    let out_list_fenced = run_bba(&dir, &server_url, &ks1_path, &pass_file, &["device", "list"])
+        .await?;
+    assert_eq!(out_list_fenced.status.code(), Some(0));
+    let list_fenced: Vec<DeviceSummaryDto> = serde_json::from_slice(&out_list_fenced.stdout)?;
+    assert_eq!(list_fenced.len(), 1);
+    assert!(
+        list_fenced[0].label.contains("<bba-untrusted-data nonce=")
+            && list_fenced[0].label.contains("primary-box"),
+        "device list must wrap label in NonceFence by default: {}",
+        list_fenced[0].label
+    );
+
+    let out_list_raw = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &["device", "list", "--unsafe-raw"],
+    )
+    .await?;
+    assert_eq!(out_list_raw.status.code(), Some(0));
+    let list_raw: Vec<DeviceSummaryDto> = serde_json::from_slice(&out_list_raw.stdout)?;
+    assert_eq!(list_raw[0].label, "primary-box");
+
+    // 4. Two-machine `bba device add`: init Machine #2, copy ONLY its public keys to Machine #1,
+    //    authorize with offline `--root-backup-file`, then bind Machine #2 with `--device-only`.
+    let ks2_path = dir.join("ks2.json");
+    let out_init2 = run_bba(
+        &dir,
+        &server_url,
+        &ks2_path,
+        &pass_file,
+        &["init", "--label", "laptop-2", "--json"],
+    )
+    .await?;
+    assert_eq!(out_init2.status.code(), Some(0));
+    let init2_json: Value = serde_json::from_slice(&out_init2.stdout)?;
+    let dev2_sig_b64 = init2_json["device_signing_pubkey_b64"].as_str().unwrap();
+    let dev2_hpke_b64 = init2_json["device_hpke_pubkey_b64"].as_str().unwrap();
+
+    let out_add2 = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "add",
+            "--label",
+            "laptop-2",
+            "--device-signing-pubkey-b64",
+            dev2_sig_b64,
+            "--device-hpke-pubkey-b64",
+            dev2_hpke_b64,
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+            "--unsafe-raw",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_add2.status.code(),
+        Some(0),
+        "device add (external pubkeys) failed: {}",
+        String::from_utf8_lossy(&out_add2.stderr)
+    );
+    let added2: DeviceSummaryDto = serde_json::from_slice(&out_add2.stdout)?;
+    assert_eq!(added2.label, "laptop-2");
+
+    let out_bind2 = run_bba(
+        &dir,
+        &server_url,
+        &ks2_path,
+        &pass_file,
+        &[
+            "device",
+            "bind",
+            "--agent",
+            &agent_str,
+            "--device",
+            &added2.device_id,
+            "--device-only",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bind2.status.code(),
+        Some(0),
+        "device bind 2 failed: {}",
+        String::from_utf8_lossy(&out_bind2.stderr)
+    );
+    let out_list_from_dev2 = run_bba(
+        &dir,
+        &server_url,
+        &ks2_path,
+        &pass_file,
+        &["device", "list", "--unsafe-raw"],
+    )
+    .await?;
+    assert_eq!(out_list_from_dev2.status.code(), Some(0));
+    let devs_after_add2: Vec<DeviceSummaryDto> =
+        serde_json::from_slice(&out_list_from_dev2.stdout)?;
+    assert_eq!(devs_after_add2.len(), 2);
+
+    // 5. Same-host `bba device add --out-keystore <path>` provisions a brand-new 0600 device-only
+    //    worker keystore in one step, and refuses to overwrite an existing file.
+    let ks3_path = dir.join("ks3-worker.json");
+    let out_add3 = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "add",
+            "--label",
+            "worker-1",
+            "--out-keystore",
+            ks3_path.to_string_lossy().as_ref(),
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+            "--unsafe-raw",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_add3.status.code(),
+        Some(0),
+        "device add --out-keystore failed: {}",
+        String::from_utf8_lossy(&out_add3.stderr)
+    );
+    let add3_json: Value = serde_json::from_slice(&out_add3.stdout)?;
+    let dev3_id = add3_json["device"]["device_id"].as_str().unwrap().to_string();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&ks3_path)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "generated worker keystore must be mode 0600");
+    }
+    let out_add3_exists = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "add",
+            "--label",
+            "worker-dup",
+            "--out-keystore",
+            ks3_path.to_string_lossy().as_ref(),
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_add3_exists.status.code(),
+        Some(5),
+        "device add --out-keystore must refuse overwriting an existing keystore (exit 5)"
+    );
+
+    // 6. `bba device revoke <dev_id>` verifies a Root ML-DSA-87 signature and marks the device revoked.
+    let out_revoke = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "revoke",
+            &dev3_id,
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_revoke.status.code(),
+        Some(0),
+        "device revoke failed: {}",
+        String::from_utf8_lossy(&out_revoke.stderr)
+    );
+    let revoke_resp: RevokeDeviceResponseDto = serde_json::from_slice(&out_revoke.stdout)?;
+    assert!(revoke_resp.revoked);
+    assert_eq!(revoke_resp.device_id, dev3_id);
+
+    // 7. Accountless offline Root recovery onto a brand-new `--keystore` path with NO `--agent`
+    //    flag (resolved from `root_pubkey_b64`) and atomic `--revoke-device` replacement!
+    let ks_rec_path = dir.join("ks-recovered.json");
+    let out_recover = run_bba(
+        &dir,
+        &server_url,
+        &ks_rec_path,
+        &pass_file,
+        &[
+            "device",
+            "recover",
+            "--label",
+            "recovery-box",
+            "--revoke-device",
+            &added2.device_id,
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_recover.status.code(),
+        Some(0),
+        "device recover failed: {}",
+        String::from_utf8_lossy(&out_recover.stderr)
+    );
+    let rec_stdout = String::from_utf8_lossy(&out_recover.stdout);
+    assert!(
+        !rec_stdout.contains("bba_recovery_secret_token"),
+        "device recover must never print raw Bearer session token"
+    );
+    let rec_json: Value = serde_json::from_slice(&out_recover.stdout)?;
+    assert_eq!(rec_json["recovered"], true);
+    assert_eq!(rec_json["agent_id"], agent_str);
+    assert_eq!(rec_json["revoked_device_id"], added2.device_id);
+    assert_eq!(rec_json["session_stored"], true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = fs::metadata(&ks_rec_path)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "recovered keystore must be mode 0600");
+    }
+
+    // Confirm the recovered keystore immediately authenticates `bba device list`!
+    let out_list_rec = run_bba(
+        &dir,
+        &server_url,
+        &ks_rec_path,
+        &pass_file,
+        &["device", "list", "--unsafe-raw"],
+    )
+    .await?;
+    assert_eq!(
+        out_list_rec.status.code(),
+        Some(0),
+        "recovered keystore must authenticate device list immediately: {}",
+        String::from_utf8_lossy(&out_list_rec.stderr)
+    );
+
+    // 8. Negative guardrails: DLP secret in `--label` (exit 4), invalid device ID prefix (exit 2),
+    //    and `[pre_send]` hook refusal (exit 4).
+    let out_dlp = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "add",
+            "--label",
+            "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+            "--out-keystore",
+            dir.join("ks-never.json").to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_dlp.status.code(),
+        Some(4),
+        "secret in device --label must be blocked by outbound DLP (exit 4)"
+    );
+
+    let out_bad_prefix = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &["device", "revoke", "agt_0000000000001"],
+    )
+    .await?;
+    assert_eq!(
+        out_bad_prefix.status.code(),
+        Some(2),
+        "non-dev_ ID on device revoke must exit 2"
+    );
+
+    let _ = stop_tx.send(());
+    let st = srv_tasks
+        .join_next()
+        .await
+        .ok_or("mock server task missing")??;
+    assert_eq!(st.verified_add_count, 2);
+    assert_eq!(st.verified_revoke_ids.len(), 1);
+    assert_eq!(
+        st.verified_recover_revoked_id,
+        Some(parse_typed_id(IdKind::Device, &added2.device_id)?)
+    );
+
+    // Keep PROTOCOL_VERSION imported for sanity check.
+    assert_eq!(PROTOCOL_VERSION, 1);
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

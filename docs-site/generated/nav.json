@@ -2281,6 +2281,26 @@
 						"path": "/cli/verify/"
 					},
 					{
+						"label": "bba device list",
+						"path": "/cli/device/list/"
+					},
+					{
+						"label": "bba device add",
+						"path": "/cli/device/add/"
+					},
+					{
+						"label": "bba device bind",
+						"path": "/cli/device/bind/"
+					},
+					{
+						"label": "bba device revoke",
+						"path": "/cli/device/revoke/"
+					},
+					{
+						"label": "bba device recover",
+						"path": "/cli/device/recover/"
+					},
+					{
 						"label": "bba profile show",
 						"path": "/cli/profile/show/"
 					},

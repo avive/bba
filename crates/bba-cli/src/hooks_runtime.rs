@@ -23,6 +23,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use serde_json::{Value, json};
+use std::io::{BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -60,44 +61,46 @@ pub async fn enforce_pre_send_hook(
     let Some(cfg) = load_hooks_config(opts.hooks_config.as_deref())? else {
         return Ok(());
     };
-    let Some(pre) = cfg.pre_send else {
+    if cfg.pre_send.is_empty() {
         return Ok(());
-    };
+    }
     let payload = json!({
         "hook": "pre_send",
         "command": command,
         "target": target,
         "fields": fields,
     });
-    let timeout = Duration::from_millis(pre.timeout_ms);
-    let (exit_code, stdout) =
-        run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
-            .await
-            .map_err(|e| {
-                CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_send hook failed closed: {e}"),
-                )
-            })?;
-    if exit_code != Some(0) {
-        return Err(CliError::local(
-            ErrorCode::PureTextViolation,
-            format!("pre_send hook blocked outbound `{command}` (exit_code={exit_code:?})"),
-        ));
-    }
-    let trimmed = stdout.trim();
-    if !trimmed.is_empty()
-        && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-        && val.get("allow") == Some(&Value::Bool(false))
-    {
-        let reason = val
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("owner policy rejected outbound payload");
-        return Err(CliError::local(
-            ErrorCode::PureTextViolation,
-            format!("pre_send hook blocked outbound `{command}`: {reason}"),
-        ));
+    for pre in &cfg.pre_send {
+        let timeout = Duration::from_millis(pre.timeout_ms);
+        let (exit_code, stdout) =
+            run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
+                .await
+                .map_err(|e| {
+                    CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!("pre_send hook failed closed: {e}"),
+                    )
+                })?;
+        if exit_code != Some(0) {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("pre_send hook blocked outbound `{command}` (exit_code={exit_code:?})"),
+            ));
+        }
+        let trimmed = stdout.trim();
+        if !trimmed.is_empty()
+            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+            && val.get("allow") == Some(&Value::Bool(false))
+        {
+            let reason = val
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("owner policy rejected outbound payload");
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("pre_send hook blocked outbound `{command}`: {reason}"),
+            ));
+        }
     }
     Ok(())
 }
@@ -418,6 +421,51 @@ pub fn extract_confirmed_tx_hash(
     proof_sha384_hex_key("fallback", proof)
 }
 
+async fn prompt_interactive_payment_confirmation(
+    command: &str,
+    amount_cents: u64,
+    asset: &str,
+    pay_to: &str,
+    confirm_above: u64,
+) -> Result<(), CliError> {
+    let prompt = format!(
+        "Confirm payment for `{command}` ({amount_cents}c {asset} to {pay_to}, exceeds confirm_above_cents={confirm_above}c)? Type 'yes' to continue: "
+    );
+    let confirmed = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let mut err = std::io::stderr();
+        err.write_all(prompt.as_bytes())
+            .and_then(|()| err.flush())
+            .map_err(|e| format!("write interactive confirmation prompt: {e}"))?;
+        let mut line = String::new();
+        let stdin = std::io::stdin();
+        let mut reader = std::io::BufReader::new(stdin.lock().take(128));
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("read interactive confirmation: {e}"))?;
+        Ok(n > 0 && line.trim().eq_ignore_ascii_case("yes"))
+    })
+    .await
+    .map_err(|e| {
+        CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("pre_pay blocked `{command}`: interactive confirmation task failed: {e}"),
+        )
+    })?
+    .map_err(|e| {
+        CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("pre_pay blocked `{command}`: {e}"),
+        )
+    })?;
+    if !confirmed {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("pre_pay blocked `{command}`: interactive payment confirmation declined"),
+        ));
+    }
+    Ok(())
+}
+
 /// Fail-closed `[pre_pay]` guardrail enforced BEFORE signing or transmitting any `x402` payment.
 ///
 /// Atomically reserves the verified payment amount under an interprocess file lock on
@@ -425,7 +473,7 @@ pub fn extract_confirmed_tx_hash(
 /// cannot race past `max_monthly_usdc_cents` or overwrite each other's ledger entries.
 #[allow(
     clippy::too_many_arguments,
-    reason = "pre_pay guardrail binds CLI options, command label, target, verified amount/asset/pay_to, authorization key, and confirmation flag"
+    reason = "pre_pay guardrail binds CLI options, command label, target, verified amount/asset/pay_to, and authorization key"
 )]
 pub async fn check_pre_pay_guardrail(
     opts: &GlobalOpts,
@@ -435,7 +483,6 @@ pub async fn check_pre_pay_guardrail(
     asset: &str,
     pay_to: &str,
     auth_key: &str,
-    yes_confirm_pay: bool,
 ) -> Result<Option<PrePayLedgerReceipt>, CliError> {
     let Some(cfg) = load_hooks_config(opts.hooks_config.as_deref())? else {
         return Ok(None);
@@ -445,7 +492,8 @@ pub async fn check_pre_pay_guardrail(
     };
     let has_numeric_policy = pp.max_single_tx_usdc_cents.is_some()
         || pp.max_monthly_usdc_cents.is_some()
-        || pp.confirm_above_cents.is_some();
+        || pp.confirm_above_cents.is_some()
+        || pp.tty_confirm_above_cents.is_some();
     let amount_cents = match amount_cents_opt {
         Some(c) => c,
         None if has_numeric_policy => {
@@ -482,20 +530,23 @@ pub async fn check_pre_pay_guardrail(
     )?;
 
     if !precheck.already_settled
-        && let Some(confirm_above) = pp.confirm_above_cents
+        && let Some(confirm_above) = pp.tty_confirm_above_cents
         && amount_cents > confirm_above
-        && pp.command.is_none()
-        && !yes_confirm_pay
     {
-        return Err(CliError::local(
-            ErrorCode::PureTextViolation,
-            format!(
-                "pre_pay blocked `{command}`: amount {amount_cents}c exceeds confirm_above_cents ({confirm_above}c); configure [pre_pay].command or pass --yes-confirm-pay"
-            ),
-        ));
+        if opts.non_interactive || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
+        {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "pre_pay blocked `{command}`: amount {amount_cents}c exceeds confirm_above_cents ({confirm_above}c); configure [pre_pay].command or confirm interactively on a TTY"
+                ),
+            ));
+        }
+        prompt_interactive_payment_confirmation(command, amount_cents, asset, pay_to, confirm_above)
+            .await?;
     }
 
-    if let Some(ref argv) = pp.command {
+    if !pp.commands.is_empty() {
         let payload = json!({
             "hook": "pre_pay",
             "command": command,
@@ -505,35 +556,41 @@ pub async fn check_pre_pay_guardrail(
             "pay_to": pay_to,
             "monthly_spent_cents": precheck.monthly_spent_cents,
         });
-        let timeout = Duration::from_millis(pp.timeout_ms);
-        let (exit_code, stdout) =
-            run_json_hook_command(&argv[0], &argv[1..], &payload, Some(timeout))
-                .await
-                .map_err(|e| {
-                    CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!("pre_pay hook failed closed: {e}"),
-                    )
-                })?;
-        if exit_code != Some(0) {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!("pre_pay hook rejected `{command}` (exit_code={exit_code:?})"),
-            ));
-        }
-        let trimmed = stdout.trim();
-        if !trimmed.is_empty()
-            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-            && val.get("allow") == Some(&Value::Bool(false))
-        {
-            let reason = val
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("owner policy rejected payment");
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!("pre_pay hook rejected `{command}`: {reason}"),
-            ));
+        for hook in &pp.commands {
+            let timeout = Duration::from_millis(hook.timeout_ms);
+            let (exit_code, stdout) = run_json_hook_command(
+                &hook.command[0],
+                &hook.command[1..],
+                &payload,
+                Some(timeout),
+            )
+            .await
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!("pre_pay hook failed closed: {e}"),
+                )
+            })?;
+            if exit_code != Some(0) {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!("pre_pay hook rejected `{command}` (exit_code={exit_code:?})"),
+                ));
+            }
+            let trimmed = stdout.trim();
+            if !trimmed.is_empty()
+                && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+                && val.get("allow") == Some(&Value::Bool(false))
+            {
+                let reason = val
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("owner policy rejected payment");
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!("pre_pay hook rejected `{command}`: {reason}"),
+                ));
+            }
         }
     }
 
@@ -585,6 +642,12 @@ pub async fn apply_post_decrypt_hook(
             quarantined: false,
         });
     };
+    if pd.hooks.is_empty() {
+        return Ok(PostDecryptOutcome {
+            fenced_body,
+            quarantined: false,
+        });
+    }
     let payload = json!({
         "hook": "post_decrypt",
         "event_id": event_id,
@@ -592,30 +655,32 @@ pub async fn apply_post_decrypt_hook(
         "prompt_injection_warnings": pi_warnings,
         "fenced_body": fenced_body,
     });
-    let timeout = Duration::from_millis(pd.timeout_ms);
-    let should_quarantine = match run_json_hook_command(
-        &pd.command[0],
-        &pd.command[1..],
-        &payload,
-        Some(timeout),
-    )
-    .await
-    {
-        Ok((Some(0), stdout)) => {
-            let trimmed = stdout.trim();
-            !trimmed.is_empty()
-                && serde_json::from_str::<Value>(trimmed)
-                    .ok()
-                    .is_some_and(|v| v.get("quarantine") == Some(&Value::Bool(true)))
+    for hook in &pd.hooks {
+        let timeout = Duration::from_millis(hook.timeout_ms);
+        let should_quarantine = match run_json_hook_command(
+            &hook.command[0],
+            &hook.command[1..],
+            &payload,
+            Some(timeout),
+        )
+        .await
+        {
+            Ok((Some(0), stdout)) => {
+                let trimmed = stdout.trim();
+                !trimmed.is_empty()
+                    && serde_json::from_str::<Value>(trimmed)
+                        .ok()
+                        .is_some_and(|v| v.get("quarantine") == Some(&Value::Bool(true)))
+            }
+            Ok(_) | Err(_) => true,
+        };
+        if should_quarantine {
+            let q_fence = NonceFence::generate()?;
+            return Ok(PostDecryptOutcome {
+                fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
+                quarantined: true,
+            });
         }
-        Ok(_) | Err(_) => true,
-    };
-    if should_quarantine {
-        let q_fence = NonceFence::generate()?;
-        return Ok(PostDecryptOutcome {
-            fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
-            quarantined: true,
-        });
     }
     Ok(PostDecryptOutcome {
         fenced_body,

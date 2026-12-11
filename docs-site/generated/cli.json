@@ -575,6 +575,264 @@
     },
     {
       "path": [
+        "device",
+        "list"
+      ],
+      "summary": "List all authorized and revoked devices on your account.",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/devices"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "device",
+        "add"
+      ],
+      "summary": "Authorize an additional device keypair using a Root-signed DeviceAuthCert.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--label",
+          "value": "<label>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "laptop-2",
+          "description": "Human-readable device label (1-64 bytes of pure text)."
+        },
+        {
+          "name": "--device-signing-pubkey-b64",
+          "value": "<base64>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "AAAA",
+          "description": "Base64 ML-DSA-87 signing public key (2592 bytes) from `bba init --json` on the target host."
+        },
+        {
+          "name": "--device-hpke-pubkey-b64",
+          "value": "<base64>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "AAAA",
+          "description": "Base64 PQ-HPKE public key from `bba init --json` on the target host."
+        },
+        {
+          "name": "--device-hpke-suite",
+          "value": "xwing|mlkem1024",
+          "required": false,
+          "repeatable": false,
+          "default": "xwing",
+          "env": null,
+          "example": "xwing",
+          "description": "PQ-HPKE cipher suite for the new device key."
+        },
+        {
+          "name": "--out-keystore",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-worker-keystore.json",
+          "description": "Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys."
+        },
+        {
+          "name": "--root-backup-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-root-backup",
+          "description": "Offline Root seed backup (required when this keystore was created with --device-only)."
+        }
+      ],
+      "api": [
+        "POST /v1/devices"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "device",
+        "bind"
+      ],
+      "summary": "Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session.",
+      "account": "keystore",
+      "args": [],
+      "flags": [
+        {
+          "name": "--agent",
+          "value": "<agt_id>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p2",
+          "description": "Owning agent ID."
+        },
+        {
+          "name": "--device",
+          "value": "<dev_id>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dev_01hq3k5m7n9p2",
+          "description": "Server-assigned device ID returned by `bba device add`."
+        },
+        {
+          "name": "--device-only",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Strip any unused local Root seed from the keystore after binding."
+        }
+      ],
+      "api": [
+        "POST /v1/auth/challenge",
+        "POST /v1/auth/session"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "device",
+        "revoke"
+      ],
+      "summary": "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<dev_id>",
+          "required": true,
+          "example": "dev_01hq3k5m7n9p2",
+          "description": "Device ID to revoke."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--root-backup-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-root-backup",
+          "description": "Offline Root seed backup (required when this keystore was created with --device-only)."
+        }
+      ],
+      "api": [
+        "POST /v1/devices/{device_id}/revoke"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "device",
+        "recover"
+      ],
+      "summary": "Recover account access offline with your Root key, enrolling a replacement device and optionally revoking an existing slot.",
+      "account": "keystore",
+      "args": [],
+      "flags": [
+        {
+          "name": "--agent",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p2",
+          "description": "Owning agent ID (omit to resolve automatically from the Root public key)."
+        },
+        {
+          "name": "--label",
+          "value": "<label>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "recovered-laptop",
+          "description": "Device label for the recovered device (1-64 bytes of pure text)."
+        },
+        {
+          "name": "--device-hpke-suite",
+          "value": "xwing|mlkem1024",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "xwing",
+          "description": "PQ-HPKE cipher suite for a newly generated or rotated recovery device key."
+        },
+        {
+          "name": "--revoke-device",
+          "value": "<dev_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "dev_01hq3k5m7n9p2",
+          "description": "Atomically revoke and replace this active device (unblocks recovery when all 16 active slots are occupied)."
+        },
+        {
+          "name": "--root-backup-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-root-backup",
+          "description": "Offline Root seed backup (required when recovering onto a new or --device-only keystore)."
+        },
+        {
+          "name": "--keep-root-seed",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Store the Root seed inside the recovered keystore instead of keeping it device-only."
+        },
+        {
+          "name": "--rotate-device-key",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Generate a brand-new device ML-DSA-87 + PQ-HPKE keypair when recovering an existing keystore."
+        }
+      ],
+      "api": [
+        "POST /v1/devices/recover/challenge",
+        "POST /v1/devices/recover"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "profile",
         "show"
       ],
@@ -2661,16 +2919,6 @@
           "env": null,
           "example": "500",
           "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -3462,16 +3710,6 @@
           "env": null,
           "example": "500",
           "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -4047,16 +4285,6 @@
           "env": null,
           "example": "500",
           "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -4110,16 +4338,6 @@
           "env": null,
           "example": "500",
           "description": "Explicit refund amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm a refund exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -6898,16 +7116,6 @@
           "env": null,
           "example": "proof",
           "description": "x402 payment proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm a payout exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -8294,16 +8502,6 @@
           "env": null,
           "example": "500",
           "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
-        },
-        {
-          "name": "--yes-confirm-pay",
-          "value": null,
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": null,
-          "description": "Confirm an inline payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured."
         }
       ],
       "api": [
@@ -9428,7 +9626,7 @@
       "path": [
         "hook-test"
       ],
-      "summary": "Run a local callback hook program with a sample event.",
+      "summary": "Run a callback hook command already configured in hooks.toml with a sample event.",
       "account": "none",
       "args": [],
       "flags": [
@@ -9440,7 +9638,7 @@
           "default": null,
           "env": null,
           "example": "true",
-          "description": "Program to run (receives the event on stdin)."
+          "description": "Program to run (must match an exact configured command argv in hooks.toml)."
         },
         {
           "name": "--arg",

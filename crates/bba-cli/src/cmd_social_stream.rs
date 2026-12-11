@@ -343,7 +343,6 @@ async fn cmd_stream_join(
     let mut payment_proof: Option<String> = None;
     let mut period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
-    let mut yes_confirm_pay = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -356,7 +355,6 @@ async fn cmd_stream_join(
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
             Long("period-days") => period_days = Some(next_parse(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
-            Long("yes-confirm-pay") => yes_confirm_pay = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(
@@ -402,7 +400,6 @@ async fn cmd_stream_join(
             resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
             resolved_pay.pay_to.as_deref().unwrap_or(&target),
             &resolved_pay.auth_key,
-            yes_confirm_pay,
         )
         .await?
     } else {

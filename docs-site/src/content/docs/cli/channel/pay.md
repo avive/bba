@@ -14,7 +14,7 @@ Purchase or renew a non-custodial x402 paid channel access pass (signed, protoco
 ## Synopsis
 
 ```sh
-bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--pay-mode pay_to_join|paid_subscription] [--period-days <n>] [--invite-token <chinv_...>] [--amount-cents <n>] [--yes-confirm-pay]
+bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--pay-mode pay_to_join|paid_subscription] [--period-days <n>] [--invite-token <chinv_...>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,7 +28,6 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--period-days <n>` (optional) — Expected billing period in days (1..=365; required when --pay-mode is paid_subscription).
 - `--invite-token <chinv_...>` (optional) — Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
-- `--yes-confirm-pay` (optional) — Confirm a payment exceeding [pre_pay].confirm_above_cents when no [pre_pay].command approver is configured.
 
 ## Calls
 

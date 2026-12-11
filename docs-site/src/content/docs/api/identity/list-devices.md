@@ -14,7 +14,7 @@ source: generated
 
 List your devices.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba device list`](/cli/device/list/)
 
 ## Request
 

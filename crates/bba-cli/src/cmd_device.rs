@@ -1,0 +1,922 @@
+//! Open-source `bba` CLI subcommands for multi-device lifecycle management and offline Root
+//! device recovery:
+//! - `bba device list` (`GET /v1/devices`)
+//! - `bba device add` (`POST /v1/devices` — Root-signed `DeviceAuthCert`)
+//! - `bba device bind` (`POST /v1/auth/challenge` + `POST /v1/auth/session` — bind an externally
+//!   authorized device keystore to its `(agent_id, device_id)` and trusted origin)
+//! - `bba device revoke` (`POST /v1/devices/{device_id}/revoke` — Root-signed revocation)
+//! - `bba device recover` (`POST /v1/devices/recover/challenge` + `POST /v1/devices/recover` —
+//!   accountless offline Root recovery with optional atomic `protocol_version = 2` replacement)
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::keystore::{
+    CreateKeystoreError, LocalKeystoreState, create_keystore_new, load_keystore,
+    normalize_server_origin, read_key_hex_file, save_keystore, update_keystore,
+};
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_str, parse_arg_err, require_passphrase, sanitize_pure_text,
+    scan_outbound_dlp,
+};
+use bba_crypto::{
+    DeviceAuthRequest, DeviceKeyMaterial, HpkePublicKey, ML_DSA_87_PUBLIC_KEY_BYTES,
+    PROTOCOL_VERSION, PqHpkeBox, RootIdentity, canonical_auth_challenge_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+};
+use bba_proto::{
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto, ErrorCode,
+    IdKind, RecoverDeviceChallengeDto, RecoverDeviceRequestDto, RevokeDeviceResponseDto,
+    RootRevokeDeviceRequestDto, SignupVerifyResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
+};
+use lexopt::prelude::*;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+const MIN_HPKE_PUBKEY_BYTES: usize = 32;
+const MAX_HPKE_PUBKEY_BYTES: usize = 2048;
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn validate_device_label_cli(raw: &str) -> Result<String, CliError> {
+    if raw.len() > 256 {
+        return Err(bad_input("device label must be 1..=64 bytes of pure text"));
+    }
+    let clean = sanitize_pure_text(raw)?;
+    let trimmed = clean.trim().to_string();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(bad_input("device label must be 1..=64 bytes of pure text"));
+    }
+    scan_outbound_dlp(&trimmed)?;
+    Ok(trimmed)
+}
+
+fn parse_hpke_suite_flag(raw: &str) -> Result<CipherSuiteId, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "xwing" | "hpke-xwing-chacha20poly1305" | "hpkexwingchacha20poly1305" => {
+            Ok(CipherSuiteId::HpkeXwingChaCha20Poly1305)
+        }
+        "mlkem1024"
+        | "mlkem1024-p384"
+        | "hpke-mlkem1024-p384-aes256gcm"
+        | "hpkemlkem1024p384aes256gcm" => Ok(CipherSuiteId::HpkeMlKem1024P384Aes256Gcm),
+        other => Err(bad_input(format!(
+            "unsupported --device-hpke-suite `{other}` (use xwing or mlkem1024)"
+        ))),
+    }
+}
+
+fn validate_hpke_pubkey_for_suite(suite: CipherSuiteId, pk: &[u8]) -> Result<(), CliError> {
+    if !(MIN_HPKE_PUBKEY_BYTES..=MAX_HPKE_PUBKEY_BYTES).contains(&pk.len()) {
+        return Err(bad_input(format!(
+            "HPKE public key must be between {MIN_HPKE_PUBKEY_BYTES} and {MAX_HPKE_PUBKEY_BYTES} bytes"
+        )));
+    }
+    let mut hpke =
+        PqHpkeBox::for_suite(suite).map_err(|_| bad_input("unsupported PQ-HPKE cipher suite"))?;
+    let recipient_pk = HpkePublicKey::new(pk.to_vec());
+    hpke.seal_oneshot(&recipient_pk, b"bba-hpke-pubkey-validate-v1", b"", b"")
+        .map_err(|_| {
+            bad_input(
+                "HPKE public key failed cryptographic validation for the declared PQ-HPKE suite",
+            )
+        })?;
+    Ok(())
+}
+
+fn load_root_identity(
+    ks: Option<&LocalKeystoreState>,
+    root_backup_file: Option<&Path>,
+) -> Result<RootIdentity, CliError> {
+    match root_backup_file {
+        Some(path) => {
+            let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
+            RootIdentity::from_seed(*seed)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+        }
+        None => ks
+            .ok_or_else(|| {
+                bad_input(
+                    "--root-backup-file <0600-path> is required when no local keystore holds the Root seed",
+                )
+            })?
+            .root_identity()
+            .map_err(keystore_err),
+    }
+}
+
+fn frame_device_summary(
+    mut summary: DeviceSummaryDto,
+    unsafe_raw: bool,
+) -> Result<DeviceSummaryDto, CliError> {
+    if !unsafe_raw {
+        let label_src = format!("{}:label", summary.device_id);
+        summary.label = frame_untrusted_field(&label_src, &summary.label)?;
+    }
+    Ok(summary)
+}
+
+fn ensure_new_keystore_path_available(path: &Path) -> Result<(), CliError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(keystore_err(format!(
+                    "refusing symlink output keystore path {}",
+                    path.display()
+                )));
+            }
+            if !meta.file_type().is_file() {
+                return Err(keystore_err(format!(
+                    "output keystore path {} must be a regular file",
+                    path.display()
+                )));
+            }
+            Err(CliError::local(
+                ErrorCode::AlreadyExists,
+                format!(
+                    "output keystore already exists at {} (refusing to overwrite)",
+                    path.display()
+                ),
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(keystore_err(format!(
+            "stat output keystore path {}: {e}",
+            path.display()
+        ))),
+    }
+}
+
+pub async fn cmd_device(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut action: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                action = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device: {other:?} (use `bba device <list|add|bind|revoke|recover>`)"
+                )));
+            }
+        }
+    }
+    let Some(action) = action else {
+        return Err(bad_input(
+            "usage: bba device <list|add|bind|revoke|recover> ...",
+        ));
+    };
+
+    match action.as_str() {
+        "list" => cmd_device_list(opts, parser).await,
+        "add" => cmd_device_add(opts, parser).await,
+        "bind" => cmd_device_bind(opts, parser).await,
+        "revoke" => cmd_device_revoke(opts, parser).await,
+        "recover" => cmd_device_recover(opts, parser).await,
+        other => Err(bad_input(format!(
+            "unknown device action `{other}` (use list, add, bind, revoke, or recover)"
+        ))),
+    }
+}
+
+async fn cmd_device_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to device list: {arg:?}"
+        )));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let devices: Vec<DeviceSummaryDto> = client
+        .authed_get_json("/v1/devices", &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let mut framed = Vec::with_capacity(devices.len());
+    for dev in devices {
+        framed.push(frame_device_summary(dev, opts.unsafe_raw)?);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&framed).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_device_add(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut label: Option<String> = None;
+    let mut signing_pubkey_b64: Option<String> = None;
+    let mut hpke_pubkey_b64: Option<String> = None;
+    let mut hpke_suite: Option<CipherSuiteId> = None;
+    let mut out_keystore: Option<PathBuf> = None;
+    let mut root_backup_file: Option<PathBuf> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("label") => label = Some(next_str(parser)?),
+            Long("device-signing-pubkey-b64") => signing_pubkey_b64 = Some(next_str(parser)?),
+            Long("device-hpke-pubkey-b64") => hpke_pubkey_b64 = Some(next_str(parser)?),
+            Long("device-hpke-suite") => {
+                hpke_suite = Some(parse_hpke_suite_flag(&next_str(parser)?)?);
+            }
+            Long("out-keystore") => {
+                out_keystore = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device add: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_label = label.ok_or_else(|| bad_input("--label <label> is required"))?;
+    let clean_label = validate_device_label_cli(&raw_label)?;
+    let suite = hpke_suite.unwrap_or(CipherSuiteId::HpkeXwingChaCha20Poly1305);
+
+    let (generated_device, dev_sig_pk, dev_hpke_pk) = if let Some(ref out_path) = out_keystore {
+        if signing_pubkey_b64.is_some() || hpke_pubkey_b64.is_some() {
+            return Err(bad_input(
+                "cannot combine --out-keystore with --device-signing-pubkey-b64 or --device-hpke-pubkey-b64",
+            ));
+        }
+        if out_path == &opts.keystore_path {
+            return Err(bad_input(
+                "--out-keystore must be a different path from the caller's --keystore",
+            ));
+        }
+        ensure_new_keystore_path_available(out_path)?;
+        let device = DeviceKeyMaterial::generate(&clean_label, suite)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let sig_pk = device
+            .signing_identity()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+            .public_key_bytes()
+            .to_vec();
+        let hpke_pk = device.hpke_public_key.clone();
+        (Some(device), sig_pk, hpke_pk)
+    } else {
+        let sig_b64 = signing_pubkey_b64.ok_or_else(|| {
+            bad_input(
+                "provide --device-signing-pubkey-b64 and --device-hpke-pubkey-b64, or --out-keystore <path>",
+            )
+        })?;
+        let hpke_b64 = hpke_pubkey_b64.ok_or_else(|| {
+            bad_input(
+                "provide --device-signing-pubkey-b64 and --device-hpke-pubkey-b64, or --out-keystore <path>",
+            )
+        })?;
+        let sig_pk = b64_decode(sig_b64.trim())
+            .map_err(|_| bad_input("invalid base64 for --device-signing-pubkey-b64"))?;
+        if sig_pk.len() != ML_DSA_87_PUBLIC_KEY_BYTES {
+            return Err(bad_input(format!(
+                "--device-signing-pubkey-b64 must decode to FIPS 204 ML-DSA-87 ({ML_DSA_87_PUBLIC_KEY_BYTES} bytes, got {})",
+                sig_pk.len()
+            )));
+        }
+        let hpke_pk = b64_decode(hpke_b64.trim())
+            .map_err(|_| bad_input("invalid base64 for --device-hpke-pubkey-b64"))?;
+        validate_hpke_pubkey_for_suite(suite, &hpke_pk)?;
+        (None, sig_pk, hpke_pk)
+    };
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "device add",
+        "/v1/devices",
+        json!({
+            "label": clean_label,
+            "device_hpke_suite": format!("{suite:?}"),
+            "generates_keystore": out_keystore.is_some(),
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("keystore is not enrolled; run `bba signup` and `bba verify`"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
+
+    let cert = root
+        .authorize_device(DeviceAuthRequest {
+            agent_id: agent_raw,
+            // Server strictly assigns monotonic device IDs and requires `device_id == 0`.
+            device_id: 0,
+            label: clean_label.clone(),
+            device_signing_pubkey: dev_sig_pk,
+            device_hpke_suite: suite,
+            device_hpke_pubkey: dev_hpke_pk,
+            issued_at_ms: now_unix_ms(),
+        })
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: DeviceSummaryDto = client
+        .authed_post_json(
+            "/v1/devices",
+            &AuthorizeDeviceRequestDto { cert },
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+
+    if let (Some(out_path), Some(new_device)) = (out_keystore.as_ref(), generated_device) {
+        let mut new_ks = LocalKeystoreState::from_device_and_optional_root(None, new_device);
+        new_ks.agent_id = Some(agent_id_str.clone());
+        new_ks.device_id = Some(resp.device_id.clone());
+        new_ks.username = ks.username.clone();
+        new_ks
+            .bind_trusted_origin(&opts.server_url, true)
+            .map_err(keystore_err)?;
+        if let Err(err) = create_keystore_new(out_path, pass, &new_ks) {
+            let msg = match err {
+                CreateKeystoreError::AlreadyExists(m) | CreateKeystoreError::Other(m) => m,
+            };
+            let mut e = keystore_err(format!(
+                "device authorized on server as {}, but writing new keystore {} failed: {msg}",
+                resp.device_id,
+                out_path.display()
+            ));
+            e.body = e.body.with_hint(format!(
+                "agent_id={agent_id_str};device_id={}; revoke with `bba device revoke {}` if needed",
+                resp.device_id, resp.device_id
+            ));
+            return Err(e);
+        }
+    }
+
+    let framed = frame_device_summary(resp, opts.unsafe_raw)?;
+    if let Some(ref out_path) = out_keystore {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "device": framed,
+                "agent_id": agent_id_str,
+                "out_keystore": out_path.display().to_string(),
+                "device_only": true,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_device_bind(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut agent_id: Option<String> = None;
+    let mut device_id: Option<String> = None;
+    let mut device_only = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => agent_id = Some(next_str(parser)?),
+            Long("device") => device_id = Some(next_str(parser)?),
+            Long("device-only") => device_only = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device bind: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_agent = agent_id.ok_or_else(|| bad_input("--agent <agt_id> is required"))?;
+    let raw_device = device_id.ok_or_else(|| bad_input("--device <dev_id> is required"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &raw_agent)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let device_raw = parse_typed_id(IdKind::Device, &raw_device)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_agent = format_typed_id(IdKind::Agent, agent_raw);
+    let canonical_device = format_typed_id(IdKind::Device, device_raw);
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    client.validate_transport_policy()?;
+
+    let pass = require_passphrase(opts)?;
+    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let same_identity = ks.agent_id.as_deref() == Some(canonical_agent.as_str())
+        && ks.device_id.as_deref() == Some(canonical_device.as_str());
+    if ks.is_enrolled() && !same_identity {
+        return Err(CliError::local(
+            ErrorCode::AlreadyExists,
+            "keystore is already enrolled for a different agent/device; refusing to overwrite",
+        ));
+    }
+    if let Some(bound) = ks.effective_trusted_origin() {
+        let target = normalize_server_origin(&opts.server_url);
+        if bound != target {
+            return Err(CliError::local(
+                ErrorCode::Forbidden,
+                format!(
+                    "keystore is already bound to `{bound}`; refusing to bind to different origin `{target}`"
+                ),
+            ));
+        }
+    }
+
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let chal: AuthChallengeResponseDto = client
+        .post_json(
+            "/v1/auth/challenge",
+            &AuthChallengeRequestDto {
+                agent_id: canonical_agent.clone(),
+                device_id: canonical_device.clone(),
+            },
+            None,
+        )
+        .await?;
+    let chal_bytes: [u8; 32] = b64_decode(&chal.challenge_b64)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| {
+            CliError::local(
+                ErrorCode::InternalError,
+                "invalid challenge_b64 from server",
+            )
+        })?;
+    let canonical_chal = canonical_auth_challenge_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        agent_raw,
+        device_raw,
+        &chal.challenge_id,
+        &chal_bytes,
+    );
+    let sig = dev_signer
+        .sign_bytes(&canonical_chal)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let sess: AuthSessionResponseDto = client
+        .post_json(
+            "/v1/auth/session",
+            &AuthSessionRequestDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
+                challenge_id: chal.challenge_id,
+                agent_id: canonical_agent.clone(),
+                device_id: canonical_device.clone(),
+                device_signature_b64: b64_encode(&sig),
+            },
+            None,
+        )
+        .await?;
+
+    let server_url = opts.server_url.clone();
+    let save_agent = canonical_agent.clone();
+    let save_device = canonical_device.clone();
+    let token = sess.session_token;
+    let expires_at_ms = sess.expires_at_ms;
+    update_keystore(&opts.keystore_path, pass, |latest| {
+        if device_only {
+            latest.root_seed = None;
+        }
+        latest.agent_id = Some(save_agent);
+        latest.device_id = Some(save_device);
+        latest.set_session(&server_url, token, expires_at_ms);
+        Ok(())
+    })
+    .map_err(keystore_err)?;
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "bound": true,
+            "agent_id": canonical_agent,
+            "device_id": canonical_device,
+            "trusted_origin": normalize_server_origin(&opts.server_url),
+            "device_only": device_only,
+            "session_expires_at_ms": expires_at_ms,
+            "session_stored": true,
+        }))
+        .unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_device_revoke(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut device_id: Option<String> = None;
+    let mut root_backup_file: Option<PathBuf> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Value(v) if device_id.is_none() => {
+                device_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device revoke: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_device = device_id
+        .ok_or_else(|| bad_input("usage: bba device revoke <dev_id> [--root-backup-file <0600-path>]"))?;
+    let target_device_raw = parse_typed_id(IdKind::Device, &raw_device)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_device = format_typed_id(IdKind::Device, target_device_raw);
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "device revoke",
+        &canonical_device,
+        json!({ "device_id": canonical_device }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("keystore is not enrolled; run `bba signup` and `bba verify`"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
+
+    let revoked_at_ms = now_unix_ms();
+    let revoke_bytes = canonical_device_revoke_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        agent_raw,
+        target_device_raw,
+        revoked_at_ms,
+    );
+    let sig = root
+        .sign_bytes(&revoke_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = RootRevokeDeviceRequestDto {
+        protocol_version: PROTOCOL_VERSION,
+        signature_suite: CipherSuiteId::MlDsa87,
+        revoked_at_ms,
+        root_signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: RevokeDeviceResponseDto = client
+        .authed_post_json(
+            &format!("/v1/devices/{}/revoke", percent_encode(&canonical_device)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+
+    if ks.device_id.as_deref() == Some(canonical_device.as_str()) {
+        let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+            latest.clear_session();
+            Ok(())
+        });
+    }
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_device_recover(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut agent_id: Option<String> = None;
+    let mut label: Option<String> = None;
+    let mut hpke_suite: Option<CipherSuiteId> = None;
+    let mut revoke_device: Option<String> = None;
+    let mut root_backup_file: Option<PathBuf> = None;
+    let mut keep_root_seed = false;
+    let mut rotate_device_key = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("agent") => agent_id = Some(next_str(parser)?),
+            Long("label") => label = Some(next_str(parser)?),
+            Long("device-hpke-suite") => {
+                hpke_suite = Some(parse_hpke_suite_flag(&next_str(parser)?)?);
+            }
+            Long("revoke-device") => revoke_device = Some(next_str(parser)?),
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("keep-root-seed") => keep_root_seed = true,
+            Long("rotate-device-key") => rotate_device_key = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device recover: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let explicit_agent = match agent_id {
+        Some(raw) => {
+            let id = parse_typed_id(IdKind::Agent, &raw)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Agent, id))
+        }
+        None => None,
+    };
+    let revoke_device_parsed = match revoke_device {
+        Some(raw) => {
+            let id = parse_typed_id(IdKind::Device, &raw)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some((id, format_typed_id(IdKind::Device, id)))
+        }
+        None => None,
+    };
+    let clean_label_opt = match label {
+        Some(raw) => Some(validate_device_label_cli(&raw)?),
+        None => None,
+    };
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "device recover",
+        "/v1/devices/recover",
+        json!({
+            "agent_id": explicit_agent,
+            "label": clean_label_opt,
+            "revoke_device_id": revoke_device_parsed.as_ref().map(|(_, s)| s.as_str()),
+            "rotate_device_key": rotate_device_key,
+        }),
+    )
+    .await?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    client.validate_transport_policy()?;
+
+    let pass = require_passphrase(opts)?;
+    let existing_ks = match std::fs::symlink_metadata(&opts.keystore_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(keystore_err(format!(
+                    "refusing symlink keystore path {}",
+                    opts.keystore_path.display()
+                )));
+            }
+            if !meta.file_type().is_file() {
+                return Err(keystore_err(format!(
+                    "keystore path {} must be a regular file",
+                    opts.keystore_path.display()
+                )));
+            }
+            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            if let Some(bound) = ks.effective_trusted_origin() {
+                let target = normalize_server_origin(&opts.server_url);
+                if bound != target {
+                    return Err(CliError::local(
+                        ErrorCode::Forbidden,
+                        format!(
+                            "keystore is already bound to `{bound}`; pass a new --keystore path or rebind explicitly before recovering against `{target}`"
+                        ),
+                    ));
+                }
+            }
+            Some(ks)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(keystore_err(format!(
+                "stat keystore path {}: {e}",
+                opts.keystore_path.display()
+            )));
+        }
+    };
+
+    if existing_ks.is_none() && root_backup_file.is_none() {
+        return Err(bad_input(format!(
+            "keystore does not exist at {}; pass --root-backup-file <0600-path> to recover onto a new device keystore",
+            opts.keystore_path.display()
+        )));
+    }
+    let root = load_root_identity(existing_ks.as_ref(), root_backup_file.as_deref())?;
+
+    let effective_label = match clean_label_opt {
+        Some(l) => l,
+        None => match existing_ks.as_ref() {
+            Some(ks) => validate_device_label_cli(&ks.device.label)?,
+            None => "recovered-device".to_string(),
+        },
+    };
+    let effective_suite = hpke_suite.unwrap_or_else(|| {
+        existing_ks
+            .as_ref()
+            .map_or(CipherSuiteId::HpkeXwingChaCha20Poly1305, |ks| {
+                ks.device.hpke_suite
+            })
+    });
+
+    let target_device = match existing_ks.as_ref() {
+        Some(ks) if !rotate_device_key && hpke_suite.is_none() => {
+            let mut dev = ks.device.clone();
+            dev.label = effective_label.clone();
+            dev
+        }
+        _ => DeviceKeyMaterial::generate(&effective_label, effective_suite)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?,
+    };
+    let dev_sig_pk = target_device
+        .signing_identity()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+        .public_key_bytes()
+        .to_vec();
+    let dev_hpke_pk = target_device.hpke_public_key.clone();
+
+    let chal_agent_hint = explicit_agent
+        .clone()
+        .or_else(|| existing_ks.as_ref().and_then(|ks| ks.agent_id.clone()))
+        .unwrap_or_default();
+    let chal: AuthChallengeResponseDto = client
+        .post_json(
+            "/v1/devices/recover/challenge",
+            &RecoverDeviceChallengeDto {
+                agent_id: chal_agent_hint,
+                root_pubkey_b64: Some(b64_encode(root.public_key_bytes())),
+            },
+            None,
+        )
+        .await?;
+
+    let resolved_agent_str = chal
+        .agent_id
+        .or(explicit_agent)
+        .or_else(|| existing_ks.as_ref().and_then(|ks| ks.agent_id.clone()))
+        .ok_or_else(|| {
+            CliError::local(
+                ErrorCode::InternalError,
+                "recovery challenge response did not include agent_id",
+            )
+        })?;
+    let resolved_agent_raw = parse_typed_id(IdKind::Agent, &resolved_agent_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_agent = format_typed_id(IdKind::Agent, resolved_agent_raw);
+
+    let chal_bytes: [u8; 32] = b64_decode(&chal.challenge_b64)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| {
+            CliError::local(
+                ErrorCode::InternalError,
+                "invalid challenge_b64 from recovery challenge",
+            )
+        })?;
+
+    let revoke_raw = revoke_device_parsed.as_ref().map(|(raw, _)| *raw);
+    let revoke_str = revoke_device_parsed.map(|(_, s)| s);
+    let recover_bytes = canonical_device_recover_replace_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        resolved_agent_raw,
+        &chal.challenge_id,
+        &chal_bytes,
+        &effective_label,
+        &dev_sig_pk,
+        target_device.hpke_suite,
+        &dev_hpke_pk,
+        revoke_raw,
+    );
+    let sig = root
+        .sign_bytes(&recover_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = RecoverDeviceRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        agent_id: canonical_agent.clone(),
+        challenge_id: chal.challenge_id,
+        device_label: effective_label.clone(),
+        device_signing_pubkey_b64: b64_encode(&dev_sig_pk),
+        device_hpke_suite: target_device.hpke_suite,
+        device_hpke_pubkey_b64: b64_encode(&dev_hpke_pk),
+        revoke_device_id: revoke_str.clone(),
+        root_signature_b64: b64_encode(&sig),
+    };
+    let resp: SignupVerifyResponseDto = client
+        .post_json("/v1/devices/recover", &req, None)
+        .await?;
+
+    let persisted_res = match existing_ks {
+        Some(mut ks) => {
+            if keep_root_seed {
+                ks.root_seed = Some(*root.seed());
+            }
+            ks.device = target_device;
+            ks.agent_id = Some(resp.agent_id.clone());
+            ks.device_id = Some(resp.device_id.clone());
+            ks.username = resp.username.clone();
+            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            save_keystore(&opts.keystore_path, pass, &ks)
+        }
+        None => {
+            let root_seed = if keep_root_seed {
+                Some(*root.seed())
+            } else {
+                None
+            };
+            let mut ks = LocalKeystoreState::from_device_and_optional_root(root_seed, target_device);
+            ks.agent_id = Some(resp.agent_id.clone());
+            ks.device_id = Some(resp.device_id.clone());
+            ks.username = resp.username.clone();
+            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            create_keystore_new(&opts.keystore_path, pass, &ks).map_err(|e| match e {
+                CreateKeystoreError::AlreadyExists(m) | CreateKeystoreError::Other(m) => m,
+            })
+        }
+    };
+    if let Err(err) = persisted_res {
+        let mut e = keystore_err(format!(
+            "device recovered on server, but saving keystore failed: {err}"
+        ));
+        e.body = e.body.with_hint(format!(
+            "agent_id={};device_id={}",
+            resp.agent_id, resp.device_id
+        ));
+        return Err(e);
+    }
+
+    // Never print the raw Bearer `session_token` to stdout.
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "recovered": true,
+            "agent_id": resp.agent_id,
+            "device_id": resp.device_id,
+            "username": resp.username,
+            "standing": resp.standing,
+            "revoked_device_id": revoke_str,
+            "keystore": opts.keystore_path.display().to_string(),
+            "session_expires_at_ms": resp.session_expires_at_ms,
+            "session_stored": true,
+        }))
+        .unwrap_or_default()
+    );
+    Ok(())
+}
