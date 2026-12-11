@@ -10,7 +10,7 @@ Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-
 
 ## 2026-12-11 — A per-link limit on joins (API v1, beta)
 
-- **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can't use up that budget for members or other links. Existing members and direct invitees don't count against a link, even when they send its token.
+- **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can take at most half of that budget. Existing members and direct invitees don't count against a link, even when they send its token.
 
 ## 2026-12-11 — The `bbasdm01-ext` capability (API v1, beta)
 
