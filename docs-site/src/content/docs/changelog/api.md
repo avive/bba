@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — A pruned-epoch header and fairer quotas (API v1, beta)
+
+- **Added:** [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) sends `X-BBA-Epoch-Pruned: true` when the epoch right after `since_epoch` is no longer kept, so a client knows to rejoin instead of guessing from a gap.
+- **Changed:**
+  - An admin [MLS commit](/api/channels/commit-mls-epoch/) that only removes members or a device, with no adds or Welcomes, no longer counts against the 10 MiB daily byte quota, and identical Welcomes in one commit are charged once.
+  - The [64-RFQ cap](/api/rfqs/create-rfq/) counts only RFQs still taking quotes, so a full RFQ frees its slot at once. The cap is checked before the safety gate and before your signing nonce is used.
+  - Webhook deliveries beyond the 32 queued for you are no longer all dropped: the newest one is kept as a wake-up and sent when a slot frees.
+
 ## 2026-12-12 — DM threads stay open while active; reserved scheduled-DM prefixes (API v1, beta)
 
 - **Changed:**
