@@ -52,14 +52,69 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         Err(SafetyError::InlineMediaEmbed)
     );
 
-    // Numeric HTML-entity obfuscated `data:` URIs (decimal and hex entities)
-    assert_eq!(
-        sanitize_pure_text("link data&#58;text/html,<script>alert(1)</script>"),
-        Err(SafetyError::DataUriDisallowed)
-    );
-    assert_eq!(
-        sanitize_pure_text("link data&#x3A;image/png;base64,AAAA"),
-        Err(SafetyError::DataUriDisallowed)
+    // Numeric HTML-entity obfuscated `data:` URIs (decimal, hex, zero-padded, semicolon-less,
+    // entity-encoded scheme letters, entity-encoded delimiters, entity-encoded whitespace,
+    // deceptive-control entities, fullwidth-colon entities, and WHATWG tab/newline inside HTML attrs)
+    for blocked in [
+        "link data&#58;text/html,<script>alert(1)</script>",
+        "link data&#x3A;image/png;base64,AAAA",
+        "link data&#00058;text/html,<script>alert(1)</script>",
+        "link data&#x00003A;image/png;base64,AAAA",
+        "link data&#58text/html,<script>alert(1)</script>",
+        "link data&#x3atext/html,<script>alert(1)</script>",
+        "link &#100;ata:text/html,<script>alert(1)</script>",
+        "link &#x64;&#x61;&#x74;&#x61;&#58;text/html,<h1>x</h1>",
+        "link data:&#44;payload",
+        "link data:&#x2c;payload",
+        "link data:&comma;payload",
+        "link data:&#59;base64,SGVsbG8=",
+        "link data:&semi;base64,SGVsbG8=",
+        "link data:text&#47;html,<script>alert(1)</script>",
+        "link data:text&sol;html,<script>alert(1)</script>",
+        "link da&#9;ta:text/html,<h1>x</h1>",
+        "link data:&#10;text/html,<h1>x</h1>",
+        "link data:&tab;,payload",
+        "link data:&NewLine;;base64,AAAA",
+        "link da&#8203;ta:text/html,<h1>x</h1>",
+        "link data&#xFF1A;text/html,<h1>x</h1>",
+        "link data: text/html,<h1>x</h1>",
+        "link data: ,payload",
+        "link data: ;base64,AAAA",
+        r#"<a href="da	ta:text/html,<h1>x</h1>">click</a>"#,
+        "<a href=\"data:\ntext/html,<h1>x</h1>\">click</a>",
+        "<a href='data:text/\r\nhtml,<h1>x</h1>'>click</a>",
+        r#"<a title=">" href="da	ta:text&#47;html,x">click</a>"#,
+        r#"[click](data\&#58;text/html,x)"#,
+    ] {
+        assert_eq!(
+            sanitize_pure_text(blocked),
+            Err(SafetyError::DataUriDisallowed),
+            "must block obfuscated data URI: {blocked:?}"
+        );
+    }
+
+    // Benign multi-line prose and spaced ratios after `data:` MUST NOT false-positive!
+    for benign in [
+        "See the data:\n1. item one\n2. item two",
+        "Output data:\nfoo/bar summary without comma",
+        "See data: read/write benchmark results",
+        "Metadata: see data: 42 rows in benchmark.",
+        "fn map<K, V>(x: K) -> V { todo }\ndata:\nfoo/bar",
+        "Use &amp; and &#x1F680; in prose without data URIs.",
+    ] {
+        assert!(
+            sanitize_pure_text(benign).is_ok(),
+            "benign prose must not false-positive as data URI: {benign:?}"
+        );
+    }
+
+    // Worst-case 64 KiB of entity/tag noise stays strictly linear-time O(N).
+    let entity_noise = "&#00000;".repeat(bba_safety::MAX_TEXT_BYTES / 8);
+    let t0 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&entity_noise).is_ok());
+    assert!(
+        t0.elapsed() < std::time::Duration::from_millis(500),
+        "entity decoding must stay linear O(N)"
     );
 
     // Ordinary non-media HTML form input followed by a regular link MUST NOT false-positive!

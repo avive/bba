@@ -109,7 +109,10 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
         return Err(SafetyError::DataUriDisallowed);
     }
     let lower = cleaned.to_ascii_lowercase();
-    if contains_data_uri(&lower) || contains_entity_encoded_data_uri(&lower) {
+    if contains_data_uri(&lower)
+        || contains_entity_encoded_data_uri(&lower)
+        || contains_html_attr_data_uri(&lower)
+    {
         return Err(SafetyError::DataUriDisallowed);
     }
 
@@ -117,15 +120,21 @@ pub fn sanitize_pure_text(input: &str) -> Result<String, SafetyError> {
 }
 
 /// Detect RFC 2397 `data:` URIs inside parsed CommonMark link destinations after full
-/// HTML entity and backslash-escape decoding (catching obfuscations like `data&#58;text/html,...`).
+/// HTML entity and backslash-escape decoding (catching obfuscations like `data&#58;text/html,...`,
+/// zero-padded/semicolon-less numeric refs, and backslash-escaped entities like `data\&#58;...`).
 fn contains_markdown_data_uri_link(s: &str) -> bool {
     for ev in Parser::new_ext(s, Options::empty()) {
         if let Event::Start(Tag::Link { dest_url, .. }) = ev {
-            let trimmed: String = dest_url
+            let lowered = dest_url.to_ascii_lowercase();
+            let decoded = if lowered.contains('&') {
+                decode_html_entities_ascii_lower(&lowered).1
+            } else {
+                lowered
+            };
+            let trimmed: String = decoded
                 .chars()
                 .filter(|c| !c.is_ascii_whitespace() && !is_deceptive_control(*c))
-                .collect::<String>()
-                .to_ascii_lowercase();
+                .collect();
             if let Some(rest) = trimmed.strip_prefix("data:")
                 && is_data_uri_tail(rest)
             {
@@ -136,31 +145,264 @@ fn contains_markdown_data_uri_link(s: &str) -> bool {
     false
 }
 
-/// Detect entity-encoded `data:` scheme obfuscations (`data&#58;`, `data&#x3a;`, `data&colon;`)
-/// outside parsed link syntax as defense-in-depth against raw HTML or renderer entity decoding.
-fn contains_entity_encoded_data_uri(lower: &str) -> bool {
-    const ENTITY_COLONS: &[&str] = &["&#58;", "&#058;", "&#x3a;", "&#x03a;", "&colon;"];
+/// Decode HTML5 numeric character references (`&#<digits>;?`, `&#[xX]<hex>;?`, including
+/// zero-padded and semicolon-less forms) and URI/whitespace-relevant named entities (`&colon;`,
+/// `&comma;`, `&semi;`, `&sol;`, `&tab;`, `&newline;`) in a single O(N) pass over ASCII-lowercased
+/// text.
+///
+/// Returns `(decoded, decoded_without_entity_ws)` where the second string omits `\t`/`\r`/`\n`
+/// produced specifically by HTML entities (`&#9;`, `&#10;`, `&#13;`, `&tab;`, `&newline;`), while
+/// preserving raw newlines in ordinary prose. Deceptive control code points decoded from entities
+/// (such as `&#8203;` U+200B) are stripped and fullwidth ASCII entities (`&#xFF1A;`) are folded.
+fn decode_html_entities_ascii_lower(lower: &str) -> (String, String) {
     let bytes = lower.as_bytes();
-    let mut offset = 0;
-    while let Some(rel) = lower[offset..].find("data") {
-        let start = offset + rel;
-        let preceded_by_ident = start > 0
-            && (bytes[start - 1].is_ascii_alphanumeric()
-                || bytes[start - 1] == b'_'
-                || bytes[start - 1] == b'-');
-        let after = &lower[start + 4..];
-        if !preceded_by_ident {
-            for &entity in ENTITY_COLONS {
-                if let Some(rest) = after.strip_prefix(entity)
-                    && is_data_uri_tail(rest)
-                {
-                    return true;
+    let mut decoded = String::with_capacity(lower.len());
+    let mut decoded_no_entity_ws = String::with_capacity(lower.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] != b'&' {
+            let ch = lower[i..].chars().next().unwrap_or('\0');
+            decoded.push(ch);
+            decoded_no_entity_ws.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+
+        if let Some((entity_ch, next_i)) = parse_html_entity_at(bytes, i) {
+            // Fold fullwidth ASCII forms (`U+FF01..=U+FF5E`, e.g. `&#xFF1A;` fullwidth colon)
+            // just as Stage-0 NFKC folds raw fullwidth characters.
+            let folded = match entity_ch as u32 {
+                0xFF01..=0xFF5E => char::from_u32((entity_ch as u32) - 0xFEE0)
+                    .unwrap_or(entity_ch)
+                    .to_ascii_lowercase(),
+                _ => entity_ch.to_ascii_lowercase(),
+            };
+            if folded != '\0' && !is_deceptive_control(folded) {
+                decoded.push(folded);
+                if !matches!(folded, '\t' | '\r' | '\n') {
+                    decoded_no_entity_ws.push(folded);
                 }
             }
+            i = next_i;
+            continue;
         }
-        offset = start + 4;
+
+        decoded.push('&');
+        decoded_no_entity_ws.push('&');
+        i += 1;
     }
+
+    (decoded, decoded_no_entity_ws)
+}
+
+/// Attempt to parse an HTML5 numeric character reference or URI-relevant named entity beginning at
+/// `bytes[start] == b'&'` on ASCII-lowercased UTF-8 bytes. Returns `(decoded_char, next_byte_idx)`.
+fn parse_html_entity_at(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    debug_assert_eq!(bytes[start], b'&');
+    let rest = &bytes[start + 1..];
+
+    if rest.first() == Some(&b'#') {
+        let mut idx = start + 2;
+        let (radix, is_hex) = if matches!(bytes.get(idx), Some(b'x' | b'X')) {
+            idx += 1;
+            (16u32, true)
+        } else {
+            (10u32, false)
+        };
+        let digits_start = idx;
+        let mut codepoint: u32 = 0;
+        while idx < bytes.len() {
+            let digit = match bytes[idx] {
+                b'0'..=b'9' => Some((bytes[idx] - b'0') as u32),
+                b'a'..=b'f' if is_hex => Some((bytes[idx] - b'a' + 10) as u32),
+                b'A'..=b'F' if is_hex => Some((bytes[idx] - b'A' + 10) as u32),
+                _ => None,
+            };
+            let Some(d) = digit else {
+                break;
+            };
+            // Cap at 0x110000 (first invalid Unicode scalar) so arbitrarily long zero-padded or
+            // huge numeric references never overflow while still consuming all digits cleanly.
+            if codepoint < 0x11_0000 {
+                codepoint = codepoint.saturating_mul(radix).saturating_add(d);
+                if codepoint > 0x11_0000 {
+                    codepoint = 0x11_0000;
+                }
+            }
+            idx += 1;
+        }
+        if idx == digits_start {
+            return None;
+        }
+        // HTML5 §13.2.5.72-80 accepts numeric references both with and without a trailing `;`.
+        if bytes.get(idx) == Some(&b';') {
+            idx += 1;
+        }
+        let ch = char::from_u32(codepoint).unwrap_or('\u{FFFD}');
+        return Some((ch, idx));
+    }
+
+    const NAMED_ENTITIES: &[(&[u8], char)] = &[
+        (b"colon;", ':'),
+        (b"comma;", ','),
+        (b"semi;", ';'),
+        (b"sol;", '/'),
+        (b"tab;", '\t'),
+        (b"newline;", '\n'),
+    ];
+    for &(name, ch) in NAMED_ENTITIES {
+        if rest.starts_with(name) {
+            return Some((ch, start + 1 + name.len()));
+        }
+    }
+    None
+}
+
+/// Detect HTML-entity obfuscated `data:` URIs (zero-padded numeric entities, semicolon-less
+/// numeric references, entity-encoded scheme letters, entity-encoded `,`/`;`/`/` delimiters,
+/// and entity-encoded `\t`/`\r`/`\n` whitespace) across the full document in O(N) time.
+fn contains_entity_encoded_data_uri(lower: &str) -> bool {
+    if !lower.contains('&') {
+        return false;
+    }
+    let (decoded, decoded_no_entity_ws) = decode_html_entities_ascii_lower(lower);
+    contains_data_uri(&decoded) || contains_data_uri(&decoded_no_entity_ws)
+}
+
+/// Detect RFC 2397 `data:` URIs hidden inside HTML tag attribute values using WHATWG URL
+/// tab/CR/LF stripping (`<a href="da\tta:text/html,...">`, `<a href="data:\ntext/html,...">`,
+/// `<a href="data:text/\nhtml,...">`), with or without HTML entities, in strictly O(N) time
+/// without false-positiving on multi-line plain prose outside HTML attributes.
+fn contains_html_attr_data_uri(lower: &str) -> bool {
+    if !lower.contains('<') || !lower.contains('=') {
+        return false;
+    }
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        i += 1;
+        // HTML start tag must begin with an ASCII letter immediately after `<`.
+        if i >= bytes.len() || !bytes[i].is_ascii_alphabetic() {
+            continue;
+        }
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b':' | b'_'))
+        {
+            i += 1;
+        }
+        // Only a tag name followed by ASCII whitespace or `/` can carry attributes (skipping
+        // generic type parameters such as `Option<T>`).
+        if i >= bytes.len()
+            || !matches!(
+                bytes[i],
+                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+            )
+        {
+            continue;
+        }
+
+        // Parse HTML5 attributes until unquoted `>` or EOF (every byte visited once -> O(N)).
+        while i < bytes.len() {
+            while i < bytes.len()
+                && matches!(
+                    bytes[i],
+                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
+                )
+            {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i] == b'>' {
+                i += 1;
+                break;
+            }
+            // Attribute name.
+            while i < bytes.len()
+                && !matches!(
+                    bytes[i],
+                    b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/' | b'>' | b'='
+                )
+            {
+                i += 1;
+            }
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+                i += 1;
+            }
+            if i >= bytes.len() || bytes[i] == b'>' {
+                if i < bytes.len() {
+                    i += 1;
+                }
+                break;
+            }
+            if bytes[i] != b'=' {
+                continue;
+            }
+            i += 1; // consume `=`
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+                i += 1;
+            }
+            if i >= bytes.len() || bytes[i] == b'>' {
+                if i < bytes.len() {
+                    i += 1;
+                }
+                break;
+            }
+
+            let val_slice = match bytes[i] {
+                q @ (b'"' | b'\'') => {
+                    i += 1;
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != q {
+                        i += 1;
+                    }
+                    let slice = &lower[start..i];
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                    slice
+                }
+                _ => {
+                    let start = i;
+                    while i < bytes.len()
+                        && !matches!(
+                            bytes[i],
+                            b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
+                        )
+                    {
+                        i += 1;
+                    }
+                    &lower[start..i]
+                }
+            };
+
+            if html_attr_value_contains_data_uri(val_slice) {
+                return true;
+            }
+        }
+    }
+
     false
+}
+
+fn html_attr_value_contains_data_uri(val_lower: &str) -> bool {
+    let decoded = if val_lower.contains('&') {
+        decode_html_entities_ascii_lower(val_lower).1
+    } else {
+        val_lower.to_string()
+    };
+    let stripped: String = decoded
+        .chars()
+        .filter(|&c| !matches!(c, '\t' | '\r' | '\n'))
+        .collect();
+    contains_data_uri(&stripped)
 }
 
 /// Detects RFC 2397 `data:` URIs (for example `data:text/html,...`,
@@ -185,7 +427,12 @@ fn contains_data_uri(lower: &str) -> bool {
 }
 
 fn is_data_uri_tail(rest: &str) -> bool {
-    let mut chars = rest.chars();
+    // Allow optional ASCII spaces immediately after `data:` only when followed by `,`, `;`,
+    // or a `<type>/<subtype>` MIME prefix immediately terminated by `,` or `;` (matching WHATWG
+    // whitespace trimming on `data: text/html,...` without false-positiving on `"data: read/write"`).
+    let trimmed = rest.trim_start_matches(' ');
+    let had_leading_space = trimmed.len() != rest.len();
+    let mut chars = trimmed.chars();
     let Some(first) = chars.next() else {
         return false;
     };
@@ -198,7 +445,7 @@ fn is_data_uri_tail(rest: &str) -> bool {
     // Check for `<type>/<subtype>` MIME prefix (e.g. `text/html`, `image/png`, `application/pdf`).
     let mut saw_slash = false;
     let mut after_slash = false;
-    for ch in rest.chars() {
+    for ch in trimmed.chars() {
         if ch == '/' && !saw_slash {
             saw_slash = true;
             continue;
@@ -209,9 +456,12 @@ fn is_data_uri_tail(rest: &str) -> bool {
             }
             continue;
         }
+        if had_leading_space {
+            return saw_slash && after_slash && matches!(ch, ',' | ';');
+        }
         return saw_slash && after_slash;
     }
-    saw_slash && after_slash
+    !had_leading_space && saw_slash && after_slash
 }
 
 fn is_deceptive_control(ch: char) -> bool {
