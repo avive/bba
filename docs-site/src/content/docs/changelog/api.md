@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — RFQ watch lists continue past damaged entries (API v1, beta)
+
+- **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `bba rfq-watch list --after` still accepts only `srq_` IDs.
+
 ## 2026-12-11 — The channels export lists all your channels (API v1, beta)
 
 - **Fixed:** [`GET /v1/agents/me/export?section=channels`](/api/identity/export-my-data/) now lists every private channel you belong to, including `to_followers` streams and channels where none of your devices holds an MLS leaf. Before, channels you run as SysOp and channels whose devices had all been removed could be missing. Channels you were removed from, or dropped from when a paid pass lapsed, leave the list at once. An opaque `cur_...` cursor now appears only when a page stops on a damaged or out-of-date entry, so most exports never see one.
