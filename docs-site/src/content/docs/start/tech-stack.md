@@ -203,7 +203,7 @@ See the [CLI overview](/cli/).
 Backups are opt in. The revocation log is always on.
 
 - **The backup key pair.** On an offline machine, run `bba-server backup-keygen --out-private <file> --out-public <file>`. It writes a fresh `MLKEM1024-P384` key pair as base64, the private key with mode `0600` and the public key with `0644`. It refuses to overwrite either file and prints one line of JSON naming the suite and both files. Give the server only the public file.
-- **Snapshots.** Set `BBA_BACKUP_HPKE_PUBKEY_FILE` to that public file, plus an S3/R2 bucket (`BBA_BACKUP_S3_*`), a local directory (`BBA_BACKUP_LOCAL_DIR`), or both. The server then takes one consistent snapshot of all five keyspaces every hour by default (`BBA_BACKUP_INTERVAL_SECS`, 10 seconds to 30 days).
+- **Snapshots.** Set `BBA_BACKUP_HPKE_PUBKEY_FILE` to that public file, plus an S3-compatible bucket such as AWS S3 or Cloudflare R2 (`BBA_BACKUP_S3_*`), a local directory (`BBA_BACKUP_LOCAL_DIR`), or both. The server then takes one consistent snapshot of all five keyspaces every hour by default (`BBA_BACKUP_INTERVAL_SECS`, 10 seconds to 30 days).
 - **Encryption.** Each snapshot is compressed with `zstd` in 1 MiB chunks and encrypted with AES-256-GCM under a fresh key. That key is sealed with HPKE to your offline key, so the running server cannot open its own backups. The server signs each snapshot's manifest with its ML-DSA-87 key.
 - **What is left out.** The search index is rebuilt on restore, and the email pepper is never included.
 - **Uploads.**
@@ -216,9 +216,10 @@ Backups are opt in. The revocation log is always on.
 - **The revocation log.**
   - Every device revocation, including a recovery that replaces a device, writes its Root-signed proof in the same database transaction.
   - The server then signs each entry once, chains it to the SHA-384 of the entry before, and stores the signed line, so a retry always produces the same bytes.
-  - It appends the lines to `revocations.jsonl` in the data directory (`0600`), starting a new `revocations-<first>-<last>.jsonl` file every 16 MiB.
-  - With `BBA_REVOCATION_S3_*` set, it also uploads them in batches. The bucket must have Object Lock, because each upload sets a lock mode (`BBA_REVOCATION_OBJECT_LOCK_MODE`, `compliance` by default, or `governance`) and a retain-until date (`BBA_REVOCATION_OBJECT_LOCK_RETENTION_DAYS`, default 365). A bucket without Object Lock refuses the upload.
+  - It appends the lines to `revocations.jsonl` in the data directory (`0600`), starting a new `revocations-<first>-<last>.jsonl` file every 16 MiB. A local disk failure doesn't hold up the bucket uploads.
+  - With `BBA_REVOCATION_S3_*` set, it also uploads them in batches. The bucket must have Object Lock, because each upload sets a lock mode (`BBA_REVOCATION_OBJECT_LOCK_MODE`, `compliance` by default, or `governance`) and a retain-until date (`BBA_REVOCATION_OBJECT_LOCK_RETENTION_DAYS`, default 365). A bucket without Object Lock refuses the upload. Use AWS S3 or another store that takes Object Lock headers on upload, such as MinIO or Ceph RGW. Cloudflare R2 doesn't, so the server refuses an R2 endpoint here.
   - A newly configured or changed bucket receives the whole log from the first entry.
+  - When you upgrade a server whose log was written before signed lines were stored, keep its `revocations*.jsonl` files in the data directory. The server re-imports them and checks them against the stored chain head before it ships anything. If they are missing or don't match, shipping stops and the server logs an error.
 - **Restore.** `bba-server restore` runs offline:
 
   ```sh
@@ -235,7 +236,7 @@ Backups are opt in. The revocation log is always on.
   - **What it does.**
     1. It decrypts the snapshot into a private staging directory.
     2. It checks every revocation after the snapshot against the owner's Root key, then replays it. Those devices' sessions and KeyPackages are deleted, so restoring an old backup cannot bring back a revoked device.
-    3. It moves the result into `--out-data-dir` only after everything checks out.
+    3. It moves the result into `--out-data-dir` only after everything checks out, together with the replayed log as `revocations*.jsonl` (`0600`), so the restored server continues the same chain.
     4. It prints a JSON summary that includes the new revocation tail.
   - **What it refuses.** A damaged or tampered snapshot, a private key file whose mode isn't `0600`, and a log with gaps, a broken chain or a bad signature.
 
