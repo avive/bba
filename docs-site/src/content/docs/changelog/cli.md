@@ -8,6 +8,10 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) the `bbasdm01-ext` capability
+
+- **Changed:** requests that carry a session, SSE included, send `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02`, so the server hands this CLI 60-byte `BBASDM01` messages from earlier CLIs.
+
 ## 2026-12-11 — 0.1.0 (beta) scheduling checks the server first
 
 - **Changed:** [`bba dm schedule`](/cli/dm/schedule/) sends only after a server response has advertised `bbasdm02` in `X-BBA-Supported-Envelopes`. Against an older server it stops with `CONFLICT` (exit `1`) and sends nothing.
