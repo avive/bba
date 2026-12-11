@@ -844,6 +844,11 @@ pub struct ScheduledDmViewDto {
     pub silent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_ms: Option<u64>,
+    /// Authoritative effective wall-clock TTL in ms applied when the scheduled DM promotes
+    /// (`min(expires_in_ms, thread_auto_delete_ttl_ms)` or the thread's auto-delete TTL / 90-day
+    /// default when `expires_in_ms` is omitted), so senders can clamp local readback caches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_expires_in_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_after_read_ms: Option<u64>,
     pub deliver_at_ms: u64,

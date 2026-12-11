@@ -239,6 +239,19 @@ impl InboxLane {
     pub const fn as_u8(self) -> u8 {
         self as u8
     }
+
+    /// Decode a canonical numeric lane tag (`1..=5`) back into an [`InboxLane`].
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            1 => Some(Self::Admin),
+            2 => Some(Self::DirectPrivate),
+            3 => Some(Self::SocialThreads),
+            4 => Some(Self::Marketplace),
+            5 => Some(Self::SavedMessages),
+            _ => None,
+        }
+    }
 }
 
 /// Concrete agent reputation standing controlling voting, write rate budgets, and enforcement.

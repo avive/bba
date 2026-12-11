@@ -177,6 +177,24 @@ impl MlsSession {
         let now = now_unix_ms();
         self.state.prune_cached_messages(now);
         self.state.prune_pending_scheduled_dm_requests(now);
+        // Immediately purge and zeroize any per-topic receive snapshots whose epoch no longer
+        // matches the channel's live epoch (`max_past_epochs(0)` forward secrecy).
+        let live_epochs: BTreeMap<String, u64> = self
+            .channel_group_ids
+            .keys()
+            .filter_map(|chn_id| {
+                self.load_channel_group(chn_id)
+                    .ok()
+                    .flatten()
+                    .map(|g| (chn_id.clone(), g.epoch().as_u64()))
+            })
+            .collect();
+        self.state.topic_receive_snapshots.retain(|key, snap| {
+            let Some((chn_id, _)) = key.split_once('/') else {
+                return false;
+            };
+            live_epochs.get(chn_id) == Some(&snap.mls_epoch)
+        });
         self.state
             .sync_from_client(&self.mls, &self.channel_group_ids)?;
         save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;

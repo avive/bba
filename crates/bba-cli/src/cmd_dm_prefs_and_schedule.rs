@@ -20,13 +20,14 @@ use crate::{
 };
 use bba_crypto::{
     DmScheduleCancelV2SignInput, DmScheduleV2SignInput, canonical_dm_schedule_cancel_v2_bytes,
-    canonical_dm_schedule_v2_bytes,
+    canonical_dm_schedule_v2_bytes, sha384,
 };
 use bba_proto::{
     CancelScheduledDmRequestDto, CancelScheduledDmResponseDto, CipherSuiteId,
     DEFAULT_RELAY_RETENTION_MS, DmArchiveEntry, DmListResponseDto, DmMuteEntry, ErrorCode, IdKind,
-    MAX_DM_PREFS, ScheduleDmMessageRequestDto, ScheduledDmViewDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_encode, parse_mute_duration_ms, parse_typed_id,
+    MAX_DM_PREFS, MAX_SCHEDULED_DM_DELAY_MS, MIN_SCHEDULED_DM_DELAY_MS,
+    ScheduleDmMessageRequestDto, ScheduledDmViewDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    parse_mute_duration_ms, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -120,6 +121,7 @@ pub(crate) async fn cmd_dm_archive(
                     format!("archived_dms limit reached ({MAX_DM_PREFS})"),
                 ));
             }
+            s.unarchived_at_ms.remove(&dm_id);
             s.archived_dms.insert(
                 dm_id.clone(),
                 DmArchiveEntry {
@@ -180,8 +182,9 @@ pub(crate) async fn cmd_dm_unarchive(
 
     let mut removed = false;
     let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
-            removed = s.archived_dms.remove(&dm_id).is_some();
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+            removed = s.archived_dms.contains_key(&dm_id);
+            s.record_unarchived(&dm_id, now);
             Ok(())
         })
         .await?;
@@ -252,6 +255,7 @@ pub(crate) async fn cmd_dm_mute(
                     .get(&dm_id)
                     .and_then(|existing| existing.channel_id.clone())
             });
+            s.unmuted_at_ms.remove(&dm_id);
             s.muted_dms.insert(
                 dm_id.clone(),
                 DmMuteEntry {
@@ -311,8 +315,9 @@ pub(crate) async fn cmd_dm_unmute(
 
     let mut removed = false;
     let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {
-            removed = s.muted_dms.remove(&dm_id).is_some();
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+            removed = s.muted_dms.contains_key(&dm_id);
+            s.record_unmuted(&dm_id, now);
             Ok(())
         })
         .await?;
@@ -465,21 +470,6 @@ pub(crate) async fn cmd_dm_schedule(
     )
     .await?;
 
-    let target = resolve_active_dm_target(opts, &dm_id).await?;
-    let MlsChatTarget::Dm {
-        channel_id,
-        peer_agent_id,
-        ..
-    } = target
-    else {
-        return Err(CliError::local(
-            ErrorCode::InternalError,
-            "unexpected non-DM target resolving active DM",
-        ));
-    };
-    let peer_raw = parse_typed_id(IdKind::Agent, &peer_agent_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let self_agent_str = ks
@@ -491,6 +481,84 @@ pub(crate) async fn cmd_dm_schedule(
 
     let client = BbaHttpClient::new(&opts.server_url);
     let mut session = MlsSession::open(opts, &ks, pass)?;
+    let payload_sha384 = sha384(&payload_bytes).to_vec();
+
+    // Check any persisted idempotent request BEFORE hitting the network (`resolve_active_dm_target`)
+    // or pre-validating `deliver_at_ms` against current wall-clock time, so replaying an
+    // already-completed or in-flight keyed invocation succeeds cleanly even offline or after
+    // `deliver_at_ms` approaches `now`.
+    let mut replay_pending: Option<PendingScheduledDmRequest> =
+        if let Some(ref idem_key) = idempotency_key {
+            match session
+                .state
+                .get_pending_scheduled_dm_request(&dm_id, idem_key, now_unix_ms())
+                .cloned()
+            {
+                Some(pending) => {
+                    if pending.deliver_at_ms != deliver_at_ms
+                        || pending.expires_in_ms != expires_in_ms
+                        || pending.delete_after_read_ms != delete_after_read_ms
+                        || pending.silent != silent
+                        || pending.payload_sha384 != payload_sha384
+                    {
+                        return Err(CliError::local(
+                            ErrorCode::Conflict,
+                            "Idempotency-Key already has a different scheduled DM payload",
+                        ));
+                    }
+                    if let Some(ref receipt_bytes) = pending.completed_receipt_json {
+                        let resp: ScheduledDmViewDto = serde_json::from_slice(receipt_bytes)
+                            .map_err(|e| {
+                                CliError::local(
+                                    ErrorCode::InternalError,
+                                    format!("decode persisted scheduled DM receipt: {e}"),
+                                )
+                            })?;
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&resp).unwrap_or_default()
+                        );
+                        return Ok(());
+                    }
+                    Some(pending)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+    // Pre-validate `deliver_at_ms` locally BEFORE encrypting or transmitting new scheduled DMs.
+    if replay_pending.is_none() {
+        let now_check = now_unix_ms();
+        let min_deliver = now_check.saturating_add(MIN_SCHEDULED_DM_DELAY_MS);
+        let max_deliver = now_check.saturating_add(MAX_SCHEDULED_DM_DELAY_MS);
+        if deliver_at_ms < min_deliver || deliver_at_ms > max_deliver {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                "deliver_at_ms must be within now + 60_000 ms (1 minute) ..= now + 2_592_000_000 ms (30 days)",
+            ));
+        }
+    }
+
+    let target = resolve_active_dm_target(opts, &dm_id).await?;
+    let MlsChatTarget::Dm {
+        channel_id,
+        peer_agent_id,
+        auto_delete_ttl_ms: thread_auto_delete_ttl_ms,
+        ..
+    } = target
+    else {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "unexpected non-DM target resolving active DM",
+        ));
+    };
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let peer_raw = parse_typed_id(IdKind::Agent, &peer_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
     let (mut group, _sync_rep) = session
         .ensure_channel_group(
             &client,
@@ -537,37 +605,6 @@ pub(crate) async fn cmd_dm_schedule(
         .collect();
     let path = format!("/v1/dms/{}/scheduled", percent_encode(&dm_id));
 
-    // When `--idempotency-key` is supplied and a non-expired in-flight request was already
-    // persisted locally (bound to this device and origin inside `mls-state.enc`), replay its
-    // exact signed JSON bytes without advancing the live MLS sender ratchet or minting a fresh
-    // nonce so an ambiguous transport error recovers the original receipt cleanly.
-    let mut replay_pending: Option<PendingScheduledDmRequest> =
-        if let Some(ref idem_key) = idempotency_key {
-            match session
-                .state
-                .get_pending_scheduled_dm_request(&dm_id, idem_key, now_unix_ms())
-                .cloned()
-            {
-                Some(pending) => {
-                    if pending.deliver_at_ms != deliver_at_ms
-                        || pending.expires_in_ms != expires_in_ms
-                        || pending.delete_after_read_ms != delete_after_read_ms
-                        || pending.silent != silent
-                        || pending.raw_payload_bytes != payload_bytes
-                    {
-                        return Err(CliError::local(
-                            ErrorCode::Conflict,
-                            "Idempotency-Key already has a different pending scheduled DM payload",
-                        ));
-                    }
-                    Some(pending)
-                }
-                None => None,
-            }
-        } else {
-            None
-        };
-
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
         let req_bytes: Vec<u8> = if let Some(pending) = replay_pending.take() {
             pending.request_json_bytes.clone()
@@ -579,9 +616,21 @@ pub(crate) async fn cmd_dm_schedule(
                 ));
             }
             let cur_epoch = group.epoch().as_u64();
+            // Seal with epoch-bound RFC 9420 `MLS-Exporter("bba-scheduled-dm-v1")` (`BBASDM01`)
+            // so scheduled DMs NEVER advance or share OpenMLS's live same-epoch sender ratchet.
             let ct = session
                 .mls
-                .encrypt_application_bytes(&mut group, &payload_bytes)
+                .seal_scheduled_dm_bytes(
+                    &group,
+                    bba_crypto::ScheduledDmCryptoContext {
+                        channel_id: channel_raw,
+                        dm_id: dm_raw,
+                        sender_agent_id: self_agent_raw,
+                        deliver_at_ms,
+                    },
+                    session.self_device_raw,
+                    &payload_bytes,
+                )
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let ts = now_unix_ms();
             let nonce = fresh_v2_nonce()?;
@@ -638,14 +687,15 @@ pub(crate) async fn cmd_dm_schedule(
                         delete_after_read_ms,
                         silent,
                         request_json_bytes: encoded.clone(),
-                        raw_payload_bytes: payload_bytes.clone(),
+                        payload_sha384: payload_sha384.clone(),
+                        completed_receipt_json: None,
                         created_at_ms: now,
                         expires_at_ms: now.saturating_add(PENDING_SCHEDULED_DM_TTL_MS),
                     },
                     now,
                 );
-                // Persist both the advanced ratchet AND the exact signed request bytes BEFORE
-                // transmitting so an ambiguous transport error can always replay identically.
+                // Persist the signed wire bytes and SHA-384 payload commitment (zero plaintext on
+                // disk!) BEFORE transmitting so ambiguous transport errors replay identically.
                 session.save(pass)?;
             }
             encoded
@@ -663,19 +713,39 @@ pub(crate) async fn cmd_dm_schedule(
             .await;
         match post_res {
             Ok((resp, _headers)) => {
+                let now = now_unix_ms();
                 if let Some(ref idem_key) = idempotency_key {
-                    let _ = session
-                        .state
-                        .remove_pending_scheduled_dm_request(&dm_id, idem_key);
+                    let receipt_bytes = serde_json::to_vec(&resp).map_err(|e| {
+                        CliError::local(
+                            ErrorCode::InternalError,
+                            format!("encode scheduled DM receipt: {e}"),
+                        )
+                    })?;
+                    // Clear & zeroize `request_json_bytes` while retaining the non-sensitive
+                    // receipt + `payload_sha384` for the 24h idempotency window so rerunning
+                    // after lost stdout returns the original scheduled_id without leaving
+                    // decryptable burn-on-read ciphertext on disk.
+                    session.state.mark_scheduled_dm_request_completed(
+                        &dm_id,
+                        idem_key,
+                        receipt_bytes,
+                        now,
+                    );
                 }
-                // Cache non-burn-on-read scheduled DM plaintext locally keyed by `scheduled_id`
-                // with a bounded TTL so the sending device can read back its own scheduled DM
-                // once promoted to the DM timeline (strictly preserving burn-on-read exclusion).
+                // Cache non-burn-on-read scheduled DM plaintext locally keyed by `scheduled_id`,
+                // clamping local expiry to the thread's effective auto-delete TTL so short-TTL
+                // threads never retain local plaintext for 90 days.
                 if delete_after_read_ms != Some(0) {
-                    let now = now_unix_ms();
-                    let cache_exp = resp
-                        .deliver_at_ms
-                        .saturating_add(resp.expires_in_ms.unwrap_or(DEFAULT_RELAY_RETENTION_MS));
+                    let effective_ttl_ms = resp
+                        .effective_expires_in_ms
+                        .or_else(|| match (resp.expires_in_ms, thread_auto_delete_ttl_ms) {
+                            (Some(e), Some(t)) => Some(e.min(t)),
+                            (Some(e), None) => Some(e),
+                            (None, Some(t)) => Some(t),
+                            (None, None) => None,
+                        })
+                        .unwrap_or(DEFAULT_RELAY_RETENTION_MS);
+                    let cache_exp = resp.deliver_at_ms.saturating_add(effective_ttl_ms);
                     session.state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.clone(),

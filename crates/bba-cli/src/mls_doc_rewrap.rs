@@ -212,7 +212,26 @@ impl MlsSession {
                         && cached.policy_version == pol.policy_version
                         && cached.mls_epoch == pol.mls_epoch
                     {
-                        // Strictly verified exact version+epoch match in local cache — never stale!
+                        // Strictly verified exact version+epoch match in local cache — still
+                        // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                        let pol_src = living_doc_policy_post_decrypt_source(
+                            channel_id,
+                            &doc_name,
+                            pol.policy_version,
+                        );
+                        if let Err(err) = screen_cached_rewrap_post_decrypt(
+                            post_decrypt_cfg.as_ref(),
+                            &pol_src,
+                            &cached.body_markdown,
+                            &format!("cached policy on `{doc_name}` pv{}", pol.policy_version),
+                        )
+                        .await
+                        {
+                            if cache_updated {
+                                let _ = self.save(passphrase);
+                            }
+                            return Err(err);
+                        }
                         planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
                     }
                 }
@@ -390,7 +409,23 @@ impl MlsSession {
                                     .get_doc_snapshot(channel_id, &doc_name, doc.version)
                             && cached.mls_epoch == doc.mls_epoch
                         {
-                            // Strictly verified exact version+epoch match in local cache — never stale!
+                            // Strictly verified exact version+epoch match in local cache — still
+                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                            let doc_src =
+                                living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
+                            if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                post_decrypt_cfg.as_ref(),
+                                &doc_src,
+                                &cached.body_markdown,
+                                &format!("cached doc `{doc_name}` v{}", doc.version),
+                            )
+                            .await
+                            {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(err);
+                            }
                             planned_doc =
                                 Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
                         }
@@ -622,6 +657,7 @@ impl MlsSession {
             return Ok(Vec::new());
         };
         let cur_epoch = group.epoch().as_u64();
+        let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let doc_names = self.state.cached_doc_names_for_channel(channel_id);
         let mut plan = Vec::new();
         for doc_name in doc_names {
@@ -677,11 +713,27 @@ impl MlsSession {
                     .unwrap_or(live_pol_ver);
                 planned_doc = Some((live_doc.version, pol_v, cached_doc.body_markdown.clone()));
             }
-            if let Some((_, ref pol_plain)) = planned_pol {
+            if let Some((pol_ver, ref pol_plain)) = planned_pol {
+                let pol_src = living_doc_policy_post_decrypt_source(channel_id, &doc_name, pol_ver);
+                screen_cached_rewrap_post_decrypt(
+                    post_decrypt_cfg.as_ref(),
+                    &pol_src,
+                    pol_plain,
+                    &format!("cached policy on `{doc_name}` pv{pol_ver}"),
+                )
+                .await?;
                 screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
                     .await?;
             }
-            if let Some((_, _, ref doc_plain)) = planned_doc {
+            if let Some((doc_ver, _, ref doc_plain)) = planned_doc {
+                let doc_src = living_doc_post_decrypt_source(channel_id, &doc_name, doc_ver);
+                screen_cached_rewrap_post_decrypt(
+                    post_decrypt_cfg.as_ref(),
+                    &doc_src,
+                    doc_plain,
+                    &format!("cached doc `{doc_name}` v{doc_ver}"),
+                )
+                .await?;
                 screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await?;
             }
             if planned_pol.is_some() || planned_doc.is_some() {
@@ -723,6 +775,40 @@ pub(crate) fn living_doc_policy_post_decrypt_source(
     policy_version: u64,
 ) -> String {
     format!("{channel_id}/{doc_name}:policy:v{policy_version}")
+}
+
+/// Re-evaluate the current pure-text, local prompt-injection, and owner `[post_decrypt]`
+/// quarantine policy on cached Living Doc head or policy plaintext before republishing it to new
+/// members during an automatic or retried epoch re-wrap.
+async fn screen_cached_rewrap_post_decrypt(
+    post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    source: &str,
+    cached_markdown: &str,
+    label: &str,
+) -> Result<(), CliError> {
+    let clean = sanitize_pure_text(cached_markdown).map_err(|e| {
+        CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("{label} failed pure-text check before re-wrap: {e}"),
+        )
+    })?;
+    let pi = scan_local_prompt_injection(&clean);
+    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+        post_decrypt_cfg,
+        source,
+        LIVING_DOC_HOOK_LANE,
+        source,
+        &clean,
+        &pi,
+    )
+    .await?;
+    if pd.quarantined {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("post_decrypt hook quarantined {label}; refusing to re-wrap"),
+        ));
+    }
+    Ok(())
 }
 
 /// Shared `[pre_send]` hook invocation for `doc put` (both direct writes and epoch re-wraps).

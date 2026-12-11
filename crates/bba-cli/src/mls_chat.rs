@@ -18,12 +18,13 @@ use crate::mls_payload_codec::{
     RenderedMlsPayload, mls_payload_pre_send_hook_fields, prepare_outbound_mls_message,
     prepare_outbound_mls_reaction, render_inbound_mls_payload,
 };
-use crate::mls_state::CachedMlsMessage;
+use crate::mls_state::{CachedMlsMessage, PersistedMlsGroupState};
 use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms};
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
-    ChannelMsgTopicV2SignInput, canonical_channel_msg_topic_v2_bytes,
-    canonical_channel_msg_v2_bytes,
+    ChannelMsgTopicV2SignInput, DmScheduleV2SignInput, PersistedMlsClientSnapshot,
+    PersistedMlsGroupSnapshot, SCHEDULED_DM_EXPORTER_MAGIC, canonical_channel_msg_topic_v2_bytes,
+    canonical_channel_msg_v2_bytes, canonical_dm_schedule_v2_bytes,
 };
 use bba_proto::{
     CipherSuiteId, DecodedMlsAppPayload, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
@@ -48,6 +49,7 @@ pub(crate) enum MlsChatTarget {
         dm_id: String,
         channel_id: String,
         peer_agent_id: String,
+        auto_delete_ttl_ms: Option<u64>,
     },
     Channel {
         channel_id: String,
@@ -55,6 +57,13 @@ pub(crate) enum MlsChatTarget {
 }
 
 impl MlsChatTarget {
+    fn dm_id(&self) -> Option<&str> {
+        match self {
+            Self::Dm { dm_id, .. } => Some(dm_id.as_str()),
+            Self::Channel { .. } => None,
+        }
+    }
+
     fn channel_id(&self) -> &str {
         match self {
             Self::Dm { channel_id, .. } | Self::Channel { channel_id } => channel_id,
@@ -645,6 +654,39 @@ pub(crate) async fn run_mls_read(
     }
 
     let topic_filtered = args.topic.is_some();
+    let dm_id_raw = target
+        .dm_id()
+        .and_then(|s| parse_typed_id(IdKind::Dm, s).ok());
+    let channel_id_raw = parse_typed_id(IdKind::Channel, channel_id).ok();
+
+    // Prefetch Root-verified device signing pubkeys for any `BBASDM01` scheduled DM envelopes on
+    // this page so `open_scheduled_dm_bytes` can verify compact v2 MLS leaf bindings and outer
+    // `bba-dm-schedule-v2` ML-DSA-87 signatures without performing I/O inside `drain_epoch`.
+    for (idx, msg) in wire_msgs.iter().enumerate() {
+        if decrypted_by_idx[idx].is_some() {
+            continue;
+        }
+        if let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64)
+            && ct_bytes.len() >= bba_crypto::MIN_SCHEDULED_DM_EXPORTER_BYTES
+            && ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC)
+            && let Ok(sender_aid) = parse_typed_id(IdKind::Agent, &msg.sender_agent_id)
+        {
+            let sender_did = u64::from_be_bytes([
+                ct_bytes[8],
+                ct_bytes[9],
+                ct_bytes[10],
+                ct_bytes[11],
+                ct_bytes[12],
+                ct_bytes[13],
+                ct_bytes[14],
+                ct_bytes[15],
+            ]);
+            let _ = session
+                .resolve_device_pubkey(&client, &mut ks, opts, pass, sender_aid, sender_did)
+                .await;
+        }
+    }
+    let device_keys_snap = session.device_keys_snapshot();
 
     let drain_epoch = |mls: &bba_crypto::MlsAgentClient,
                        state: &mut crate::mls_state::LocalMlsStateV1,
@@ -659,7 +701,69 @@ pub(crate) async fn run_mls_read(
             let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
                 continue;
             };
-            if let Ok(dec) = mls.decrypt_application_with_sender_bytes(grp, &ct_bytes) {
+            let decrypted = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC) {
+                let (
+                    Some(dm_raw),
+                    Some(chn_raw),
+                    Some(deliver_at_ms),
+                    Some(signed_at_ms),
+                    Some(nonce_b64),
+                ) = (
+                    dm_id_raw,
+                    channel_id_raw,
+                    msg.deliver_at_ms,
+                    msg.signed_at_ms,
+                    msg.client_nonce_b64.as_deref(),
+                )
+                else {
+                    continue;
+                };
+                if msg.signing_domain.as_deref() != Some("bba-dm-schedule-v2") {
+                    continue;
+                }
+                let Ok(sender_aid) = parse_typed_id(IdKind::Agent, &msg.sender_agent_id) else {
+                    continue;
+                };
+                let Ok(nonce_vec) = b64_decode(nonce_b64) else {
+                    continue;
+                };
+                let Ok(nonce_arr) = <[u8; 16]>::try_from(nonce_vec) else {
+                    continue;
+                };
+                let Ok(outer_sig) = b64_decode(&msg.author_signature_b64) else {
+                    continue;
+                };
+                let sign_bytes = canonical_dm_schedule_v2_bytes(&DmScheduleV2SignInput {
+                    suite: CipherSuiteId::MlDsa87,
+                    agent_id: sender_aid,
+                    dm_id: dm_raw,
+                    mls_epoch: msg.mls_epoch,
+                    msg_suite: msg.cipher_suite,
+                    ciphertext: &ct_bytes,
+                    silent: msg.silent,
+                    expires_in_ms: msg.expires_in_ms,
+                    delete_after_read_ms: msg.delete_after_read_ms,
+                    deliver_at_ms,
+                    signed_at_ms,
+                    client_nonce: &nonce_arr,
+                });
+                mls.open_scheduled_dm_bytes(
+                    grp,
+                    bba_crypto::ScheduledDmCryptoContext {
+                        channel_id: chn_raw,
+                        dm_id: dm_raw,
+                        sender_agent_id: sender_aid,
+                        deliver_at_ms,
+                    },
+                    &ct_bytes,
+                    &sign_bytes,
+                    &outer_sig,
+                    |aid, did| device_keys_snap.get(&(aid, did)).cloned(),
+                )
+            } else {
+                mls.decrypt_application_with_sender_bytes(grp, &ct_bytes)
+            };
+            if let Ok(dec) = decrypted {
                 *mutated = true;
                 let mut verified_sender_dev = None;
                 let mut sender_mismatch = false;
@@ -694,63 +798,138 @@ pub(crate) async fn run_mls_read(
         }
     };
 
-    let local_epoch_before_sync = if let Some(mut local_group) =
-        session.load_channel_group(channel_id)?
-    {
-        let ep = local_group.epoch().as_u64();
-        if topic_filtered {
-            // On a `--topic`-filtered read, `wire_msgs` is a subset of same-epoch channel
-            // traffic. Decrypt strictly against an in-memory scratch clone of `session.mls` so
-            // the live shared receive ratchet is NEVER advanced past unread sibling-topic
-            // generations (which OpenMLS's 5-generation out-of-order window would permanently
-            // discard) while still caching non-burn-on-read plaintexts for this topic!
-            let has_uncached_at_epoch = wire_msgs
-                .iter()
-                .enumerate()
-                .any(|(i, m)| decrypted_by_idx[i].is_none() && m.mls_epoch == ep);
-            if has_uncached_at_epoch && let Some(gid) = session.channel_group_ids.get(channel_id) {
-                let dev_signer = ks.device_signer().map_err(keystore_err)?;
-                let snap = session
-                    .mls
-                    .export_snapshot()
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                let scratch_mls = bba_crypto::MlsAgentClient::from_bound_snapshot(
-                    session.self_agent_raw,
-                    session.self_device_raw,
-                    &dev_signer,
-                    &snap,
-                )
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                if let Some(mut scratch_group) = scratch_mls
-                    .load_group(gid)
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+    let local_epoch_before_sync =
+        if let Some(mut local_group) = session.load_channel_group(channel_id)? {
+            let ep = local_group.epoch().as_u64();
+            if let Some(ref topic_slug) = args.topic {
+                // On a `--topic`-filtered read, `wire_msgs` is a subset of same-epoch channel
+                // traffic. Decrypt against a bounded, advancing per-topic receive-ratchet snapshot
+                // persisted in `session.state.topic_receive_snapshots` (pruned & zeroized on every
+                // epoch advance) so:
+                // 1. The live shared receive ratchet is NEVER advanced past unread sibling-topic
+                //    generations (preserving OpenMLS's 5-generation out-of-order window for siblings).
+                // 2. A device regularly reading only one topic in a busy stable epoch advances its
+                //    per-topic receive ratchet monotonically past OpenMLS's 1,000-generation forward
+                //    distance instead of stalling with `TooDistantInTheFuture`.
+                let has_uncached_at_epoch = wire_msgs
+                    .iter()
+                    .enumerate()
+                    .any(|(i, m)| decrypted_by_idx[i].is_none() && m.mls_epoch == ep);
+                if has_uncached_at_epoch
+                    && let Some(gid) = session.channel_group_ids.get(channel_id).cloned()
                 {
-                    let mut scratch_decrypted = false;
-                    drain_epoch(
-                        &scratch_mls,
-                        &mut session.state,
-                        &mut scratch_group,
-                        &mut decrypted_by_idx,
-                        &mut scratch_decrypted,
-                    );
-                    if scratch_decrypted {
+                    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+                    let live_snap = session
+                        .mls
+                        .export_snapshot()
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    let had_persisted_topic = session
+                        .state
+                        .get_topic_receive_state(channel_id, topic_slug, ep)
+                        .is_some();
+                    let topic_snap = if let Some(saved) = session
+                        .state
+                        .get_topic_receive_state(channel_id, topic_slug, ep)
+                    {
+                        PersistedMlsClientSnapshot {
+                            sig_keys_bytes: live_snap.sig_keys_bytes.clone(),
+                            credential_identity_bytes: live_snap.credential_identity_bytes.clone(),
+                            default_storage_entries: live_snap.default_storage_entries.clone(),
+                            groups: vec![PersistedMlsGroupSnapshot {
+                                group_id: saved.group.group_id.clone(),
+                                entries: saved.group.entries.clone(),
+                            }],
+                            welcome_receipts: Vec::new(),
+                        }
+                    } else {
+                        live_snap.clone()
+                    };
+                    let topic_mls = bba_crypto::MlsAgentClient::from_bound_snapshot(
+                        session.self_agent_raw,
+                        session.self_device_raw,
+                        &dev_signer,
+                        &topic_snap,
+                    )
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    let mut active_topic_mls = topic_mls;
+                    let mut topic_decrypted = false;
+                    if let Some(mut topic_group) = active_topic_mls
+                        .load_group(&gid)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+                    {
+                        drain_epoch(
+                            &active_topic_mls,
+                            &mut session.state,
+                            &mut topic_group,
+                            &mut decrypted_by_idx,
+                            &mut topic_decrypted,
+                        );
+                    }
+                    // If a persisted topic snapshot fell behind the channel's live group (e.g., an
+                    // unfiltered read ran after an earlier topic read), retry remaining uncached rows
+                    // from a fresh clone of the live group and adopt it if it makes forward progress.
+                    let still_uncached_at_epoch = wire_msgs
+                        .iter()
+                        .enumerate()
+                        .any(|(i, m)| decrypted_by_idx[i].is_none() && m.mls_epoch == ep);
+                    if had_persisted_topic && still_uncached_at_epoch {
+                        let live_clone_mls = bba_crypto::MlsAgentClient::from_bound_snapshot(
+                            session.self_agent_raw,
+                            session.self_device_raw,
+                            &dev_signer,
+                            &live_snap,
+                        )
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                        let mut live_clone_decrypted = false;
+                        if let Some(mut live_clone_group) = live_clone_mls
+                            .load_group(&gid)
+                            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+                        {
+                            drain_epoch(
+                                &live_clone_mls,
+                                &mut session.state,
+                                &mut live_clone_group,
+                                &mut decrypted_by_idx,
+                                &mut live_clone_decrypted,
+                            );
+                        }
+                        if live_clone_decrypted {
+                            active_topic_mls = live_clone_mls;
+                            topic_decrypted = true;
+                        }
+                    }
+                    if topic_decrypted {
+                        if let Ok(mut updated_snap) = active_topic_mls.export_snapshot()
+                            && let Some(updated_grp) =
+                                updated_snap.groups.iter_mut().find(|g| g.group_id == gid)
+                        {
+                            session.state.put_topic_receive_state(
+                                channel_id,
+                                topic_slug,
+                                ep,
+                                PersistedMlsGroupState {
+                                    group_id: std::mem::take(&mut updated_grp.group_id),
+                                    entries: std::mem::take(&mut updated_grp.entries),
+                                },
+                                now,
+                            );
+                        }
                         state_mutated = true;
                     }
                 }
+            } else {
+                drain_epoch(
+                    &session.mls,
+                    &mut session.state,
+                    &mut local_group,
+                    &mut decrypted_by_idx,
+                    &mut state_mutated,
+                );
             }
+            ep
         } else {
-            drain_epoch(
-                &session.mls,
-                &mut session.state,
-                &mut local_group,
-                &mut decrypted_by_idx,
-                &mut state_mutated,
-            );
-        }
-        ep
-    } else {
-        0
-    };
+            0
+        };
 
     // Multi-page and topic-filtered epoch-draining guard (preserving `max_past_epochs(0)` forward
     // secrecy):
@@ -1088,10 +1267,12 @@ pub(crate) async fn run_mls_read(
                 obj.insert("decrypt_status".into(), json!(status));
                 if status == "deferred_sync_error"
                     || status == "deferred_topic_filtered_epoch_advance"
+                    || status == "decryption_failed"
+                    || entry.wire.delete_after_read_ms.is_some()
                 {
-                    // Preserve raw wire envelope so consumed disappearing/burn-on-read ciphertexts
-                    // remain recoverable after a post-read `/mls/commits` failure or deferred
-                    // topic-filtered epoch advance.
+                    // Preserve the complete recoverable wire envelope whenever decryption failed
+                    // or was deferred (critical for burn-on-read / disappearing deliveries already
+                    // marked read on the server).
                     obj.insert("ciphertext_b64".into(), json!(entry.wire.ciphertext_b64));
                     obj.insert(
                         "author_signature_b64".into(),
@@ -1099,6 +1280,21 @@ pub(crate) async fn run_mls_read(
                     );
                     if let Some(dar) = entry.wire.delete_after_read_ms {
                         obj.insert("delete_after_read_ms".into(), json!(dar));
+                    }
+                    if let Some(ref sd) = entry.wire.signing_domain {
+                        obj.insert("signing_domain".into(), json!(sd));
+                    }
+                    if let Some(ref sid) = entry.wire.scheduled_id {
+                        obj.insert("scheduled_id".into(), json!(sid));
+                    }
+                    if let Some(deliver_at) = entry.wire.deliver_at_ms {
+                        obj.insert("deliver_at_ms".into(), json!(deliver_at));
+                    }
+                    if let Some(signed_at) = entry.wire.signed_at_ms {
+                        obj.insert("signed_at_ms".into(), json!(signed_at));
+                    }
+                    if let Some(ref nonce_b64) = entry.wire.client_nonce_b64 {
+                        obj.insert("client_nonce_b64".into(), json!(nonce_b64));
                     }
                 }
             }

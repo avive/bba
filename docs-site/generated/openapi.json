@@ -9628,6 +9628,15 @@
           "dm_id": {
             "type": "string"
           },
+          "effective_expires_in_ms": {
+            "description": "Authoritative effective wall-clock TTL in ms applied when the scheduled DM promotes\n(`min(expires_in_ms, thread_auto_delete_ttl_ms)` or the thread's auto-delete TTL / 90-day\ndefault when `expires_in_ms` is omitted), so senders can clamp local readback caches.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "expires_in_ms": {
             "format": "uint64",
             "minimum": 0,

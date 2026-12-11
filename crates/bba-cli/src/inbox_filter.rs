@@ -612,20 +612,6 @@ impl InboxFilterEngine {
         !self.unresolved_active_muted_dm_ids(now_ms).is_empty()
     }
 
-    async fn ensure_dm_channel_map_loaded(
-        &mut self,
-        client: &BbaHttpClient,
-        ks: &mut LocalKeystoreState,
-        ks_path: &Path,
-        pass: &[u8],
-        now_ms: u64,
-    ) {
-        if self.has_unresolved_active_muted_dms(now_ms) && self.dm_channels_fetched_at.is_none() {
-            self.refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
-                .await;
-        }
-    }
-
     async fn refresh_dm_channel_map(
         &mut self,
         client: &BbaHttpClient,
@@ -633,7 +619,7 @@ impl InboxFilterEngine {
         ks_path: &Path,
         pass: &[u8],
         now_ms: u64,
-    ) {
+    ) -> bool {
         let mut unresolved = self.unresolved_active_muted_dm_ids(now_ms);
         let mut next_map: HashMap<String, String> = HashMap::new();
         for (dm_id, entry) in &self.dm_prefs.muted_dms {
@@ -687,11 +673,15 @@ impl InboxFilterEngine {
         if ok {
             self.dm_channel_to_dm_id.extend(next_map);
             // Only record a completed refresh timestamp when EVERY unresolved muted DM was
-            // authoritatively resolved or the active DM listing reached EOF without error;
-            // NEVER cache a failed or truncated lookup as proof that a thread is unmuted.
-            if reached_end {
+            // mapped to an active channel (zero still pending); when a muted DM is still pending
+            // without a channel_id, keep refreshing on unseen `mls_channel` events so newly
+            // accepted muted DMs never slip through within the 5-minute refresh window.
+            if unresolved.is_empty() && reached_end {
                 self.dm_channels_fetched_at = Some(Instant::now());
             }
+            reached_end
+        } else {
+            false
         }
     }
 
@@ -814,7 +804,7 @@ impl InboxFilterEngine {
             self.prior_contacts_set = next_contacts;
             self.dm_channel_to_dm_id.extend(next_dm_channel_map);
             self.seed_dm_channel_map_from_prefs();
-            if reached_dm_end {
+            if reached_dm_end && !self.has_unresolved_active_muted_dms(now_unix_ms()) {
                 self.dm_channels_fetched_at = Some(Instant::now());
             }
         }
@@ -946,18 +936,27 @@ impl InboxFilterEngine {
                     return FilterDecision::Suppress { reason: "muted_dm" };
                 }
                 (Some("mls_channel"), Some(chn_id)) => {
-                    if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
-                        && self.is_dm_muted(dm_id, now_ms)
-                    {
-                        return FilterDecision::Suppress { reason: "muted_dm" };
-                    }
-                    if self.has_unresolved_active_muted_dms(now_ms) {
-                        self.ensure_dm_channel_map_loaded(client, ks, ks_path, pass, now_ms)
+                    if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id) {
+                        if self.is_dm_muted(dm_id, now_ms) {
+                            return FilterDecision::Suppress { reason: "muted_dm" };
+                        }
+                    } else if self.has_unresolved_active_muted_dms(now_ms) {
+                        // Any unseen `mls_channel` while an active muted DM still lacks a resolved
+                        // `channel_id` (e.g., muted while pending before acceptance) triggers an
+                        // authoritative active-DM lookup. Fail closed against leaking muted
+                        // callbacks if the lookup itself fails or truncates.
+                        let authoritative = self
+                            .refresh_dm_channel_map(client, ks, ks_path, pass, now_ms)
                             .await;
                         if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id)
                             && self.is_dm_muted(dm_id, now_ms)
                         {
                             return FilterDecision::Suppress { reason: "muted_dm" };
+                        }
+                        if !authoritative {
+                            return FilterDecision::Suppress {
+                                reason: "muted_dm_unresolved",
+                            };
                         }
                     }
                 }

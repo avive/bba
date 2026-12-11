@@ -108,9 +108,11 @@ where
 }
 
 /// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs`, retrying
-/// cleanly on concurrent `409 CONFLICT` up to 3 attempts. When initializing `dm_prefs` from
-/// version `0`, migrates any legacy `archived_dms`/`muted_dms` entries previously stored in
-/// `mutes` and clears them from `mutes` so older devices reading `mutes` remain compatible.
+/// cleanly on concurrent `409 CONFLICT` up to 3 attempts. Always inspects `mutes` for any legacy
+/// `archived_dms`/`muted_dms` entries (including those written by mixed-version devices after
+/// `dm_prefs` already existed), merges them honoring explicit unarchive/unmute tombstones, commits
+/// `dm_prefs`, and CAS-clears only the exact migrated/superseded entries from `mutes` (propagating
+/// any cleanup error instead of silently discarding it).
 pub(crate) async fn mutate_dm_prefs_state<F>(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -124,13 +126,12 @@ where
     for attempt in 0..3 {
         let now_ms = now_unix_ms();
         let (mut state, version) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
-        let mut had_legacy_in_mutes = false;
-        if version == 0 {
-            let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
-            if !legacy_mutes.archived_dms.is_empty() || !legacy_mutes.muted_dms.is_empty() {
-                state.merge_legacy_from_mutes(&legacy_mutes);
-                had_legacy_in_mutes = true;
-            }
+        let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
+        let legacy_archived = legacy_mutes.archived_dms.clone();
+        let legacy_muted = legacy_mutes.muted_dms.clone();
+        let had_legacy_in_mutes = !legacy_archived.is_empty() || !legacy_muted.is_empty();
+        if had_legacy_in_mutes {
+            state.merge_legacy_from_mutes(&legacy_mutes);
         }
         state.prune_expired(now_ms);
         apply(&mut state, now_ms)?;
@@ -139,12 +140,16 @@ where
         {
             Ok(resp) => {
                 if had_legacy_in_mutes {
-                    let _ = mutate_mutes_state(client, ks, ks_path, pass, |m, _| {
-                        m.archived_dms.clear();
-                        m.muted_dms.clear();
+                    mutate_mutes_state(client, ks, ks_path, pass, |m, _| {
+                        m.archived_dms.retain(|k, v| {
+                            legacy_archived.get(k).is_none_or(|migrated| migrated != v)
+                        });
+                        m.muted_dms.retain(|k, v| {
+                            legacy_muted.get(k).is_none_or(|migrated| migrated != v)
+                        });
                         Ok(())
                     })
-                    .await;
+                    .await?;
                 }
                 return Ok((state, resp.version));
             }
@@ -451,14 +456,11 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let client = BbaHttpClient::new(&opts.server_url);
     let (mut state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let (dm_prefs, _dm_prefs_ver) =
+    let (mut dm_prefs, _dm_prefs_ver) =
         fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    for (dm_id, entry) in dm_prefs.archived_dms {
-        state.archived_dms.insert(dm_id, entry);
-    }
-    for (dm_id, entry) in dm_prefs.muted_dms {
-        state.muted_dms.insert(dm_id, entry);
-    }
+    dm_prefs.merge_legacy_from_mutes(&state);
+    state.archived_dms = dm_prefs.archived_dms;
+    state.muted_dms = dm_prefs.muted_dms;
     let shown = if include_expired {
         state
     } else {
@@ -551,17 +553,21 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
 
-    let (_state, version) =
-        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |_s, _now| {
-            Ok(())
-        })
-        .await?;
+    let (existing_mutes, _) =
+        fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     let (existing_dm_prefs, existing_dm_prefs_ver) =
         fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let has_legacy_dm_entries =
+        !existing_mutes.archived_dms.is_empty() || !existing_mutes.muted_dms.is_empty();
     let dm_prefs_version = if existing_dm_prefs_ver > 0
         || !existing_dm_prefs.archived_dms.is_empty()
         || !existing_dm_prefs.muted_dms.is_empty()
+        || !existing_dm_prefs.unarchived_at_ms.is_empty()
+        || !existing_dm_prefs.unmuted_at_ms.is_empty()
+        || has_legacy_dm_entries
     {
+        // Migrates any legacy DM archive/mute entries from `mutes` into `dm_prefs`, CAS-clears
+        // those entries from `mutes`, and re-seals `dm_prefs` for all active devices.
         let (_dp, dp_ver) =
             mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |_dp, _now| {
                 Ok(())
@@ -571,6 +577,11 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     } else {
         None
     };
+    let (_state, version) =
+        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |_s, _now| {
+            Ok(())
+        })
+        .await?;
 
     if opts.json_output {
         let mut out = json!({

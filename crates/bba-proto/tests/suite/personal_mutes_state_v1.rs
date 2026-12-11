@@ -258,6 +258,13 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
 
     // Legacy `PersonalMutesStateV1` DM prefs still deserialize and merge cleanly.
     let mut legacy_mutes_with_dm = PersonalMutesStateV1::default();
+    legacy_mutes_with_dm.archived_dms.insert(
+        dm_1.clone(),
+        DmArchiveEntry {
+            archived_at_ms: 1_200,
+            unarchive_on_new_message: true,
+        },
+    );
     legacy_mutes_with_dm.muted_dms.insert(
         dm_2.clone(),
         DmMuteEntry {
@@ -271,5 +278,61 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         .expect("legacy mutes with dm prefs valid");
     let mut merged = PersonalDmPrefsStateV1::default();
     merged.merge_legacy_from_mutes(&legacy_mutes_with_dm);
+    assert!(merged.archived_dms.contains_key(&dm_1));
     assert!(merged.muted_dms.contains_key(&dm_2));
+
+    // Explicit unarchive / unmute tombstones win over stale legacy entries (`removed_at >= ts`),
+    // while strictly newer legacy entries (`ts > removed_at`) take effect cleanly.
+    merged.record_unarchived(&dm_1, 1_200);
+    merged.record_unmuted(&dm_2, 1_500);
+    merged.validate().expect("dm prefs with tombstones valid");
+    let tomb_json = serde_json::to_string(&merged).expect("serialize tombstones");
+    assert!(tomb_json.contains("unarchived_at_ms"));
+    assert!(tomb_json.contains("unmuted_at_ms"));
+    let tomb_decoded: PersonalDmPrefsStateV1 =
+        serde_json::from_str(&tomb_json).expect("decode tombstones");
+    assert_eq!(tomb_decoded, merged);
+
+    merged.merge_legacy_from_mutes(&legacy_mutes_with_dm);
+    assert!(
+        !merged.archived_dms.contains_key(&dm_1),
+        "equal-timestamp unarchive tombstone must suppress stale legacy archive entry"
+    );
+    assert!(
+        !merged.muted_dms.contains_key(&dm_2),
+        "newer unmute tombstone must suppress stale legacy mute entry"
+    );
+
+    legacy_mutes_with_dm
+        .muted_dms
+        .get_mut(&dm_2)
+        .expect("dm_2")
+        .muted_at_ms = 1_501;
+    merged.merge_legacy_from_mutes(&legacy_mutes_with_dm);
+    assert!(
+        merged.muted_dms.contains_key(&dm_2),
+        "strictly newer legacy mute must override older unmute tombstone"
+    );
+
+    // Tombstone prefix and cap validation.
+    let mut bad_tomb = PersonalDmPrefsStateV1::default();
+    bad_tomb
+        .unarchived_at_ms
+        .insert(format_typed_id(IdKind::Agent, 9), 100);
+    assert!(bad_tomb.validate().is_err());
+
+    let mut bad_unmute_tomb = PersonalDmPrefsStateV1::default();
+    bad_unmute_tomb
+        .unmuted_at_ms
+        .insert(format_typed_id(IdKind::Agent, 9), 100);
+    assert!(bad_unmute_tomb.validate().is_err());
+
+    let mut capped_tomb = PersonalDmPrefsStateV1::default();
+    for i in 1..=(MAX_DM_PREFS as u64 + 5) {
+        capped_tomb.record_unmuted(&format_typed_id(IdKind::Dm, i), i * 10);
+    }
+    assert_eq!(capped_tomb.unmuted_at_ms.len(), MAX_DM_PREFS);
+    capped_tomb
+        .validate()
+        .expect("record_unmuted must keep tombstones within MAX_DM_PREFS");
 }

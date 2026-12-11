@@ -193,6 +193,14 @@ pub struct PersonalDmPrefsStateV1 {
     pub archived_dms: BTreeMap<String, DmArchiveEntry>,
     #[serde(default)]
     pub muted_dms: BTreeMap<String, DmMuteEntry>,
+    /// Explicit unarchive tombstones (`dm_id -> unarchived_at_ms`) ensuring removals win over
+    /// stale legacy `mutes.archived_dms` entries on mixed-version reads and retryable migrations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unarchived_at_ms: BTreeMap<String, u64>,
+    /// Explicit unmute tombstones (`dm_id -> unmuted_at_ms`) ensuring removals win over stale
+    /// legacy `mutes.muted_dms` entries on mixed-version reads and retryable migrations.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unmuted_at_ms: BTreeMap<String, u64>,
 }
 
 impl Default for PersonalDmPrefsStateV1 {
@@ -201,6 +209,8 @@ impl Default for PersonalDmPrefsStateV1 {
             schema: PERSONAL_DM_PREFS_SCHEMA_V1.to_string(),
             archived_dms: BTreeMap::new(),
             muted_dms: BTreeMap::new(),
+            unarchived_at_ms: BTreeMap::new(),
+            unmuted_at_ms: BTreeMap::new(),
         }
     }
 }
@@ -390,6 +400,16 @@ impl PersonalDmPrefsStateV1 {
                 "muted_dms exceeds maximum of {MAX_DM_PREFS} entries"
             )));
         }
+        if self.unarchived_at_ms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "unarchived_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        if self.unmuted_at_ms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "unmuted_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
         for dm_id in self.archived_dms.keys() {
             parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
                 MutesStateError::Invalid(format!("invalid archived_dms dm_id: {e}"))
@@ -404,7 +424,49 @@ impl PersonalDmPrefsStateV1 {
                 })?;
             }
         }
+        for dm_id in self.unarchived_at_ms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid unarchived_at_ms dm_id: {e}"))
+            })?;
+        }
+        for dm_id in self.unmuted_at_ms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid unmuted_at_ms dm_id: {e}"))
+            })?;
+        }
         Ok(())
+    }
+
+    /// Record an explicit unarchive tombstone (evicting the oldest tombstone if capped).
+    pub fn record_unarchived(&mut self, dm_id: &str, now_ms: u64) {
+        self.archived_dms.remove(dm_id);
+        if !self.unarchived_at_ms.contains_key(dm_id)
+            && self.unarchived_at_ms.len() >= MAX_DM_PREFS
+            && let Some(oldest_k) = self
+                .unarchived_at_ms
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.unarchived_at_ms.remove(&oldest_k);
+        }
+        self.unarchived_at_ms.insert(dm_id.to_string(), now_ms);
+    }
+
+    /// Record an explicit unmute tombstone (evicting the oldest tombstone if capped).
+    pub fn record_unmuted(&mut self, dm_id: &str, now_ms: u64) {
+        self.muted_dms.remove(dm_id);
+        if !self.unmuted_at_ms.contains_key(dm_id)
+            && self.unmuted_at_ms.len() >= MAX_DM_PREFS
+            && let Some(oldest_k) = self
+                .unmuted_at_ms
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.unmuted_at_ms.remove(&oldest_k);
+        }
+        self.unmuted_at_ms.insert(dm_id.to_string(), now_ms);
     }
 
     /// Remove all muted DM entries whose `expires_at_ms` is `<= now_ms` in place.
@@ -422,17 +484,48 @@ impl PersonalDmPrefsStateV1 {
     }
 
     /// Merge legacy `archived_dms` / `muted_dms` from an older `PersonalMutesStateV1` blob into
-    /// `self` without overwriting newer entries already present in `self`.
+    /// `self`, respecting explicit unarchive/unmute tombstones and preferring newer timestamps.
     pub fn merge_legacy_from_mutes(&mut self, legacy: &PersonalMutesStateV1) {
         for (dm_id, entry) in &legacy.archived_dms {
-            self.archived_dms
-                .entry(dm_id.clone())
-                .or_insert_with(|| entry.clone());
+            if self
+                .unarchived_at_ms
+                .get(dm_id)
+                .is_some_and(|&removed_at| removed_at >= entry.archived_at_ms)
+            {
+                continue;
+            }
+            match self.archived_dms.get(dm_id) {
+                Some(cur) if cur.archived_at_ms >= entry.archived_at_ms => {}
+                _ if self.archived_dms.len() < MAX_DM_PREFS
+                    || self.archived_dms.contains_key(dm_id) =>
+                {
+                    self.archived_dms.insert(dm_id.clone(), entry.clone());
+                }
+                _ => {}
+            }
         }
         for (dm_id, entry) in &legacy.muted_dms {
-            self.muted_dms
-                .entry(dm_id.clone())
-                .or_insert_with(|| entry.clone());
+            if self
+                .unmuted_at_ms
+                .get(dm_id)
+                .is_some_and(|&removed_at| removed_at >= entry.muted_at_ms)
+            {
+                continue;
+            }
+            match self.muted_dms.get(dm_id) {
+                Some(cur) if cur.muted_at_ms >= entry.muted_at_ms => {}
+                _ if self.muted_dms.len() < MAX_DM_PREFS || self.muted_dms.contains_key(dm_id) => {
+                    let mut merged = entry.clone();
+                    if merged.channel_id.is_none() {
+                        merged.channel_id = self
+                            .muted_dms
+                            .get(dm_id)
+                            .and_then(|cur| cur.channel_id.clone());
+                    }
+                    self.muted_dms.insert(dm_id.clone(), merged);
+                }
+                _ => {}
+            }
         }
     }
 }

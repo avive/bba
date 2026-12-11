@@ -17,7 +17,7 @@
 
 use bba_crypto::{
     MlsAgentClient, PersistedMlsClientSnapshot, PersistedMlsGroupSnapshot, PersistedWelcomeReceipt,
-    RootIdentity, SealedKeystore, open_mls_state, random_bytes, seal_mls_state,
+    RootIdentity, SealedKeystore, open_mls_state, random_bytes, seal_mls_state, sha384,
 };
 use bba_proto::{ErrorCode, IdKind, parse_typed_id};
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,10 @@ pub const MAX_PENDING_SCHEDULED_DM_REQUESTS: usize = 64;
 /// Retention window (24 h, matching the server's idempotency cache TTL) for persisted
 /// idempotent scheduled-DM request envelopes.
 pub const PENDING_SCHEDULED_DM_TTL_MS: u64 = 24 * 60 * 60 * 1_000;
+/// Maximum per-topic same-epoch receive-ratchet snapshots retained locally across channels so
+/// filtered `--topic` reads advance past OpenMLS's 1,000-generation forward distance without
+/// mutating the live shared receive ratchet or retaining any past-epoch secrets.
+pub const MAX_TOPIC_RECEIVE_SNAPSHOTS: usize = 64;
 
 /// Structured error produced by local `mls-state.enc` operations, mapping deterministically to
 /// BBA CLI error codes and exit codes (`2` for local device/origin conflict or corrupt file,
@@ -227,10 +231,11 @@ pub struct PendingCommitReplayPayload {
     pub welcomes: Vec<(String, Vec<u8>)>,
 }
 
-/// Persisted exact wire JSON body and plaintext for an in-flight
-/// `bba dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
-/// transport error replays the exact signed bytes without advancing the live MLS sender ratchet
-/// or minting a fresh nonce.
+/// Persisted exact wire JSON body, SHA-384 payload commitment, and optional completed receipt for
+/// a `bba dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
+/// transport error or lost stdout receipt replays or returns the exact original scheduled DM
+/// without ever writing raw message plaintext (especially burn-on-read `delete_after_read_ms = 0`)
+/// onto disk.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,8 +248,15 @@ pub struct PendingScheduledDmRequest {
     pub expires_in_ms: Option<u64>,
     pub delete_after_read_ms: Option<u64>,
     pub silent: bool,
+    /// Exact signed wire JSON body while in flight; zeroized and cleared once the server
+    /// acknowledges `201 Created` so no decryptable burn-on-read ciphertext stays on disk.
     pub request_json_bytes: Vec<u8>,
-    pub raw_payload_bytes: Vec<u8>,
+    /// 48-byte SHA-384 digest of the invocation's logical payload bytes used to reject mismatched
+    /// payload retries (`409 Conflict`) without persisting plaintext on disk.
+    pub payload_sha384: Vec<u8>,
+    /// Serialized `ScheduledDmViewDto` receipt retained for the 24 h idempotency window after the
+    /// server acknowledges `201 Created`, allowing idempotent reruns after lost CLI stdout.
+    pub completed_receipt_json: Option<Vec<u8>>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
 }
@@ -252,7 +264,10 @@ pub struct PendingScheduledDmRequest {
 impl Drop for PendingScheduledDmRequest {
     fn drop(&mut self) {
         self.request_json_bytes.zeroize();
-        self.raw_payload_bytes.zeroize();
+        self.payload_sha384.zeroize();
+        if let Some(ref mut receipt) = self.completed_receipt_json {
+            receipt.zeroize();
+        }
     }
 }
 
@@ -265,8 +280,29 @@ impl std::fmt::Debug for PendingScheduledDmRequest {
             .field("mls_epoch", &self.mls_epoch)
             .field("deliver_at_ms", &self.deliver_at_ms)
             .field("request_len", &self.request_json_bytes.len())
-            .field("payload_len", &self.raw_payload_bytes.len())
+            .field("completed", &self.completed_receipt_json.is_some())
             .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+
+/// Bounded per-topic same-epoch OpenMLS receive-ratchet snapshot so regular `--topic`-filtered
+/// reads in a busy stable epoch advance past OpenMLS's 1,000-generation forward distance without
+/// advancing the channel's shared live receive ratchet past unread sibling-topic messages.
+/// Immediately pruned and zeroized whenever the channel advances to a newer epoch.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PersistedTopicReceiveState {
+    pub mls_epoch: u64,
+    pub updated_at_ms: u64,
+    pub group: PersistedMlsGroupState,
+}
+
+impl std::fmt::Debug for PersistedTopicReceiveState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedTopicReceiveState")
+            .field("mls_epoch", &self.mls_epoch)
+            .field("updated_at_ms", &self.updated_at_ms)
+            .field("group", &self.group)
             .finish()
     }
 }
@@ -293,6 +329,99 @@ pub struct LocalMlsStateV1 {
     pub pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
     pub pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
     pub pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    pub topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+}
+
+/// Predecessor `PendingScheduledDmRequest` layout storing `raw_payload_bytes` directly (upgraded
+/// immediately on load to a 48-byte SHA-384 commitment while zeroizing the old raw bytes).
+#[derive(Deserialize)]
+struct LegacyPendingScheduledDmRequest {
+    dm_id: String,
+    channel_id: String,
+    idempotency_key: String,
+    mls_epoch: u64,
+    deliver_at_ms: u64,
+    expires_in_ms: Option<u64>,
+    delete_after_read_ms: Option<u64>,
+    silent: bool,
+    request_json_bytes: Vec<u8>,
+    raw_payload_bytes: Vec<u8>,
+    created_at_ms: u64,
+    expires_at_ms: u64,
+}
+
+impl From<LegacyPendingScheduledDmRequest> for PendingScheduledDmRequest {
+    fn from(mut old: LegacyPendingScheduledDmRequest) -> Self {
+        let digest = sha384(&old.raw_payload_bytes).to_vec();
+        old.raw_payload_bytes.zeroize();
+        Self {
+            dm_id: old.dm_id,
+            channel_id: old.channel_id,
+            idempotency_key: old.idempotency_key,
+            mls_epoch: old.mls_epoch,
+            deliver_at_ms: old.deliver_at_ms,
+            expires_in_ms: old.expires_in_ms,
+            delete_after_read_ms: old.delete_after_read_ms,
+            silent: old.silent,
+            request_json_bytes: old.request_json_bytes,
+            payload_sha384: digest,
+            completed_receipt_json: None,
+            created_at_ms: old.created_at_ms,
+            expires_at_ms: old.expires_at_ms,
+        }
+    }
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` carrying legacy
+/// `PendingScheduledDmRequest` entries without `topic_receive_snapshots`.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithScheduledRequests {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, LegacyPendingScheduledDmRequest>,
+}
+
+impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithScheduledRequests) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old
+                .pending_scheduled_dm_requests
+                .into_iter()
+                .map(|(k, v)| (k, PendingScheduledDmRequest::from(v)))
+                .collect(),
+            topic_receive_snapshots: BTreeMap::new(),
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_commit_payloads`
@@ -338,6 +467,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             pending_commits: old.pending_commits,
             pending_commit_payloads: old.pending_commit_payloads,
             pending_scheduled_dm_requests: BTreeMap::new(),
+            topic_receive_snapshots: BTreeMap::new(),
         }
     }
 }
@@ -384,6 +514,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             pending_commits: old.pending_commits,
             pending_commit_payloads: BTreeMap::new(),
             pending_scheduled_dm_requests: BTreeMap::new(),
+            topic_receive_snapshots: BTreeMap::new(),
         }
     }
 }
@@ -400,6 +531,7 @@ impl Drop for LocalMlsStateV1 {
         self.living_doc_policies.clear();
         self.cached_messages.clear();
         self.pending_scheduled_dm_requests.clear();
+        self.topic_receive_snapshots.clear();
     }
 }
 
@@ -420,6 +552,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "pending_scheduled_dm_request_count",
                 &self.pending_scheduled_dm_requests.len(),
+            )
+            .field(
+                "topic_receive_snapshot_count",
+                &self.topic_receive_snapshots.len(),
             )
             .finish()
     }
@@ -731,6 +867,7 @@ impl LocalMlsStateV1 {
             pending_commits: BTreeMap::new(),
             pending_commit_payloads: BTreeMap::new(),
             pending_scheduled_dm_requests: BTreeMap::new(),
+            topic_receive_snapshots: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1127,7 +1264,7 @@ impl LocalMlsStateV1 {
             .filter(|req| req.expires_at_ms > now_ms)
     }
 
-    /// Remove a completed or definitively rejected pending scheduled-DM request.
+    /// Remove a definitively rejected pending scheduled-DM request.
     pub fn remove_pending_scheduled_dm_request(
         &mut self,
         dm_id: &str,
@@ -1135,6 +1272,100 @@ impl LocalMlsStateV1 {
     ) -> bool {
         let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
         self.pending_scheduled_dm_requests.remove(&key).is_some()
+    }
+
+    /// Mark an idempotent scheduled-DM request completed after the server returns `201 Created`:
+    /// immediately zeroizes and clears `request_json_bytes` (leaving zero decryptable ciphertext
+    /// or plaintext on disk) while retaining the non-sensitive `ScheduledDmViewDto` receipt and
+    /// `payload_sha384` commitment for the 24 h idempotency window.
+    pub fn mark_scheduled_dm_request_completed(
+        &mut self,
+        dm_id: &str,
+        idempotency_key: &str,
+        receipt_json: Vec<u8>,
+        now_ms: u64,
+    ) {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        if let Some(entry) = self.pending_scheduled_dm_requests.get_mut(&key) {
+            entry.request_json_bytes.zeroize();
+            entry.request_json_bytes.clear();
+            entry.completed_receipt_json = Some(receipt_json);
+            entry.expires_at_ms = entry
+                .created_at_ms
+                .saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        }
+        self.prune_pending_scheduled_dm_requests(now_ms);
+    }
+
+    fn topic_receive_key(channel_id: &str, topic: &str) -> String {
+        format!("{channel_id}/{topic}")
+    }
+
+    /// Look up the persisted advancing receive-ratchet snapshot for `(channel_id, topic)` strictly
+    /// when its stored `mls_epoch` matches `expected_epoch`.
+    #[must_use]
+    pub fn get_topic_receive_state(
+        &self,
+        channel_id: &str,
+        topic: &str,
+        expected_epoch: u64,
+    ) -> Option<&PersistedTopicReceiveState> {
+        let key = Self::topic_receive_key(channel_id, topic);
+        self.topic_receive_snapshots
+            .get(&key)
+            .filter(|s| s.mls_epoch == expected_epoch)
+    }
+
+    /// Persist an updated same-epoch per-topic receive-ratchet snapshot, bounding total stored
+    /// topic snapshots to [`MAX_TOPIC_RECEIVE_SNAPSHOTS`] via LRU eviction.
+    pub fn put_topic_receive_state(
+        &mut self,
+        channel_id: &str,
+        topic: &str,
+        mls_epoch: u64,
+        group: PersistedMlsGroupState,
+        now_ms: u64,
+    ) {
+        let key = Self::topic_receive_key(channel_id, topic);
+        self.topic_receive_snapshots.insert(
+            key.clone(),
+            PersistedTopicReceiveState {
+                mls_epoch,
+                updated_at_ms: now_ms,
+                group,
+            },
+        );
+        while self.topic_receive_snapshots.len() > MAX_TOPIC_RECEIVE_SNAPSHOTS {
+            let victim = self
+                .topic_receive_snapshots
+                .iter()
+                .filter(|(k, _)| k.as_str() != key.as_str())
+                .min_by_key(|(_, s)| s.updated_at_ms)
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.topic_receive_snapshots.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Prune and zeroize every per-topic receive-ratchet snapshot for `channel_id` whose epoch
+    /// differs from `keep_epoch` (`None` removes all topic snapshots for the channel), preserving
+    /// strict `max_past_epochs(0)` forward secrecy on every epoch advance.
+    pub fn prune_topic_receive_states_for_channel(
+        &mut self,
+        channel_id: &str,
+        keep_epoch: Option<u64>,
+    ) {
+        let prefix = format!("{channel_id}/");
+        self.topic_receive_snapshots.retain(|k, v| {
+            if !k.starts_with(&prefix) {
+                return true;
+            }
+            keep_epoch == Some(v.mls_epoch)
+        });
     }
 }
 
@@ -1176,17 +1407,23 @@ pub fn load_or_init_mls_state(
     })?);
     let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
         Ok(s) => s,
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
-            .map(LocalMlsStateV1::from)
-            .or_else(|_| {
-                postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
-            })
-            .map_err(|_| {
-                MlsStateError::new(
-                    ErrorCode::InvalidInput,
-                    format!("decode mls-state {}: {primary_err}", path.display()),
-                )
-            })?,
+        Err(primary_err) => {
+            postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
+                .map(LocalMlsStateV1::from)
+                .or_else(|_| {
+                    postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
+                        .map(LocalMlsStateV1::from)
+                })
+                .or_else(|_| {
+                    postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
+                })
+                .map_err(|_| {
+                    MlsStateError::new(
+                        ErrorCode::InvalidInput,
+                        format!("decode mls-state {}: {primary_err}", path.display()),
+                    )
+                })?
+        }
     };
     if state.schema_version != MLS_STATE_SCHEMA_VERSION {
         return Err(MlsStateError::new(

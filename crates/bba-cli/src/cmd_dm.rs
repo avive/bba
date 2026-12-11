@@ -521,6 +521,41 @@ async fn cmd_dm_action(
     let resp: DmViewDto = client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    // When accepting a DM that was previously muted while still pending, eagerly bind its newly
+    // created backing `channel_id` into encrypted `dm_prefs` so opaque `mls_channel` alerts are
+    // suppressed immediately without waiting on `/v1/dms` refreshes.
+    if action == DmRequestAction::Accept
+        && let Some(ref chn_id) = resp.channel_id
+        && let Ok(prefs) = crate::inbox_filter::fetch_merged_dm_prefs_state(
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+        && prefs
+            .muted_dms
+            .get(&dm_id_str)
+            .is_some_and(|e| e.channel_id.is_none())
+    {
+        let chn_clone = chn_id.clone();
+        let dm_clone = dm_id_str.clone();
+        let _ = crate::cmd_mutes::mutate_dm_prefs_state(
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+            |s, _| {
+                if let Some(entry) = s.muted_dms.get_mut(&dm_clone)
+                    && entry.channel_id.is_none()
+                {
+                    entry.channel_id = Some(chn_clone.clone());
+                }
+                Ok(())
+            },
+        )
+        .await;
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
@@ -727,6 +762,7 @@ pub(crate) async fn resolve_active_dm_target(
                 dm_id: dm_id.to_string(),
                 channel_id,
                 peer_agent_id,
+                auto_delete_ttl_ms: found.auto_delete_ttl_ms,
             });
         }
         before = page.next_cursor;
