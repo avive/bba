@@ -171,3 +171,125 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
         }
     );
 }
+
+#[test]
+fn self_contained_bbasdm01_scheduled_dm_authenticates_and_decrypts_from_inbox_wire_bytes_alone() {
+    use bba_crypto::{
+        ExpectedMlsDeviceIdentity, RootIdentity, SCHEDULED_DM_EXPORTER_HEADER_BYTES,
+        ScheduledDmCryptoContext, parse_scheduled_dm_exporter_header,
+    };
+
+    let alice_id = 101u64;
+    let alice_dev = 1001u64;
+    let bob_id = 202u64;
+    let bob_dev = 2002u64;
+    let dm_id = 303u64;
+    let channel_id = 404u64;
+    let deliver_at_ms = 1_750_000_000_000u64;
+
+    let alice_signer = RootIdentity::generate().expect("alice signer");
+    let bob_signer = RootIdentity::generate().expect("bob signer");
+    let impostor_signer = RootIdentity::generate().expect("impostor signer");
+
+    let alice = MlsAgentClient::new_bound(alice_id, alice_dev, &alice_signer).expect("alice");
+    let mut bob = MlsAgentClient::new_bound(bob_id, bob_dev, &bob_signer).expect("bob");
+
+    let mut alice_group = alice.create_group().expect("alice group");
+    let bob_kp = bob.create_key_package_bytes(false).expect("bob kp");
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_id,
+        device_id: bob_dev,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let staged = alice
+        .stage_add_members_from_key_package_bytes(&mut alice_group, &[(&bob_kp, &expected_bob)])
+        .expect("stage add bob");
+    alice
+        .merge_pending_commit(&mut alice_group)
+        .expect("merge add bob");
+
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_id && did == alice_dev {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_id && did == bob_dev {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+    let bob_group = bob
+        .join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )
+        .expect("bob join")
+        .into_group()
+        .expect("bob group");
+
+    let ctx = ScheduledDmCryptoContext {
+        channel_id,
+        dm_id,
+        sender_agent_id: alice_id,
+        deliver_at_ms,
+    };
+    let wire = alice
+        .seal_scheduled_dm_bytes(
+            &alice_group,
+            ctx,
+            alice_dev,
+            &alice_signer,
+            b"Burn-on-read scheduled DM recovered offline from inbox copy",
+        )
+        .expect("seal BBASDM01");
+    let hdr = parse_scheduled_dm_exporter_header(&wire).expect("parse header");
+    assert_eq!(hdr.sender_agent_id, alice_id);
+    assert_eq!(hdr.sender_device_id, alice_dev);
+    assert_eq!(hdr.dm_id, dm_id);
+    assert_eq!(hdr.mls_epoch, bob_group.epoch().as_u64());
+    assert_eq!(hdr.deliver_at_ms, deliver_at_ms);
+
+    // Bob decrypts AND verifies sender leaf + inner ML-DSA-87 signature using ONLY `channel_id`
+    // and `wire` (the exact fields available on a burned `SealedInboxItemDto`).
+    let dec = bob
+        .open_scheduled_dm_self_contained_bytes(&bob_group, channel_id, &wire, resolve_pk)
+        .expect("self-contained inbox open must succeed");
+    assert_eq!(
+        dec.plaintext,
+        b"Burn-on-read scheduled DM recovered offline from inbox copy"
+    );
+    assert_eq!(dec.sender_device, Some((alice_id, alice_dev)));
+
+    // Wrong channel_id fails AEAD authentication.
+    assert!(
+        bob.open_scheduled_dm_self_contained_bytes(&bob_group, channel_id + 1, &wire, resolve_pk)
+            .is_err(),
+        "wrong channel_id must fail AEAD open"
+    );
+
+    // Forged inner ML-DSA-87 signature (signed by wrong key despite valid MLS-Exporter secret)
+    // fails inner signature verification even when sender is in the group!
+    let forged = alice
+        .seal_scheduled_dm_bytes(
+            &alice_group,
+            ctx,
+            alice_dev,
+            &impostor_signer,
+            b"Forged inner signature",
+        )
+        .expect("seal forged");
+    assert!(
+        bob.open_scheduled_dm_self_contained_bytes(&bob_group, channel_id, &forged, resolve_pk)
+            .is_err(),
+        "forged inner ML-DSA-87 signature must fail verification"
+    );
+
+    // Tampered ciphertext byte fails AEAD authentication.
+    let mut tampered = wire.clone();
+    tampered[SCHEDULED_DM_EXPORTER_HEADER_BYTES + 2] ^= 0xFF;
+    assert!(
+        bob.open_scheduled_dm_self_contained_bytes(&bob_group, channel_id, &tampered, resolve_pk)
+            .is_err(),
+        "tampered ciphertext must fail AEAD open"
+    );
+}

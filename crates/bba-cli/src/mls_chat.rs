@@ -598,7 +598,7 @@ pub(crate) async fn run_mls_read(
             .await?;
     }
 
-    let wire_msgs: Vec<EncryptedChannelMessageViewDto> = client
+    let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
@@ -606,6 +606,31 @@ pub(crate) async fn run_mls_read(
     // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
     // epoch keys retained on disk, while continuing members never lose unread current-epoch mail!).
     let now = now_unix_ms();
+
+    // Merge any locally retained transiently undecrypted encrypted wire DTOs for this channel so
+    // a retry immediately recovers burned (`delete_after_read_ms = 0`) messages after a transient
+    // sender-key or `/mls/commits` failure.
+    let retained_pending = session
+        .state
+        .pending_undecrypted_for_channel(channel_id, now);
+    if !retained_pending.is_empty() {
+        let mut merged_any = false;
+        for pending_dto in retained_pending {
+            if let Some(ref topic_filter) = args.topic
+                && pending_dto.topic.as_deref() != Some(topic_filter.as_str())
+            {
+                continue;
+            }
+            if !wire_msgs.iter().any(|w| w.msg_id == pending_dto.msg_id) {
+                wire_msgs.push(pending_dto);
+                merged_any = true;
+            }
+        }
+        if merged_any {
+            wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
+        }
+    }
+
     let mut decrypted_by_idx: Vec<Option<(Vec<u8>, Option<String>)>> = vec![None; wire_msgs.len()];
     let mut state_mutated = false;
 
@@ -660,30 +685,30 @@ pub(crate) async fn run_mls_read(
     let channel_id_raw = parse_typed_id(IdKind::Channel, channel_id).ok();
 
     // Prefetch Root-verified device signing pubkeys for any `BBASDM01` scheduled DM envelopes on
-    // this page so `open_scheduled_dm_bytes` can verify compact v2 MLS leaf bindings and outer
-    // `bba-dm-schedule-v2` ML-DSA-87 signatures without performing I/O inside `drain_epoch`.
+    // this page so `open_scheduled_dm_bytes` can verify compact v2 MLS leaf bindings, outer
+    // `bba-dm-schedule-v2` signatures, and inner `bba-scheduled-dm-inner-v1` signatures without
+    // performing I/O inside `drain_epoch`. Record every key-lookup failure explicitly so transient
+    // `/v1/agents/{id}/keys` errors are surfaced and never silently look like a clean read.
+    let mut key_lookup_errors: BTreeMap<usize, CliError> = BTreeMap::new();
     for (idx, msg) in wire_msgs.iter().enumerate() {
         if decrypted_by_idx[idx].is_some() {
             continue;
         }
         if let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64)
-            && ct_bytes.len() >= bba_crypto::MIN_SCHEDULED_DM_EXPORTER_BYTES
             && ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC)
-            && let Ok(sender_aid) = parse_typed_id(IdKind::Agent, &msg.sender_agent_id)
+            && let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
+            && let Err(err) = session
+                .resolve_device_pubkey(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    hdr.sender_agent_id,
+                    hdr.sender_device_id,
+                )
+                .await
         {
-            let sender_did = u64::from_be_bytes([
-                ct_bytes[8],
-                ct_bytes[9],
-                ct_bytes[10],
-                ct_bytes[11],
-                ct_bytes[12],
-                ct_bytes[13],
-                ct_bytes[14],
-                ct_bytes[15],
-            ]);
-            let _ = session
-                .resolve_device_pubkey(&client, &mut ks, opts, pass, sender_aid, sender_did)
-                .await;
+            key_lookup_errors.insert(idx, err);
         }
     }
     let device_keys_snap = session.device_keys_snapshot();
@@ -702,20 +727,16 @@ pub(crate) async fn run_mls_read(
                 continue;
             };
             let decrypted = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC) {
-                let (
-                    Some(dm_raw),
-                    Some(chn_raw),
-                    Some(deliver_at_ms),
-                    Some(signed_at_ms),
-                    Some(nonce_b64),
-                ) = (
-                    dm_id_raw,
+                let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
+                    continue;
+                };
+                let dm_raw = dm_id_raw.unwrap_or(hdr.dm_id);
+                let (Some(chn_raw), Some(deliver_at_ms), Some(signed_at_ms), Some(nonce_b64)) = (
                     channel_id_raw,
                     msg.deliver_at_ms,
                     msg.signed_at_ms,
                     msg.client_nonce_b64.as_deref(),
-                )
-                else {
+                ) else {
                     continue;
                 };
                 if msg.signing_domain.as_deref() != Some("bba-dm-schedule-v2") {
@@ -778,6 +799,7 @@ pub(crate) async fn run_mls_read(
                 if sender_mismatch {
                     continue;
                 }
+                let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
                 if msg.delete_after_read_ms != Some(0) {
                     state.record_cached_message(
                         CachedMlsMessage {
@@ -991,21 +1013,73 @@ pub(crate) async fn run_mls_read(
         .map(|g| g.epoch().as_u64())
         .unwrap_or(local_epoch_before_sync);
 
-    let decrypted_rows: Vec<(
-        EncryptedChannelMessageViewDto,
-        Option<Vec<u8>>,
-        Option<String>,
-    )> = wire_msgs
+    session
+        .state
+        .prune_pending_undecrypted_below_epoch(channel_id, group_epoch_after);
+
+    struct DecryptedRow {
+        idx: usize,
+        wire: EncryptedChannelMessageViewDto,
+        plaintext: Option<Vec<u8>>,
+        sender_device_id: Option<String>,
+    }
+    let decrypted_rows: Vec<DecryptedRow> = wire_msgs
         .into_iter()
         .zip(decrypted_by_idx)
-        .map(|(msg, dec)| match dec {
-            Some((plain, dev)) => (msg, Some(plain), dev),
-            None => (msg, None, None),
+        .enumerate()
+        .map(|(idx, (wire, dec))| match dec {
+            Some((plain, dev)) => DecryptedRow {
+                idx,
+                wire,
+                plaintext: Some(plain),
+                sender_device_id: dev,
+            },
+            None => DecryptedRow {
+                idx,
+                wire,
+                plaintext: None,
+                sender_device_id: None,
+            },
         })
         .collect();
-    if state_mutated {
-        session.save(pass)?;
+
+    let mut first_key_lookup_error: Option<CliError> = None;
+    for row in &decrypted_rows {
+        if row.plaintext.is_some() {
+            if session
+                .state
+                .remove_pending_undecrypted_message(channel_id, &row.wire.msg_id)
+            {
+                state_mutated = true;
+            }
+        } else {
+            if let Some(err) = key_lookup_errors.get(&row.idx)
+                && first_key_lookup_error.is_none()
+            {
+                first_key_lookup_error = Some(err.clone());
+            }
+            if row.wire.mls_epoch >= group_epoch_after
+                && (sync_error.is_some()
+                    || key_lookup_errors.contains_key(&row.idx)
+                    || (topic_filtered && row.wire.mls_epoch > group_epoch_after)
+                    || row.wire.delete_after_read_ms.is_some())
+            {
+                session
+                    .state
+                    .record_pending_undecrypted_message(channel_id, &row.wire, now);
+                state_mutated = true;
+            }
+        }
     }
+
+    // Persist local MLS state WITHOUT aborting before stdout emission so already-consumed
+    // messages (especially burn-on-read `delete_after_read_ms = 0` DMs) are ALWAYS rendered
+    // losslessly on stdout before surfacing any local persistence error.
+    let save_error: Option<CliError> = if state_mutated {
+        session.save(pass).err()
+    } else {
+        None
+    };
 
     // Seed sanitized body lookup cache from all locally cached channel messages first so
     // `reply_to.excerpt` verification works even when the parent message is older than `--since`.
@@ -1030,12 +1104,22 @@ pub(crate) async fn run_mls_read(
         sender_device_id: Option<String>,
         rendered: Option<crate::mls_payload_codec::RenderedMlsMessage>,
         decrypt_error: Option<&'static str>,
+        key_lookup_error: Option<String>,
     }
     let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
     let mut topic_epoch_advance_deferred = false;
-    for (wire, maybe_plain, sender_dev) in decrypted_rows {
+    for DecryptedRow {
+        idx,
+        wire,
+        plaintext: maybe_plain,
+        sender_device_id: sender_dev,
+    } in decrypted_rows
+    {
         let Some(plain) = maybe_plain else {
-            let reason = if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
+            let lookup_err_msg = key_lookup_errors.get(&idx).map(|e| e.body.message.clone());
+            let reason = if lookup_err_msg.is_some() {
+                "deferred_key_lookup_error"
+            } else if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
                 "deferred_sync_error"
             } else if topic_filtered && wire.mls_epoch > group_epoch_after {
                 topic_epoch_advance_deferred = true;
@@ -1050,6 +1134,7 @@ pub(crate) async fn run_mls_read(
                 sender_device_id: sender_dev,
                 rendered: None,
                 decrypt_error: Some(reason),
+                key_lookup_error: lookup_err_msg,
             });
             continue;
         };
@@ -1063,6 +1148,7 @@ pub(crate) async fn run_mls_read(
                     sender_device_id: sender_dev,
                     rendered: Some(rendered),
                     decrypt_error: None,
+                    key_lookup_error: None,
                 });
             }
             Err(_) => {
@@ -1071,6 +1157,7 @@ pub(crate) async fn run_mls_read(
                     sender_device_id: sender_dev,
                     rendered: None,
                     decrypt_error: Some("malformed_mls_payload"),
+                    key_lookup_error: None,
                 });
             }
         }
@@ -1265,19 +1352,25 @@ pub(crate) async fn run_mls_read(
             None => {
                 let status = entry.decrypt_error.unwrap_or("decryption_failed");
                 obj.insert("decrypt_status".into(), json!(status));
-                if status == "deferred_sync_error"
-                    || status == "deferred_topic_filtered_epoch_advance"
-                    || status == "decryption_failed"
+                if let Some(ref lookup_err) = entry.key_lookup_error {
+                    obj.insert("key_lookup_error".into(), json!(lookup_err));
+                }
+                if status != "unavailable_past_epoch_forward_secrecy"
                     || entry.wire.delete_after_read_ms.is_some()
                 {
-                    // Preserve the complete recoverable wire envelope whenever decryption failed
-                    // or was deferred (critical for burn-on-read / disappearing deliveries already
-                    // marked read on the server).
+                    // Preserve the complete lossless wire envelope (including `expires_in_ms`,
+                    // `cipher_suite`, `delete_after_read_ms`, `author_signature_b64`, and all v2
+                    // signing metadata) whenever decryption failed or was deferred — critical for
+                    // burn-on-read / disappearing deliveries already marked read on the server.
+                    obj.insert("cipher_suite".into(), json!(entry.wire.cipher_suite));
                     obj.insert("ciphertext_b64".into(), json!(entry.wire.ciphertext_b64));
                     obj.insert(
                         "author_signature_b64".into(),
                         json!(entry.wire.author_signature_b64),
                     );
+                    if let Some(exp_in) = entry.wire.expires_in_ms {
+                        obj.insert("expires_in_ms".into(), json!(exp_in));
+                    }
                     if let Some(dar) = entry.wire.delete_after_read_ms {
                         obj.insert("delete_after_read_ms".into(), json!(dar));
                     }
@@ -1296,6 +1389,10 @@ pub(crate) async fn run_mls_read(
                     if let Some(ref nonce_b64) = entry.wire.client_nonce_b64 {
                         obj.insert("client_nonce_b64".into(), json!(nonce_b64));
                     }
+                    obj.insert(
+                        "wire_envelope".into(),
+                        serde_json::to_value(&entry.wire).unwrap_or(Value::Null),
+                    );
                 }
             }
         }
@@ -1312,6 +1409,16 @@ pub(crate) async fn run_mls_read(
             && let Some(map) = out.as_object_mut()
         {
             map.insert("sync_error".into(), json!(err.body));
+        }
+        if let Some(ref err) = first_key_lookup_error
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("key_lookup_error".into(), json!(err.body));
+        }
+        if let Some(ref err) = save_error
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("save_error".into(), json!(err.body));
         }
         if topic_epoch_advance_deferred && let Some(map) = out.as_object_mut() {
             map.insert(
@@ -1339,7 +1446,7 @@ pub(crate) async fn run_mls_read(
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if output_items.is_empty() {
-        if sync_error.is_none() {
+        if sync_error.is_none() && first_key_lookup_error.is_none() && save_error.is_none() {
             println!("(no messages)");
         }
     } else {
@@ -1352,13 +1459,13 @@ pub(crate) async fn run_mls_read(
                 .map(std::string::ToString::to_string)
                 .unwrap_or_else(|| {
                     let status = item["decrypt_status"].as_str().unwrap_or("");
-                    if status == "deferred_sync_error"
-                        || status == "deferred_topic_filtered_epoch_advance"
-                    {
-                        format!(
-                            "[{status} ciphertext_b64={}]",
-                            item["ciphertext_b64"].as_str().unwrap_or("")
-                        )
+                    if let Some(wire_env) = item.get("wire_envelope") {
+                        let env_json = serde_json::to_string(wire_env).unwrap_or_default();
+                        let lookup_suffix = item["key_lookup_error"]
+                            .as_str()
+                            .map(|e| format!(" key_lookup_error={e:?}"))
+                            .unwrap_or_default();
+                        format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
                     } else {
                         status.to_string()
                     }
@@ -1387,6 +1494,12 @@ pub(crate) async fn run_mls_read(
         }
     }
     if let Some(err) = sync_error {
+        return Err(err);
+    }
+    if let Some(err) = first_key_lookup_error {
+        return Err(err);
+    }
+    if let Some(err) = save_error {
         return Err(err);
     }
     Ok(())

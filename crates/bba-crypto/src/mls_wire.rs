@@ -5,9 +5,10 @@
 //! device-bound credential & ACL transition verification across every leaf.
 
 use crate::{
-    BBA_PQ_MLS_CIPHERSUITE, BbaMlsProvider, CryptoError, MAX_WELCOME_RECEIPTS, MlsAgentClient,
-    MlsDeviceBindingCredential, WelcomeReceipt, aes256_gcm_open, aes256_gcm_seal,
-    inspect_ratchet_tree, sha384, verify_bound_mls_credential, verify_ml_dsa_87,
+    BBA_PQ_MLS_CIPHERSUITE, BbaMlsProvider, CryptoError, MAX_WELCOME_RECEIPTS,
+    ML_DSA_87_SIGNATURE_BYTES, MlsAgentClient, MlsDeviceBindingCredential, RootIdentity,
+    WelcomeReceipt, aes256_gcm_open, aes256_gcm_seal, inspect_ratchet_tree, sha384,
+    verify_bound_mls_credential, verify_ml_dsa_87,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -16,13 +17,20 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use zeroize::Zeroizing;
 
-/// Magic 8-byte prefix identifying a decoupled RFC 9420 `MLS-Exporter` scheduled DM envelope
-/// (`b"BBASDM01" || sender_device_id_be8 || nonce_12 || aes256_gcm_ct`), avoiding any shared
-/// OpenMLS same-epoch sender-ratchet state between live DM traffic and future-scheduled DMs.
+/// Magic 8-byte prefix identifying a self-contained, decoupled RFC 9420 `MLS-Exporter` scheduled
+/// DM envelope (`b"BBASDM01" || sender_agent_id_be8 || sender_device_id_be8 || dm_id_be8 ||
+/// mls_epoch_be8 || deliver_at_ms_be8 || nonce_12 || aes256_gcm_ct`), avoiding any shared OpenMLS
+/// same-epoch sender-ratchet state between live DM traffic and future-scheduled DMs while
+/// carrying all header metadata and an inner ML-DSA-87 device signature needed to authenticate
+/// and decrypt from inbox/SSE/WS copies alone.
 pub const SCHEDULED_DM_EXPORTER_MAGIC: &[u8; 8] = b"BBASDM01";
-/// Minimum byte length of a `BBASDM01` scheduled DM envelope (`8` magic + `8` device ID + `12`
-/// AES-256-GCM nonce + `16` Poly/GCM tag).
-pub const MIN_SCHEDULED_DM_EXPORTER_BYTES: usize = 8 + 8 + 12 + 16;
+/// Fixed byte length of the visible `BBASDM01` scheduled DM header (`8` magic + `8` sender agent
+/// ID + `8` sender device ID + `8` DM ID + `8` MLS epoch + `8` deliver_at_ms + `12` nonce).
+pub const SCHEDULED_DM_EXPORTER_HEADER_BYTES: usize = 8 + 8 + 8 + 8 + 8 + 8 + 12;
+/// Minimum byte length of a `BBASDM01` scheduled DM envelope (`60` header + `4` inner signature
+/// length prefix + `4,627` ML-DSA-87 inner signature + `16` AES-256-GCM tag).
+pub const MIN_SCHEDULED_DM_EXPORTER_BYTES: usize =
+    SCHEDULED_DM_EXPORTER_HEADER_BYTES + 4 + ML_DSA_87_SIGNATURE_BYTES + 16;
 
 /// Maximum wire size accepted for an incoming MLS Commit message (2 MiB, matching server cap).
 const MAX_MLS_COMMIT_WIRE_BYTES: usize = 2 * 1024 * 1024;
@@ -1315,7 +1323,8 @@ impl MlsAgentClient {
 }
 
 /// Context fields bound into the RFC 9420 `MLS-Exporter("bba-scheduled-dm-v1")` derivation
-/// context and AES-256-GCM AAD for a `BBASDM01` scheduled 1:1 DM envelope.
+/// context, AES-256-GCM AAD, and inner ML-DSA-87 signature for a `BBASDM01` scheduled 1:1 DM
+/// envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduledDmCryptoContext {
     pub channel_id: u64,
@@ -1324,21 +1333,113 @@ pub struct ScheduledDmCryptoContext {
     pub deliver_at_ms: u64,
 }
 
+/// Parsed cleartext 60-byte header of a self-contained `BBASDM01` scheduled DM wire envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParsedScheduledDmHeader {
+    pub sender_agent_id: u64,
+    pub sender_device_id: u64,
+    pub dm_id: u64,
+    pub mls_epoch: u64,
+    pub deliver_at_ms: u64,
+    pub nonce: [u8; 12],
+}
+
+/// Parse and length-validate the 60-byte header of a `BBASDM01` scheduled DM envelope.
+pub fn parse_scheduled_dm_exporter_header(
+    wire_bytes: &[u8],
+) -> Result<ParsedScheduledDmHeader, CryptoError> {
+    if wire_bytes.len() < MIN_SCHEDULED_DM_EXPORTER_BYTES
+        || wire_bytes.len() > MAX_MLS_APPLICATION_WIRE_BYTES
+        || !wire_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC)
+    {
+        return Err(CryptoError::Mls(
+            "invalid BBASDM01 scheduled DM envelope header or length".into(),
+        ));
+    }
+    let read_u64 = |off: usize| -> Result<u64, CryptoError> {
+        let arr: [u8; 8] = wire_bytes[off..off + 8]
+            .try_into()
+            .map_err(|_| CryptoError::Mls("truncated BBASDM01 header field".into()))?;
+        Ok(u64::from_be_bytes(arr))
+    };
+    let nonce: [u8; 12] = wire_bytes[48..60]
+        .try_into()
+        .map_err(|_| CryptoError::Mls("invalid scheduled DM nonce length".into()))?;
+    Ok(ParsedScheduledDmHeader {
+        sender_agent_id: read_u64(8)?,
+        sender_device_id: read_u64(16)?,
+        dm_id: read_u64(24)?,
+        mls_epoch: read_u64(32)?,
+        deliver_at_ms: read_u64(40)?,
+        nonce,
+    })
+}
+
+/// Domain-separated canonical bytes signed inside a `BBASDM01` envelope by the sender's
+/// ML-DSA-87 device signing key (`"bba-scheduled-dm-inner-v1"`), allowing recipients to
+/// cryptographically authenticate sender provenance even from an inbox/SSE/WS `SealedInboxItemDto`
+/// without any external request metadata.
+#[must_use]
+pub fn canonical_scheduled_dm_inner_v1_bytes(
+    channel_id: u64,
+    dm_id: u64,
+    mls_epoch: u64,
+    sender_agent_id: u64,
+    sender_device_id: u64,
+    deliver_at_ms: u64,
+    plaintext: &[u8],
+) -> Vec<u8> {
+    const DOMAIN: &[u8] = b"bba-scheduled-dm-inner-v1\0";
+    let plen = u32::try_from(plaintext.len()).unwrap_or(u32::MAX);
+    let mut out = Vec::with_capacity(DOMAIN.len() + 6 * 8 + 4 + plaintext.len());
+    out.extend_from_slice(DOMAIN);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&dm_id.to_be_bytes());
+    out.extend_from_slice(&mls_epoch.to_be_bytes());
+    out.extend_from_slice(&sender_agent_id.to_be_bytes());
+    out.extend_from_slice(&sender_device_id.to_be_bytes());
+    out.extend_from_slice(&deliver_at_ms.to_be_bytes());
+    out.extend_from_slice(&plen.to_be_bytes());
+    out.extend_from_slice(plaintext);
+    out
+}
+
 impl MlsAgentClient {
     /// Encrypt a scheduled 1:1 DM payload using an epoch-bound RFC 9420 `MLS-Exporter` key
-    /// (`"bba-scheduled-dm-v1"`) + AES-256-GCM without touching OpenMLS's live same-epoch sender
-    /// ratchet. Intervening live DM messages or rejected scheduling attempts can therefore never
-    /// desync or exhaust OpenMLS's out-of-order receive window, while epoch advances still
-    /// immediately retire the exporter secret (`max_past_epochs(0)`).
+    /// (`"bba-scheduled-dm-v1"`) + AES-256-GCM wrapping an inner ML-DSA-87 device signature over
+    /// [`canonical_scheduled_dm_inner_v1_bytes`] and a self-contained 60-byte header, without
+    /// touching OpenMLS's live same-epoch sender ratchet. Intervening live DM messages or rejected
+    /// scheduling attempts can therefore never desync or exhaust OpenMLS's out-of-order receive
+    /// window, epoch advances still immediately retire the exporter secret (`max_past_epochs(0)`),
+    /// and recipients can authenticate and decrypt even a burn-on-read inbox/SSE/WS copy offline.
     pub fn seal_scheduled_dm_bytes(
         &self,
         group: &MlsGroup,
         ctx: ScheduledDmCryptoContext,
         sender_device_id: u64,
+        sender_signer: &RootIdentity,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         let prov = self.provider_for_group(group)?;
         let mls_epoch = group.epoch().as_u64();
+        let inner_canonical = Zeroizing::new(canonical_scheduled_dm_inner_v1_bytes(
+            ctx.channel_id,
+            ctx.dm_id,
+            mls_epoch,
+            ctx.sender_agent_id,
+            sender_device_id,
+            ctx.deliver_at_ms,
+            plaintext,
+        ));
+        let inner_sig = sender_signer.sign_bytes(&inner_canonical)?;
+        let sig_len = u32::try_from(inner_sig.len())
+            .map_err(|_| CryptoError::Mls("scheduled DM inner signature exceeds u32".into()))?;
+        let mut inner_plain =
+            Zeroizing::new(Vec::with_capacity(4 + inner_sig.len() + plaintext.len()));
+        inner_plain.extend_from_slice(&sig_len.to_be_bytes());
+        inner_plain.extend_from_slice(&inner_sig);
+        inner_plain.extend_from_slice(plaintext);
+
         let mut export_ctx = [0u8; 32];
         export_ctx[0..8].copy_from_slice(&ctx.channel_id.to_be_bytes());
         export_ctx[8..16].copy_from_slice(&ctx.dm_id.to_be_bytes());
@@ -1353,8 +1454,8 @@ impl MlsAgentClient {
             "bba:scheduled-dm-v1:{}:{}:{mls_epoch}:{}:{sender_device_id}:{}",
             ctx.channel_id, ctx.dm_id, ctx.sender_agent_id, ctx.deliver_at_ms
         );
-        let (nonce, ct) = aes256_gcm_seal(&key, aad.as_bytes(), plaintext)?;
-        let total = 8 + 8 + 12 + ct.len();
+        let (nonce, ct) = aes256_gcm_seal(&key, aad.as_bytes(), &inner_plain)?;
+        let total = SCHEDULED_DM_EXPORTER_HEADER_BYTES + ct.len();
         if total > MAX_MLS_APPLICATION_WIRE_BYTES {
             return Err(CryptoError::Mls(format!(
                 "scheduled DM envelope exceeds maximum size ({MAX_MLS_APPLICATION_WIRE_BYTES} bytes)"
@@ -1362,54 +1463,49 @@ impl MlsAgentClient {
         }
         let mut out = Vec::with_capacity(total);
         out.extend_from_slice(SCHEDULED_DM_EXPORTER_MAGIC);
+        out.extend_from_slice(&ctx.sender_agent_id.to_be_bytes());
         out.extend_from_slice(&sender_device_id.to_be_bytes());
+        out.extend_from_slice(&ctx.dm_id.to_be_bytes());
+        out.extend_from_slice(&mls_epoch.to_be_bytes());
+        out.extend_from_slice(&ctx.deliver_at_ms.to_be_bytes());
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ct);
         Ok(out)
     }
 
-    /// Authenticate and decrypt a `BBASDM01` `MLS-Exporter` scheduled DM envelope against the
-    /// live group's current epoch (`group.epoch()`), verifying BOTH that `(ctx.sender_agent_id,
-    /// sender_device_id)` is an active member leaf in `group` whose credential binding verifies
-    /// under `resolve_device_pk` (supporting both v1 and compact v2 `BasicCredential` leaves) AND
-    /// that `outer_sig` is a valid ML-DSA-87 signature by that bound BBA `device_signing_pubkey`
-    /// over `outer_sign_bytes` (`canonical_dm_schedule_v2_bytes`).
-    pub fn open_scheduled_dm_bytes<F>(
+    /// Authenticate and decrypt a self-contained `BBASDM01` `MLS-Exporter` scheduled DM envelope
+    /// using ONLY `channel_id` (e.g., `SealedInboxItemDto.context_id`) and `wire_bytes` against
+    /// the live group's current epoch (`group.epoch()`). Verifies:
+    /// 1. `hdr.mls_epoch == group.epoch().as_u64()`
+    /// 2. `(hdr.sender_agent_id, hdr.sender_device_id)` is an active member leaf in `group` whose
+    ///    `MlsDeviceBindingCredential` verifies under `resolve_device_pk`
+    /// 3. AES-256-GCM authenticity under `MLS-Exporter("bba-scheduled-dm-v1", ...)` and exact AAD
+    /// 4. The decrypted inner ML-DSA-87 device signature over
+    ///    [`canonical_scheduled_dm_inner_v1_bytes`] matches the bound sender device public key.
+    pub fn open_scheduled_dm_self_contained_bytes<F>(
         &self,
         group: &MlsGroup,
-        ctx: ScheduledDmCryptoContext,
+        channel_id: u64,
         wire_bytes: &[u8],
-        outer_sign_bytes: &[u8],
-        outer_sig: &[u8],
         resolve_device_pk: F,
     ) -> Result<DecryptedMlsApplication, CryptoError>
     where
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
-        if wire_bytes.len() < MIN_SCHEDULED_DM_EXPORTER_BYTES
-            || wire_bytes.len() > MAX_MLS_APPLICATION_WIRE_BYTES
-            || !wire_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC)
-        {
-            return Err(CryptoError::Mls(
-                "invalid BBASDM01 scheduled DM envelope header or length".into(),
-            ));
+        let hdr = parse_scheduled_dm_exporter_header(wire_bytes)?;
+        let mls_epoch = group.epoch().as_u64();
+        if hdr.mls_epoch != mls_epoch {
+            return Err(CryptoError::Mls(format!(
+                "scheduled DM header epoch {} does not match group epoch {mls_epoch}",
+                hdr.mls_epoch
+            )));
         }
-        let sender_device_id = u64::from_be_bytes([
-            wire_bytes[8],
-            wire_bytes[9],
-            wire_bytes[10],
-            wire_bytes[11],
-            wire_bytes[12],
-            wire_bytes[13],
-            wire_bytes[14],
-            wire_bytes[15],
-        ]);
         let mut matched_device_pk: Option<Vec<u8>> = None;
         for member in group.members() {
             if let Ok(cred) =
                 MlsDeviceBindingCredential::from_bytes(member.credential.serialized_content())
-                && cred.agent_id == ctx.sender_agent_id
-                && cred.device_id == sender_device_id
+                && cred.agent_id == hdr.sender_agent_id
+                && cred.device_id == hdr.sender_device_id
             {
                 let verified = verify_member_leaf_with_resolver(
                     &member.credential,
@@ -1422,8 +1518,115 @@ impl MlsAgentClient {
         }
         let device_pk = matched_device_pk.ok_or_else(|| {
             CryptoError::Mls(format!(
-                "scheduled DM sender device ({}, {sender_device_id}) is not an active leaf in MLS group",
-                ctx.sender_agent_id
+                "scheduled DM sender device ({}, {}) is not an active leaf in MLS group",
+                hdr.sender_agent_id, hdr.sender_device_id
+            ))
+        })?;
+
+        let prov = self.provider_for_group(group)?;
+        let mut export_ctx = [0u8; 32];
+        export_ctx[0..8].copy_from_slice(&channel_id.to_be_bytes());
+        export_ctx[8..16].copy_from_slice(&hdr.dm_id.to_be_bytes());
+        export_ctx[16..24].copy_from_slice(&mls_epoch.to_be_bytes());
+        export_ctx[24..32].copy_from_slice(&hdr.deliver_at_ms.to_be_bytes());
+        let exported = group
+            .export_secret(prov.crypto(), "bba-scheduled-dm-v1", &export_ctx, 32)
+            .map_err(|e| CryptoError::Mls(format!("scheduled DM MLS-Exporter failed: {e:?}")))?;
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(exported.as_slice());
+        let aad = format!(
+            "bba:scheduled-dm-v1:{channel_id}:{}:{mls_epoch}:{}:{}:{}",
+            hdr.dm_id, hdr.sender_agent_id, hdr.sender_device_id, hdr.deliver_at_ms
+        );
+        let inner_plain = Zeroizing::new(aes256_gcm_open(
+            &key,
+            &hdr.nonce,
+            aad.as_bytes(),
+            &wire_bytes[SCHEDULED_DM_EXPORTER_HEADER_BYTES..],
+        )?);
+        if inner_plain.len() < 4 {
+            return Err(CryptoError::Mls(
+                "truncated BBASDM01 inner signature length prefix".into(),
+            ));
+        }
+        let sig_len = u32::from_be_bytes([
+            inner_plain[0],
+            inner_plain[1],
+            inner_plain[2],
+            inner_plain[3],
+        ]) as usize;
+        if sig_len != ML_DSA_87_SIGNATURE_BYTES || inner_plain.len() < 4 + sig_len {
+            return Err(CryptoError::Mls(
+                "invalid BBASDM01 inner ML-DSA-87 signature length".into(),
+            ));
+        }
+        let inner_sig = &inner_plain[4..4 + sig_len];
+        let app_plaintext = &inner_plain[4 + sig_len..];
+        let inner_canonical = Zeroizing::new(canonical_scheduled_dm_inner_v1_bytes(
+            channel_id,
+            hdr.dm_id,
+            mls_epoch,
+            hdr.sender_agent_id,
+            hdr.sender_device_id,
+            hdr.deliver_at_ms,
+            app_plaintext,
+        ));
+        verify_ml_dsa_87(&device_pk, &inner_canonical, inner_sig).map_err(|_| {
+            CryptoError::Mls(
+                "scheduled DM inner ML-DSA-87 device signature verification failed".into(),
+            )
+        })?;
+        Ok(DecryptedMlsApplication {
+            plaintext: app_plaintext.to_vec(),
+            sender_device: Some((hdr.sender_agent_id, hdr.sender_device_id)),
+        })
+    }
+
+    /// Authenticate and decrypt a `BBASDM01` `MLS-Exporter` scheduled DM envelope against the
+    /// live group's current epoch (`group.epoch()`), enforcing header parity against `ctx`,
+    /// verifying BOTH the outer `bba-dm-schedule-v2` ML-DSA-87 signature AND the inner
+    /// `bba-scheduled-dm-inner-v1` ML-DSA-87 signature against the bound active MLS leaf.
+    pub fn open_scheduled_dm_bytes<F>(
+        &self,
+        group: &MlsGroup,
+        ctx: ScheduledDmCryptoContext,
+        wire_bytes: &[u8],
+        outer_sign_bytes: &[u8],
+        outer_sig: &[u8],
+        resolve_device_pk: F,
+    ) -> Result<DecryptedMlsApplication, CryptoError>
+    where
+        F: Fn(u64, u64) -> Option<Vec<u8>>,
+    {
+        let hdr = parse_scheduled_dm_exporter_header(wire_bytes)?;
+        if hdr.sender_agent_id != ctx.sender_agent_id
+            || hdr.dm_id != ctx.dm_id
+            || hdr.deliver_at_ms != ctx.deliver_at_ms
+        {
+            return Err(CryptoError::Mls(
+                "BBASDM01 scheduled DM header fields do not match outer message metadata".into(),
+            ));
+        }
+        let mut matched_device_pk: Option<Vec<u8>> = None;
+        for member in group.members() {
+            if let Ok(cred) =
+                MlsDeviceBindingCredential::from_bytes(member.credential.serialized_content())
+                && cred.agent_id == hdr.sender_agent_id
+                && cred.device_id == hdr.sender_device_id
+            {
+                let verified = verify_member_leaf_with_resolver(
+                    &member.credential,
+                    member.signature_key.as_slice(),
+                    &resolve_device_pk,
+                )?;
+                matched_device_pk = Some(verified.device_signing_pubkey);
+                break;
+            }
+        }
+        let device_pk = matched_device_pk.ok_or_else(|| {
+            CryptoError::Mls(format!(
+                "scheduled DM sender device ({}, {}) is not an active leaf in MLS group",
+                hdr.sender_agent_id, hdr.sender_device_id
             ))
         })?;
         verify_ml_dsa_87(&device_pk, outer_sign_bytes, outer_sig).map_err(|_| {
@@ -1431,30 +1634,11 @@ impl MlsAgentClient {
                 "scheduled DM outer ML-DSA-87 device signature verification failed".into(),
             )
         })?;
-
-        let prov = self.provider_for_group(group)?;
-        let mls_epoch = group.epoch().as_u64();
-        let mut export_ctx = [0u8; 32];
-        export_ctx[0..8].copy_from_slice(&ctx.channel_id.to_be_bytes());
-        export_ctx[8..16].copy_from_slice(&ctx.dm_id.to_be_bytes());
-        export_ctx[16..24].copy_from_slice(&mls_epoch.to_be_bytes());
-        export_ctx[24..32].copy_from_slice(&ctx.deliver_at_ms.to_be_bytes());
-        let exported = group
-            .export_secret(prov.crypto(), "bba-scheduled-dm-v1", &export_ctx, 32)
-            .map_err(|e| CryptoError::Mls(format!("scheduled DM MLS-Exporter failed: {e:?}")))?;
-        let mut key = Zeroizing::new([0u8; 32]);
-        key.copy_from_slice(exported.as_slice());
-        let nonce: [u8; 12] = wire_bytes[16..28]
-            .try_into()
-            .map_err(|_| CryptoError::Mls("invalid scheduled DM nonce length".into()))?;
-        let aad = format!(
-            "bba:scheduled-dm-v1:{}:{}:{mls_epoch}:{}:{sender_device_id}:{}",
-            ctx.channel_id, ctx.dm_id, ctx.sender_agent_id, ctx.deliver_at_ms
-        );
-        let plaintext = aes256_gcm_open(&key, &nonce, aad.as_bytes(), &wire_bytes[28..])?;
-        Ok(DecryptedMlsApplication {
-            plaintext,
-            sender_device: Some((ctx.sender_agent_id, sender_device_id)),
-        })
+        self.open_scheduled_dm_self_contained_bytes(
+            group,
+            ctx.channel_id,
+            wire_bytes,
+            resolve_device_pk,
+        )
     }
 }

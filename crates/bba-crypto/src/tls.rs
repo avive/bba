@@ -3,15 +3,17 @@
 //! Enforces BBA's strict transport security invariants across both `bba-cli` and `bba-server`
 //! outbound connectors:
 //! - Strictly **TLS 1.3 only** (TLS 1.2 is compiled out and excluded from protocol versions).
-//! - Strictly **256-bit AEAD cipher suites only** (`TLS13_AES_256_GCM_SHA384` and
-//!   `TLS13_CHACHA20_POLY1305_SHA256`; 128-bit ciphers are excluded).
+//! - Strictly **AES-256-GCM (`TLS13_AES_256_GCM_SHA384`)** for both strict PQ profiles
+//!   (`StrictHybridPq`, `StrictPureMlKem1024`), with `TLS13_CHACHA20_POLY1305_SHA256` additionally
+//!   allowed strictly on `PreferPqTls13` for third-party SaaS HTTPS APIs; 128-bit ciphers are
+//!   always excluded.
 //! - Post-quantum key exchange via **`X25519MLKEM768`** (RFC 10024 hybrid default) or
 //!   **`MLKEM1024`** (CNSA 2.0 Level 5), with an explicit `PreferPqTls13` profile for
 //!   third-party SaaS HTTPS APIs that may not yet advertise PQ key exchange.
 
 use crate::CryptoError;
-use rustls::crypto::aws_lc_rs::{self, cipher_suite, kx_group};
 use rustls::crypto::CryptoProvider;
+use rustls::crypto::aws_lc_rs::{self, cipher_suite, kx_group};
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 use rustls_pki_types::pem::PemObject as _;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -42,8 +44,12 @@ impl PqTlsProfile {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "hybrid" | "strict-pq" | "strict_pq" | "strict-hybrid-pq" | "strict_hybrid_pq"
             | "x25519mlkem768" => Ok(Self::StrictHybridPq),
-            "mlkem1024" | "pure-pq" | "pure_pq" | "strict-pure-mlkem1024"
-            | "strict_pure_mlkem1024" | "cnsa2" => Ok(Self::StrictPureMlKem1024),
+            "mlkem1024"
+            | "pure-pq"
+            | "pure_pq"
+            | "strict-pure-mlkem1024"
+            | "strict_pure_mlkem1024"
+            | "cnsa2" => Ok(Self::StrictPureMlKem1024),
             "prefer-pq" | "prefer_pq" | "prefer-pq-tls13" | "prefer_pq_tls13" => {
                 Ok(Self::PreferPqTls13)
             }
@@ -54,14 +60,20 @@ impl PqTlsProfile {
     }
 }
 
-/// Build an `aws-lc-rs` `CryptoProvider` restricted strictly to 256-bit TLS 1.3 cipher suites
+/// Build an `aws-lc-rs` `CryptoProvider` restricted strictly to approved TLS 1.3 cipher suites
+/// (`TLS13_AES_256_GCM_SHA384` only for strict PQ profiles; 256-bit AEAD for `PreferPqTls13`)
 /// and the selected post-quantum key-exchange profile.
 pub fn build_pq_crypto_provider(profile: PqTlsProfile) -> CryptoProvider {
     let mut provider = aws_lc_rs::default_provider();
-    provider.cipher_suites = vec![
-        cipher_suite::TLS13_AES_256_GCM_SHA384,
-        cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
-    ];
+    provider.cipher_suites = match profile {
+        PqTlsProfile::StrictHybridPq | PqTlsProfile::StrictPureMlKem1024 => {
+            vec![cipher_suite::TLS13_AES_256_GCM_SHA384]
+        }
+        PqTlsProfile::PreferPqTls13 => vec![
+            cipher_suite::TLS13_AES_256_GCM_SHA384,
+            cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
+        ],
+    };
     provider.kx_groups = match profile {
         PqTlsProfile::StrictHybridPq => vec![kx_group::X25519MLKEM768, kx_group::MLKEM1024],
         PqTlsProfile::StrictPureMlKem1024 => vec![kx_group::MLKEM1024],

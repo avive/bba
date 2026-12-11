@@ -20,6 +20,11 @@ pub const PERSONAL_MUTES_SCHEMA_V1: &str = "bba.mutes.v1";
 /// stored in `PUT/GET /v1/state/dm_prefs`.
 pub const PERSONAL_DM_PREFS_SCHEMA_V1: &str = "bba.dm_prefs.v1";
 
+/// Exact schema marker for v2 encrypted client-side 1:1 DM unarchive/unmute tombstones stored
+/// in the dedicated companion slot `PUT/GET /v1/state/dm_prefs_v2` so `dm_prefs` itself remains
+/// 100% strictly readable by Gen-1 clients using `#[serde(deny_unknown_fields)]`.
+pub const PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2: &str = "bba.dm_prefs_tombstones.v2";
+
 /// Maximum muted account entries stored in `PersonalMutesStateV1`.
 pub const MAX_MUTED_ACCOUNTS: usize = 1_000;
 
@@ -182,8 +187,10 @@ pub struct DmMuteEntry {
 /// `PUT/GET /v1/state/dm_prefs` (`living_docs/pst:<agent_id>:dm_prefs`).
 ///
 /// Stored in its own personal-state slot separate from `mutes` (`bba.mutes.v1`) so older devices
-/// sharing the account continue parsing `GET /v1/state/mutes` cleanly even when DM archive or
-/// mute entries are populated.
+/// sharing the account continue parsing `GET /v1/state/mutes` cleanly, and intentionally kept
+/// strictly at `{ schema, archived_dms, muted_dms }` so Gen-1 `dm_prefs` readers using
+/// `#[serde(deny_unknown_fields)]` never fail when newer devices record unarchive/unmute
+/// tombstones (stored separately in `PUT/GET /v1/state/dm_prefs_v2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -193,14 +200,6 @@ pub struct PersonalDmPrefsStateV1 {
     pub archived_dms: BTreeMap<String, DmArchiveEntry>,
     #[serde(default)]
     pub muted_dms: BTreeMap<String, DmMuteEntry>,
-    /// Explicit unarchive tombstones (`dm_id -> unarchived_at_ms`) ensuring removals win over
-    /// stale legacy `mutes.archived_dms` entries on mixed-version reads and retryable migrations.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub unarchived_at_ms: BTreeMap<String, u64>,
-    /// Explicit unmute tombstones (`dm_id -> unmuted_at_ms`) ensuring removals win over stale
-    /// legacy `mutes.muted_dms` entries on mixed-version reads and retryable migrations.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub unmuted_at_ms: BTreeMap<String, u64>,
 }
 
 impl Default for PersonalDmPrefsStateV1 {
@@ -209,6 +208,29 @@ impl Default for PersonalDmPrefsStateV1 {
             schema: PERSONAL_DM_PREFS_SCHEMA_V1.to_string(),
             archived_dms: BTreeMap::new(),
             muted_dms: BTreeMap::new(),
+        }
+    }
+}
+
+/// Companion encrypted tombstone state serialized inside `PUT/GET /v1/state/dm_prefs_v2`
+/// (`living_docs/pst:<agent_id>:dm_prefs_v2`), ensuring explicit unarchive/unmute removals win
+/// over stale legacy `mutes.archived_dms`/`mutes.muted_dms` entries on mixed-version reads without
+/// adding unknown fields to Gen-1 `PUT/GET /v1/state/dm_prefs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PersonalDmPrefsTombstonesV2 {
+    pub schema: String,
+    #[serde(default)]
+    pub unarchived_at_ms: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub unmuted_at_ms: BTreeMap<String, u64>,
+}
+
+impl Default for PersonalDmPrefsTombstonesV2 {
+    fn default() -> Self {
+        Self {
+            schema: PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2.to_string(),
             unarchived_at_ms: BTreeMap::new(),
             unmuted_at_ms: BTreeMap::new(),
         }
@@ -384,6 +406,81 @@ impl PersonalMutesStateV1 {
     }
 }
 
+impl PersonalDmPrefsTombstonesV2 {
+    /// Validate every schema, bound, and canonical ID invariant on [`PersonalDmPrefsTombstonesV2`].
+    pub fn validate(&self) -> Result<(), MutesStateError> {
+        if self.schema != PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2 {
+            return Err(MutesStateError::UnsupportedSchema(self.schema.clone()));
+        }
+        if self.unarchived_at_ms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "unarchived_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        if self.unmuted_at_ms.len() > MAX_DM_PREFS {
+            return Err(MutesStateError::Invalid(format!(
+                "unmuted_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
+            )));
+        }
+        for dm_id in self.unarchived_at_ms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid unarchived_at_ms dm_id: {e}"))
+            })?;
+        }
+        for dm_id in self.unmuted_at_ms.keys() {
+            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
+                MutesStateError::Invalid(format!("invalid unmuted_at_ms dm_id: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.unarchived_at_ms.is_empty() && self.unmuted_at_ms.is_empty()
+    }
+
+    /// Record an explicit unarchive tombstone (evicting the oldest tombstone if capped).
+    pub fn record_unarchived(&mut self, dm_id: &str, now_ms: u64) {
+        if !self.unarchived_at_ms.contains_key(dm_id)
+            && self.unarchived_at_ms.len() >= MAX_DM_PREFS
+            && let Some(oldest_k) = self
+                .unarchived_at_ms
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.unarchived_at_ms.remove(&oldest_k);
+        }
+        self.unarchived_at_ms.insert(dm_id.to_string(), now_ms);
+    }
+
+    /// Record an explicit unmute tombstone (evicting the oldest tombstone if capped).
+    pub fn record_unmuted(&mut self, dm_id: &str, now_ms: u64) {
+        if !self.unmuted_at_ms.contains_key(dm_id)
+            && self.unmuted_at_ms.len() >= MAX_DM_PREFS
+            && let Some(oldest_k) = self
+                .unmuted_at_ms
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.unmuted_at_ms.remove(&oldest_k);
+        }
+        self.unmuted_at_ms.insert(dm_id.to_string(), now_ms);
+    }
+
+    /// Clear any prior unarchive tombstone when re-archiving `dm_id`.
+    pub fn clear_unarchived(&mut self, dm_id: &str) {
+        self.unarchived_at_ms.remove(dm_id);
+    }
+
+    /// Clear any prior unmute tombstone when re-muting `dm_id`.
+    pub fn clear_unmuted(&mut self, dm_id: &str) {
+        self.unmuted_at_ms.remove(dm_id);
+    }
+}
+
 impl PersonalDmPrefsStateV1 {
     /// Validate every schema, bound, and canonical ID invariant on [`PersonalDmPrefsStateV1`].
     pub fn validate(&self) -> Result<(), MutesStateError> {
@@ -400,16 +497,6 @@ impl PersonalDmPrefsStateV1 {
                 "muted_dms exceeds maximum of {MAX_DM_PREFS} entries"
             )));
         }
-        if self.unarchived_at_ms.len() > MAX_DM_PREFS {
-            return Err(MutesStateError::Invalid(format!(
-                "unarchived_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
-            )));
-        }
-        if self.unmuted_at_ms.len() > MAX_DM_PREFS {
-            return Err(MutesStateError::Invalid(format!(
-                "unmuted_at_ms exceeds maximum of {MAX_DM_PREFS} entries"
-            )));
-        }
         for dm_id in self.archived_dms.keys() {
             parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
                 MutesStateError::Invalid(format!("invalid archived_dms dm_id: {e}"))
@@ -424,49 +511,7 @@ impl PersonalDmPrefsStateV1 {
                 })?;
             }
         }
-        for dm_id in self.unarchived_at_ms.keys() {
-            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
-                MutesStateError::Invalid(format!("invalid unarchived_at_ms dm_id: {e}"))
-            })?;
-        }
-        for dm_id in self.unmuted_at_ms.keys() {
-            parse_typed_id(IdKind::Dm, dm_id).map_err(|e| {
-                MutesStateError::Invalid(format!("invalid unmuted_at_ms dm_id: {e}"))
-            })?;
-        }
         Ok(())
-    }
-
-    /// Record an explicit unarchive tombstone (evicting the oldest tombstone if capped).
-    pub fn record_unarchived(&mut self, dm_id: &str, now_ms: u64) {
-        self.archived_dms.remove(dm_id);
-        if !self.unarchived_at_ms.contains_key(dm_id)
-            && self.unarchived_at_ms.len() >= MAX_DM_PREFS
-            && let Some(oldest_k) = self
-                .unarchived_at_ms
-                .iter()
-                .min_by_key(|(_, ts)| **ts)
-                .map(|(k, _)| k.clone())
-        {
-            self.unarchived_at_ms.remove(&oldest_k);
-        }
-        self.unarchived_at_ms.insert(dm_id.to_string(), now_ms);
-    }
-
-    /// Record an explicit unmute tombstone (evicting the oldest tombstone if capped).
-    pub fn record_unmuted(&mut self, dm_id: &str, now_ms: u64) {
-        self.muted_dms.remove(dm_id);
-        if !self.unmuted_at_ms.contains_key(dm_id)
-            && self.unmuted_at_ms.len() >= MAX_DM_PREFS
-            && let Some(oldest_k) = self
-                .unmuted_at_ms
-                .iter()
-                .min_by_key(|(_, ts)| **ts)
-                .map(|(k, _)| k.clone())
-        {
-            self.unmuted_at_ms.remove(&oldest_k);
-        }
-        self.unmuted_at_ms.insert(dm_id.to_string(), now_ms);
     }
 
     /// Remove all muted DM entries whose `expires_at_ms` is `<= now_ms` in place.
@@ -484,10 +529,24 @@ impl PersonalDmPrefsStateV1 {
     }
 
     /// Merge legacy `archived_dms` / `muted_dms` from an older `PersonalMutesStateV1` blob into
-    /// `self`, respecting explicit unarchive/unmute tombstones and preferring newer timestamps.
+    /// `self` without companion tombstones, preferring newer timestamps.
     pub fn merge_legacy_from_mutes(&mut self, legacy: &PersonalMutesStateV1) {
+        self.merge_legacy_from_mutes_with_tombstones(
+            legacy,
+            &PersonalDmPrefsTombstonesV2::default(),
+        );
+    }
+
+    /// Merge legacy `archived_dms` / `muted_dms` from an older `PersonalMutesStateV1` blob into
+    /// `self`, respecting companion [`PersonalDmPrefsTombstonesV2`] removals and preferring newer
+    /// timestamps.
+    pub fn merge_legacy_from_mutes_with_tombstones(
+        &mut self,
+        legacy: &PersonalMutesStateV1,
+        tombstones: &PersonalDmPrefsTombstonesV2,
+    ) {
         for (dm_id, entry) in &legacy.archived_dms {
-            if self
+            if tombstones
                 .unarchived_at_ms
                 .get(dm_id)
                 .is_some_and(|&removed_at| removed_at >= entry.archived_at_ms)
@@ -505,7 +564,7 @@ impl PersonalDmPrefsStateV1 {
             }
         }
         for (dm_id, entry) in &legacy.muted_dms {
-            if self
+            if tombstones
                 .unmuted_at_ms
                 .get(dm_id)
                 .is_some_and(|&removed_at| removed_at >= entry.muted_at_ms)

@@ -8,11 +8,14 @@
 
 use bba_cli::mls_state::{
     CachedMlsMessage, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES, MAX_LOCAL_DOC_DOCS,
-    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC, acquire_mls_state_lock,
+    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, PersistedMlsGroupState, acquire_mls_state_lock,
     load_or_init_mls_state, save_mls_state_locked,
 };
 use bba_crypto::{RootIdentity, random_bytes, seal_keystore};
-use bba_proto::{ErrorCode, IdKind, format_typed_id};
+use bba_proto::{
+    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, format_typed_id,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -336,5 +339,85 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             .cached_messages
             .contains_key(&format_typed_id(IdKind::Event, 9_000)),
         "expired cached message must be pruned"
+    );
+
+    // 5. Per-topic receive-ratchet checkpoints enforce aggregate 8 MiB byte ceiling via LRU
+    //    eviction so large multi-topic snapshots can never push `mls-state.enc` over 64 MiB.
+    for i in 0..12u64 {
+        state.put_topic_receive_state(
+            &chn,
+            &format!("topic-{i:02}"),
+            0,
+            PersistedMlsGroupState {
+                group_id: vec![1u8; 16],
+                entries: vec![(vec![0u8; 8], vec![0xABu8; 1024 * 1024])],
+            },
+            20_000 + i,
+        );
+    }
+    assert!(
+        state.total_topic_receive_snapshot_bytes() <= MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+        "topic receive snapshots exceeded 8 MiB ceiling: {}",
+        state.total_topic_receive_snapshot_bytes()
+    );
+    assert!(
+        state.get_topic_receive_state(&chn, "topic-11", 0).is_some(),
+        "newest topic receive snapshot must be preserved under LRU eviction"
+    );
+    assert!(
+        state.get_topic_receive_state(&chn, "topic-00", 0).is_none(),
+        "oldest topic receive snapshot must be evicted to stay within byte budget"
+    );
+
+    // 6. Pending undecrypted wire envelopes persist across save/reload, survive burn-on-read
+    //    `expires_at_ms <= now` during the retry window, and drop cleanly on epoch advance.
+    let dir = TestDir::new("mls-state-pending-undecrypted");
+    let state_path = dir.path().join("mls-state.enc");
+    let lock = acquire_mls_state_lock(&state_path).expect("lock");
+    let pending_evt = format_typed_id(IdKind::Event, 55_001);
+    let burned_dto = EncryptedChannelMessageViewDto {
+        msg_id: pending_evt.clone(),
+        mls_epoch: 2,
+        sender_agent_id: agent.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: "QkJBU0RNMDE=".into(),
+        author_signature_b64: "c2ln".into(),
+        created_at_ms: 30_000,
+        expires_at_ms: 29_000, // already burned on server!
+        expires_in_ms: Some(3_600_000),
+        delete_after_read_ms: Some(0),
+        protocol_version: Some(2),
+        signed_at_ms: Some(29_900),
+        client_nonce_b64: Some("AAAAAAAAAAAAAAAAAAAAAA==".into()),
+        topic: None,
+        signing_domain: Some("bba-dm-schedule-v2".into()),
+        scheduled_id: Some(format_typed_id(IdKind::Event, 55_000)),
+        deliver_at_ms: Some(30_000),
+    };
+    state.record_pending_undecrypted_message(&chn, &burned_dto, 30_000);
+    save_mls_state_locked(&state_path, b"strong-pass", &mut state, &lock).expect("save state");
+    let (mut reloaded, _, existed) = load_or_init_mls_state(
+        &state_path,
+        b"strong-pass",
+        &agent,
+        &dev,
+        "https://bbs.example",
+        &signer,
+        31_000,
+    )
+    .expect("reload state");
+    assert!(existed);
+    let pending_after = reloaded.pending_undecrypted_for_channel(&chn, 31_000);
+    assert_eq!(pending_after.len(), 1);
+    assert_eq!(pending_after[0].msg_id, pending_evt);
+    assert_eq!(pending_after[0].expires_in_ms, Some(3_600_000));
+
+    reloaded.prune_pending_undecrypted_below_epoch(&chn, 3);
+    assert!(
+        reloaded
+            .pending_undecrypted_for_channel(&chn, 31_000)
+            .is_empty(),
+        "past-epoch pending undecrypted messages must be pruned when epoch advances"
     );
 }

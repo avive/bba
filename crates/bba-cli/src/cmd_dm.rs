@@ -545,7 +545,7 @@ async fn cmd_dm_action(
             &mut ks,
             &opts.keystore_path,
             pass,
-            |s, _| {
+            |s, _tomb, _| {
                 if let Some(entry) = s.muted_dms.get_mut(&dm_clone)
                     && entry.channel_id.is_none()
                 {

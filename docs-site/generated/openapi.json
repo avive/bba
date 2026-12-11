@@ -7863,7 +7863,7 @@
         "type": "object"
       },
       "PutEncryptedPersonalStateDto": {
-        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).",
+        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`).",
         "properties": {
           "cipher_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
@@ -36924,7 +36924,7 @@
         "operationId": "inbox.get_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,
@@ -37016,7 +37016,7 @@
         "operationId": "inbox.put_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,

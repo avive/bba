@@ -12,6 +12,15 @@ use serde::{Deserialize, Serialize};
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
 pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
+/// Request header advertising client-supported opaque MLS wire envelope extensions
+/// (comma-separated tokens, e.g. `bbasdm01` for self-contained `BBASDM01` scheduled DMs).
+pub const HEADER_SUPPORTED_ENVELOPES: &str = "x-bba-supported-envelopes";
+/// Capability token advertising support for decrypting `BBASDM01` `MLS-Exporter` scheduled DM envelopes.
+pub const ENVELOPE_CAPABILITY_BBASDM01: &str = "bbasdm01";
+/// Machine-readable error hint returned with `409 CONFLICT` (or SSE `resync` / WS close `1008`)
+/// when a legacy client without `bbasdm01` capability encounters a `BBASDM01` scheduled DM.
+pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_HINT: &str = "client_upgrade_required=bbasdm01";
+
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -1039,7 +1048,7 @@ pub struct SealedInboxItemDto {
     pub dm_recipient_agent_id: Option<String>,
 }
 
-/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).
+/// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutEncryptedPersonalStateDto {

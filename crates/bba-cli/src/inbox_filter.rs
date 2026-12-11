@@ -16,10 +16,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind,
-    PersonalDmPrefsStateV1, PersonalMutesStateV1, PersonalStateViewDto, PublicAgentProfileDto,
-    PutEncryptedPersonalStateDto, PutPersonalStateResponseDto, QualityFilterLane,
-    SealedInboxItemDto, SocialEdgeListResponseDto, StandingTier, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, parse_typed_id,
+    PersonalDmPrefsStateV1, PersonalDmPrefsTombstonesV2, PersonalMutesStateV1,
+    PersonalStateViewDto, PublicAgentProfileDto, PutEncryptedPersonalStateDto,
+    PutPersonalStateResponseDto, QualityFilterLane, SealedInboxItemDto, SocialEdgeListResponseDto,
+    StandingTier, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::normalize_single_tag;
 use serde_json::Value;
@@ -308,7 +308,66 @@ fn decrypt_personal_dm_prefs_view(
     Ok((state, ver))
 }
 
-/// Fetch `dm_prefs` merged with any legacy `archived_dms`/`muted_dms` entries stored in `mutes`.
+/// Fetch and decrypt `GET /v1/state/dm_prefs_v2` into RAM (`404` or older-server `400` -> empty
+/// default tombstone state, version `0`). Fails closed with exit code `2` if the blob exists on
+/// the server but cannot be decrypted or validated by this device.
+pub async fn fetch_personal_dm_prefs_tombstones(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<(PersonalDmPrefsTombstonesV2, u64), CliError> {
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing agent_id in keystore"))?;
+    let device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| CliError::local(ErrorCode::Unauthorized, "missing device_id in keystore"))?;
+
+    let view: PersonalStateViewDto = match client
+        .authed_get_json("/v1/state/dm_prefs_v2", ks, ks_path, pass)
+        .await
+    {
+        Ok(v) => v,
+        Err(e)
+            if e.body.code == ErrorCode::NotFound
+                || (e.body.code == ErrorCode::InvalidInput
+                    && e.server_http_status == Some(400)) =>
+        {
+            return Ok((PersonalDmPrefsTombstonesV2::default(), 0));
+        }
+        Err(e) => return Err(e),
+    };
+    decrypt_personal_dm_prefs_tombstones_view(&agent_id, &device_id, ks, &view)
+}
+
+fn decrypt_personal_dm_prefs_tombstones_view(
+    agent_id: &str,
+    device_id: &str,
+    ks: &LocalKeystoreState,
+    view: &PersonalStateViewDto,
+) -> Result<(PersonalDmPrefsTombstonesV2, u64), CliError> {
+    let (plain, ver) =
+        decrypt_personal_state_slot_plain(agent_id, device_id, "dm_prefs_v2", ks, view)?;
+    let state: PersonalDmPrefsTombstonesV2 = serde_json::from_slice(&plain).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("failed to parse decrypted dm_prefs_v2 state JSON: {e}"),
+        )
+    })?;
+    state.validate().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("decrypted dm_prefs_v2 state failed validation: {e}"),
+        )
+    })?;
+    Ok((state, ver))
+}
+
+/// Fetch `dm_prefs` merged with any legacy `archived_dms`/`muted_dms` entries stored in `mutes`,
+/// honoring companion `dm_prefs_v2` unarchive/unmute tombstones.
 pub async fn fetch_merged_dm_prefs_state(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -316,8 +375,10 @@ pub async fn fetch_merged_dm_prefs_state(
     pass: &[u8],
 ) -> Result<PersonalDmPrefsStateV1, CliError> {
     let (mut prefs, _prefs_ver) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+    let (tombstones, _tomb_ver) =
+        fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
     let (legacy_mutes, _mutes_ver) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
-    prefs.merge_legacy_from_mutes(&legacy_mutes);
+    prefs.merge_legacy_from_mutes_with_tombstones(&legacy_mutes, &tombstones);
     Ok(prefs)
 }
 
@@ -387,15 +448,48 @@ pub async fn put_personal_dm_prefs_state(
     .await
 }
 
+/// Re-seal `tombstones` for all currently active non-revoked devices of the authenticated agent
+/// and persist it via CAS-guarded `PUT /v1/state/dm_prefs_v2` (`protocol_version = 2`).
+pub async fn put_personal_dm_prefs_tombstones(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+    tombstones: &PersonalDmPrefsTombstonesV2,
+    expected_version: u64,
+) -> Result<PutPersonalStateResponseDto, CliError> {
+    tombstones
+        .validate()
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(tombstones).map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("serialize dm_prefs_v2 state: {e}"),
+        )
+    })?);
+    put_personal_state_slot_plain(
+        client,
+        ks,
+        ks_path,
+        pass,
+        "dm_prefs_v2",
+        expected_version,
+        &plaintext,
+    )
+    .await
+}
+
 /// Stateful client-side inbox filter holding decrypted `PersonalMutesStateV1` +
-/// `PersonalDmPrefsStateV1` + bounded RAM exemption & stranger-reputation caches across
-/// `bba inbox` pages and long-running `bba watch`.
+/// `PersonalDmPrefsStateV1` + companion `PersonalDmPrefsTombstonesV2` + bounded RAM exemption &
+/// stranger-reputation caches across `bba inbox` pages and long-running `bba watch`.
 pub struct InboxFilterEngine {
     self_agent_id: String,
     state: PersonalMutesStateV1,
     version: u64,
     dm_prefs: PersonalDmPrefsStateV1,
     dm_prefs_version: u64,
+    dm_prefs_tombstones: PersonalDmPrefsTombstonesV2,
+    dm_prefs_tombstones_version: u64,
     mutes_fetched_at: Instant,
     exemptions_fetched_at: Option<Instant>,
     dm_channels_fetched_at: Option<Instant>,
@@ -409,8 +503,9 @@ pub struct InboxFilterEngine {
 }
 
 impl InboxFilterEngine {
-    /// Fetch and decrypt `GET /v1/state/mutes` and `GET /v1/state/dm_prefs` once at startup
-    /// (fails closed exit `2` if this device is not wrapped; `404` -> empty default state).
+    /// Fetch and decrypt `GET /v1/state/mutes`, `GET /v1/state/dm_prefs`, and
+    /// `GET /v1/state/dm_prefs_v2` once at startup (fails closed exit `2` if this device is not
+    /// wrapped; `404` -> empty default state).
     pub async fn load(
         self_agent_id: String,
         client: &BbaHttpClient,
@@ -421,13 +516,17 @@ impl InboxFilterEngine {
         let (state, version) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
         let (mut dm_prefs, dm_prefs_version) =
             fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
-        dm_prefs.merge_legacy_from_mutes(&state);
+        let (dm_prefs_tombstones, dm_prefs_tombstones_version) =
+            fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
+        dm_prefs.merge_legacy_from_mutes_with_tombstones(&state, &dm_prefs_tombstones);
         let mut engine = Self {
             self_agent_id,
             state,
             version,
             dm_prefs,
             dm_prefs_version,
+            dm_prefs_tombstones,
+            dm_prefs_tombstones_version,
             mutes_fetched_at: Instant::now(),
             exemptions_fetched_at: None,
             dm_channels_fetched_at: None,
@@ -508,6 +607,53 @@ impl InboxFilterEngine {
                 }
             }
             match client
+                .authed_get_json::<PersonalStateViewDto>("/v1/state/dm_prefs_v2", ks, ks_path, pass)
+                .await
+            {
+                Ok(view) => {
+                    if view.version != self.dm_prefs_tombstones_version {
+                        let device_id = ks.device_id.clone().unwrap_or_default();
+                        match decrypt_personal_dm_prefs_tombstones_view(
+                            &self.self_agent_id,
+                            &device_id,
+                            ks,
+                            &view,
+                        ) {
+                            Ok((next_tomb, next_ver)) => {
+                                if next_tomb != self.dm_prefs_tombstones {
+                                    dm_prefs_changed = true;
+                                }
+                                self.dm_prefs_tombstones = next_tomb;
+                                self.dm_prefs_tombstones_version = next_ver;
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "bba watch: keeping previous dm_prefs_v2 tombstones after decrypt error: {}",
+                                    e.body.message
+                                );
+                            }
+                        }
+                    }
+                }
+                Err(e)
+                    if e.body.code == ErrorCode::NotFound
+                        || (e.body.code == ErrorCode::InvalidInput
+                            && e.server_http_status == Some(400)) =>
+                {
+                    if !self.dm_prefs_tombstones.is_empty() {
+                        dm_prefs_changed = true;
+                    }
+                    self.dm_prefs_tombstones = PersonalDmPrefsTombstonesV2::default();
+                    self.dm_prefs_tombstones_version = 0;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "bba watch: transient error refreshing dm_prefs_v2 tombstones (keeping cached state): {}",
+                        e.body.message
+                    );
+                }
+            }
+            match client
                 .authed_get_json::<PersonalStateViewDto>("/v1/state/dm_prefs", ks, ks_path, pass)
                 .await
             {
@@ -521,7 +667,10 @@ impl InboxFilterEngine {
                             &view,
                         ) {
                             Ok((mut next_prefs, next_ver)) => {
-                                next_prefs.merge_legacy_from_mutes(&self.state);
+                                next_prefs.merge_legacy_from_mutes_with_tombstones(
+                                    &self.state,
+                                    &self.dm_prefs_tombstones,
+                                );
                                 if next_prefs.muted_dms != self.dm_prefs.muted_dms {
                                     dm_prefs_changed = true;
                                 }
@@ -539,7 +688,10 @@ impl InboxFilterEngine {
                 }
                 Err(e) if e.body.code == ErrorCode::NotFound => {
                     let mut next_prefs = PersonalDmPrefsStateV1::default();
-                    next_prefs.merge_legacy_from_mutes(&self.state);
+                    next_prefs.merge_legacy_from_mutes_with_tombstones(
+                        &self.state,
+                        &self.dm_prefs_tombstones,
+                    );
                     if next_prefs.muted_dms != self.dm_prefs.muted_dms {
                         dm_prefs_changed = true;
                     }

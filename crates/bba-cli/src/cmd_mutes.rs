@@ -9,7 +9,8 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_runtime::now_unix_ms;
 use crate::inbox_filter::{
-    fetch_personal_dm_prefs_state, fetch_personal_mutes_state, put_personal_dm_prefs_state,
+    fetch_merged_dm_prefs_state, fetch_personal_dm_prefs_state, fetch_personal_dm_prefs_tombstones,
+    fetch_personal_mutes_state, put_personal_dm_prefs_state, put_personal_dm_prefs_tombstones,
     put_personal_mutes_state,
 };
 use crate::keystore::{LocalKeystoreState, load_keystore};
@@ -20,8 +21,8 @@ use crate::{
 use bba_proto::{
     ErrorCode, IdKind, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORD_RAW_BYTES,
     MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry,
-    PersonalDmPrefsStateV1, PersonalMutesStateV1, PublicAgentProfileDto, QualityFilterLane,
-    parse_mute_duration_ms, parse_typed_id,
+    PersonalDmPrefsStateV1, PersonalDmPrefsTombstonesV2, PersonalMutesStateV1,
+    PublicAgentProfileDto, QualityFilterLane, parse_mute_duration_ms, parse_typed_id,
 };
 use bba_safety::{normalize_single_tag, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -107,12 +108,13 @@ where
     ))
 }
 
-/// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs`, retrying
-/// cleanly on concurrent `409 CONFLICT` up to 3 attempts. Always inspects `mutes` for any legacy
-/// `archived_dms`/`muted_dms` entries (including those written by mixed-version devices after
-/// `dm_prefs` already existed), merges them honoring explicit unarchive/unmute tombstones, commits
-/// `dm_prefs`, and CAS-clears only the exact migrated/superseded entries from `mutes` (propagating
-/// any cleanup error instead of silently discarding it).
+/// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs` and companion
+/// `PUT/GET /v1/state/dm_prefs_v2`, retrying cleanly on concurrent `409 CONFLICT` up to 3 attempts.
+/// Always inspects `mutes` for any legacy `archived_dms`/`muted_dms` entries (including those
+/// written by mixed-version devices after `dm_prefs` already existed), merges them honoring
+/// explicit unarchive/unmute tombstones from `dm_prefs_v2`, commits `dm_prefs_v2` (if tombstones
+/// changed), commits Gen-1-compatible `dm_prefs`, and CAS-clears only the exact migrated/superseded
+/// entries from `mutes` (propagating any cleanup error instead of silently discarding it).
 pub(crate) async fn mutate_dm_prefs_state<F>(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -121,20 +123,43 @@ pub(crate) async fn mutate_dm_prefs_state<F>(
     mut apply: F,
 ) -> Result<(PersonalDmPrefsStateV1, u64), CliError>
 where
-    F: FnMut(&mut PersonalDmPrefsStateV1, u64) -> Result<(), CliError>,
+    F: FnMut(
+        &mut PersonalDmPrefsStateV1,
+        &mut PersonalDmPrefsTombstonesV2,
+        u64,
+    ) -> Result<(), CliError>,
 {
     for attempt in 0..3 {
         let now_ms = now_unix_ms();
         let (mut state, version) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        let (mut tombstones, tombstones_version) =
+            fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
+        let initial_tombstones = tombstones.clone();
         let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
         let legacy_archived = legacy_mutes.archived_dms.clone();
         let legacy_muted = legacy_mutes.muted_dms.clone();
         let had_legacy_in_mutes = !legacy_archived.is_empty() || !legacy_muted.is_empty();
         if had_legacy_in_mutes {
-            state.merge_legacy_from_mutes(&legacy_mutes);
+            state.merge_legacy_from_mutes_with_tombstones(&legacy_mutes, &tombstones);
         }
         state.prune_expired(now_ms);
-        apply(&mut state, now_ms)?;
+        apply(&mut state, &mut tombstones, now_ms)?;
+        if tombstones != initial_tombstones {
+            match put_personal_dm_prefs_tombstones(
+                client,
+                ks,
+                ks_path,
+                pass,
+                &tombstones,
+                tombstones_version,
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+                Err(e) => return Err(e),
+            }
+        }
         match put_personal_dm_prefs_state(client, ks, ks_path, pass, &mut state, version, now_ms)
             .await
         {
@@ -456,9 +481,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let client = BbaHttpClient::new(&opts.server_url);
     let (mut state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let (mut dm_prefs, _dm_prefs_ver) =
-        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    dm_prefs.merge_legacy_from_mutes(&state);
+    let dm_prefs = fetch_merged_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     state.archived_dms = dm_prefs.archived_dms;
     state.muted_dms = dm_prefs.muted_dms;
     let shown = if include_expired {
@@ -557,23 +580,54 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     let (existing_dm_prefs, existing_dm_prefs_ver) =
         fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let (existing_tombstones, existing_tombstones_ver) =
+        fetch_personal_dm_prefs_tombstones(&client, &mut ks, &opts.keystore_path, pass).await?;
     let has_legacy_dm_entries =
         !existing_mutes.archived_dms.is_empty() || !existing_mutes.muted_dms.is_empty();
     let dm_prefs_version = if existing_dm_prefs_ver > 0
         || !existing_dm_prefs.archived_dms.is_empty()
         || !existing_dm_prefs.muted_dms.is_empty()
-        || !existing_dm_prefs.unarchived_at_ms.is_empty()
-        || !existing_dm_prefs.unmuted_at_ms.is_empty()
         || has_legacy_dm_entries
     {
         // Migrates any legacy DM archive/mute entries from `mutes` into `dm_prefs`, CAS-clears
         // those entries from `mutes`, and re-seals `dm_prefs` for all active devices.
-        let (_dp, dp_ver) =
-            mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |_dp, _now| {
-                Ok(())
-            })
-            .await?;
+        let (_dp, dp_ver) = mutate_dm_prefs_state(
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+            |_dp, _tomb, _now| Ok(()),
+        )
+        .await?;
         Some(dp_ver)
+    } else {
+        None
+    };
+    let dm_prefs_v2_version = if existing_tombstones_ver > 0 || !existing_tombstones.is_empty() {
+        let mut synced_v2 = None;
+        for attempt in 0..3 {
+            let (tomb, tomb_ver) =
+                fetch_personal_dm_prefs_tombstones(&client, &mut ks, &opts.keystore_path, pass)
+                    .await?;
+            match put_personal_dm_prefs_tombstones(
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+                &tomb,
+                tomb_ver,
+            )
+            .await
+            {
+                Ok(resp) => {
+                    synced_v2 = Some(resp.version);
+                    break;
+                }
+                Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        synced_v2
     } else {
         None
     };
@@ -593,6 +647,11 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             && let Some(obj) = out.as_object_mut()
         {
             obj.insert("dm_prefs_version".to_string(), json!(dp_ver));
+        }
+        if let Some(dp_v2_ver) = dm_prefs_v2_version
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("dm_prefs_v2_version".to_string(), json!(dp_v2_ver));
         }
         println!("{out}");
     } else if let Some(dp_ver) = dm_prefs_version {

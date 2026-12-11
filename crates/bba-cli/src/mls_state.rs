@@ -19,7 +19,7 @@ use bba_crypto::{
     MlsAgentClient, PersistedMlsClientSnapshot, PersistedMlsGroupSnapshot, PersistedWelcomeReceipt,
     RootIdentity, SealedKeystore, open_mls_state, random_bytes, seal_mls_state, sha384,
 };
-use bba_proto::{ErrorCode, IdKind, parse_typed_id};
+use bba_proto::{EncryptedChannelMessageViewDto, ErrorCode, IdKind, parse_typed_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -55,6 +55,16 @@ pub const PENDING_SCHEDULED_DM_TTL_MS: u64 = 24 * 60 * 60 * 1_000;
 /// filtered `--topic` reads advance past OpenMLS's 1,000-generation forward distance without
 /// mutating the live shared receive ratchet or retaining any past-epoch secrets.
 pub const MAX_TOPIC_RECEIVE_SNAPSHOTS: usize = 64;
+/// Hard aggregate byte ceiling across all persisted per-topic receive-ratchet snapshots (8 MiB),
+/// ensuring disposable topic checkpoints can never push `mls-state.enc` past its 64 MiB limit.
+pub const MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum retained undecrypted encrypted wire envelopes per channel for local retry after
+/// transient sender-key or `/mls/commits` errors (critical for burn-on-read `dar = 0` messages).
+pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL: usize = 64;
+/// Maximum aggregate JSON bytes across all retained undecrypted encrypted wire envelopes (2 MiB).
+pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+/// Local retry retention window (15 min) for transiently undecrypted burn-on-read envelopes.
+pub const PENDING_UNDECRYPTED_RETRY_TTL_MS: u64 = 15 * 60 * 1_000;
 
 /// Structured error produced by local `mls-state.enc` operations, mapping deterministically to
 /// BBA CLI error codes and exit codes (`2` for local device/origin conflict or corrupt file,
@@ -152,6 +162,19 @@ impl Drop for PersistedMlsGroupState {
             v.zeroize();
         }
         self.entries.clear();
+    }
+}
+
+impl PersistedMlsGroupState {
+    /// Estimate the serialized byte footprint of this OpenMLS group snapshot for budget control.
+    #[must_use]
+    pub fn estimated_encoded_bytes(&self) -> usize {
+        self.group_id.len().saturating_add(
+            self.entries
+                .iter()
+                .map(|(k, v)| k.len().saturating_add(v.len()).saturating_add(16))
+                .sum(),
+        )
     }
 }
 
@@ -307,6 +330,41 @@ impl std::fmt::Debug for PersistedTopicReceiveState {
     }
 }
 
+/// Bounded encrypted wire envelope retained locally in `mls-state.enc` when direct
+/// `bba dm read` / `bba channel read` fails transiently (e.g., sender-key `503` or `/mls/commits`
+/// outage), enabling a subsequent `read` to decrypt and verify the message even after the server
+/// has burned a `delete_after_read_ms = 0` copy. Stores ONLY opaque wire JSON (zero plaintext)
+/// and is pruned automatically once decrypted, superseded by a newer epoch, or expired.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedPendingUndecryptedMessage {
+    pub msg_id: String,
+    pub channel_id: String,
+    pub mls_epoch: u64,
+    pub created_at_ms: u64,
+    pub retain_until_ms: u64,
+    pub wire_dto_json: Vec<u8>,
+}
+
+impl Drop for PersistedPendingUndecryptedMessage {
+    fn drop(&mut self) {
+        self.wire_dto_json.zeroize();
+    }
+}
+
+impl std::fmt::Debug for PersistedPendingUndecryptedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedPendingUndecryptedMessage")
+            .field("msg_id", &self.msg_id)
+            .field("channel_id", &self.channel_id)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("retain_until_ms", &self.retain_until_ms)
+            .field("wire_dto_len", &self.wire_dto_json.len())
+            .finish()
+    }
+}
+
 /// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
@@ -330,6 +388,58 @@ pub struct LocalMlsStateV1 {
     pub pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
     pub pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
     pub topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pub pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `topic_receive_snapshots`
+/// and without `pending_undecrypted_messages`, retained so existing on-disk `mls-state.enc`
+/// files upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithTopicSnapshots {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+}
+
+impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithTopicSnapshots) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: BTreeMap::new(),
+        }
+    }
 }
 
 /// Predecessor `PendingScheduledDmRequest` layout storing `raw_payload_bytes` directly (upgraded
@@ -420,6 +530,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
                 .map(|(k, v)| (k, PendingScheduledDmRequest::from(v)))
                 .collect(),
             topic_receive_snapshots: BTreeMap::new(),
+            pending_undecrypted_messages: BTreeMap::new(),
         }
     }
 }
@@ -468,6 +579,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             pending_commit_payloads: old.pending_commit_payloads,
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
+            pending_undecrypted_messages: BTreeMap::new(),
         }
     }
 }
@@ -515,6 +627,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             pending_commit_payloads: BTreeMap::new(),
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
+            pending_undecrypted_messages: BTreeMap::new(),
         }
     }
 }
@@ -532,6 +645,7 @@ impl Drop for LocalMlsStateV1 {
         self.cached_messages.clear();
         self.pending_scheduled_dm_requests.clear();
         self.topic_receive_snapshots.clear();
+        self.pending_undecrypted_messages.clear();
     }
 }
 
@@ -556,6 +670,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "topic_receive_snapshot_count",
                 &self.topic_receive_snapshots.len(),
+            )
+            .field(
+                "pending_undecrypted_channel_count",
+                &self.pending_undecrypted_messages.len(),
             )
             .finish()
     }
@@ -868,6 +986,7 @@ impl LocalMlsStateV1 {
             pending_commit_payloads: BTreeMap::new(),
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
+            pending_undecrypted_messages: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1316,8 +1435,37 @@ impl LocalMlsStateV1 {
             .filter(|s| s.mls_epoch == expected_epoch)
     }
 
-    /// Persist an updated same-epoch per-topic receive-ratchet snapshot, bounding total stored
-    /// topic snapshots to [`MAX_TOPIC_RECEIVE_SNAPSHOTS`] via LRU eviction.
+    /// Estimated aggregate serialized bytes across all persisted per-topic receive-ratchet snapshots.
+    #[must_use]
+    pub fn total_topic_receive_snapshot_bytes(&self) -> usize {
+        self.topic_receive_snapshots
+            .iter()
+            .map(|(k, v)| {
+                k.len()
+                    .saturating_add(16)
+                    .saturating_add(v.group.estimated_encoded_bytes())
+            })
+            .sum()
+    }
+
+    /// Evict the single oldest disposable per-topic receive-ratchet snapshot (optionally
+    /// protecting `protect_key`), returning `true` if an entry was removed.
+    pub fn evict_oldest_topic_receive_snapshot(&mut self, protect_key: Option<&str>) -> bool {
+        let victim = self
+            .topic_receive_snapshots
+            .iter()
+            .filter(|(k, _)| protect_key.is_none_or(|p| k.as_str() != p))
+            .min_by_key(|(k, s)| (s.updated_at_ms, k.as_str()))
+            .map(|(k, _)| k.clone());
+        match victim {
+            Some(k) => self.topic_receive_snapshots.remove(&k).is_some(),
+            None => false,
+        }
+    }
+
+    /// Persist an updated same-epoch per-topic receive-ratchet snapshot, bounding both total count
+    /// (`<= MAX_TOPIC_RECEIVE_SNAPSHOTS`) and aggregate serialized footprint
+    /// (`<= MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES`) via LRU eviction.
     pub fn put_topic_receive_state(
         &mut self,
         channel_id: &str,
@@ -1327,6 +1475,14 @@ impl LocalMlsStateV1 {
         now_ms: u64,
     ) {
         let key = Self::topic_receive_key(channel_id, topic);
+        if key
+            .len()
+            .saturating_add(16)
+            .saturating_add(group.estimated_encoded_bytes())
+            > MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES
+        {
+            return;
+        }
         self.topic_receive_snapshots.insert(
             key.clone(),
             PersistedTopicReceiveState {
@@ -1335,18 +1491,11 @@ impl LocalMlsStateV1 {
                 group,
             },
         );
-        while self.topic_receive_snapshots.len() > MAX_TOPIC_RECEIVE_SNAPSHOTS {
-            let victim = self
-                .topic_receive_snapshots
-                .iter()
-                .filter(|(k, _)| k.as_str() != key.as_str())
-                .min_by_key(|(_, s)| s.updated_at_ms)
-                .map(|(k, _)| k.clone());
-            match victim {
-                Some(k) => {
-                    let _ = self.topic_receive_snapshots.remove(&k);
-                }
-                None => break,
+        while self.topic_receive_snapshots.len() > MAX_TOPIC_RECEIVE_SNAPSHOTS
+            || self.total_topic_receive_snapshot_bytes() > MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES
+        {
+            if !self.evict_oldest_topic_receive_snapshot(Some(key.as_str())) {
+                break;
             }
         }
     }
@@ -1366,6 +1515,136 @@ impl LocalMlsStateV1 {
             }
             keep_epoch == Some(v.mls_epoch)
         });
+    }
+
+    /// Prune expired retained undecrypted encrypted wire envelopes (`retain_until_ms <= now_ms`)
+    /// and enforce per-channel count (`<= MAX_PENDING_UNDECRYPTED_PER_CHANNEL`) and aggregate
+    /// byte (`<= MAX_PENDING_UNDECRYPTED_TOTAL_BYTES`) caps.
+    pub fn prune_pending_undecrypted_messages(&mut self, now_ms: u64) {
+        for list in self.pending_undecrypted_messages.values_mut() {
+            list.retain(|m| m.retain_until_ms > now_ms);
+            while list.len() > MAX_PENDING_UNDECRYPTED_PER_CHANNEL {
+                let _ = list.remove(0);
+            }
+        }
+        self.pending_undecrypted_messages
+            .retain(|_, list| !list.is_empty());
+        while self
+            .pending_undecrypted_messages
+            .values()
+            .flat_map(|v| v.iter())
+            .map(|m| m.wire_dto_json.len())
+            .sum::<usize>()
+            > MAX_PENDING_UNDECRYPTED_TOTAL_BYTES
+        {
+            let victim = self
+                .pending_undecrypted_messages
+                .iter()
+                .filter_map(|(chn, list)| {
+                    list.first()
+                        .map(|m| (m.retain_until_ms, m.created_at_ms, chn.clone()))
+                })
+                .min();
+            match victim {
+                Some((_, _, chn)) => {
+                    if let Some(list) = self.pending_undecrypted_messages.get_mut(&chn) {
+                        if !list.is_empty() {
+                            let _ = list.remove(0);
+                        }
+                        if list.is_empty() {
+                            let _ = self.pending_undecrypted_messages.remove(&chn);
+                        }
+                    }
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Retain a transiently undecrypted encrypted wire DTO (`EncryptedChannelMessageViewDto`,
+    /// strictly ciphertext/metadata with zero plaintext) so a subsequent `bba dm read` or
+    /// `bba channel read` can decrypt it after a transient key-lookup or `/mls/commits` failure
+    /// even if the server already burned a `delete_after_read_ms = 0` copy.
+    pub fn record_pending_undecrypted_message(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedChannelMessageViewDto,
+        now_ms: u64,
+    ) {
+        let Ok(wire_dto_json) = serde_json::to_vec(dto) else {
+            return;
+        };
+        if wire_dto_json.len() > MAX_PENDING_UNDECRYPTED_TOTAL_BYTES {
+            return;
+        }
+        let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        let retain_until_ms = if dto.delete_after_read_ms == Some(0) {
+            now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        } else {
+            dto.expires_at_ms
+                .max(now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS))
+                .min(max_retain)
+        };
+        let list = self
+            .pending_undecrypted_messages
+            .entry(channel_id.to_string())
+            .or_default();
+        if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
+            existing.mls_epoch = dto.mls_epoch;
+            existing.retain_until_ms = existing.retain_until_ms.max(retain_until_ms);
+            existing.wire_dto_json = wire_dto_json;
+        } else {
+            list.push(PersistedPendingUndecryptedMessage {
+                msg_id: dto.msg_id.clone(),
+                channel_id: channel_id.to_string(),
+                mls_epoch: dto.mls_epoch,
+                created_at_ms: dto.created_at_ms,
+                retain_until_ms,
+                wire_dto_json,
+            });
+        }
+        self.prune_pending_undecrypted_messages(now_ms);
+    }
+
+    /// Remove a retained undecrypted message once it has been decrypted cleanly.
+    pub fn remove_pending_undecrypted_message(&mut self, channel_id: &str, msg_id: &str) -> bool {
+        let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) else {
+            return false;
+        };
+        let before = list.len();
+        list.retain(|m| m.msg_id != msg_id);
+        let removed = list.len() < before;
+        if list.is_empty() {
+            let _ = self.pending_undecrypted_messages.remove(channel_id);
+        }
+        removed
+    }
+
+    /// Drop any retained undecrypted envelopes for `channel_id` from past epochs (`< current_epoch`)
+    /// that can never be decrypted under `max_past_epochs(0)`.
+    pub fn prune_pending_undecrypted_below_epoch(&mut self, channel_id: &str, current_epoch: u64) {
+        if let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) {
+            list.retain(|m| m.mls_epoch >= current_epoch);
+            if list.is_empty() {
+                let _ = self.pending_undecrypted_messages.remove(channel_id);
+            }
+        }
+    }
+
+    /// Return all non-expired retained undecrypted wire DTOs for `channel_id` for automatic retry.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> Vec<EncryptedChannelMessageViewDto> {
+        let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter(|m| m.retain_until_ms > now_ms)
+            .filter_map(|m| serde_json::from_slice(&m.wire_dto_json).ok())
+            .collect()
     }
 }
 
@@ -1407,23 +1686,25 @@ pub fn load_or_init_mls_state(
     })?);
     let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
         Ok(s) => s,
-        Err(primary_err) => {
-            postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
-                .map(LocalMlsStateV1::from)
-                .or_else(|_| {
-                    postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
-                        .map(LocalMlsStateV1::from)
-                })
-                .or_else(|_| {
-                    postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
-                })
-                .map_err(|_| {
-                    MlsStateError::new(
-                        ErrorCode::InvalidInput,
-                        format!("decode mls-state {}: {primary_err}", path.display()),
-                    )
-                })?
-        }
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(&plain)
+            .map(LocalMlsStateV1::from)
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
+            })
+            .map_err(|_| {
+                MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!("decode mls-state {}: {primary_err}", path.display()),
+                )
+            })?,
     };
     if state.schema_version != MLS_STATE_SCHEMA_VERSION {
         return Err(MlsStateError::new(
@@ -1445,6 +1726,7 @@ pub fn load_or_init_mls_state(
     }
     state.prune_cached_messages(now_ms);
     state.prune_pending_scheduled_dm_requests(now_ms);
+    state.prune_pending_undecrypted_messages(now_ms);
     let client = state.build_client(device_signer)?;
     Ok((state, client, true))
 }
@@ -1465,29 +1747,51 @@ pub fn save_mls_state_locked(
     ensure_private_parent_dir(parent)?;
 
     state.generation = state.generation.saturating_add(1);
-    let plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("serialize mls-state: {e}"),
-        )
-    })?);
-    let sealed = seal_mls_state(passphrase, &plain)
-        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
-    let encoded = serde_json::to_vec(&sealed).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("serialize sealed mls-state envelope: {e}"),
-        )
-    })?;
-    if encoded.len() as u64 > MAX_MLS_STATE_FILE_BYTES {
-        return Err(MlsStateError::new(
-            ErrorCode::PayloadTooLarge,
-            format!(
-                "refusing to write mls-state exceeding maximum size ({} > {MAX_MLS_STATE_FILE_BYTES} bytes)",
-                encoded.len()
-            ),
-        ));
-    }
+    // Evict disposable per-topic receive-ratchet snapshots BEFORE Argon2id sealing whenever
+    // the base64-expanded sealed JSON envelope would risk exceeding `MAX_MLS_STATE_FILE_BYTES`,
+    // and repeat after sealing if the exact JSON bytes still cross the 64 MiB ceiling.
+    let encoded = loop {
+        let mut plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("serialize mls-state: {e}"),
+            )
+        })?);
+        while (plain.len() as u64)
+            .saturating_mul(4)
+            .saturating_div(3)
+            .saturating_add(512)
+            > MAX_MLS_STATE_FILE_BYTES
+            && state.evict_oldest_topic_receive_snapshot(None)
+        {
+            plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+                MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!("serialize mls-state: {e}"),
+                )
+            })?);
+        }
+        let sealed = seal_mls_state(passphrase, &plain)
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+        let candidate = serde_json::to_vec(&sealed).map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("serialize sealed mls-state envelope: {e}"),
+            )
+        })?;
+        if candidate.len() as u64 <= MAX_MLS_STATE_FILE_BYTES {
+            break candidate;
+        }
+        if !state.evict_oldest_topic_receive_snapshot(None) {
+            return Err(MlsStateError::new(
+                ErrorCode::PayloadTooLarge,
+                format!(
+                    "refusing to write mls-state exceeding maximum size ({} > {MAX_MLS_STATE_FILE_BYTES} bytes)",
+                    candidate.len()
+                ),
+            ));
+        }
+    };
 
     let rand_suffix = random_bytes::<8>()
         .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;

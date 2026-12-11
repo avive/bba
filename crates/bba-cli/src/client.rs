@@ -9,8 +9,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, ErrorCode, IdKind, b64_decode, b64_encode,
-    parse_typed_id,
+    AuthSessionResponseDto, CipherSuiteId, ENVELOPE_CAPABILITY_BBASDM01, ErrorCode,
+    HEADER_SUPPORTED_ENVELOPES, IdKind, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::SafetyError;
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -371,7 +371,8 @@ impl BbaHttpClient {
             .uri(&url)
             .header("accept", "text/event-stream")
             .header("cache-control", "no-cache")
-            .header("authorization", format!("Bearer {bearer}"));
+            .header("authorization", format!("Bearer {bearer}"))
+            .header(HEADER_SUPPORTED_ENVELOPES, ENVELOPE_CAPABILITY_BBASDM01);
         if let Some(id) = last_event_id
             && !id.trim().is_empty()
         {
@@ -794,7 +795,9 @@ impl BbaHttpClient {
             builder = builder.header("content-type", "application/json");
         }
         if let Some(tok) = bearer {
-            builder = builder.header("authorization", format!("Bearer {tok}"));
+            builder = builder
+                .header("authorization", format!("Bearer {tok}"))
+                .header(HEADER_SUPPORTED_ENVELOPES, ENVELOPE_CAPABILITY_BBASDM01);
         }
         for (k, v) in extra_headers {
             builder = builder.header(*k, *v);

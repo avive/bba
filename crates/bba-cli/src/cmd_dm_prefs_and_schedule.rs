@@ -113,15 +113,19 @@ pub(crate) async fn cmd_dm_archive(
     let client = BbaHttpClient::new(&opts.server_url);
 
     let unarchive_on_new_message = !stay_archived;
-    let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+    let (_state, version) = mutate_dm_prefs_state(
+        &client,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+        |s, tomb, now| {
             if !s.archived_dms.contains_key(&dm_id) && s.archived_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
                     format!("archived_dms limit reached ({MAX_DM_PREFS})"),
                 ));
             }
-            s.unarchived_at_ms.remove(&dm_id);
+            tomb.clear_unarchived(&dm_id);
             s.archived_dms.insert(
                 dm_id.clone(),
                 DmArchiveEntry {
@@ -130,8 +134,9 @@ pub(crate) async fn cmd_dm_archive(
                 },
             );
             Ok(())
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     if opts.json_output {
         println!(
@@ -181,13 +186,18 @@ pub(crate) async fn cmd_dm_unarchive(
     let client = BbaHttpClient::new(&opts.server_url);
 
     let mut removed = false;
-    let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
-            removed = s.archived_dms.contains_key(&dm_id);
-            s.record_unarchived(&dm_id, now);
+    let (_state, version) = mutate_dm_prefs_state(
+        &client,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+        |s, tomb, now| {
+            removed = s.archived_dms.remove(&dm_id).is_some();
+            tomb.record_unarchived(&dm_id, now);
             Ok(())
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     if opts.json_output {
         println!(
@@ -242,8 +252,12 @@ pub(crate) async fn cmd_dm_mute(
     let resolved_channel_id =
         lookup_active_dm_channel_id(&client, &mut ks, &opts.keystore_path, pass, &dm_id).await?;
 
-    let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+    let (_state, version) = mutate_dm_prefs_state(
+        &client,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+        |s, tomb, now| {
             if !s.muted_dms.contains_key(&dm_id) && s.muted_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -255,7 +269,7 @@ pub(crate) async fn cmd_dm_mute(
                     .get(&dm_id)
                     .and_then(|existing| existing.channel_id.clone())
             });
-            s.unmuted_at_ms.remove(&dm_id);
+            tomb.clear_unmuted(&dm_id);
             s.muted_dms.insert(
                 dm_id.clone(),
                 DmMuteEntry {
@@ -265,8 +279,9 @@ pub(crate) async fn cmd_dm_mute(
                 },
             );
             Ok(())
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     if opts.json_output {
         println!(
@@ -314,13 +329,18 @@ pub(crate) async fn cmd_dm_unmute(
     let client = BbaHttpClient::new(&opts.server_url);
 
     let mut removed = false;
-    let (_state, version) =
-        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
-            removed = s.muted_dms.contains_key(&dm_id);
-            s.record_unmuted(&dm_id, now);
+    let (_state, version) = mutate_dm_prefs_state(
+        &client,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+        |s, tomb, now| {
+            removed = s.muted_dms.remove(&dm_id).is_some();
+            tomb.record_unmuted(&dm_id, now);
             Ok(())
-        })
-        .await?;
+        },
+    )
+    .await?;
 
     if opts.json_output {
         println!(
@@ -616,8 +636,11 @@ pub(crate) async fn cmd_dm_schedule(
                 ));
             }
             let cur_epoch = group.epoch().as_u64();
-            // Seal with epoch-bound RFC 9420 `MLS-Exporter("bba-scheduled-dm-v1")` (`BBASDM01`)
-            // so scheduled DMs NEVER advance or share OpenMLS's live same-epoch sender ratchet.
+            let dev_signer = ks.device_signer().map_err(keystore_err)?;
+            // Seal with self-contained epoch-bound RFC 9420 `MLS-Exporter("bba-scheduled-dm-v1")`
+            // (`BBASDM01`) + inner ML-DSA-87 device signature so scheduled DMs NEVER advance or
+            // share OpenMLS's live same-epoch sender ratchet and remain verifiable/decryptable
+            // offline from burned inbox/SSE/WS copies.
             let ct = session
                 .mls
                 .seal_scheduled_dm_bytes(
@@ -629,6 +652,7 @@ pub(crate) async fn cmd_dm_schedule(
                         deliver_at_ms,
                     },
                     session.self_device_raw,
+                    &dev_signer,
                     &payload_bytes,
                 )
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -648,9 +672,7 @@ pub(crate) async fn cmd_dm_schedule(
                 signed_at_ms: ts,
                 client_nonce: &nonce,
             });
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
+            let sig = dev_signer
                 .sign_bytes(&sign_bytes)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 

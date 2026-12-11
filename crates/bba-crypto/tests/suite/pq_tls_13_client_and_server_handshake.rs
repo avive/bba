@@ -1,4 +1,4 @@
-use bba_crypto::{build_pq_tls_client_config, build_pq_tls_server_config, PqTlsProfile};
+use bba_crypto::{PqTlsProfile, build_pq_tls_client_config, build_pq_tls_server_config};
 use rcgen::generate_simple_self_signed;
 use rustls::crypto::aws_lc_rs::{self, cipher_suite, kx_group};
 use rustls::{
@@ -61,7 +61,8 @@ fn pq_tls_13_negotiates_x25519mlkem768_and_mlkem1024_and_rejects_classical_and_1
 
     // 1. StrictHybridPq client <-> StrictHybridPq server negotiates TLS 1.3 + AES-256-GCM + X25519MLKEM768.
     let c_cfg = Arc::new(
-        build_pq_tls_client_config(PqTlsProfile::StrictHybridPq, Some(cert_pem.as_bytes())).unwrap(),
+        build_pq_tls_client_config(PqTlsProfile::StrictHybridPq, Some(cert_pem.as_bytes()))
+            .unwrap(),
     );
     let s_cfg = Arc::new(
         build_pq_tls_server_config(
@@ -138,7 +139,8 @@ fn pq_tls_13_negotiates_x25519mlkem768_and_mlkem1024_and_rejects_classical_and_1
             .unwrap(),
     );
     let c_strict = Arc::new(
-        build_pq_tls_client_config(PqTlsProfile::StrictHybridPq, Some(cert_pem.as_bytes())).unwrap(),
+        build_pq_tls_client_config(PqTlsProfile::StrictHybridPq, Some(cert_pem.as_bytes()))
+            .unwrap(),
     );
     let mut client3 =
         ClientConnection::new(c_strict, ServerName::try_from("localhost").unwrap()).unwrap();
@@ -170,4 +172,39 @@ fn pq_tls_13_negotiates_x25519mlkem768_and_mlkem1024_and_rejects_classical_and_1
         drive_handshake(&mut client4, &mut server4).is_err(),
         "BBA TLS 1.3 client must refuse 128-bit AES-128-GCM servers"
     );
+
+    // 5. Strict PQ server profiles MUST refuse a client offering only ChaCha20-Poly1305
+    //    (even with valid PQ key exchange), enforcing AES-256-GCM transport policy.
+    let mut chacha_only_client_provider = aws_lc_rs::default_provider();
+    chacha_only_client_provider.cipher_suites = vec![cipher_suite::TLS13_CHACHA20_POLY1305_SHA256];
+    chacha_only_client_provider.kx_groups = vec![kx_group::X25519MLKEM768, kx_group::MLKEM1024];
+    let mut roots = rustls::RootCertStore::empty();
+    for item in CertificateDer::pem_slice_iter(cert_pem.as_bytes()) {
+        roots.add(item.unwrap()).unwrap();
+    }
+    let chacha_client_cfg = Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(chacha_only_client_provider))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+    for profile in [
+        PqTlsProfile::StrictHybridPq,
+        PqTlsProfile::StrictPureMlKem1024,
+    ] {
+        let srv_cfg = Arc::new(
+            build_pq_tls_server_config(profile, cert_pem.as_bytes(), key_pem.as_bytes()).unwrap(),
+        );
+        let mut c5 = ClientConnection::new(
+            Arc::clone(&chacha_client_cfg),
+            ServerName::try_from("localhost").unwrap(),
+        )
+        .unwrap();
+        let mut s5 = ServerConnection::new(srv_cfg).unwrap();
+        assert!(
+            drive_handshake(&mut c5, &mut s5).is_err(),
+            "strict profile {profile:?} must reject ChaCha20-Poly1305-only clients"
+        );
+    }
 }
