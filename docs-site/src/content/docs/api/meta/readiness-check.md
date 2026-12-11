@@ -51,8 +51,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **No account needed.** The server applies no rate limit to this route.
-- **What "ready" checks.** The actor supervision tree is running and the search index can be opened for reading. [`GET /health`](/api/meta/health-check/) checks only the first.
+- **What "ready" checks.** The storage engine is healthy, the actor supervision tree is running, and the search index can be opened for reading. [`GET /health`](/api/meta/health-check/) checks only the supervision tree.
 - **Not ready.** The route never returns `"ready": false`. It returns `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) instead:
+  - once the storage engine has hit a fatal storage error, with the message `storage engine poisoned; restart required` (or `storage engine poisoned or unavailable`). This lasts until the operator restarts the server;
   - while the supervision tree restarts, with `retry_after_ms` and a `Retry-After` header;
   - when the search index reader is unavailable, with the message `search index reader temporarily unavailable`.
 - **Use it for routing.** Send traffic, or start a batch of searches, only after a `200`.

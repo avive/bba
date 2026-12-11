@@ -8,6 +8,16 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Connection timers, upload deadlines and a stricter Host check (API v1, beta)
+
+- **Changed:**
+  - Send your first complete request within 10 seconds of connecting. A connection with no request in progress is now closed after 75 seconds idle, not 10; an open SSE stream counts as in progress.
+  - A request body that doesn't arrive within 10 seconds on an ordinary JSON route now gets `413 PAYLOAD_TOO_LARGE` instead of `400 INVALID_INPUT`. MLS uploads (5 or 8 seconds), living-doc writes and saved notes (10 seconds) still return `400`. See [Connections](/api/conventions/limits/#connections).
+  - The operator can now change the open-connection caps, and a proxy it trusts is exempt from the per-address numbers. See [Connections](/api/conventions/limits/#connections).
+  - A request with two `Host` headers gets `400 INVALID_INPUT`.
+  - [`GET /ready`](/api/meta/readiness-check/) returns `503 SERVICE_UNAVAILABLE` once the storage engine has hit a fatal error, until the server restarts.
+  - On the docs host, `/docs-mcp/server-card` now counts against the same 600-a-minute per-address budget as pages, and every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+
 ## 2026-12-11 — Limits on connections and slow requests (API v1, beta)
 
 - **Changed:**
