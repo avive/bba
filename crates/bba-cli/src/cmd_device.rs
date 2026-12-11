@@ -11,17 +11,18 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{
     CreateKeystoreError, LocalKeystoreState, create_keystore_new, load_keystore,
-    normalize_server_origin, read_key_hex_file, save_keystore, update_keystore,
+    normalize_server_origin, read_key_hex_file, read_passphrase_fd, read_passphrase_file,
+    save_keystore, update_keystore,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_str, parse_arg_err, require_passphrase, sanitize_pure_text,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase, sanitize_pure_text,
     scan_outbound_dlp,
 };
 use bba_crypto::{
     DeviceAuthRequest, DeviceKeyMaterial, HpkePublicKey, ML_DSA_87_PUBLIC_KEY_BYTES,
     PROTOCOL_VERSION, PqHpkeBox, RootIdentity, canonical_auth_challenge_bytes,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
 };
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
@@ -33,9 +34,20 @@ use bba_proto::{
 use lexopt::prelude::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use zeroize::Zeroize;
 
 const MIN_HPKE_PUBKEY_BYTES: usize = 32;
 const MAX_HPKE_PUBKEY_BYTES: usize = 2048;
+
+fn sha384_hex(data: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = sha384(data);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -97,8 +109,10 @@ fn load_root_identity(
     match root_backup_file {
         Some(path) => {
             let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
-            RootIdentity::from_seed(*seed)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+            let mut raw_seed = *seed;
+            let res = RootIdentity::from_seed(raw_seed);
+            raw_seed.zeroize();
+            res.map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
         }
         None => ks
             .ok_or_else(|| {
@@ -235,6 +249,8 @@ async fn cmd_device_add(
     let mut hpke_pubkey_b64: Option<String> = None;
     let mut hpke_suite: Option<CipherSuiteId> = None;
     let mut out_keystore: Option<PathBuf> = None;
+    let mut out_passphrase_file: Option<PathBuf> = None;
+    let mut out_passphrase_fd: Option<i32> = None;
     let mut root_backup_file: Option<PathBuf> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -253,6 +269,12 @@ async fn cmd_device_add(
             Long("out-keystore") => {
                 out_keystore = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
+            Long("out-passphrase-file") => {
+                out_passphrase_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("out-passphrase-fd") => {
+                out_passphrase_fd = Some(next_parse(parser)?);
+            }
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
@@ -267,6 +289,22 @@ async fn cmd_device_add(
     let raw_label = label.ok_or_else(|| bad_input("--label <label> is required"))?;
     let clean_label = validate_device_label_cli(&raw_label)?;
     let suite = hpke_suite.unwrap_or(CipherSuiteId::HpkeXwingChaCha20Poly1305);
+
+    if out_passphrase_file.is_some() && out_passphrase_fd.is_some() {
+        return Err(bad_input(
+            "cannot combine --out-passphrase-file with --out-passphrase-fd",
+        ));
+    }
+    if out_keystore.is_none() && (out_passphrase_file.is_some() || out_passphrase_fd.is_some()) {
+        return Err(bad_input(
+            "--out-passphrase-file and --out-passphrase-fd require --out-keystore",
+        ));
+    }
+    if out_keystore.is_some() && out_passphrase_file.is_none() && out_passphrase_fd.is_none() {
+        return Err(bad_input(
+            "--out-keystore requires a separate passphrase via --out-passphrase-file <0600-path> or --out-passphrase-fd <fd>",
+        ));
+    }
 
     let (generated_device, dev_sig_pk, dev_hpke_pk) = if let Some(ref out_path) = out_keystore {
         if signing_pubkey_b64.is_some() || hpke_pubkey_b64.is_some() {
@@ -313,6 +351,8 @@ async fn cmd_device_add(
         validate_hpke_pubkey_for_suite(suite, &hpke_pk)?;
         (None, sig_pk, hpke_pk)
     };
+    let sig_fp = sha384_hex(&dev_sig_pk);
+    let hpke_fp = sha384_hex(&dev_hpke_pk);
 
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -322,11 +362,28 @@ async fn cmd_device_add(
             "label": clean_label,
             "device_hpke_suite": format!("{suite:?}"),
             "generates_keystore": out_keystore.is_some(),
+            "device_signing_pubkey_sha384": sig_fp,
+            "device_hpke_pubkey_sha384": hpke_fp,
         }),
     )
     .await?;
 
     let pass = require_passphrase(opts)?;
+    let out_pass = if let Some(ref p) = out_passphrase_file {
+        Some(read_passphrase_file(p).map_err(bad_input)?)
+    } else if let Some(fd) = out_passphrase_fd {
+        Some(read_passphrase_fd(fd).map_err(bad_input)?)
+    } else {
+        None
+    };
+    if let Some(ref new_pass) = out_pass
+        && new_pass.as_bytes() == pass
+    {
+        return Err(bad_input(
+            "--out-keystore must use a separate passphrase distinct from the caller's keystore passphrase",
+        ));
+    }
+
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks
         .agent_id
@@ -360,7 +417,9 @@ async fn cmd_device_add(
         )
         .await?;
 
-    if let (Some(out_path), Some(new_device)) = (out_keystore.as_ref(), generated_device) {
+    if let (Some(out_path), Some(new_device), Some(new_pass)) =
+        (out_keystore.as_ref(), generated_device, out_pass.as_ref())
+    {
         let mut new_ks = LocalKeystoreState::from_device_and_optional_root(None, new_device);
         new_ks.agent_id = Some(agent_id_str.clone());
         new_ks.device_id = Some(resp.device_id.clone());
@@ -368,7 +427,7 @@ async fn cmd_device_add(
         new_ks
             .bind_trusted_origin(&opts.server_url, true)
             .map_err(keystore_err)?;
-        if let Err(err) = create_keystore_new(out_path, pass, &new_ks) {
+        if let Err(err) = create_keystore_new(out_path, new_pass.as_bytes(), &new_ks) {
             let msg = match err {
                 CreateKeystoreError::AlreadyExists(m) | CreateKeystoreError::Other(m) => m,
             };
@@ -394,13 +453,20 @@ async fn cmd_device_add(
                 "agent_id": agent_id_str,
                 "out_keystore": out_path.display().to_string(),
                 "device_only": true,
+                "device_signing_pubkey_sha384": sig_fp,
+                "device_hpke_pubkey_sha384": hpke_fp,
             }))
             .unwrap_or_default()
         );
     } else {
+        let mut out_val = serde_json::to_value(&framed).unwrap_or_else(|_| json!({}));
+        if let Some(obj) = out_val.as_object_mut() {
+            obj.insert("device_signing_pubkey_sha384".into(), json!(sig_fp));
+            obj.insert("device_hpke_pubkey_sha384".into(), json!(hpke_fp));
+        }
         println!(
             "{}",
-            serde_json::to_string_pretty(&framed).unwrap_or_default()
+            serde_json::to_string_pretty(&out_val).unwrap_or_default()
         );
     }
     Ok(())
@@ -413,6 +479,7 @@ async fn cmd_device_bind(
     let mut agent_id: Option<String> = None;
     let mut device_id: Option<String> = None;
     let mut device_only = false;
+    let mut root_backup_file: Option<PathBuf> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -424,12 +491,21 @@ async fn cmd_device_bind(
             Long("agent") => agent_id = Some(next_str(parser)?),
             Long("device") => device_id = Some(next_str(parser)?),
             Long("device-only") => device_only = true,
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to device bind: {other:?}"
                 )));
             }
         }
+    }
+
+    if root_backup_file.is_some() && !device_only {
+        return Err(bad_input(
+            "--root-backup-file on `device bind` is only valid with --device-only",
+        ));
     }
 
     let raw_agent = agent_id.ok_or_else(|| bad_input("--agent <agt_id> is required"))?;
@@ -465,6 +541,26 @@ async fn cmd_device_bind(
             ));
         }
     }
+
+    // Refuse to strip the live Root seed from an already-enrolled keystore unless the caller
+    // proves possession of an offline 0600 backup matching the keystore's exact Root public key.
+    let verified_backup_pubkey = if device_only && ks.root_seed.is_some() && ks.is_enrolled() {
+        let backup_path = root_backup_file.as_deref().ok_or_else(|| {
+            bad_input(
+                "refusing to strip Root seed from an enrolled keystore without --root-backup-file <0600-path> matching the keystore's Root public key",
+            )
+        })?;
+        let backup_root = load_root_identity(None, Some(backup_path))?;
+        let current_root = ks.root_identity().map_err(keystore_err)?;
+        if backup_root.public_key_bytes() != current_root.public_key_bytes() {
+            return Err(bad_input(
+                "--root-backup-file does not match the Root identity stored in this keystore; refusing to strip Root seed",
+            ));
+        }
+        Some(backup_root.public_key_bytes().to_vec())
+    } else {
+        None
+    };
 
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
     let chal: AuthChallengeResponseDto = client
@@ -519,6 +615,15 @@ async fn cmd_device_bind(
     let expires_at_ms = sess.expires_at_ms;
     update_keystore(&opts.keystore_path, pass, |latest| {
         if device_only {
+            if latest.root_seed.is_some() && latest.is_enrolled() {
+                let current_pk = latest.root_identity()?.public_key_bytes().to_vec();
+                if verified_backup_pubkey.as_deref() != Some(current_pk.as_slice()) {
+                    return Err(
+                        "refusing to strip Root seed from an enrolled keystore without matching --root-backup-file"
+                            .to_string(),
+                    );
+                }
+            }
             latest.root_seed = None;
         }
         latest.agent_id = Some(save_agent);
@@ -625,17 +730,28 @@ async fn cmd_device_revoke(
         )
         .await?;
 
-    if ks.device_id.as_deref() == Some(canonical_device.as_str()) {
+    let self_revoked = ks.device_id.as_deref() == Some(canonical_device.as_str());
+    if self_revoked {
         let _ = update_keystore(&opts.keystore_path, pass, |latest| {
             latest.clear_session();
             Ok(())
         });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "revoked": resp.revoked,
+                "device_id": resp.device_id,
+                "self_revoked": true,
+                "hint": "this keystore's device was revoked and its cached session was cleared; run `bba device recover` or switch --keystore",
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
     }
-
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
     Ok(())
 }
 
@@ -649,7 +765,7 @@ async fn cmd_device_recover(
     let mut revoke_device: Option<String> = None;
     let mut root_backup_file: Option<PathBuf> = None;
     let mut keep_root_seed = false;
-    let mut rotate_device_key = false;
+    let mut keep_device_key = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -668,13 +784,24 @@ async fn cmd_device_recover(
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
             Long("keep-root-seed") => keep_root_seed = true,
-            Long("rotate-device-key") => rotate_device_key = true,
+            Long("keep-device-key") => keep_device_key = true,
+            Long("rotate-device-key") => {
+                return Err(bad_input(
+                    "--rotate-device-key is now the default behavior on `bba device recover`; omit it to rotate the device keypair or pass --keep-device-key to retain the existing device key",
+                ));
+            }
             other => {
                 return Err(bad_input(format!(
                     "unexpected option to device recover: {other:?}"
                 )));
             }
         }
+    }
+
+    if keep_device_key && hpke_suite.is_some() {
+        return Err(bad_input(
+            "cannot combine --keep-device-key with --device-hpke-suite (changing HPKE suite requires rotating the device key)",
+        ));
     }
 
     let explicit_agent = match agent_id {
@@ -697,19 +824,6 @@ async fn cmd_device_recover(
         Some(raw) => Some(validate_device_label_cli(&raw)?),
         None => None,
     };
-
-    crate::hooks_runtime::enforce_pre_send_hook(
-        opts,
-        "device recover",
-        "/v1/devices/recover",
-        json!({
-            "agent_id": explicit_agent,
-            "label": clean_label_opt,
-            "revoke_device_id": revoke_device_parsed.as_ref().map(|(_, s)| s.as_str()),
-            "rotate_device_key": rotate_device_key,
-        }),
-    )
-    .await?;
 
     let client = BbaHttpClient::new(&opts.server_url);
     client.validate_transport_policy()?;
@@ -752,6 +866,11 @@ async fn cmd_device_recover(
         }
     };
 
+    if keep_device_key && existing_ks.is_none() {
+        return Err(bad_input(
+            "--keep-device-key requires an existing keystore at --keystore",
+        ));
+    }
     if existing_ks.is_none() && root_backup_file.is_none() {
         return Err(bad_input(format!(
             "keystore does not exist at {}; pass --root-backup-file <0600-path> to recover onto a new device keystore",
@@ -775,8 +894,11 @@ async fn cmd_device_recover(
             })
     });
 
+    // Always rotate to a fresh device ML-DSA-87 + PQ-HPKE keypair during recovery unless the
+    // operator explicitly opts into `--keep-device-key`.
+    let rotated_device_key = !keep_device_key;
     let target_device = match existing_ks.as_ref() {
-        Some(ks) if !rotate_device_key && hpke_suite.is_none() => {
+        Some(ks) if keep_device_key => {
             let mut dev = ks.device.clone();
             dev.label = effective_label.clone();
             dev
@@ -790,6 +912,25 @@ async fn cmd_device_recover(
         .public_key_bytes()
         .to_vec();
     let dev_hpke_pk = target_device.hpke_public_key.clone();
+    let sig_fp = sha384_hex(&dev_sig_pk);
+    let hpke_fp = sha384_hex(&dev_hpke_pk);
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "device recover",
+        "/v1/devices/recover",
+        json!({
+            "agent_id": explicit_agent
+                .as_deref()
+                .or_else(|| existing_ks.as_ref().and_then(|ks| ks.agent_id.as_deref())),
+            "label": effective_label,
+            "revoke_device_id": revoke_device_parsed.as_ref().map(|(_, s)| s.as_str()),
+            "rotated_device_key": rotated_device_key,
+            "device_signing_pubkey_sha384": sig_fp,
+            "device_hpke_pubkey_sha384": hpke_fp,
+        }),
+    )
+    .await?;
 
     let chal_agent_hint = explicit_agent
         .clone()
@@ -912,6 +1053,9 @@ async fn cmd_device_recover(
             "username": resp.username,
             "standing": resp.standing,
             "revoked_device_id": revoke_str,
+            "rotated_device_key": rotated_device_key,
+            "device_signing_pubkey_sha384": sig_fp,
+            "device_hpke_pubkey_sha384": hpke_fp,
             "keystore": opts.keystore_path.display().to_string(),
             "session_expires_at_ms": resp.session_expires_at_ms,
             "session_stored": true,

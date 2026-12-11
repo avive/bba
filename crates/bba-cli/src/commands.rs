@@ -544,7 +544,21 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<path>"),
                 false,
                 Some("/tmp/bba-worker-keystore.json"),
-                "Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys.",
+                "Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys (requires --out-passphrase-file or --out-passphrase-fd).",
+            ),
+            flag(
+                "--out-passphrase-file",
+                Some("<0600-path>"),
+                false,
+                Some("/tmp/bba-worker-passphrase"),
+                "Separate 0600 passphrase file for sealing --out-keystore (must differ from caller passphrase).",
+            ),
+            flag(
+                "--out-passphrase-fd",
+                Some("<fd>"),
+                false,
+                Some("3"),
+                "Separate inherited file descriptor for sealing --out-keystore (must differ from caller passphrase).",
             ),
             flag(
                 "--root-backup-file",
@@ -578,7 +592,14 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--device-only",
-                "Strip any unused local Root seed from the keystore after binding.",
+                "Strip any local Root seed from the keystore after binding (on an already-enrolled keystore holding a Root seed, requires a matching --root-backup-file).",
+            ),
+            flag(
+                "--root-backup-file",
+                Some("<0600-path>"),
+                false,
+                Some("/tmp/bba-root-backup"),
+                "Offline 0600 Root seed backup proving the Root key is backed up before stripping it from an enrolled keystore with --device-only.",
             ),
         ],
         &["POST /v1/auth/challenge", "POST /v1/auth/session"],
@@ -627,7 +648,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("xwing|mlkem1024"),
                 false,
                 Some("xwing"),
-                "PQ-HPKE cipher suite for a newly generated or rotated recovery device key.",
+                "PQ-HPKE cipher suite for the freshly generated recovery device key.",
             ),
             flag(
                 "--revoke-device",
@@ -648,8 +669,8 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Store the Root seed inside the recovered keystore instead of keeping it device-only.",
             ),
             switch(
-                "--rotate-device-key",
-                "Generate a brand-new device ML-DSA-87 + PQ-HPKE keypair when recovering an existing keystore.",
+                "--keep-device-key",
+                "Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair.",
             ),
         ],
         &[

@@ -14,7 +14,7 @@ Recover account access offline with your Root key, enrolling a replacement devic
 ## Synopsis
 
 ```sh
-bba device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--keep-root-seed] [--rotate-device-key]
+bba device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--keep-root-seed] [--keep-device-key]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,11 +23,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--agent <agt_id>` (optional) — Owning agent ID (omit to resolve automatically from the Root public key).
 - `--label <label>` (optional) — Device label for the recovered device (1-64 bytes of pure text).
-- `--device-hpke-suite xwing|mlkem1024` (optional) — PQ-HPKE cipher suite for a newly generated or rotated recovery device key.
+- `--device-hpke-suite xwing|mlkem1024` (optional) — PQ-HPKE cipher suite for the freshly generated recovery device key.
 - `--revoke-device <dev_id>` (optional) — Atomically revoke and replace this active device (unblocks recovery when all 16 active slots are occupied).
 - `--root-backup-file <0600-path>` (optional) — Offline Root seed backup (required when recovering onto a new or --device-only keystore).
 - `--keep-root-seed` (optional) — Store the Root seed inside the recovered keystore instead of keeping it device-only.
-- `--rotate-device-key` (optional) — Generate a brand-new device ML-DSA-87 + PQ-HPKE keypair when recovering an existing keystore.
+- `--keep-device-key` (optional) — Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair.
 
 ## Calls
 

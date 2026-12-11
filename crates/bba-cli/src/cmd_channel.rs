@@ -797,6 +797,11 @@ async fn cmd_channel_pay(
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
+            Long("yes-confirm-pay") => {
+                return Err(bad_input(
+                    "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
+                ));
+            }
             Long("pay-mode") => {
                 expected_pay_mode = Some(match next_str(parser)?.as_str() {
                     "pay_to_join" => ChannelPayMode::PayToJoin,

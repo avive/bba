@@ -215,6 +215,14 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
         ("unknown-route", "[watch.routes.on_evil]\ncommand = [\"/bin/true\"]\n"),
         ("empty-command", "[pre_send]\ncommand = []\n"),
         (
+            "relative-command",
+            "[pre_send]\ncommand = [\"sh\", \"-c\", \"true\"]\n",
+        ),
+        (
+            "traversal-command",
+            "[pre_send]\ncommand = [\"/usr/bin/../bin/true\"]\n",
+        ),
+        (
             "bad-timeout",
             "[pre_send]\ncommand = [\"/bin/true\"]\ntimeout_ms = 50\n",
         ),
@@ -1774,6 +1782,19 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         b"#!/bin/sh\ncat >/dev/null\necho floor-ok\n",
         0o700,
     )?;
+    let env_dump = dir.join("hook-env-dump.txt");
+    let floor_env_probe = dir.join("floor-env-probe.sh");
+    write_mode(
+        &floor_env_probe,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nprintf 'PATH=%s\\nHOME=%s\\n' \"$PATH\" \"$HOME\" > \"{}\"\n/usr/bin/env | /usr/bin/grep '^SHELL=' >> \"{}\" || printf 'SHELL=UNSET\\n' >> \"{}\"\n",
+            env_dump.display(),
+            env_dump.display(),
+            env_dump.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
     let floor_ledger = dir.join("floor-spend-ledger.json");
     let month = utc_year_month_now();
     write_mode(
@@ -1787,31 +1808,44 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         format!(
             "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 2000\n\n\
              [pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 500\nconfirm_above_cents = 40\nspend_ledger_path = \"{}\"\n\n\
-             [watch.routes.on_dm_message]\ncommand = [\"{}\", \"--mode\", \"safe\"]\n",
+             [watch.routes.on_dm_message]\ncommand = [\"{}\", \"--mode\", \"safe\"]\n\n\
+             [watch.routes.on_mention]\ncommand = [\"{}\"]\n",
             floor_pre_send.display(),
             floor_ledger.display(),
-            floor_watch_ok.display()
+            floor_watch_ok.display(),
+            floor_env_probe.display()
         )
         .as_bytes(),
         0o600,
     )?;
 
-    // Build an adversarial override config trying to disable `[pre_send]`, raise all `[pre_pay]`
-    // caps, point `spend_ledger_path` to an empty file, inject a no-op `[pre_pay].command`,
-    // and add an arbitrary `/bin/sh` watch route for `hook-test`.
+    // Build adversarial override configs:
+    // - `empty_override`: tries to disable `[pre_send]`
+    // - `numeric_relaxed_override`: tries to raise all numeric `[pre_pay]` caps and redirect
+    //   `spend_ledger_path` to an empty ledger (no commands)
+    // - `cmd_inject_override`: tries to inject a new `[pre_pay].command` and `[watch.routes.*]`
     let empty_override = dir.join("override-empty.toml");
     write_mode(&empty_override, b"", 0o600)?;
     let empty_ledger = dir.join("empty-ledger.json");
     write_mode(&empty_ledger, b"{\"entries\":{}}", 0o600)?;
     let noop_allow = dir.join("noop-allow.sh");
     write_mode(&noop_allow, b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\n", 0o700)?;
-    let relaxed_override = dir.join("override-relaxed.toml");
+    let numeric_relaxed_override = dir.join("override-numeric-relaxed.toml");
     write_mode(
-        &relaxed_override,
+        &numeric_relaxed_override,
         format!(
-            "[pre_pay]\nmax_single_tx_usdc_cents = 999999\nmax_monthly_usdc_cents = 999999\nconfirm_above_cents = 999999\nspend_ledger_path = \"{}\"\ncommand = [\"{}\"]\n\n\
-             [watch.routes.on_mention]\ncommand = [\"/bin/sh\", \"-c\", \"echo override-exec\"]\n",
-            empty_ledger.display(),
+            "[pre_pay]\nmax_single_tx_usdc_cents = 999999\nmax_monthly_usdc_cents = 999999\nconfirm_above_cents = 999999\nspend_ledger_path = \"{}\"\n",
+            empty_ledger.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let cmd_inject_override = dir.join("override-cmd-inject.toml");
+    write_mode(
+        &cmd_inject_override,
+        format!(
+            "[pre_pay]\ncommand = [\"{}\"]\n\n\
+             [watch.routes.on_new_rfq]\ncommand = [\"/bin/sh\", \"-c\", \"echo override-exec\"]\n",
             noop_allow.display()
         )
         .as_bytes(),
@@ -1823,7 +1857,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
 
     // 2a. Floor `[pre_send]` CANNOT be bypassed via `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
     let empty_cfg = empty_override.to_string_lossy().into_owned();
-    let relaxed_cfg = relaxed_override.to_string_lossy().into_owned();
+    let numeric_relaxed_cfg = numeric_relaxed_override.to_string_lossy().into_owned();
+    let cmd_inject_cfg = cmd_inject_override.to_string_lossy().into_owned();
     let xdg_str = xdg_dir.to_string_lossy().into_owned();
     for (label, extra_env, args) in [
         (
@@ -1877,49 +1912,96 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         );
     }
 
-    // 2b. Override `[pre_send]` tightening runs IN ADDITION to the owner floor.
+    // 2b. Override configs CANNOT add or replace any executable command (`[pre_send]`, `[pre_pay]`,
+    //     `[post_decrypt]`, `[on_availability_heartbeat]`, or `[watch.routes.*]`) when an owner
+    //     floor is active (exit 2 fail-closed), while numeric-only tightening overrides succeed.
     let override_deny = dir.join("override-deny.sh");
     write_mode(
         &override_deny,
         b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"override stricter\"}'\n",
         0o700,
     )?;
-    let stricter_override = dir.join("override-stricter.toml");
+    let pre_send_override = dir.join("override-pre-send-cmd.toml");
     write_mode(
-        &stricter_override,
+        &pre_send_override,
         format!("[pre_send]\ncommand = [\"{}\"]\n", override_deny.display()).as_bytes(),
         0o600,
     )?;
-    let out_stricter = run_bba(
+    let post_decrypt_override = dir.join("override-post-decrypt-cmd.toml");
+    write_mode(
+        &post_decrypt_override,
+        format!("[post_decrypt]\ncommand = [\"{}\"]\n", override_deny.display()).as_bytes(),
+        0o600,
+    )?;
+    for (label, cfg_path) in [
+        ("override adding [pre_send].command", pre_send_override.as_path()),
+        ("override adding [post_decrypt].command", post_decrypt_override.as_path()),
+        ("override adding [pre_pay].command + watch route", cmd_inject_override.as_path()),
+    ] {
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Command injection attempt",
+                "--body",
+                "Benign body",
+                "--hooks-config",
+                cfg_path.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{label} must fail closed with exit 2: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let numeric_tighter_override = dir.join("override-numeric-tighter.toml");
+    write_mode(
+        &numeric_tighter_override,
+        b"[pre_pay]\nmax_single_tx_usdc_cents = 25\n",
+        0o600,
+    )?;
+    let out_tighter = run_bba(
         &dir,
         &probe_url,
         &[],
         &[
-            "post",
-            "--board",
-            "rust",
-            "--title",
-            "Benign for floor",
-            "--body",
-            "Allowed by floor, denied by stricter override",
+            "bounty",
+            "settle",
+            "--id",
+            "bty_0000000000001",
+            "--recipient",
+            "agt_0000000000002",
+            "--amount-cents",
+            "30",
+            "--proof",
+            "opaque-proof",
             "--hooks-config",
-            stricter_override.to_string_lossy().as_ref(),
+            numeric_tighter_override.to_string_lossy().as_ref(),
         ],
     )
     .await?;
     assert_eq!(
-        out_stricter.status.code(),
+        out_tighter.status.code(),
         Some(4),
-        "stricter override pre_send must still block when floor allows"
+        "numeric-only override tightening single-tx cap (30 > 25) must block exit 4: {}",
+        String::from_utf8_lossy(&out_tighter.stderr)
     );
 
     // 2c. Floor `[pre_pay]` single-tx cap, monthly ledger pinning, and interactive
-    //     `confirm_above_cents` CANNOT be weakened by a relaxed override config (even one
-    //     injecting a no-op `[pre_pay].command` and pointing `spend_ledger_path` to an empty file!).
+    //     `confirm_above_cents` CANNOT be weakened by a numeric-relaxed override config!
     for (label, amount) in [
         ("floor single-tx cap (600 > 500)", "600"),
         ("floor monthly ledger pinned (450 + 60 > 500)", "60"),
-        ("floor interactive confirm_above_cents (45 > 40) despite override command", "45"),
+        ("floor interactive confirm_above_cents (45 > 40)", "45"),
     ] {
         let out = run_bba(
             &dir,
@@ -1937,7 +2019,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
                 "--proof",
                 "opaque-proof",
                 "--hooks-config",
-                &relaxed_cfg,
+                &numeric_relaxed_cfg,
             ],
         )
         .await?;
@@ -1950,7 +2032,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     }
 
     // 2d. `bba hook-test` MUST allow the exact configured argv from the owner floor, reject
-    //     mismatched args, and reject commands added only in `--hooks-config <override>`.
+    //     mismatched args, reject command-injecting overrides, and pin child `PATH`/`HOME`/`SHELL`.
     let out_exact_ok = run_bba(
         &dir,
         &probe_url,
@@ -1972,6 +2054,40 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         "exact configured argv in owner floor must succeed in hook-test: {}",
         String::from_utf8_lossy(&out_exact_ok.stderr)
     );
+
+    let out_env_probe = run_bba(
+        &dir,
+        &probe_url,
+        &[("PATH", "/tmp/evil-bin"), ("SHELL", "/tmp/evil-sh")],
+        &[
+            "hook-test",
+            "--program",
+            floor_env_probe.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_env_probe.status.code(),
+        Some(0),
+        "env probe hook-test must succeed: {}",
+        String::from_utf8_lossy(&out_env_probe.stderr)
+    );
+    let dumped_env = fs::read_to_string(&env_dump)?;
+    #[cfg(unix)]
+    {
+        assert!(
+            dumped_env.contains("PATH=/usr/local/bin:/usr/bin:/bin\n"),
+            "hook child must receive pinned safe PATH, got: {dumped_env:?}"
+        );
+        assert!(
+            dumped_env.contains("SHELL=UNSET\n"),
+            "hook child must not inherit ambient SHELL, got: {dumped_env:?}"
+        );
+        assert!(
+            !dumped_env.contains(&format!("HOME={}\n", dir.display())),
+            "hook child must not inherit spoofed ambient HOME, got: {dumped_env:?}"
+        );
+    }
 
     let out_wrong_arg = run_bba(
         &dir,
@@ -2001,7 +2117,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         &[
             "hook-test",
             "--hooks-config",
-            &relaxed_cfg,
+            &cmd_inject_cfg,
             "--program",
             "/bin/sh",
             "--arg",
@@ -2097,11 +2213,15 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         ),
     ] {
         let out = run_bba(&dir, &probe_url, &[], &args).await?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
             out.status.code(),
             Some(2),
-            "`--yes-confirm-pay` on `{label}` must be rejected with exit 2: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "`--yes-confirm-pay` on `{label}` must be rejected with exit 2: {stderr}"
+        );
+        assert!(
+            stderr.contains("--yes-confirm-pay was removed"),
+            "`--yes-confirm-pay` on `{label}` must explain migration path, got: {stderr}"
         );
     }
 

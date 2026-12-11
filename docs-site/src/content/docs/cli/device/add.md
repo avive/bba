@@ -14,7 +14,7 @@ Authorize an additional device keypair using a Root-signed DeviceAuthCert.
 ## Synopsis
 
 ```sh
-bba device add --label <label> [--device-signing-pubkey-b64 <base64>] [--device-hpke-pubkey-b64 <base64>] [--device-hpke-suite xwing|mlkem1024] [--out-keystore <path>] [--root-backup-file <0600-path>]
+bba device add --label <label> [--device-signing-pubkey-b64 <base64>] [--device-hpke-pubkey-b64 <base64>] [--device-hpke-suite xwing|mlkem1024] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--root-backup-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,7 +25,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--device-signing-pubkey-b64 <base64>` (optional) — Base64 ML-DSA-87 signing public key (2592 bytes) from `bba init --json` on the target host.
 - `--device-hpke-pubkey-b64 <base64>` (optional) — Base64 PQ-HPKE public key from `bba init --json` on the target host.
 - `--device-hpke-suite xwing|mlkem1024` (optional, default `xwing`) — PQ-HPKE cipher suite for the new device key.
-- `--out-keystore <path>` (optional) — Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys.
+- `--out-keystore <path>` (optional) — Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys (requires --out-passphrase-file or --out-passphrase-fd).
+- `--out-passphrase-file <0600-path>` (optional) — Separate 0600 passphrase file for sealing --out-keystore (must differ from caller passphrase).
+- `--out-passphrase-fd <fd>` (optional) — Separate inherited file descriptor for sealing --out-keystore (must differ from caller passphrase).
 - `--root-backup-file <0600-path>` (optional) — Offline Root seed backup (required when this keystore was created with --device-only).
 
 ## Calls

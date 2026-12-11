@@ -582,6 +582,11 @@ async fn cmd_dm_payment(
             Long("dm") | Long("id") => dm_id_str = Some(next_str(parser)?),
             Long("proof") => proof = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(crate::next_parse(parser)?),
+            Long("yes-confirm-pay") => {
+                return Err(bad_input(
+                    "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
+                ));
+            }
             Value(v) if dm_id_str.is_none() => dm_id_str = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(bad_input(format!(

@@ -282,6 +282,11 @@ pub(crate) async fn cmd_channel_join(
             Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
             Long("period-days") => period_days = Some(next_parse(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
+            Long("yes-confirm-pay") => {
+                return Err(bad_input(
+                    "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
+                ));
+            }
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }

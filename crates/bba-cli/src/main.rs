@@ -790,11 +790,23 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    let dev_sig_pk_b64 = state
+    let dev_sig_pk = state
         .device_signer()
-        .map(|s| b64_encode(s.public_key_bytes()))
+        .map(|s| s.public_key_bytes().to_vec())
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let dev_sig_pk_b64 = b64_encode(&dev_sig_pk);
     let dev_hpke_pk_b64 = b64_encode(&state.device.hpke_public_key);
+    let hex_sha384 = |bytes: &[u8]| {
+        use std::fmt::Write as _;
+        let d = bba_crypto::sha384(bytes);
+        let mut out = String::with_capacity(d.len() * 2);
+        for b in d {
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        out
+    };
+    let dev_sig_fp = hex_sha384(&dev_sig_pk);
+    let dev_hpke_fp = hex_sha384(&state.device.hpke_public_key);
     if opts.json_output {
         println!(
             "{}",
@@ -808,8 +820,10 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
                 "root_fingerprint_prefix": hex,
                 "root_pubkey_bytes": root.public_key_bytes().len(),
                 "device_signing_pubkey_b64": dev_sig_pk_b64,
+                "device_signing_pubkey_sha384": dev_sig_fp,
                 "device_hpke_suite": state.device.hpke_suite,
                 "device_hpke_pubkey_b64": dev_hpke_pk_b64,
+                "device_hpke_pubkey_sha384": dev_hpke_fp,
             })
         );
     } else {

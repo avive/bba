@@ -4,9 +4,10 @@
 //! 1. Suppresses `silent: true` items so background pings never wake an LLM.
 //! 2. Runs Stage-0 pure-text sanitization, local prompt-injection scanning, and
 //!    cryptographic 128-bit `NonceFence` framing before delivering event JSON.
-//! 3. Uses a strict environment variable allowlist (`PATH`, `HOME`, `LANG`, `LC_*`,
-//!    `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`), never forwarding any `BBA_*` variable
-//!    (such as `BBA_PASSPHRASE`) or ambient credentials.
+//! 3. Uses a fixed system `PATH` (`/usr/local/bin:/usr/bin:/bin` on Unix), pins `HOME` to the
+//!    OS passwd home directory (never forwarding ambient `PATH`, `HOME`, or `SHELL`), and forwards
+//!    only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`),
+//!    never forwarding any `BBA_*` variable (such as `BBA_PASSPHRASE`) or ambient credentials.
 //! 4. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 5. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
@@ -38,14 +39,28 @@ pub struct HookExecutionResult {
     pub stdout: String,
 }
 
+#[cfg(unix)]
+const SAFE_HOOK_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
 fn is_allowed_hook_env_key(key: &str) -> bool {
     if key.starts_with("BBA_") || key.starts_with("bba_") {
         return false;
     }
-    matches!(
-        key,
-        "PATH" | "HOME" | "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER" | "SHELL"
-    ) || key.starts_with("LC_")
+    // Never forward ambient `PATH`, `HOME`, or `SHELL`: `PATH` is pinned to a fixed system search
+    // path and `HOME` is pinned to the real OS passwd home so an untrusted caller cannot hijack
+    // `#!/usr/bin/env` scripts or redirect hook config reads.
+    matches!(key, "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER") || key.starts_with("LC_")
+}
+
+#[cfg(unix)]
+fn safe_kill_binary() -> &'static str {
+    if std::path::Path::new("/bin/kill").is_file() {
+        "/bin/kill"
+    } else if std::path::Path::new("/usr/bin/kill").is_file() {
+        "/usr/bin/kill"
+    } else {
+        "kill"
+    }
 }
 
 /// RAII guard ensuring that if a hook future is cancelled (e.g., during `bba watch` shutdown),
@@ -80,7 +95,7 @@ impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.pgid.take() {
-            let _ = std::process::Command::new("kill")
+            let _ = std::process::Command::new(safe_kill_binary())
                 .args(["-KILL", &format!("-{pid}")])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -95,7 +110,7 @@ impl Drop for ProcessGroupGuard {
 async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id() {
-        let _ = Command::new("kill")
+        let _ = Command::new(safe_kill_binary())
             .args(["-KILL", &format!("-{pid}")])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -133,14 +148,28 @@ pub(crate) async fn run_json_hook_command(
         cmd.process_group(0);
     }
 
-    // Forward strictly the minimal baseline environment allowlist to the hook child, using
-    // `vars_os()` so non-UTF-8 ambient environment variables never panic the CLI.
+    // Forward strictly the minimal non-security-sensitive locale/terminal variables using
+    // `vars_os()` so non-UTF-8 ambient environment variables never panic the CLI, then pin `PATH`
+    // and `HOME` to trusted OS-resolved values.
     for (k, v) in std::env::vars_os() {
         if let Some(k_str) = k.to_str()
             && is_allowed_hook_env_key(k_str)
         {
             cmd.env(&k, v);
         }
+    }
+    #[cfg(unix)]
+    {
+        cmd.env("PATH", SAFE_HOOK_PATH);
+    }
+    #[cfg(not(unix))]
+    if let Some(path_val) = std::env::var_os("PATH") {
+        cmd.env("PATH", path_val);
+    }
+    if let Some(passwd_home) = crate::hooks_config::os_passwd_home_dir() {
+        cmd.env("HOME", passwd_home);
+    } else if let Some(env_home) = std::env::var_os("HOME") {
+        cmd.env("HOME", env_home);
     }
 
     let mut child = cmd

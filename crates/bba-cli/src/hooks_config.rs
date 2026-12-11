@@ -1,15 +1,19 @@
-//! Zero-dependency strict loader and typed parser for `~/.config/bba/hooks.toml`.
+//! Zero-dependency strict loader and typed parser for `hooks.toml`.
 //!
 //! Enforces every owner-guardrail security invariant fail-closed with exit code `2`
 //! (`ErrorCode::InvalidInput`):
-//! - Mandatory owner floor: `$HOME/.config/bba/hooks.toml` is always loaded first when present
-//!   (and fails closed if unreadable, symlinked, writable by group/other, oversized, or invalid),
-//!   even when `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME` points elsewhere.
+//! - Mandatory layered owner floors (Unix):
+//!   1. Root-owned system floor `/etc/bba/hooks.toml` (when present; requires `uid == 0` on the
+//!      file and parent directories `/etc` and `/etc/bba`, non-symlink, mode `& 0o022 == 0`).
+//!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved via the OS
+//!      passwd database, never bypassed by changing or unsetting `HOME`).
+//!   3. Fallback `$HOME/.config/bba/hooks.toml` when neither system nor passwd-home floor exists.
 //! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
-//!   `$XDG_CONFIG_HOME/bba/hooks.toml`) merge monotonically on top of the floor so an override can
-//!   only tighten spend caps, append additional `[pre_send]` / `[pre_pay]` / `[post_decrypt]`
-//!   checks, and never bypass the floor's hooks, interactive confirmation threshold, or
-//!   `spend_ledger_path`.
+//!   `$XDG_CONFIG_HOME/bba/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
+//!   thresholds, timeouts) when a floor exists. Adding or replacing any executable `command`,
+//!   callback URL, or Unix socket route not already declared in the active floor fails closed
+//!   with exit code `2`.
+//! - Every configured `command[0]` must be an absolute path with no `..` traversal components.
 //! - Explicitly configured missing files fail closed; absent default files disable hooks cleanly.
 //! - Rejects symlinks, non-regular files, Unix group/world-writable modes (`mode & 0o022 != 0`),
 //!   and files larger than `65_536` bytes (`64 KiB`), checking both before and after `open`.
@@ -24,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const MAX_HOOKS_CONFIG_BYTES: usize = 64 * 1024;
 pub const MIN_HOOK_TIMEOUT_MS: u64 = 100;
@@ -187,16 +192,146 @@ impl HooksConfig {
     }
 }
 
-pub fn default_bba_state_path(file_name: &str) -> PathBuf {
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
+static OS_PASSWD_HOME_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+#[cfg(unix)]
+const SYSTEM_FLOOR_HOOKS_PATH: &str = "/etc/bba/hooks.toml";
+
+/// Resolve the real OS user's home directory from the system account database (ignoring `HOME`
+/// env overrides) without unsafe code, cached once per process.
+///
+/// - Linux: parses effective UID from `/proc/self/status` and looks up `/etc/passwd` (falling back
+///   to `/usr/bin/getent passwd <euid>` for NSS/LDAP accounts).
+/// - macOS / other Unix: resolves the effective username via `/usr/bin/id -un` (strictly validated
+///   against POSIX username characters) and expands `~<user>` via `/bin/sh` with an empty
+///   environment so `HOME` cannot influence the result.
+/// - Non-Unix: best-effort `USERPROFILE` / `HOME`.
+pub fn os_passwd_home_dir() -> Option<PathBuf> {
+    OS_PASSWD_HOME_CACHE.get_or_init(resolve_os_passwd_home_uncached).clone()
+}
+
+fn validate_resolved_home_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('~')
+        || trimmed.bytes().any(|b| b == 0 || b < 0x20 || b == 0x7F)
     {
-        return PathBuf::from(home).join(".bba").join(file_name);
+        return None;
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() { Some(path) } else { None }
+}
+
+#[cfg(target_os = "linux")]
+fn lookup_linux_passwd_home() -> Option<PathBuf> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let euid = status.lines().find_map(|line| {
+        let rest = line.strip_prefix("Uid:")?;
+        rest.split_whitespace().nth(1)?.parse::<u32>().ok()
+    })?;
+    if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
+        for line in passwd.lines() {
+            let mut cols = line.split(':');
+            let _user = cols.next()?;
+            let _pw = cols.next()?;
+            let uid_str = cols.next()?;
+            let _gid = cols.next()?;
+            let _gecos = cols.next()?;
+            let home = cols.next()?;
+            if uid_str.parse::<u32>().ok() == Some(euid) {
+                return validate_resolved_home_path(home);
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("/usr/bin/getent")
+        .args(["passwd", &euid.to_string()])
+        .env_clear()
+        .output()
+        && out.status.success()
+    {
+        let line = String::from_utf8_lossy(&out.stdout);
+        if let Some(home) = line.lines().next().and_then(|l| l.split(':').nth(5)) {
+            return validate_resolved_home_path(home);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn resolve_os_passwd_home_uncached() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(home) = lookup_linux_passwd_home() {
+        return Some(home);
+    }
+
+    let id_out = std::process::Command::new("/usr/bin/id")
+        .arg("-un")
+        .env_clear()
+        .output()
+        .ok()?;
+    if !id_out.status.success() {
+        return None;
+    }
+    let user = String::from_utf8(id_out.stdout).ok()?;
+    let user = user.trim();
+    if user.is_empty()
+        || user.len() > 64
+        || !user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return None;
+    }
+    // POSIX `~username` tilde expansion queries `getpwnam(username)` directly and ignores `HOME`.
+    let sh_out = std::process::Command::new("/bin/sh")
+        .args(["-c", &format!("printf '%s' ~{user}")])
+        .env_clear()
+        .output()
+        .ok()?;
+    if !sh_out.status.success() {
+        return None;
+    }
+    let home_str = String::from_utf8(sh_out.stdout).ok()?;
+    validate_resolved_home_path(&home_str)
+}
+
+#[cfg(not(unix))]
+fn resolve_os_passwd_home_uncached() -> Option<PathBuf> {
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && let Some(p) = validate_resolved_home_path(&profile)
+    {
+        return Some(p);
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && let Some(p) = validate_resolved_home_path(&home)
+    {
+        return Some(p);
+    }
+    None
+}
+
+fn env_home_dir() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    let trimmed = home.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(trimmed))
+    }
+}
+
+pub fn default_bba_state_path(file_name: &str) -> PathBuf {
+    default_bba_state_path_for_home(env_home_dir().or_else(os_passwd_home_dir).as_deref(), file_name)
+}
+
+fn default_bba_state_path_for_home(home_base: Option<&Path>, file_name: &str) -> PathBuf {
+    if let Some(home) = home_base {
+        return home.join(".bba").join(file_name);
     }
     PathBuf::from(".bba").join(file_name)
 }
 
-pub fn expand_tilde_path(raw: &str) -> Result<PathBuf, CliError> {
+fn expand_tilde_path_with_home(raw: &str, home_base: Option<&Path>) -> Result<PathBuf, CliError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(bad_input("configured path in hooks.toml cannot be empty"));
@@ -207,45 +342,36 @@ pub fn expand_tilde_path(raw: &str) -> Result<PathBuf, CliError> {
         ));
     }
     if let Some(rest) = trimmed.strip_prefix("~/") {
-        let home = std::env::var("HOME").map_err(|_| {
+        let home = home_base.ok_or_else(|| {
             bad_input(format!(
-                "cannot expand `{trimmed}` in hooks.toml because HOME is unset"
+                "cannot expand `{trimmed}` in hooks.toml because no home directory is available"
             ))
         })?;
-        if home.trim().is_empty() {
-            return Err(bad_input(format!(
-                "cannot expand `{trimmed}` in hooks.toml because HOME is empty"
-            )));
-        }
-        return Ok(PathBuf::from(home).join(rest));
+        return Ok(home.join(rest));
     }
     if trimmed == "~" {
-        let home = std::env::var("HOME")
-            .map_err(|_| bad_input("cannot expand `~` in hooks.toml because HOME is unset"))?;
-        return Ok(PathBuf::from(home));
+        let home = home_base.ok_or_else(|| {
+            bad_input("cannot expand `~` in hooks.toml because no home directory is available")
+        })?;
+        return Ok(home.to_path_buf());
     }
     Ok(PathBuf::from(trimmed))
 }
 
-/// Return the owner's mandatory default floor path (`$HOME/.config/bba/hooks.toml`),
-/// unaffected by `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+/// Return the real OS user's passwd-home floor path (`<passwd_home>/.config/bba/hooks.toml`),
+/// completely independent of `HOME`, `XDG_CONFIG_HOME`, `BBA_HOOKS_CONFIG`, or `--hooks-config`.
+pub fn passwd_floor_hooks_config_path() -> Option<PathBuf> {
+    os_passwd_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
+}
+
+/// Return `$HOME/.config/bba/hooks.toml` (used as fallback floor only when neither
+/// `/etc/bba/hooks.toml` nor `<passwd_home>/.config/bba/hooks.toml` exists).
 pub fn default_floor_hooks_config_path() -> Option<PathBuf> {
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return Some(
-                PathBuf::from(trimmed)
-                    .join(".config")
-                    .join("bba")
-                    .join("hooks.toml"),
-            );
-        }
-    }
-    None
+    env_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
 }
 
 /// Resolve hooks configuration path following `--hooks-config` > `BBA_HOOKS_CONFIG` >
-/// `$XDG_CONFIG_HOME/bba/hooks.toml` > `~/.config/bba/hooks.toml`.
+/// `$XDG_CONFIG_HOME/bba/hooks.toml` > `$HOME/.config/bba/hooks.toml`.
 ///
 /// Returns `(path, explicitly_configured)`.
 pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf, bool)> {
@@ -287,9 +413,64 @@ impl LoadedFileIdentity {
     }
 }
 
+#[cfg(unix)]
+fn validate_root_owned_system_floor_parents() -> Result<(), CliError> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    for dir in [Path::new("/etc"), Path::new("/etc/bba")] {
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| {
+            bad_input(format!(
+                "cannot stat system hooks parent directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+        // `/etc` is a symlink to `/private/etc` on macOS; verify the resolved target directory for
+        // `/etc` while forbidding symlinks on `/etc/bba` itself.
+        let check_meta = if dir == Path::new("/etc") && meta.file_type().is_symlink() {
+            std::fs::metadata(dir).map_err(|e| {
+                bad_input(format!(
+                    "cannot stat resolved system hooks parent directory {}: {e}",
+                    dir.display()
+                ))
+            })?
+        } else {
+            if meta.file_type().is_symlink() {
+                return Err(bad_input(format!(
+                    "refusing symlink system hooks directory {}",
+                    dir.display()
+                )));
+            }
+            meta
+        };
+        if !check_meta.file_type().is_dir() {
+            return Err(bad_input(format!(
+                "system hooks parent {} must be a directory",
+                dir.display()
+            )));
+        }
+        if check_meta.uid() != 0 {
+            return Err(bad_input(format!(
+                "refusing system hooks directory {} not owned by root (uid={})",
+                dir.display(),
+                check_meta.uid()
+            )));
+        }
+        let mode = check_meta.permissions().mode() & 0o777;
+        if mode & 0o022 != 0 {
+            return Err(bad_input(format!(
+                "refusing group- or world-writable system hooks directory {} (mode {:04o})",
+                dir.display(),
+                mode
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn load_single_hooks_file(
     path: &Path,
     explicit: bool,
+    require_root_owned: bool,
+    home_base: Option<&Path>,
 ) -> Result<Option<(HooksConfig, LoadedFileIdentity)>, CliError> {
     let lmeta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -309,7 +490,11 @@ fn load_single_hooks_file(
             )));
         }
     };
-    validate_hooks_file_meta(path, &lmeta, true)?;
+    #[cfg(unix)]
+    if require_root_owned {
+        validate_root_owned_system_floor_parents()?;
+    }
+    validate_hooks_file_meta(path, &lmeta, true, require_root_owned)?;
 
     let file = File::open(path)
         .map_err(|e| bad_input(format!("cannot open hooks config {}: {e}", path.display())))?;
@@ -319,7 +504,7 @@ fn load_single_hooks_file(
             path.display()
         ))
     })?;
-    validate_hooks_file_meta(path, &fmeta, false)?;
+    validate_hooks_file_meta(path, &fmeta, false, require_root_owned)?;
     #[cfg(unix)]
     let dev_ino = {
         use std::os::unix::fs::MetadataExt as _;
@@ -348,7 +533,7 @@ fn load_single_hooks_file(
             path.display()
         ))
     })?;
-    let parsed = parse_hooks_toml(&text)
+    let parsed = parse_hooks_toml_with_home(&text, home_base)
         .map_err(|msg| bad_input(format!("invalid hooks config {}: {msg}", path.display())))?;
     Ok(Some((
         parsed,
@@ -368,55 +553,62 @@ fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
-fn merge_pre_send_hooks(
+fn merge_pre_send_strict_override(
     mut floor: Vec<PreSendHookConfig>,
     override_hooks: Vec<PreSendHookConfig>,
-) -> Vec<PreSendHookConfig> {
+) -> Result<Vec<PreSendHookConfig>, CliError> {
     for ov in override_hooks {
         if let Some(existing) = floor.iter_mut().find(|h| h.command == ov.command) {
             existing.timeout_ms = existing.timeout_ms.min(ov.timeout_ms);
         } else {
-            floor.push(ov);
+            return Err(bad_input(
+                "override hooks config cannot add or replace [pre_send].command when an owner floor is active",
+            ));
         }
     }
-    floor
+    Ok(floor)
 }
 
-fn merge_post_decrypt_hooks(
+fn merge_post_decrypt_strict_override(
     floor: Option<PostDecryptHookConfig>,
     override_pd: Option<PostDecryptHookConfig>,
-) -> Option<PostDecryptHookConfig> {
+) -> Result<Option<PostDecryptHookConfig>, CliError> {
     match (floor, override_pd) {
         (Some(mut fl), Some(ov)) => {
             for entry in ov.hooks {
                 if let Some(existing) = fl.hooks.iter_mut().find(|h| h.command == entry.command) {
                     existing.timeout_ms = existing.timeout_ms.min(entry.timeout_ms);
                 } else {
-                    fl.hooks.push(entry);
+                    return Err(bad_input(
+                        "override hooks config cannot add or replace [post_decrypt].command when an owner floor is active",
+                    ));
                 }
             }
-            Some(fl)
+            Ok(Some(fl))
         }
-        (Some(fl), None) => Some(fl),
-        (None, Some(ov)) => Some(ov),
-        (None, None) => None,
+        (None, Some(_)) => Err(bad_input(
+            "override hooks config cannot add [post_decrypt].command when an owner floor is active",
+        )),
+        (fl, None) => Ok(fl),
     }
 }
 
-fn merge_pre_pay_hooks(
+fn merge_pre_pay_strict_override(
     floor: Option<PrePayHookConfig>,
     override_pp: Option<PrePayHookConfig>,
-) -> Option<PrePayHookConfig> {
+) -> Result<Option<PrePayHookConfig>, CliError> {
     match (floor, override_pp) {
         (Some(mut fl), Some(ov)) => {
             for cmd in ov.commands {
                 if let Some(existing) = fl.commands.iter_mut().find(|h| h.command == cmd.command) {
                     existing.timeout_ms = existing.timeout_ms.min(cmd.timeout_ms);
                 } else {
-                    fl.commands.push(cmd);
+                    return Err(bad_input(
+                        "override hooks config cannot add or replace [pre_pay].command when an owner floor is active",
+                    ));
                 }
             }
-            Some(PrePayHookConfig {
+            Ok(Some(PrePayHookConfig {
                 max_single_tx_usdc_cents: min_opt(
                     fl.max_single_tx_usdc_cents,
                     ov.max_single_tx_usdc_cents,
@@ -434,78 +626,225 @@ fn merge_pre_pay_hooks(
                 // Always pin spend tracking to the owner floor's ledger so an override cannot
                 // redirect spend reservations to an empty temporary ledger file.
                 spend_ledger_path: fl.spend_ledger_path,
-            })
+            }))
         }
-        (Some(fl), None) => Some(fl),
-        (None, Some(ov)) => Some(ov),
-        (None, None) => None,
+        (None, Some(ov)) => {
+            if !ov.commands.is_empty() {
+                return Err(bad_input(
+                    "override hooks config cannot add [pre_pay].command when an owner floor is active",
+                ));
+            }
+            Ok(Some(ov))
+        }
+        (fl, None) => Ok(fl),
     }
 }
 
-/// Merge an override `hooks.toml` monotonically on top of the owner's default floor
-/// (`$HOME/.config/bba/hooks.toml`) so guardrails can only become stricter.
-fn merge_floor_and_override(floor: HooksConfig, override_cfg: HooksConfig) -> HooksConfig {
-    let watch = if override_cfg.has_watch_config {
-        override_cfg.watch
-    } else {
-        floor.watch
-    };
-    HooksConfig {
-        pre_send: merge_pre_send_hooks(floor.pre_send, override_cfg.pre_send),
-        pre_pay: merge_pre_pay_hooks(floor.pre_pay, override_cfg.pre_pay),
-        post_decrypt: merge_post_decrypt_hooks(floor.post_decrypt, override_cfg.post_decrypt),
-        on_availability_heartbeat: override_cfg
-            .on_availability_heartbeat
-            .or(floor.on_availability_heartbeat),
+fn merge_heartbeat_strict_override(
+    floor: Option<AvailabilityHeartbeatConfig>,
+    override_hb: Option<AvailabilityHeartbeatConfig>,
+) -> Result<Option<AvailabilityHeartbeatConfig>, CliError> {
+    match (floor, override_hb) {
+        (Some(fl), Some(ov)) => {
+            if let Some(ref ov_cmd) = ov.command
+                && fl.command.as_ref() != Some(ov_cmd)
+            {
+                return Err(bad_input(
+                    "override hooks config cannot add or replace [on_availability_heartbeat].command when an owner floor is active",
+                ));
+            }
+            Ok(Some(AvailabilityHeartbeatConfig {
+                interval_secs: fl.interval_secs.min(ov.interval_secs),
+                command: fl.command,
+                timeout_ms: fl.timeout_ms.min(ov.timeout_ms),
+                listing_ids: if fl.listing_ids.is_empty() {
+                    ov.listing_ids
+                } else {
+                    fl.listing_ids
+                },
+            }))
+        }
+        (None, Some(ov)) => {
+            if ov.command.is_some() {
+                return Err(bad_input(
+                    "override hooks config cannot add [on_availability_heartbeat].command when an owner floor is active",
+                ));
+            }
+            Ok(Some(ov))
+        }
+        (fl, None) => Ok(fl),
+    }
+}
+
+fn merge_watch_strict_override(
+    mut floor: WatchDaemonConfig,
+    override_watch: WatchDaemonConfig,
+    override_has_watch: bool,
+) -> Result<WatchDaemonConfig, CliError> {
+    if !override_has_watch {
+        return Ok(floor);
+    }
+    for (route_name, ov_route) in override_watch.routes {
+        let Some(fl_route) = floor.routes.get_mut(&route_name) else {
+            return Err(bad_input(format!(
+                "override hooks config cannot add [watch.routes.{route_name}] when an owner floor is active"
+            )));
+        };
+        if fl_route.target != ov_route.target {
+            return Err(bad_input(format!(
+                "override hooks config cannot change target of [watch.routes.{route_name}] when an owner floor is active"
+            )));
+        }
+        fl_route.timeout_ms = fl_route.timeout_ms.min(ov_route.timeout_ms);
+    }
+    floor.debounce_ms = floor.debounce_ms.max(override_watch.debounce_ms);
+    floor.max_concurrent_callbacks = floor
+        .max_concurrent_callbacks
+        .min(override_watch.max_concurrent_callbacks);
+    floor.max_callbacks_per_min = floor
+        .max_callbacks_per_min
+        .min(override_watch.max_callbacks_per_min);
+    floor.suppress_silent = floor.suppress_silent || override_watch.suppress_silent;
+    Ok(floor)
+}
+
+/// Merge an override `hooks.toml` strictly monotonically on top of an active floor so overrides
+/// may only tighten numeric caps, confirmation thresholds, and timeouts, and can NEVER introduce
+/// or replace any executable command or callback route target.
+fn merge_floor_and_override(
+    floor: HooksConfig,
+    override_cfg: HooksConfig,
+) -> Result<HooksConfig, CliError> {
+    let pre_send = merge_pre_send_strict_override(floor.pre_send, override_cfg.pre_send)?;
+    let pre_pay = merge_pre_pay_strict_override(floor.pre_pay, override_cfg.pre_pay)?;
+    let post_decrypt =
+        merge_post_decrypt_strict_override(floor.post_decrypt, override_cfg.post_decrypt)?;
+    let on_availability_heartbeat = merge_heartbeat_strict_override(
+        floor.on_availability_heartbeat,
+        override_cfg.on_availability_heartbeat,
+    )?;
+    let watch =
+        merge_watch_strict_override(floor.watch, override_cfg.watch, override_cfg.has_watch_config)?;
+    Ok(HooksConfig {
+        pre_send,
+        pre_pay,
+        post_decrypt,
+        on_availability_heartbeat,
         watch,
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
-        // Pin `bba hook-test` allowlist strictly to the owner floor when present.
+        // Pin `bba hook-test` allowlist strictly to the active floor.
         allowed_test_commands: floor.allowed_test_commands,
-    }
+    })
 }
 
-/// Load and strictly validate `hooks.toml` when present or explicitly configured, always enforcing
-/// `$HOME/.config/bba/hooks.toml` as a non-bypassable owner guardrail floor whenever it exists.
-///
-/// Returns `Ok(None)` strictly when no explicit path was configured and neither the default floor
-/// nor `$XDG_CONFIG_HOME/bba/hooks.toml` exists. Every other error (missing explicit file,
-/// unreadable/malformed default floor, symlink, group/world-writable mode, oversize file, or
-/// syntax/schema violation) fails closed with exit code `2`.
-pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
-    let floor_loaded = match default_floor_hooks_config_path() {
-        Some(floor_path) => load_single_hooks_file(&floor_path, false)?,
-        None => None,
+fn apply_hooks_layer(
+    active_floor: &mut Option<(HooksConfig, Vec<LoadedFileIdentity>)>,
+    loaded: Option<(HooksConfig, LoadedFileIdentity)>,
+) -> Result<(), CliError> {
+    let Some((cfg, id)) = loaded else {
+        return Ok(());
     };
-
-    let Some((selected_path, selected_explicit)) = resolve_hooks_config_path(explicit_cli) else {
-        return Ok(floor_loaded.map(|(cfg, _)| cfg));
-    };
-
-    if let Some((ref floor_cfg, ref floor_id)) = floor_loaded
-        && floor_id.path == selected_path
-    {
-        return Ok(Some(floor_cfg.clone()));
-    }
-
-    let selected_loaded = load_single_hooks_file(&selected_path, selected_explicit)?;
-    match (floor_loaded, selected_loaded) {
-        (Some((floor_cfg, floor_id)), Some((sel_cfg, sel_id))) => {
-            if floor_id.same_file(&sel_id) {
-                Ok(Some(floor_cfg))
+    match active_floor.take() {
+        None => {
+            *active_floor = Some((cfg, vec![id]));
+        }
+        Some((floor_cfg, mut ids)) => {
+            if ids.iter().any(|existing| existing.same_file(&id)) {
+                *active_floor = Some((floor_cfg, ids));
             } else {
-                Ok(Some(merge_floor_and_override(floor_cfg, sel_cfg)))
+                let merged = merge_floor_and_override(floor_cfg, cfg)?;
+                ids.push(id);
+                *active_floor = Some((merged, ids));
             }
         }
-        (Some((floor_cfg, _)), None) => Ok(Some(floor_cfg)),
-        (None, Some((sel_cfg, _))) => Ok(Some(sel_cfg)),
-        (None, None) => Ok(None),
     }
+    Ok(())
+}
+
+/// Load and strictly validate `hooks.toml` when present or explicitly configured, enforcing
+/// layered non-bypassable owner floors:
+/// 1. Root-owned `/etc/bba/hooks.toml` (Unix, cannot be modified or deleted by a same-UID agent).
+/// 2. Real OS passwd-home `<passwd_home>/.config/bba/hooks.toml` (cannot be bypassed by changing
+///    or unsetting `HOME`).
+/// 3. Fallback `$HOME/.config/bba/hooks.toml` when neither higher floor exists.
+///
+/// Any override (`--hooks-config`, `BBA_HOOKS_CONFIG`, `$XDG_CONFIG_HOME/bba/hooks.toml`, or a
+/// different `$HOME/.config/bba/hooks.toml` when a real OS floor exists) may only tighten numeric
+/// caps/timeouts and is refused fail-closed (exit 2) if it introduces any command or route target
+/// not already present in the active floor.
+pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
+    let passwd_home = os_passwd_home_dir();
+    let env_home = env_home_dir();
+    let effective_override_home = env_home.as_deref().or(passwd_home.as_deref());
+
+    let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
+
+    // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`.
+    #[cfg(unix)]
+    {
+        let sys_loaded = load_single_hooks_file(
+            Path::new(SYSTEM_FLOOR_HOOKS_PATH),
+            false,
+            true,
+            passwd_home.as_deref(),
+        )?;
+        apply_hooks_layer(&mut active_floor, sys_loaded)?;
+    }
+
+    // Layer 2: real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (immune to `HOME`
+    // manipulation, with `~` and default `spend-ledger.json` pinned to `<passwd_home>`).
+    if let Some(passwd_floor_path) = passwd_floor_hooks_config_path() {
+        let passwd_loaded = load_single_hooks_file(
+            &passwd_floor_path,
+            false,
+            false,
+            passwd_home.as_deref(),
+        )?;
+        apply_hooks_layer(&mut active_floor, passwd_loaded)?;
+    }
+
+    // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` points elsewhere (acts as fallback floor
+    // in isolated environments when Layers 1–2 are absent, or as a strict numeric-only override
+    // when Layers 1–2 are already active).
+    if let Some(env_floor_path) = default_floor_hooks_config_path() {
+        let already_loaded = active_floor
+            .as_ref()
+            .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == env_floor_path));
+        if !already_loaded {
+            let env_loaded = load_single_hooks_file(
+                &env_floor_path,
+                false,
+                false,
+                effective_override_home,
+            )?;
+            apply_hooks_layer(&mut active_floor, env_loaded)?;
+        }
+    }
+
+    // Layer 4: explicit `--hooks-config`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/bba/hooks.toml`.
+    if let Some((selected_path, selected_explicit)) = resolve_hooks_config_path(explicit_cli) {
+        let already_loaded = active_floor
+            .as_ref()
+            .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == selected_path));
+        if !already_loaded {
+            let selected_loaded = load_single_hooks_file(
+                &selected_path,
+                selected_explicit,
+                false,
+                effective_override_home,
+            )?;
+            apply_hooks_layer(&mut active_floor, selected_loaded)?;
+        }
+    }
+
+    Ok(active_floor.map(|(cfg, _)| cfg))
 }
 
 fn validate_hooks_file_meta(
     path: &Path,
     meta: &std::fs::Metadata,
     check_symlink: bool,
+    require_root_owned: bool,
 ) -> Result<(), CliError> {
     if check_symlink && meta.file_type().is_symlink() {
         return Err(bad_input(format!(
@@ -521,7 +860,14 @@ fn validate_hooks_file_meta(
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if require_root_owned && meta.uid() != 0 {
+            return Err(bad_input(format!(
+                "refusing system hooks config {} not owned by root (uid={})",
+                path.display(),
+                meta.uid()
+            )));
+        }
         let mode = meta.permissions().mode() & 0o777;
         if mode & 0o022 != 0 {
             return Err(bad_input(format!(
@@ -531,6 +877,8 @@ fn validate_hooks_file_meta(
             )));
         }
     }
+    #[cfg(not(unix))]
+    let _ = require_root_owned;
     if meta.len() > MAX_HOOKS_CONFIG_BYTES as u64 {
         return Err(bad_input(format!(
             "hooks config {} exceeds maximum size ({MAX_HOOKS_CONFIG_BYTES} bytes)",
@@ -647,7 +995,12 @@ enum SectionId {
 }
 
 /// Strict zero-dependency typed TOML subset parser for `hooks.toml`.
+#[allow(dead_code, reason = "convenience wrapper using default home directory resolution")]
 pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
+    parse_hooks_toml_with_home(src, env_home_dir().or_else(os_passwd_home_dir).as_deref())
+}
+
+fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<HooksConfig, String> {
     let mut sections: BTreeMap<SectionId, BTreeMap<String, TomlValue>> = BTreeMap::new();
     let mut current_section: Option<SectionId> = None;
 
@@ -720,7 +1073,7 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
         cfg.pre_send.push(build_pre_send(table)?);
     }
     if let Some(table) = sections.remove(&SectionId::PrePay) {
-        cfg.pre_pay = Some(build_pre_pay(table)?);
+        cfg.pre_pay = Some(build_pre_pay(table, home_base)?);
     }
     if let Some(table) = sections.remove(&SectionId::PostDecrypt) {
         cfg.post_decrypt = Some(build_post_decrypt(table)?);
@@ -729,7 +1082,7 @@ pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
         cfg.on_availability_heartbeat = Some(build_heartbeat(table)?);
     }
     if let Some(table) = sections.remove(&SectionId::Watch) {
-        cfg.watch = build_watch(table)?;
+        cfg.watch = build_watch(table, home_base)?;
         cfg.has_watch_config = true;
     }
     for (sec, table) in sections {
@@ -1074,6 +1427,17 @@ fn validate_command_argv(section: &str, argv: Vec<String>) -> Result<Vec<String>
             "`[{section}].command` arguments cannot contain NUL bytes"
         ));
     }
+    let exe_path = Path::new(&argv[0]);
+    if !exe_path.is_absolute()
+        || exe_path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err(format!(
+            "`[{section}].command[0]` must be an absolute path without `..` components (got `{}`)",
+            argv[0]
+        ));
+    }
     Ok(argv)
 }
 
@@ -1103,7 +1467,10 @@ fn build_pre_send(mut table: BTreeMap<String, TomlValue>) -> Result<PreSendHookC
     })
 }
 
-fn build_pre_pay(mut table: BTreeMap<String, TomlValue>) -> Result<PrePayHookConfig, String> {
+fn build_pre_pay(
+    mut table: BTreeMap<String, TomlValue>,
+    home_base: Option<&Path>,
+) -> Result<PrePayHookConfig, String> {
     expect_known_keys(
         "pre_pay",
         &table,
@@ -1129,8 +1496,8 @@ fn build_pre_pay(mut table: BTreeMap<String, TomlValue>) -> Result<PrePayHookCon
         DEFAULT_PRE_PAY_TIMEOUT_MS,
     )?;
     let spend_ledger_path = match take_str(&mut table, "pre_pay", "spend_ledger_path")? {
-        Some(raw) => expand_tilde_path(&raw).map_err(|e| e.body.message)?,
-        None => default_bba_state_path("spend-ledger.json"),
+        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
+        None => default_bba_state_path_for_home(home_base, "spend-ledger.json"),
     };
     let tty_confirm_above_cents = if command.is_none() {
         confirm_above_cents
@@ -1223,7 +1590,10 @@ fn build_heartbeat(
     })
 }
 
-fn build_watch(mut table: BTreeMap<String, TomlValue>) -> Result<WatchDaemonConfig, String> {
+fn build_watch(
+    mut table: BTreeMap<String, TomlValue>,
+    home_base: Option<&Path>,
+) -> Result<WatchDaemonConfig, String> {
     expect_known_keys(
         "watch",
         &table,
@@ -1259,12 +1629,12 @@ fn build_watch(mut table: BTreeMap<String, TomlValue>) -> Result<WatchDaemonConf
         ));
     }
     let dead_letter_path = match take_str(&mut table, "watch", "dead_letter_path")? {
-        Some(raw) => expand_tilde_path(&raw).map_err(|e| e.body.message)?,
-        None => default_bba_state_path("watch-dlq.jsonl"),
+        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
+        None => default_bba_state_path_for_home(home_base, "watch-dlq.jsonl"),
     };
     let cursor_path = match take_str(&mut table, "watch", "cursor_path")? {
-        Some(raw) => expand_tilde_path(&raw).map_err(|e| e.body.message)?,
-        None => default_bba_state_path("watch-cursor.json"),
+        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
+        None => default_bba_state_path_for_home(home_base, "watch-cursor.json"),
     };
     let raw_lanes = take_str_array(&mut table, "watch", "lanes")?.unwrap_or_default();
     let mut lanes = Vec::with_capacity(raw_lanes.len());

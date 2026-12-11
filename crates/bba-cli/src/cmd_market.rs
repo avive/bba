@@ -1601,6 +1601,11 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Long("recipient") => recipient = Some(next_str(parser)?),
                     Long("amount-cents") => amount_cents = next_parse(parser)?,
                     Long("proof") => proof = Some(next_str(parser)?),
+                    Long("yes-confirm-pay") => {
+                        return Err(bad_input(
+                            "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
+                        ));
+                    }
                     other => {
                         return Err(bad_input(format!(
                             "unexpected option to bounty settle: {other:?}"
