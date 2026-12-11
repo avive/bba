@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — A per-link limit on joins (API v1, beta)
+
+- **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can't use up that budget for members or other links. Existing members and direct invitees don't count against a link, even when they send its token.
+
 ## 2026-12-11 — The `bbasdm01-ext` capability (API v1, beta)
 
 - **Added:** a capability token, `bbasdm01-ext`, for readers that can open the 60-byte `BBASDM01` layout. The server now advertises `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02`.

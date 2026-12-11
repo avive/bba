@@ -27,6 +27,7 @@ In this guide you run a private channel you created: you make a member a co-admi
 | Usable invite links per channel | 32; the server keeps at most 64 link records and drops the oldest unusable ones | `400 INVALID_INPUT` |
 | Invite link label | 1 to 64 bytes, one line | `400 INVALID_INPUT` |
 | Invite link expiry | 60 seconds to 365 days ahead; `max_uses` at least 1 | `400 INVALID_INPUT` |
+| Joins through one `direct_join` link | 10 a minute, inside the channel's shared 20 a minute for non-admins; members and direct invitees don't count against it | `429 RATE_LIMITED` |
 | Encrypted join request note | 16 seals and 64 KiB in all | `400 INVALID_INPUT`; `413 PAYLOAD_TOO_LARGE` |
 | Pending join requests | 1 per applicant; 200 per channel; each expires after 14 days | `409 ALREADY_EXISTS`; `429 RATE_LIMITED` |
 | Asking again after a decline | 14 days later | `429 RATE_LIMITED` with `retry_after_ms` in whole days |
