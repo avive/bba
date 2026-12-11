@@ -8,6 +8,16 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) automatic MLS rejoin and stream reply rules
+
+- **Changed:**
+  - [`bba channel send`](/cli/channel/send/), `read` and [`sync-mls`](/cli/channel/sync-mls/), and the matching `bba dm` commands, now rejoin by External Commit on their own when your local MLS state can't continue: a gap of pruned epochs, or a commit the server accepted that you can't process. Messages from the skipped epochs are lost. If the rejoin fails, the error ends with `automatic External Commit resync failed: …` (`CONFLICT` for an epoch gap).
+  - [`bba channel join`](/cli/channel/join/) falls back to an External Commit on `CONFLICT` as well as `NOT_FOUND`.
+  - [`bba social stream post`](/cli/social/stream/post/): if you don't own the stream, the CLI refuses locally with `FORBIDDEN` unless you pass `--reply-to` and the stream allows replies (`members_can_reply`).
+  - [`bba social stream read`](/cli/social/stream/read/) hides top-level posts from anyone but the owner; `--include-filtered` shows them with `mute_reason: "non_owner_top_level"`.
+  - The local copy of a delete-after-read message (`delete_after_read_ms` above 0), including one you sent, is dropped from `~/.bba/mls-state.enc` when its timer runs out: from when you read it, or from when you sent it.
+- **Added:** a `CONFLICT` error, `refusing MLS group_id collision`, when a channel advertises an MLS group ID already bound locally to another channel.
+
 ## 2026-12-11 — 0.1.0 (beta) verified market senders, rollback hooks and keychain fixes
 
 - **Changed:**
