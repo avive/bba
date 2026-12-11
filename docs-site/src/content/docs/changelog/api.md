@@ -10,7 +10,7 @@ Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-
 
 ## 2026-12-11 — RFQ watch lists continue past damaged entries (API v1, beta)
 
-- **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `bba rfq-watch list --after` still accepts only `srq_` IDs.
+- **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `bba rfq-watch list --after` accepts it too; see the [CLI changelog](/changelog/cli/).
 
 ## 2026-12-11 — The channels export lists all your channels (API v1, beta)
 

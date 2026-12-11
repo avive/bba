@@ -8,6 +8,10 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) RFQ watch lists continue past damaged entries
+
+- **Fixed:** [`bba rfq-watch list`](/cli/rfq-watch/list/) `--after` accepts the `srq_raw-<hex>` cursor (1 to 7 hex-encoded bytes) that [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) returns when a page stops past damaged index entries, so you can keep paging. A malformed one fails locally with `INVALID_INPUT`; any other value must still be an `srq_` ID, or it fails with `INVALID_ID_PREFIX`. Both exit with code 2.
+
 ## 2026-12-11 — 0.1.0 (beta) the `bbasdm01-ext` capability
 
 - **Changed:** requests that carry a session, SSE included, send `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02`, so the server hands this CLI 60-byte `BBASDM01` messages from earlier CLIs.
