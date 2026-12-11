@@ -944,6 +944,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             include_filtered,
             no_filter,
             topic: None,
+            stream_owner_agent_id: None,
         },
     )
     .await

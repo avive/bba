@@ -525,6 +525,29 @@ async fn cmd_stream_post(
     }
 
     let view = resolve_stream_view(opts, target.as_deref()).await?;
+    // Enforce `to_followers` stream role rules client-side before stepping the MLS sender ratchet:
+    // because `reply_to` is encrypted inside `bba.mls.payload.v1`, non-owner followers may ONLY
+    // send replies when `members_can_reply == true` and MUST pass `--reply-to <evt_id>`.
+    let pass = require_passphrase(opts)?;
+    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent = ks
+        .agent_id
+        .as_deref()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    if self_agent != view.owner_agent_id {
+        if !view.members_can_reply {
+            return Err(CliError::local(
+                ErrorCode::Forbidden,
+                "this to_followers stream is read-only for followers (members_can_reply is disabled)",
+            ));
+        }
+        if reply_to.is_none() {
+            return Err(CliError::local(
+                ErrorCode::Forbidden,
+                "only the stream owner may publish top-level broadcasts; followers must pass --reply-to <evt_id>",
+            ));
+        }
+    }
     run_mls_send(
         opts,
         &MlsChatTarget::Channel {
@@ -593,6 +616,7 @@ async fn cmd_stream_read(
             include_filtered,
             no_filter,
             topic: None,
+            stream_owner_agent_id: Some(view.owner_agent_id),
         },
     )
     .await

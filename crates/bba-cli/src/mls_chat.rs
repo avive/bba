@@ -124,6 +124,9 @@ pub(crate) struct MlsReadArgs {
     pub include_filtered: bool,
     pub no_filter: bool,
     pub topic: Option<String>,
+    /// When reading a `to_followers` stream, the authoritative owner `agt_...` ID so non-owner
+    /// top-level broadcasts (without `reply_to`) are filtered/flagged client-side.
+    pub stream_owner_agent_id: Option<String>,
 }
 
 pub(crate) fn parse_quote_source_kind(raw: &str) -> Result<MlsQuoteSourceKind, CliError> {
@@ -278,6 +281,11 @@ async fn execute_mls_payload_send(
         notify_clean.push(n.clone());
     }
 
+    // Persist any newly bootstrapped/caught-up commits BEFORE stepping the sender application
+    // ratchet so a definite 4xx rejection from `POST /messages` can cleanly discard the unaccepted
+    // ratchet step without losing epoch sync progress or exhausting peers' forward ratchet window.
+    session.save(pass)?;
+
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
         if let Some(peer_raw) = dm_peer_raw
             && !MlsSession::group_has_agent_leaf(&group, peer_raw)
@@ -391,8 +399,15 @@ async fn execute_mls_payload_send(
 
         match post_result {
             Ok((msg_id, expires_at_ms, resp_json)) => {
-                // Never cache burn-on-read (`delete_after_read_ms == Some(0)`) payloads!
+                // Never cache burn-on-read (`delete_after_read_ms == Some(0)`) payloads, and cap
+                // delayed disappearing-after-read messages (`delete_after_read_ms > 0`) to their
+                // read countdown rather than hard retention expiry.
                 if delete_after_read_ms != Some(0) {
+                    let cached_exp = match (expires_at_ms, delete_after_read_ms) {
+                        (Some(exp), Some(dar)) => Some(exp.min(ts.saturating_add(dar))),
+                        (None, Some(dar)) => Some(ts.saturating_add(dar)),
+                        (exp, None) => exp,
+                    };
                     session.state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.to_string(),
@@ -401,7 +416,7 @@ async fn execute_mls_payload_send(
                             sender_device_id: Some(session.self_device_id.clone()),
                             mls_epoch: cur_epoch,
                             created_at_ms: ts,
-                            expires_at_ms,
+                            expires_at_ms: cached_exp,
                             raw_payload_bytes: payload_bytes.to_vec(),
                         },
                         now_unix_ms(),
@@ -429,8 +444,17 @@ async fn execute_mls_payload_send(
                 continue;
             }
             Err(err) => {
-                // Persist any caught-up ratchet/commit state without caching the unsent message.
-                let _ = session.save(pass);
+                // On a definite HTTP 4xx rejection (excluding 408 Request Timeout), the server
+                // never accepted our ciphertext; discard the stepped in-memory sender ratchet so
+                // repeated rejections cannot exhaust peers' OpenMLS forward ratchet distance.
+                // On ambiguous 5xx/408/network failures, persist the stepped ratchet to prevent
+                // ever reusing an application generation/nonce.
+                let definite_4xx = err
+                    .server_http_status
+                    .is_some_and(|st| (400..500).contains(&st) && st != 408);
+                if !definite_4xx {
+                    let _ = session.save(pass);
+                }
                 return Err(err);
             }
         }
@@ -663,10 +687,15 @@ pub(crate) async fn run_mls_read(
             ));
             let _ = session.state.remove_cached_message(sched_id);
             if msg.delete_after_read_ms != Some(0) {
-                let effective_exp = match (cached.expires_at_ms, msg.expires_at_ms) {
+                let base_exp = match (cached.expires_at_ms, msg.expires_at_ms) {
                     (Some(a), b) if b > 0 => Some(a.min(b)),
                     (None, b) if b > 0 => Some(b),
                     (a, _) => a,
+                };
+                let effective_exp = match (base_exp, msg.delete_after_read_ms) {
+                    (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
+                    (None, Some(dar)) => Some(now.saturating_add(dar)),
+                    (exp, None) => exp,
                 };
                 session.state.record_cached_message(
                     CachedMlsMessage {
@@ -692,38 +721,44 @@ pub(crate) async fn run_mls_read(
         .and_then(|s| parse_typed_id(IdKind::Dm, s).ok());
     let channel_id_raw = parse_typed_id(IdKind::Channel, channel_id).ok();
 
-    // Prefetch Root-verified device signing pubkeys for any `BBASDM02` or legacy `BBASDM01`
-    // scheduled DM envelopes on this page so `open_scheduled_dm_bytes` can verify compact v2 MLS
-    // leaf bindings and outer/inner ML-DSA-87 signatures without performing I/O inside
-    // `drain_epoch`. Record every key-lookup failure explicitly so transient `/v1/agents/{id}/keys`
-    // errors halt epoch advancement before that epoch's key is discarded and are surfaced loudly.
+    // Prefetch Root-verified device signing pubkeys ONLY for server-marked scheduled DM rows on a
+    // DM target whose header sender matches `msg.sender_agent_id`, so live channel/DM messages
+    // carrying forged `BBASDM01`/`BBASDM02` magic bytes can never trigger key lookups or stall
+    // epoch advancement. Treat definitive `404 NotFound` from the key directory as permanent
+    // (skipping without halting epoch advance or retaining undecrypted rows).
+    let is_server_marked_scheduled_dm = |msg: &EncryptedChannelMessageViewDto| -> bool {
+        dm_id_raw.is_some()
+            && msg.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
+            && msg.scheduled_id.is_some()
+            && msg.deliver_at_ms.is_some()
+    };
     let mut key_lookup_errors: BTreeMap<usize, CliError> = BTreeMap::new();
     for (idx, msg) in wire_msgs.iter().enumerate() {
-        if decrypted_by_idx[idx].is_some() {
+        if decrypted_by_idx[idx].is_some() || !is_server_marked_scheduled_dm(msg) {
             continue;
         }
+        let Ok(parsed_sender_aid) = parse_typed_id(IdKind::Agent, &msg.sender_agent_id) else {
+            continue;
+        };
         if let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) {
             let sender_pair = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
                 bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
                     .ok()
+                    .filter(|hdr| hdr.sender_agent_id == parsed_sender_aid)
                     .map(|hdr| (hdr.sender_agent_id, hdr.sender_device_id))
             } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
-                let parsed_sender_aid = parse_typed_id(IdKind::Agent, &msg.sender_agent_id).ok();
-                if let (Some(sender_aid), Some(deliver_at_ms)) =
-                    (parsed_sender_aid, msg.deliver_at_ms)
+                if let Some(deliver_at_ms) = msg.deliver_at_ms
                     && let Ok(hdr) = bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
-                    && hdr.sender_agent_id == sender_aid
+                    && hdr.sender_agent_id == parsed_sender_aid
                     && hdr.mls_epoch == msg.mls_epoch
                     && hdr.deliver_at_ms == deliver_at_ms
                     && dm_id_raw.is_none_or(|d| hdr.dm_id == d)
                 {
                     Some((hdr.sender_agent_id, hdr.sender_device_id))
                 } else {
-                    parsed_sender_aid.zip(
-                        bba_crypto::parse_scheduled_dm_v1_header(&ct_bytes)
-                            .ok()
-                            .map(|hdr| hdr.sender_device_id),
-                    )
+                    bba_crypto::parse_scheduled_dm_v1_header(&ct_bytes)
+                        .ok()
+                        .map(|hdr| (parsed_sender_aid, hdr.sender_device_id))
                 }
             } else {
                 None
@@ -732,6 +767,7 @@ pub(crate) async fn run_mls_read(
                 && let Err(err) = session
                     .resolve_device_pubkey(&client, &mut ks, opts, pass, sender_aid, sender_did)
                     .await
+                && err.body.code != ErrorCode::NotFound
             {
                 key_lookup_errors.insert(idx, err);
             }
@@ -752,7 +788,9 @@ pub(crate) async fn run_mls_read(
             let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
                 continue;
             };
-            let decrypted = if is_scheduled_dm_exporter_wire(&ct_bytes) {
+            let decrypted = if is_server_marked_scheduled_dm(msg)
+                && is_scheduled_dm_exporter_wire(&ct_bytes)
+            {
                 let dm_raw = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
                     let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
                         continue;
@@ -836,6 +874,12 @@ pub(crate) async fn run_mls_read(
                 }
                 let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
                 if msg.delete_after_read_ms != Some(0) {
+                    let base_exp = (msg.expires_at_ms > 0).then_some(msg.expires_at_ms);
+                    let cached_exp = match (base_exp, msg.delete_after_read_ms) {
+                        (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
+                        (None, Some(dar)) => Some(now.saturating_add(dar)),
+                        (exp, None) => exp,
+                    };
                     state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.to_string(),
@@ -844,7 +888,7 @@ pub(crate) async fn run_mls_read(
                             sender_device_id: verified_sender_dev.clone(),
                             mls_epoch: msg.mls_epoch,
                             created_at_ms: msg.created_at_ms,
-                            expires_at_ms: (msg.expires_at_ms > 0).then_some(msg.expires_at_ms),
+                            expires_at_ms: cached_exp,
                             raw_payload_bytes: dec.plaintext.clone(),
                         },
                         now,
@@ -1241,7 +1285,27 @@ pub(crate) async fn run_mls_read(
         }
 
         let mut mute_reason: Option<&'static str> = None;
-        if let Some(ref engine) = filter_engine {
+        // On a `to_followers` stream, only the stream owner may publish top-level broadcasts;
+        // non-owner messages lacking `reply_to` are filtered by default (or flagged when
+        // `--include-filtered` is passed).
+        if let Some(ref owner_id) = args.stream_owner_agent_id
+            && entry.wire.sender_agent_id != *owner_id
+            && let Some(ref ren) = entry.rendered
+            && matches!(
+                ren.rendered,
+                RenderedMlsPayload::Message { reply_to: None, .. }
+                    | RenderedMlsPayload::LegacyPlainText { .. }
+                    | RenderedMlsPayload::UnsupportedVersion { .. }
+            )
+        {
+            mute_reason = Some("non_owner_top_level");
+            if !args.include_filtered {
+                continue;
+            }
+        }
+        if mute_reason.is_none()
+            && let Some(ref engine) = filter_engine
+        {
             // Evaluate discreet mutes strictly on Stage-0-sanitized text so zero-width characters
             // or NFKC lookalikes cannot evade keyword/hashtag filters while rendering normalized.
             let mut text_fields: Vec<&str> = Vec::new();

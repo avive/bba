@@ -765,7 +765,7 @@ pub(crate) async fn cmd_dm_schedule(
                 // clamping local expiry to the thread's effective auto-delete TTL so short-TTL
                 // threads never retain local plaintext for 90 days.
                 if delete_after_read_ms != Some(0) {
-                    let effective_ttl_ms = resp
+                    let base_ttl_ms = resp
                         .effective_expires_in_ms
                         .or_else(|| match (resp.expires_in_ms, thread_auto_delete_ttl_ms) {
                             (Some(e), Some(t)) => Some(e.min(t)),
@@ -774,6 +774,10 @@ pub(crate) async fn cmd_dm_schedule(
                             (None, None) => None,
                         })
                         .unwrap_or(DEFAULT_RELAY_RETENTION_MS);
+                    let effective_ttl_ms = match delete_after_read_ms {
+                        Some(dar_ms) => base_ttl_ms.min(dar_ms),
+                        None => base_ttl_ms,
+                    };
                     let cache_exp = resp.deliver_at_ms.saturating_add(effective_ttl_ms);
                     session.state.record_cached_message(
                         CachedMlsMessage {

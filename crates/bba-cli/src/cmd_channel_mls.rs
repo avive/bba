@@ -174,6 +174,7 @@ pub(crate) async fn cmd_channel_read(
             include_filtered,
             no_filter,
             topic,
+            stream_owner_agent_id: None,
         },
     )
     .await
@@ -383,9 +384,11 @@ pub(crate) async fn cmd_channel_join(
                 })?;
                 (g, "welcome")
             }
-            Err(err) if err.body.code == ErrorCode::NotFound => {
-                // Local `mls-state.enc` holds a stale pre-removal group for a channel we are no
-                // longer a member of; rejoin cleanly at the latest epoch via External Commit.
+            Err(err)
+                if matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict) =>
+            {
+                // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch group for this
+                // channel; rejoin cleanly at the latest epoch via External Commit.
                 let g = session
                     .join_via_external_commit(
                         &client,

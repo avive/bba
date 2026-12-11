@@ -710,8 +710,32 @@ impl MlsSession {
         self.device_keys.clone()
     }
 
+    /// Refuse any MLS `group_id` that is already bound in local `mls-state.enc` to a DIFFERENT
+    /// BBA channel so a malicious peer cannot hijack another channel's local provider state by
+    /// reusing its `group_id` on an attacker-controlled channel.
+    pub(crate) fn ensure_group_id_not_bound_to_other_channel(
+        &self,
+        channel_id: &str,
+        group_id: &[u8],
+    ) -> Result<(), CliError> {
+        if let Some((other_chn, _)) = self
+            .channel_group_ids
+            .iter()
+            .find(|(chn, gid)| chn.as_str() != channel_id && gid.as_slice() == group_id)
+        {
+            return Err(CliError::local(
+                ErrorCode::Conflict,
+                format!(
+                    "refusing MLS group_id collision: channel {channel_id} advertises a group_id already bound locally to {other_chn}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Fetch and cryptographically verify `GroupInfo` (+ optional out-of-band `RatchetTree`),
-    /// returning `(gi_bytes, tree_bytes, epoch)` and prefetching every tree leaf's device key.
+    /// returning `(gi_bytes, tree_bytes, epoch, group_id)` and prefetching every tree leaf's
+    /// device key.
     #[allow(
         clippy::too_many_arguments,
         reason = "fetches, verifies publisher ML-DSA-87 signature and tree credentials, and prefetches member keys"
@@ -725,7 +749,7 @@ impl MlsSession {
         channel_id: &str,
         epoch: Option<u64>,
         invite_token: Option<&str>,
-    ) -> Result<(Vec<u8>, Option<Vec<u8>>, u64), CliError> {
+    ) -> Result<(Vec<u8>, Option<Vec<u8>>, u64, Vec<u8>), CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut path = format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id));
@@ -800,12 +824,13 @@ impl MlsSession {
             }),
         )
         .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+        self.ensure_group_id_not_bound_to_other_channel(channel_id, &inspected.group_id)?;
         for (aid, did) in inspected.member_devices {
             let _ = self
                 .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
                 .await?;
         }
-        Ok((gi_bytes, tree_bytes, view.epoch))
+        Ok((gi_bytes, tree_bytes, view.epoch, inspected.group_id))
     }
 
     async fn ack_welcome(
@@ -889,7 +914,7 @@ impl MlsSession {
                 let welcome_bytes = b64_decode(&w.welcome_b64).map_err(|_| {
                     CliError::local(ErrorCode::InvalidInput, "invalid welcome_b64 from server")
                 })?;
-                let (_gi, tree_bytes, _ep) = self
+                let (_gi, tree_bytes, _ep, verified_gid) = self
                     .fetch_and_verify_group_info(
                         client,
                         ks,
@@ -900,16 +925,39 @@ impl MlsSession {
                         None,
                     )
                     .await?;
+                self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &verified_gid)?;
+                let welcome_ts_secs = (w.created_at_ms > 0).then_some(w.created_at_ms / 1000);
+                // When already joined to THIS channel at an older epoch, authorize explicit
+                // newer-epoch Welcome rejoin (never across different channels and never rolling
+                // backwards).
+                let allow_newer_rejoin = self
+                    .channel_group_ids
+                    .get(&w.channel_id)
+                    .is_some_and(|existing_gid| existing_gid.as_slice() == verified_gid.as_slice())
+                    && self
+                        .load_channel_group(&w.channel_id)?
+                        .is_some_and(|existing_grp| existing_grp.epoch().as_u64() < w.epoch);
                 let keys_snapshot = self.device_keys.clone();
-                let outcome = self
-                    .mls
-                    .join_from_welcome_bytes(&welcome_bytes, tree_bytes.as_deref(), |aid, did| {
-                        keys_snapshot.get(&(aid, did)).cloned()
-                    })
-                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                let outcome = if allow_newer_rejoin {
+                    self.mls.rejoin_from_welcome_bytes_at(
+                        &welcome_bytes,
+                        tree_bytes.as_deref(),
+                        welcome_ts_secs,
+                        |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                    )
+                } else {
+                    self.mls.join_from_welcome_bytes_at(
+                        &welcome_bytes,
+                        tree_bytes.as_deref(),
+                        welcome_ts_secs,
+                        |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                    )
+                }
+                .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
                 match outcome {
                     WelcomeJoinOutcome::Joined(group) => {
                         let gid = group.group_id().as_slice().to_vec();
+                        self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &gid)?;
                         self.channel_group_ids.insert(w.channel_id.clone(), gid);
                         self.save(passphrase)?;
                         let _ = self
@@ -1209,13 +1257,28 @@ impl MlsSession {
                     break;
                 }
                 if c.epoch != local_ep + 1 {
-                    return Err(CliError::local(
-                        ErrorCode::Conflict,
-                        format!(
-                            "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}",
-                            c.epoch
-                        ),
-                    ));
+                    // Older commit history was pruned or skipped; recover by self-rejoining the
+                    // live epoch via External Commit (self-Remove + ExternalInit).
+                    match self
+                        .join_via_external_commit(
+                            client, ks, opts, passphrase, channel_id, None, None, None,
+                        )
+                        .await
+                    {
+                        Ok(mut rejoined) => {
+                            on_epoch_ready(self, &mut rejoined);
+                            return Ok(merged + 1);
+                        }
+                        Err(rejoin_err) => {
+                            return Err(CliError::local(
+                                ErrorCode::Conflict,
+                                format!(
+                                    "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
+                                    c.epoch, rejoin_err.body.message
+                                ),
+                            ));
+                        }
+                    }
                 }
                 let commit_bytes = b64_decode(&c.commit_ciphertext_b64).map_err(|_| {
                     CliError::local(ErrorCode::InvalidSignature, "invalid commit_ciphertext_b64")
@@ -1274,15 +1337,60 @@ impl MlsSession {
                     allowed_remove_agents: rem_ids,
                     allowed_remove_device,
                 };
+                let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
                 let keys_snapshot = self.device_keys.clone();
-                self.mls
-                    .merge_verified_commit_bytes(
+                let merge_res = if accept_secs > 0 {
+                    self.mls.merge_verified_commit_bytes_at(
+                        &mut group,
+                        &commit_bytes,
+                        &expected,
+                        accept_secs,
+                        |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                    )
+                } else {
+                    self.mls.merge_verified_commit_bytes(
                         &mut group,
                         &commit_bytes,
                         &expected,
                         |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
                     )
-                    .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+                };
+                if let Err(e) = merge_res {
+                    let msg = e.to_string();
+                    // Per the PQ-MLS External Commit resync contract, if a server-accepted commit
+                    // whose outer ML-DSA-87 signature verified fails inside OpenMLS processing
+                    // (for example, an unfollowable External Commit with an invalid path secret),
+                    // recover automatically by self-rejoining at the current epoch via External
+                    // Commit. Never mask explicit proposal-allowlist, credential, ACL, or expired
+                    // KeyPackage-lifetime rejections!
+                    let is_unfollowable_commit_processing = msg.contains("process commit failed:")
+                        && !msg.contains("Lifetime")
+                        && !msg.contains("Expired")
+                        && !msg.contains("InvalidLeafNodeLifetime");
+                    if is_unfollowable_commit_processing {
+                        match self
+                            .join_via_external_commit(
+                                client, ks, opts, passphrase, channel_id, None, None, None,
+                            )
+                            .await
+                        {
+                            Ok(mut rejoined) => {
+                                on_epoch_ready(self, &mut rejoined);
+                                return Ok(merged + 1);
+                            }
+                            Err(rejoin_err) => {
+                                return Err(CliError::local(
+                                    ErrorCode::InvalidSignature,
+                                    format!(
+                                        "{msg} (automatic External Commit resync failed: {})",
+                                        rejoin_err.body.message
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    return Err(CliError::local(ErrorCode::InvalidSignature, msg));
+                }
                 // Drain unread messages belonging to this newly entered epoch BEFORE advancing
                 // to any subsequent epoch so continuing members never lose current-epoch mail!
                 on_epoch_ready(self, &mut group);
@@ -1358,6 +1466,7 @@ impl MlsSession {
             .await;
         match res {
             Ok(_) => {
+                self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                 self.channel_group_ids.insert(channel_id.to_string(), gid);
                 self.save(passphrase)?;
                 Ok(group)

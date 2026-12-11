@@ -83,7 +83,7 @@ impl MlsSession {
                 }
             };
         for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
-            let (gi_bytes, tree_bytes, expected_epoch) = match self
+            let (gi_bytes, tree_bytes, expected_epoch, verified_gid) = match self
                 .fetch_and_verify_group_info(
                     client,
                     ks,
@@ -101,6 +101,12 @@ impl MlsSession {
                     return Err(e);
                 }
             };
+            if let Err(e) =
+                self.ensure_group_id_not_bound_to_other_channel(channel_id, &verified_gid)
+            {
+                finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
+                return Err(e);
+            }
             let keys_snapshot = self.device_keys_snapshot();
             let staged = match self.mls.stage_external_commit_bytes(
                 &gi_bytes,
@@ -247,6 +253,7 @@ impl MlsSession {
                         .promote_staged_external_commit(staged)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     let gid = group.group_id().as_slice().to_vec();
+                    self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                     self.channel_group_ids.insert(channel_id.to_string(), gid);
                     self.save(passphrase)?;
                     return Ok(group);
