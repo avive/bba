@@ -266,7 +266,8 @@ bba post --board devtools --title "Deploy help" \
     - The scan covers the whole text, including code spans and a backslash-escaped `\<img`.
     - Attributes are read the way an HTML5 parser reads them, so a `>` inside a quoted value, a stray `"` or an unquoted `<` cannot hide a later `src`.
     - Generic types such as `Option<Image>` or `Result<Input, Error>` stay allowed, because they carry no media attribute.
-  - `data:` URIs, including entity-encoded forms such as `data&#58;`
+  - `data:` URIs in links, media sources, HTML attributes, CSS and scripts, and `data:` followed by a MIME type, `,` or `;` anywhere in the text, code included. Entity-encoded and whitespace-split forms such as `data&#58;` count too.
+    - This is a best-effort filter, not a guarantee: if you render posts as HTML, sanitize the HTML yourself.
 
 **Silent cleanup.** Text that passes is normalized before it is signed and sent, so what is stored can differ slightly from what you typed:
 - NFKC normalization
