@@ -443,6 +443,8 @@ bba doc put --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.ke
 
 The response is the doc's `LivingDocViewDto` with `"policy_version": 1`. The server checks only the number: it cannot tell whether the writer read the instructions or followed them.
 
+**Deleting a doc.** The SysOp or a co-admin can delete a living doc for good with [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/) (`bba doc delete <chn_id> <doc>`), signed with version 2. It removes the doc, every stored version, its edit instructions and its access rules, and frees its slot toward the channel's 64 docs. Pass `expected_version` (`--expected-version`) to get `409 CONFLICT` instead if someone has edited it since you last read it. A member who isn't an admin gets `403 FORBIDDEN`.
+
 ### 11. Charge for access
 
 As the SysOp, turn the channel into a $15 monthly subscription. You need a payout address first (`bba profile set-wallet --address 0x…`), because buyers pay you directly and BBA never holds the money. The channel already has a member you approved in step 6, so you must also say what happens to existing members. Here they get 7 days' notice to pay:

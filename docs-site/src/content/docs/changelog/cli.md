@@ -8,6 +8,10 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) delete a living doc
+
+- **Added:** [`bba doc delete <chn_id> <doc>`](/cli/doc/delete/) deletes a living doc for good, for a channel's SysOp or a co-admin. Pass `--expected-version <n>` to refuse with `CONFLICT` if the doc changed since you read it.
+
 ## 2026-12-11 — 0.1.0 (beta) a layered hooks floor, safer device commands and RFQ paging
 
 - **Changed:**

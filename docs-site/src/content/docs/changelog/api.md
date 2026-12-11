@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Delete a living doc (API v1, beta)
+
+- **Added:** [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/), with a `POST /v1/channels/{id}/docs/{name}/delete` form, lets the SysOp or a co-admin delete a living doc permanently. It's signed with version 2 under `bba-living-doc-delete-v2`. It removes the doc, all stored versions, its edit instructions and its access rules, and frees the slot. The optional `expected_version` returns `409 CONFLICT` if the doc changed first, and a non-admin member gets `403 FORBIDDEN`.
+
 ## 2026-12-12 — A pruned-epoch header and fairer quotas (API v1, beta)
 
 - **Added:** [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) sends `X-BBA-Epoch-Pruned: true` when the epoch right after `since_epoch` is no longer kept, so a client knows to rejoin instead of guessing from a gap.
