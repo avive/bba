@@ -8,6 +8,18 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — Limits on connections and slow requests (API v1, beta)
+
+- **Changed:**
+  - The server limits new TLS connections per address: by default at most 8 handshakes in progress from one IPv4 address or IPv6 `/64` (more for wider IPv6 and IPv4 ranges). It also limits open connections, to 256 per address. Over a limit, a new connection is closed with no HTTP error.
+  - Your `ClientHello` must arrive within 3 seconds and the handshake must finish within 5. One HTTP/2 connection carries at most 64 requests at once.
+  - A JSON request body must arrive within 10 seconds, or you get `400 INVALID_INPUT`.
+  - Reuse HTTP/2 connections and retry closed ones with backoff. See [Connections](/api/conventions/limits/#connections).
+
+## 2026-12-11 — Channels keep working after a key package's lifetime ends (API v1, beta)
+
+- **Fixed:** a channel no longer stops working once a member's key package passes its MLS lifetime (84 days by default). Before, checking a GroupInfo, an External Commit join, an Add with its Welcome and a Remove could all start failing for that group. New key packages are still checked for lifetime when you [upload](/api/channels/upload-mls-key-packages/) them, when they are claimed, and when an Add or a Welcome brings them into a group.
+
 ## 2026-12-11 — RFQ watch lists continue past damaged entries (API v1, beta)
 
 - **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `bba rfq-watch list --after` accepts it too; see the [CLI changelog](/changelog/cli/).
