@@ -44,6 +44,10 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(
+        sanitize_pure_text(r#"<image ==">" src="https://example.invalid/p.png">"#),
+        Err(SafetyError::InlineMediaEmbed)
+    );
+    assert_eq!(
         sanitize_pure_text(r#"<object data="https://example.invalid/a.swf"></object>"#),
         Err(SafetyError::InlineMediaEmbed)
     );
@@ -77,13 +81,22 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         "link data:&NewLine;;base64,AAAA",
         "link da&#8203;ta:text/html,<h1>x</h1>",
         "link data&#xFF1A;text/html,<h1>x</h1>",
-        "link data: text/html,<h1>x</h1>",
-        "link data: ,payload",
-        "link data: ;base64,AAAA",
+        r#"<a href="data: text/html,<h1>x</h1>">click</a>"#,
+        r#"<a href="data: text/html ;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">click</a>"#,
+        r#"<a href="data: ,payload">click</a>"#,
+        r#"<a href="data: ;base64,AAAA">click</a>"#,
+        r#"<a download="x.exe" href="data:x;base64,TVqQ">click</a>"#,
+        "[x](data:application;base64,TVqQ)",
+        "[x](<data: text/html ;base64,AAAA>)",
         r#"<a href="da	ta:text/html,<h1>x</h1>">click</a>"#,
         "<a href=\"data:\ntext/html,<h1>x</h1>\">click</a>",
         "<a href='data:text/\r\nhtml,<h1>x</h1>'>click</a>",
         r#"<a title=">" href="da	ta:text&#47;html,x">click</a>"#,
+        "<div>\n<a ==\" >\" href=\"da\nta:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==\">click</a>\n</div>",
+        "Use `<x y=\"` then <a href=\"da\nta:text/html;base64,AAAA\">click</a>",
+        "<!-- <x y=\" --> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
+        "<? <x y=\"> <a href=\"data:\ntext/html;base64,AAAA\">click</a>",
+        r#"<meta http-equiv="refresh" content="0;url=data: text/html ;base64,AAAA">"#,
         r#"[click](data\&#58;text/html,x)"#,
     ] {
         assert_eq!(
@@ -93,8 +106,11 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         );
     }
 
-    // Benign multi-line prose and spaced ratios after `data:` MUST NOT false-positive!
+    // Benign API prose, multi-line prose, code-span quotes, and spaced ratios after `data:` MUST NOT false-positive!
     for benign in [
+        "Response data: application/json; charset=utf-8",
+        "Accepted data: text/csv, application/json",
+        "Set `<input value=\"` to the output data:\ntext/plain, then `\">`",
         "See the data:\n1. item one\n2. item two",
         "Output data:\nfoo/bar summary without comma",
         "See data: read/write benchmark results",
