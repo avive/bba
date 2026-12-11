@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Earlier entries from 2026-12-10, and those from later on 2026-12-09, are in [API changelog archive 2](/changelog/api-archive-2/); older ones are in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-11 — The server advertises envelope support; two `BBASDM01` layouts (API v1, beta)
+
+- **Added:** every response carries `X-BBA-Supported-Envelopes: bbasdm01, bbasdm02`, so a client can check that the server handles `BBASDM02` before scheduling one. See [Authentication](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes).
+- **Changed:** the server now tells two `BBASDM01` layouts apart. The 60-byte self-contained one, written by CLIs from earlier today, needs `bbasdm01` or `bbasdm02` to read, and its inbox and stream copies count as a read again. The oldest 28-byte one needs `bbasdm02`, and its inbox, SSE and WebSocket copies still never count as a read. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both, checking the 60-byte header against the caller, device, DM, `mls_epoch` and `deliver_at_ms`.
+- **Fixed:** inbox, SSE and WebSocket copies of a 28-byte `BBASDM01` message still check whether the message has expired or been used up elsewhere, so an already-burned message is left out instead of shown.
+
 ## 2026-12-11 — `BBASDM02` scheduled DM envelopes (API v1, beta)
 
 - **Changed:**

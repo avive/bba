@@ -8,6 +8,11 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Earlier entries, from the 0.1.0 beta release to earlier on 2026-12-10, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-11 — 0.1.0 (beta) scheduling checks the server first
+
+- **Changed:** [`bba dm schedule`](/cli/dm/schedule/) sends only after a server response has advertised `bbasdm02` in `X-BBA-Supported-Envelopes`. Against an older server it stops with `CONFLICT` (exit `1`) and sends nothing.
+- **Fixed:** `bba dm read` opens all three scheduled-DM layouts: `BBASDM02`, the 60-byte `BBASDM01` from earlier today, and the oldest 28-byte `BBASDM01`, which opens only from the DM thread, after the outer signature checks out.
+
 ## 2026-12-11 — 0.1.0 (beta) `BBASDM02` scheduled DMs and safer read retries
 
 - **Changed:**
