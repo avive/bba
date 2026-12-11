@@ -1579,11 +1579,24 @@ impl LocalMlsStateV1 {
         }
         let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
         let retain_until_ms = if dto.delete_after_read_ms == Some(0) {
+            // Zero-delay burn-on-read messages have already been purged on the server; grant one
+            // fixed non-sliding 15-minute local retry window anchored strictly to first receipt.
             now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
         } else {
-            dto.expires_at_ms
-                .max(now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS))
-                .min(max_retain)
+            let mut effective_exp = if dto.expires_at_ms > 0 {
+                dto.expires_at_ms
+            } else {
+                now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+            };
+            if let Some(dar_ms) = dto.delete_after_read_ms {
+                effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
+            }
+            effective_exp = effective_exp.min(max_retain);
+            if effective_exp <= now_ms {
+                let _ = self.remove_pending_undecrypted_message(channel_id, &dto.msg_id);
+                return;
+            }
+            effective_exp
         };
         let list = self
             .pending_undecrypted_messages
@@ -1591,7 +1604,9 @@ impl LocalMlsStateV1 {
             .or_default();
         if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
             existing.mls_epoch = dto.mls_epoch;
-            existing.retain_until_ms = existing.retain_until_ms.max(retain_until_ms);
+            // NEVER extend an existing retry deadline on subsequent failed attempts: keep the
+            // original first-receipt grace (or tighter server expiry) strictly monotonic downward.
+            existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
             existing.wire_dto_json = wire_dto_json;
         } else {
             list.push(PersistedPendingUndecryptedMessage {
@@ -1643,7 +1658,17 @@ impl LocalMlsStateV1 {
         };
         list.iter()
             .filter(|m| m.retain_until_ms > now_ms)
-            .filter_map(|m| serde_json::from_slice(&m.wire_dto_json).ok())
+            .filter_map(|m| {
+                let dto: EncryptedChannelMessageViewDto =
+                    serde_json::from_slice(&m.wire_dto_json).ok()?;
+                if dto.delete_after_read_ms != Some(0)
+                    && dto.expires_at_ms > 0
+                    && dto.expires_at_ms <= now_ms
+                {
+                    return None;
+                }
+                Some(dto)
+            })
             .collect()
     }
 }

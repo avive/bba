@@ -255,14 +255,43 @@ fn decrypt_personal_mutes_view(
     Ok((state, ver))
 }
 
-/// Fetch and decrypt `GET /v1/state/dm_prefs` into RAM (`404` -> empty default state, version `0`).
-/// Fails closed with exit code `2` if the blob cannot be decrypted by this device.
-pub async fn fetch_personal_dm_prefs_state(
+/// Decoded `GET /v1/state/dm_prefs` payload plus any predecessor inline unarchive/unmute
+/// tombstones carried by clients built prior to the companion `dm_prefs_v2` slot split.
+pub struct DecodedDmPrefsSlot {
+    pub prefs: PersonalDmPrefsStateV1,
+    pub inline_tombstones: PersonalDmPrefsTombstonesV2,
+    pub had_inline_tombstones: bool,
+}
+
+/// Merge `src` unarchive/unmute tombstones into `dst`, keeping the newest timestamp per DM ID.
+pub fn merge_dm_prefs_tombstones(
+    dst: &mut PersonalDmPrefsTombstonesV2,
+    src: &PersonalDmPrefsTombstonesV2,
+) {
+    for (dm_id, &ts) in &src.unarchived_at_ms {
+        dst.unarchived_at_ms
+            .entry(dm_id.clone())
+            .and_modify(|cur| *cur = (*cur).max(ts))
+            .or_insert(ts);
+    }
+    for (dm_id, &ts) in &src.unmuted_at_ms {
+        dst.unmuted_at_ms
+            .entry(dm_id.clone())
+            .and_modify(|cur| *cur = (*cur).max(ts))
+            .or_insert(ts);
+    }
+}
+
+/// Fetch and decrypt `GET /v1/state/dm_prefs` into RAM (`404` -> empty default state, version `0`),
+/// accepting both the strict Gen-1 shape (`{ schema, archived_dms, muted_dms }`) and the
+/// transitional predecessor shape that embedded `unarchived_at_ms`/`unmuted_at_ms` inside
+/// `dm_prefs` so upgraded devices migrate cleanly into `dm_prefs_v2` without failing startup.
+pub async fn fetch_personal_dm_prefs_slot_with_legacy(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
-) -> Result<(PersonalDmPrefsStateV1, u64), CliError> {
+) -> Result<(DecodedDmPrefsSlot, u64), CliError> {
     let agent_id = ks
         .agent_id
         .clone()
@@ -278,34 +307,79 @@ pub async fn fetch_personal_dm_prefs_state(
     {
         Ok(v) => v,
         Err(e) if e.body.code == ErrorCode::NotFound => {
-            return Ok((PersonalDmPrefsStateV1::default(), 0));
+            return Ok((
+                DecodedDmPrefsSlot {
+                    prefs: PersonalDmPrefsStateV1::default(),
+                    inline_tombstones: PersonalDmPrefsTombstonesV2::default(),
+                    had_inline_tombstones: false,
+                },
+                0,
+            ));
         }
         Err(e) => return Err(e),
     };
-    decrypt_personal_dm_prefs_view(&agent_id, &device_id, ks, &view)
+    decrypt_personal_dm_prefs_view_with_legacy(&agent_id, &device_id, ks, &view)
 }
 
-fn decrypt_personal_dm_prefs_view(
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PredecessorOrCurrentDmPrefsWire {
+    schema: String,
+    #[serde(default)]
+    archived_dms: std::collections::BTreeMap<String, bba_proto::DmArchiveEntry>,
+    #[serde(default)]
+    muted_dms: std::collections::BTreeMap<String, bba_proto::DmMuteEntry>,
+    #[serde(default)]
+    unarchived_at_ms: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
+    unmuted_at_ms: std::collections::BTreeMap<String, u64>,
+}
+
+fn decrypt_personal_dm_prefs_view_with_legacy(
     agent_id: &str,
     device_id: &str,
     ks: &LocalKeystoreState,
     view: &PersonalStateViewDto,
-) -> Result<(PersonalDmPrefsStateV1, u64), CliError> {
+) -> Result<(DecodedDmPrefsSlot, u64), CliError> {
     let (plain, ver) =
         decrypt_personal_state_slot_plain(agent_id, device_id, "dm_prefs", ks, view)?;
-    let state: PersonalDmPrefsStateV1 = serde_json::from_slice(&plain).map_err(|e| {
+    let raw: PredecessorOrCurrentDmPrefsWire = serde_json::from_slice(&plain).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
             format!("failed to parse decrypted dm_prefs state JSON: {e}"),
         )
     })?;
-    state.validate().map_err(|e| {
+    let had_inline_tombstones = !raw.unarchived_at_ms.is_empty() || !raw.unmuted_at_ms.is_empty();
+    let prefs = PersonalDmPrefsStateV1 {
+        schema: raw.schema,
+        archived_dms: raw.archived_dms,
+        muted_dms: raw.muted_dms,
+    };
+    prefs.validate().map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
             format!("decrypted dm_prefs state failed validation: {e}"),
         )
     })?;
-    Ok((state, ver))
+    let inline_tombstones = PersonalDmPrefsTombstonesV2 {
+        schema: bba_proto::PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2.to_string(),
+        unarchived_at_ms: raw.unarchived_at_ms,
+        unmuted_at_ms: raw.unmuted_at_ms,
+    };
+    inline_tombstones.validate().map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            format!("decrypted predecessor dm_prefs tombstones failed validation: {e}"),
+        )
+    })?;
+    Ok((
+        DecodedDmPrefsSlot {
+            prefs,
+            inline_tombstones,
+            had_inline_tombstones,
+        },
+        ver,
+    ))
 }
 
 /// Fetch and decrypt `GET /v1/state/dm_prefs_v2` into RAM (`404` or older-server `400` -> empty
@@ -367,16 +441,22 @@ fn decrypt_personal_dm_prefs_tombstones_view(
 }
 
 /// Fetch `dm_prefs` merged with any legacy `archived_dms`/`muted_dms` entries stored in `mutes`,
-/// honoring companion `dm_prefs_v2` unarchive/unmute tombstones.
+/// honoring both companion `dm_prefs_v2` tombstones and any unmigrated predecessor inline
+/// tombstones carried in `dm_prefs`.
 pub async fn fetch_merged_dm_prefs_state(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
 ) -> Result<PersonalDmPrefsStateV1, CliError> {
-    let (mut prefs, _prefs_ver) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
-    let (tombstones, _tomb_ver) =
+    let (slot, _prefs_ver) =
+        fetch_personal_dm_prefs_slot_with_legacy(client, ks, ks_path, pass).await?;
+    let mut prefs = slot.prefs;
+    let (mut tombstones, _tomb_ver) =
         fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
+    if slot.had_inline_tombstones {
+        merge_dm_prefs_tombstones(&mut tombstones, &slot.inline_tombstones);
+    }
     let (legacy_mutes, _mutes_ver) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
     prefs.merge_legacy_from_mutes_with_tombstones(&legacy_mutes, &tombstones);
     Ok(prefs)
@@ -514,11 +594,16 @@ impl InboxFilterEngine {
         pass: &[u8],
     ) -> Result<Self, CliError> {
         let (state, version) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
-        let (mut dm_prefs, dm_prefs_version) =
-            fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        let (dm_prefs_slot, dm_prefs_version) =
+            fetch_personal_dm_prefs_slot_with_legacy(client, ks, ks_path, pass).await?;
+        let mut dm_prefs = dm_prefs_slot.prefs;
         let (dm_prefs_tombstones, dm_prefs_tombstones_version) =
             fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
-        dm_prefs.merge_legacy_from_mutes_with_tombstones(&state, &dm_prefs_tombstones);
+        let mut effective_tombstones = dm_prefs_tombstones.clone();
+        if dm_prefs_slot.had_inline_tombstones {
+            merge_dm_prefs_tombstones(&mut effective_tombstones, &dm_prefs_slot.inline_tombstones);
+        }
+        dm_prefs.merge_legacy_from_mutes_with_tombstones(&state, &effective_tombstones);
         let mut engine = Self {
             self_agent_id,
             state,
@@ -660,16 +745,24 @@ impl InboxFilterEngine {
                 Ok(view) => {
                     if view.version != self.dm_prefs_version || dm_prefs_changed {
                         let device_id = ks.device_id.clone().unwrap_or_default();
-                        match decrypt_personal_dm_prefs_view(
+                        match decrypt_personal_dm_prefs_view_with_legacy(
                             &self.self_agent_id,
                             &device_id,
                             ks,
                             &view,
                         ) {
-                            Ok((mut next_prefs, next_ver)) => {
+                            Ok((slot, next_ver)) => {
+                                let mut next_prefs = slot.prefs;
+                                let mut effective_tombstones = self.dm_prefs_tombstones.clone();
+                                if slot.had_inline_tombstones {
+                                    merge_dm_prefs_tombstones(
+                                        &mut effective_tombstones,
+                                        &slot.inline_tombstones,
+                                    );
+                                }
                                 next_prefs.merge_legacy_from_mutes_with_tombstones(
                                     &self.state,
-                                    &self.dm_prefs_tombstones,
+                                    &effective_tombstones,
                                 );
                                 if next_prefs.muted_dms != self.dm_prefs.muted_dms {
                                     dm_prefs_changed = true;

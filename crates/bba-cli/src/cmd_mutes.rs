@@ -9,9 +9,9 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_runtime::now_unix_ms;
 use crate::inbox_filter::{
-    fetch_merged_dm_prefs_state, fetch_personal_dm_prefs_state, fetch_personal_dm_prefs_tombstones,
-    fetch_personal_mutes_state, put_personal_dm_prefs_state, put_personal_dm_prefs_tombstones,
-    put_personal_mutes_state,
+    fetch_merged_dm_prefs_state, fetch_personal_dm_prefs_slot_with_legacy,
+    fetch_personal_dm_prefs_tombstones, fetch_personal_mutes_state, merge_dm_prefs_tombstones,
+    put_personal_dm_prefs_state, put_personal_dm_prefs_tombstones, put_personal_mutes_state,
 };
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::{
@@ -131,10 +131,15 @@ where
 {
     for attempt in 0..3 {
         let now_ms = now_unix_ms();
-        let (mut state, version) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        let (slot, version) =
+            fetch_personal_dm_prefs_slot_with_legacy(client, ks, ks_path, pass).await?;
+        let mut state = slot.prefs;
         let (mut tombstones, tombstones_version) =
             fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
         let initial_tombstones = tombstones.clone();
+        if slot.had_inline_tombstones {
+            merge_dm_prefs_tombstones(&mut tombstones, &slot.inline_tombstones);
+        }
         let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
         let legacy_archived = legacy_mutes.archived_dms.clone();
         let legacy_muted = legacy_mutes.muted_dms.clone();
@@ -578,8 +583,11 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
     let (existing_mutes, _) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let (existing_dm_prefs, existing_dm_prefs_ver) =
-        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let (existing_dm_slot, existing_dm_prefs_ver) =
+        fetch_personal_dm_prefs_slot_with_legacy(&client, &mut ks, &opts.keystore_path, pass)
+            .await?;
+    let existing_dm_prefs = existing_dm_slot.prefs;
+    let had_inline_tombstones = existing_dm_slot.had_inline_tombstones;
     let (existing_tombstones, existing_tombstones_ver) =
         fetch_personal_dm_prefs_tombstones(&client, &mut ks, &opts.keystore_path, pass).await?;
     let has_legacy_dm_entries =
@@ -587,10 +595,12 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let dm_prefs_version = if existing_dm_prefs_ver > 0
         || !existing_dm_prefs.archived_dms.is_empty()
         || !existing_dm_prefs.muted_dms.is_empty()
+        || had_inline_tombstones
         || has_legacy_dm_entries
     {
-        // Migrates any legacy DM archive/mute entries from `mutes` into `dm_prefs`, CAS-clears
-        // those entries from `mutes`, and re-seals `dm_prefs` for all active devices.
+        // Migrates any predecessor inline tombstones from `dm_prefs` into `dm_prefs_v2` FIRST,
+        // migrates any legacy DM archive/mute entries from `mutes` into `dm_prefs`, CAS-clears
+        // those entries from `mutes`, and re-seals Gen-1-clean `dm_prefs` for all active devices.
         let (_dp, dp_ver) = mutate_dm_prefs_state(
             &client,
             &mut ks,
@@ -603,7 +613,10 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     } else {
         None
     };
-    let dm_prefs_v2_version = if existing_tombstones_ver > 0 || !existing_tombstones.is_empty() {
+    let dm_prefs_v2_version = if existing_tombstones_ver > 0
+        || !existing_tombstones.is_empty()
+        || had_inline_tombstones
+    {
         let mut synced_v2 = None;
         for attempt in 0..3 {
             let (tomb, tomb_ver) =

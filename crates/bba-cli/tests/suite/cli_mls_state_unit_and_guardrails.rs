@@ -413,6 +413,41 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     assert_eq!(pending_after[0].msg_id, pending_evt);
     assert_eq!(pending_after[0].expires_in_ms, Some(3_600_000));
 
+    // Repeated failed retries on a `delete_after_read_ms = 0` entry MUST NOT slide its 15-minute
+    // recovery grace forward past first receipt!
+    reloaded.record_pending_undecrypted_message(&chn, &burned_dto, 30_000 + 600_000);
+    assert!(
+        reloaded
+            .pending_undecrypted_for_channel(&chn, 30_000 + 900_000)
+            .is_empty(),
+        "zero-delay recovery grace must stay anchored to first receipt and never slide on retry"
+    );
+
+    // Non-zero disappearing messages MUST clamp strictly to their effective wire expiry (never
+    // stretching to now + 15m) and immediately disappear after expiry.
+    let short_dar_evt = format_typed_id(IdKind::Event, 55_002);
+    let mut short_dar_dto = burned_dto.clone();
+    short_dar_dto.msg_id = short_dar_evt.clone();
+    short_dar_dto.delete_after_read_ms = Some(5_000);
+    short_dar_dto.expires_at_ms = 45_000;
+    reloaded.record_pending_undecrypted_message(&chn, &short_dar_dto, 40_000);
+    assert!(
+        reloaded
+            .pending_undecrypted_for_channel(&chn, 44_999)
+            .iter()
+            .any(|m| m.msg_id == short_dar_evt),
+        "non-zero disappearing retry entry should stay readable before wire expiry"
+    );
+    assert!(
+        !reloaded
+            .pending_undecrypted_for_channel(&chn, 45_000)
+            .iter()
+            .any(|m| m.msg_id == short_dar_evt),
+        "non-zero disappearing retry entry must never display past its effective expiry"
+    );
+
+    // Re-insert `burned_dto` cleanly to test epoch-advance pruning.
+    reloaded.record_pending_undecrypted_message(&chn, &burned_dto, 30_000);
     reloaded.prune_pending_undecrypted_below_epoch(&chn, 3);
     assert!(
         reloaded

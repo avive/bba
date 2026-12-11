@@ -23,8 +23,9 @@ use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
     ChannelMsgTopicV2SignInput, DmScheduleV2SignInput, PersistedMlsClientSnapshot,
-    PersistedMlsGroupSnapshot, SCHEDULED_DM_EXPORTER_MAGIC, canonical_channel_msg_topic_v2_bytes,
-    canonical_channel_msg_v2_bytes, canonical_dm_schedule_v2_bytes,
+    PersistedMlsGroupSnapshot, SCHEDULED_DM_EXPORTER_MAGIC_V1, SCHEDULED_DM_EXPORTER_MAGIC_V2,
+    canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
+    canonical_dm_schedule_v2_bytes, is_scheduled_dm_exporter_wire,
 };
 use bba_proto::{
     CipherSuiteId, DecodedMlsAppPayload, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
@@ -602,6 +603,13 @@ pub(crate) async fn run_mls_read(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
+    // Capture untouched server-page epoch evidence BEFORE merging locally retained pending items
+    // so a future-epoch item retained from an earlier filtered read can NEVER trick an unfiltered
+    // paginated read (e.g. `--limit 1` returning only epoch E) into advancing past epoch E while
+    // unread epoch E messages remain on subsequent server pages.
+    let server_page_empty = wire_msgs.is_empty();
+    let server_page_max_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
+
     // Stepwise epoch drain: decrypt unread messages belonging to our CURRENT local epoch BEFORE
     // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
     // epoch keys retained on disk, while continuing members never lose unread current-epoch mail!).
@@ -684,31 +692,39 @@ pub(crate) async fn run_mls_read(
         .and_then(|s| parse_typed_id(IdKind::Dm, s).ok());
     let channel_id_raw = parse_typed_id(IdKind::Channel, channel_id).ok();
 
-    // Prefetch Root-verified device signing pubkeys for any `BBASDM01` scheduled DM envelopes on
-    // this page so `open_scheduled_dm_bytes` can verify compact v2 MLS leaf bindings, outer
-    // `bba-dm-schedule-v2` signatures, and inner `bba-scheduled-dm-inner-v1` signatures without
-    // performing I/O inside `drain_epoch`. Record every key-lookup failure explicitly so transient
-    // `/v1/agents/{id}/keys` errors are surfaced and never silently look like a clean read.
+    // Prefetch Root-verified device signing pubkeys for any `BBASDM02` or legacy `BBASDM01`
+    // scheduled DM envelopes on this page so `open_scheduled_dm_bytes` can verify compact v2 MLS
+    // leaf bindings and outer/inner ML-DSA-87 signatures without performing I/O inside
+    // `drain_epoch`. Record every key-lookup failure explicitly so transient `/v1/agents/{id}/keys`
+    // errors halt epoch advancement before that epoch's key is discarded and are surfaced loudly.
     let mut key_lookup_errors: BTreeMap<usize, CliError> = BTreeMap::new();
     for (idx, msg) in wire_msgs.iter().enumerate() {
         if decrypted_by_idx[idx].is_some() {
             continue;
         }
-        if let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64)
-            && ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC)
-            && let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
-            && let Err(err) = session
-                .resolve_device_pubkey(
-                    &client,
-                    &mut ks,
-                    opts,
-                    pass,
-                    hdr.sender_agent_id,
-                    hdr.sender_device_id,
-                )
-                .await
-        {
-            key_lookup_errors.insert(idx, err);
+        if let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) {
+            let sender_pair = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
+                bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
+                    .ok()
+                    .map(|hdr| (hdr.sender_agent_id, hdr.sender_device_id))
+            } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
+                parse_typed_id(IdKind::Agent, &msg.sender_agent_id)
+                    .ok()
+                    .zip(
+                        bba_crypto::parse_scheduled_dm_v1_header(&ct_bytes)
+                            .ok()
+                            .map(|hdr| hdr.sender_device_id),
+                    )
+            } else {
+                None
+            };
+            if let Some((sender_aid, sender_did)) = sender_pair
+                && let Err(err) = session
+                    .resolve_device_pubkey(&client, &mut ks, opts, pass, sender_aid, sender_did)
+                    .await
+            {
+                key_lookup_errors.insert(idx, err);
+            }
         }
     }
     let device_keys_snap = session.device_keys_snapshot();
@@ -726,11 +742,18 @@ pub(crate) async fn run_mls_read(
             let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
                 continue;
             };
-            let decrypted = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC) {
-                let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
-                    continue;
+            let decrypted = if is_scheduled_dm_exporter_wire(&ct_bytes) {
+                let dm_raw = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
+                    let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
+                        continue;
+                    };
+                    dm_id_raw.unwrap_or(hdr.dm_id)
+                } else {
+                    let Some(dm_raw) = dm_id_raw else {
+                        continue;
+                    };
+                    dm_raw
                 };
-                let dm_raw = dm_id_raw.unwrap_or(hdr.dm_id);
                 let (Some(chn_raw), Some(deliver_at_ms), Some(signed_at_ms), Some(nonce_b64)) = (
                     channel_id_raw,
                     msg.deliver_at_ms,
@@ -969,16 +992,32 @@ pub(crate) async fn run_mls_read(
     //   advance strictly up to `Some(max_wire_epoch)` so we decrypt every message on this page
     //   epoch-by-epoch without overshooting into `max_wire_epoch + 1`.
     // - If an unfiltered `wire_msgs` page is empty, advance freely to the current tip (`None`).
-    let max_wire_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
-    let sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
+    // - Compute the safe epoch boundary strictly from the UNTOUCHED unfiltered server page
+    //   (`server_page_empty`, `server_page_max_epoch`), NEVER from locally merged retry entries.
+    // - Additionally stop epoch advancement at the earliest epoch containing any recoverable
+    //   dependency failure (`key_lookup_errors`) so `max_past_epochs(0)` never discards the epoch
+    //   key required to decrypt a consumed burn-on-read scheduled DM on retry.
+    let earliest_key_lookup_failure_epoch: Option<u64> = key_lookup_errors
+        .keys()
+        .map(|&idx| wire_msgs[idx].mls_epoch)
+        .min();
+    let base_sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
         None
-    } else if wire_msgs.is_empty() {
+    } else if server_page_empty {
         Some(None)
-    } else if max_wire_epoch.is_some_and(|max_ep| max_ep > local_epoch_before_sync) {
-        Some(max_wire_epoch)
+    } else if server_page_max_epoch.is_some_and(|max_ep| max_ep > local_epoch_before_sync) {
+        Some(server_page_max_epoch)
     } else {
         None
     };
+    let (sync_epoch_cap, deferred_by_key_lookup) =
+        match (base_sync_epoch_cap, earliest_key_lookup_failure_epoch) {
+            (None, _) => (None, false),
+            (Some(_), Some(fail_ep)) if fail_ep <= local_epoch_before_sync => (None, true),
+            (Some(None), Some(fail_ep)) => (Some(Some(fail_ep)), true),
+            (Some(Some(max_ep)), Some(fail_ep)) if fail_ep < max_ep => (Some(Some(fail_ep)), true),
+            (cap, _) => (cap, false),
+        };
 
     // Preserve already-fetched messages (especially consumed zero-delay `delete_after_read_ms = 0`
     // DMs) if `/mls/commits` fails after `/messages` already succeeded: emit the recoverable page
@@ -1060,6 +1099,7 @@ pub(crate) async fn run_mls_read(
             }
             if row.wire.mls_epoch >= group_epoch_after
                 && (sync_error.is_some()
+                    || deferred_by_key_lookup
                     || key_lookup_errors.contains_key(&row.idx)
                     || (topic_filtered && row.wire.mls_epoch > group_epoch_after)
                     || row.wire.delete_after_read_ms.is_some())

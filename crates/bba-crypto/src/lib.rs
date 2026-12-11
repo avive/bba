@@ -1180,6 +1180,22 @@ impl MlsAgentClient {
         Ok(prov)
     }
 
+    /// Derive an RFC 9420 §8.5 `MLS-Exporter` secret bound to `group`'s current epoch, `label`,
+    /// and `context` using the group's authoritative provider.
+    pub fn export_mls_secret(
+        &self,
+        group: &MlsGroup,
+        label: &str,
+        context: &[u8],
+        len: usize,
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+        let prov = self.provider_for_group(group)?;
+        let exported = group
+            .export_secret(prov.crypto(), label, context, len)
+            .map_err(|e| CryptoError::Mls(format!("MLS-Exporter failed: {e:?}")))?;
+        Ok(Zeroizing::new(exported.as_slice().to_vec()))
+    }
+
     /// Create a fresh PQ-MLS agent using CNSA 2.0 Level 5 `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87`.
     pub fn new(handle: &str) -> Result<Self, CryptoError> {
         let root = RootIdentity::generate()?;
