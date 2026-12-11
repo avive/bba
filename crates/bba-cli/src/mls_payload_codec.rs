@@ -401,6 +401,13 @@ pub struct RenderedMlsMessage {
     /// Sanitized body text suitable for populating the caller's in-RAM decrypted-message cache
     /// (so later `reply_to.excerpt` verification can authenticate excerpts against it).
     pub sanitized_body_for_cache: Option<String>,
+    /// Stage-0-sanitized inbound primary text (body, quarantine placeholder, or unsupported-schema
+    /// notice) for discreet mutes and `[post_decrypt]` hook evaluation.
+    pub sanitized_body: Option<String>,
+    /// Stage-0-sanitized `reply_to.excerpt` text for discreet mutes and `[post_decrypt]` evaluation.
+    pub sanitized_reply_excerpt: Option<String>,
+    /// Stage-0-sanitized `quote.quoted_text` text for discreet mutes and `[post_decrypt]` evaluation.
+    pub sanitized_quoted_text: Option<String>,
 }
 
 const QUARANTINED_PURE_TEXT: &str = "[quarantined: payload failed pure-text validation]";
@@ -481,6 +488,7 @@ pub fn render_inbound_mls_payload(
             let fenced_body =
                 frame_field(&fence, &format!("{msg_id}:body"), &clean_body, unsafe_raw);
 
+            let mut sanitized_reply_excerpt: Option<String> = None;
             let rendered_reply = reply_to.as_ref().map(|r| {
                 let (fenced_excerpt, excerpt_verified) = match &r.excerpt {
                     Some(ex) => {
@@ -496,6 +504,7 @@ pub fn render_inbound_mls_payload(
                             &clean_ex,
                             unsafe_raw,
                         );
+                        sanitized_reply_excerpt = Some(clean_ex);
                         (Some(fenced), verified)
                     }
                     None => (None, None),
@@ -507,6 +516,7 @@ pub fn render_inbound_mls_payload(
                 }
             });
 
+            let mut sanitized_quoted_text: Option<String> = None;
             let rendered_quote = quote.as_ref().map(|q| {
                 let (clean_q, q_warnings) = sanitize_inbound_field(&q.quoted_text);
                 push_unique_warnings(&mut pi_warnings, q_warnings);
@@ -516,6 +526,7 @@ pub fn render_inbound_mls_payload(
                     &clean_q,
                     unsafe_raw,
                 );
+                sanitized_quoted_text = Some(clean_q);
                 RenderedMlsQuote {
                     source_kind: q.source_kind,
                     source_id: q.source_id.clone(),
@@ -526,7 +537,7 @@ pub fn render_inbound_mls_payload(
                 }
             });
 
-            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then_some(clean_body);
+            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then(|| clean_body.clone());
             Ok(RenderedMlsMessage {
                 decoded,
                 rendered: RenderedMlsPayload::Message {
@@ -536,6 +547,9 @@ pub fn render_inbound_mls_payload(
                 },
                 pi_warnings,
                 sanitized_body_for_cache: cacheable,
+                sanitized_body: Some(clean_body),
+                sanitized_reply_excerpt,
+                sanitized_quoted_text,
             })
         }
         DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
@@ -549,23 +563,31 @@ pub fn render_inbound_mls_payload(
             decoded,
             pi_warnings,
             sanitized_body_for_cache: None,
+            sanitized_body: None,
+            sanitized_reply_excerpt: None,
+            sanitized_quoted_text: None,
         }),
         DecodedMlsAppPayload::LegacyPlainText(raw) => {
             let (clean_body, warnings) = sanitize_inbound_field(raw);
             push_unique_warnings(&mut pi_warnings, warnings);
             let fenced_body =
                 frame_field(&fence, &format!("{msg_id}:body"), &clean_body, unsafe_raw);
-            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then_some(clean_body);
+            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then(|| clean_body.clone());
             Ok(RenderedMlsMessage {
                 decoded,
                 rendered: RenderedMlsPayload::LegacyPlainText { fenced_body },
                 pi_warnings,
                 sanitized_body_for_cache: cacheable,
+                sanitized_body: Some(clean_body),
+                sanitized_reply_excerpt: None,
+                sanitized_quoted_text: None,
             })
         }
         DecodedMlsAppPayload::UnsupportedVersion { schema } => {
             let schema_sanitized = sanitize_schema_label(schema);
             let notice = format!("[unsupported MLS payload schema: {schema_sanitized}]");
+            let notice_warnings = scan_local_prompt_injection(&notice);
+            push_unique_warnings(&mut pi_warnings, notice_warnings);
             let fenced_notice = frame_field(
                 &fence,
                 &format!("{msg_id}:unsupported_schema"),
@@ -580,6 +602,9 @@ pub fn render_inbound_mls_payload(
                 },
                 pi_warnings,
                 sanitized_body_for_cache: None,
+                sanitized_body: Some(notice),
+                sanitized_reply_excerpt: None,
+                sanitized_quoted_text: None,
             })
         }
     }

@@ -778,18 +778,19 @@ pub(crate) fn living_doc_policy_post_decrypt_source(
 }
 
 /// Re-evaluate the current pure-text, local prompt-injection, and owner `[post_decrypt]`
-/// quarantine policy on cached Living Doc head or policy plaintext before republishing it to new
-/// members during an automatic or retried epoch re-wrap.
-async fn screen_cached_rewrap_post_decrypt(
+/// quarantine policy on decrypted or cached Living Doc head/policy plaintext before republishing
+/// it (automatic epoch re-wraps or `bba doc rollback`).
+pub(crate) async fn screen_living_doc_post_decrypt(
     post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
     source: &str,
-    cached_markdown: &str,
+    plaintext_markdown: &str,
     label: &str,
+    refusal_action: &str,
 ) -> Result<(), CliError> {
-    let clean = sanitize_pure_text(cached_markdown).map_err(|e| {
+    let clean = sanitize_pure_text(plaintext_markdown).map_err(|e| {
         CliError::local(
             ErrorCode::PureTextViolation,
-            format!("{label} failed pure-text check before re-wrap: {e}"),
+            format!("{label} failed pure-text check before {refusal_action}: {e}"),
         )
     })?;
     let pi = scan_local_prompt_injection(&clean);
@@ -805,10 +806,48 @@ async fn screen_cached_rewrap_post_decrypt(
     if pd.quarantined {
         return Err(CliError::local(
             ErrorCode::PureTextViolation,
-            format!("post_decrypt hook quarantined {label}; refusing to re-wrap"),
+            format!("post_decrypt hook quarantined {label}; refusing to {refusal_action}"),
         ));
     }
     Ok(())
+}
+
+/// Re-evaluate the current pure-text, local prompt-injection, and owner `[post_decrypt]`
+/// quarantine policy on cached Living Doc head or policy plaintext before republishing it to new
+/// members during an automatic or retried epoch re-wrap.
+async fn screen_cached_rewrap_post_decrypt(
+    post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    source: &str,
+    cached_markdown: &str,
+    label: &str,
+) -> Result<(), CliError> {
+    screen_living_doc_post_decrypt(
+        post_decrypt_cfg,
+        source,
+        cached_markdown,
+        label,
+        "re-wrap",
+    )
+    .await
+}
+
+/// Shared `[pre_send]` hook invocation for `doc rollback`, matching `doc put` policy rules while
+/// carrying explicit rollback metadata so owner policies inspecting either `"doc put"` or
+/// `fields.body` gate rolled-back revisions before signing.
+pub(crate) async fn enforce_living_doc_rollback_pre_send_hook(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    clean_name: &str,
+    clean_body: &str,
+    target_version: u64,
+) -> Result<(), CliError> {
+    let payload = json!({
+        "name": clean_name,
+        "body": clean_body,
+        "rollback": true,
+        "target_version": target_version,
+    });
+    crate::hooks_runtime::enforce_pre_send_hook(opts, "doc put", channel_id, payload).await
 }
 
 /// Shared `[pre_send]` hook invocation for `doc put` (both direct writes and epoch re-wraps).

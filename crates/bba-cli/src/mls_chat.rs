@@ -28,11 +28,11 @@ use bba_crypto::{
     canonical_dm_schedule_v2_bytes, is_scheduled_dm_exporter_wire,
 };
 use bba_proto::{
-    CipherSuiteId, DecodedMlsAppPayload, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
-    MlsAppPayloadV1, MlsQuoteSourceKind, MlsReactionEvent, ReactionKind,
-    SendChannelMessageResponseDto, SendDmMessageRequestDto, SendDmMessageResponseDto,
-    SendEncryptedChannelMsgDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
-    fold_mls_reactions_with_known_targets, format_typed_id, parse_typed_id,
+    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1,
+    MlsQuoteSourceKind, MlsReactionEvent, ReactionKind, SendChannelMessageResponseDto,
+    SendDmMessageRequestDto, SendDmMessageResponseDto, SendEncryptedChannelMsgDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, fold_mls_reactions_with_known_targets,
+    format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1242,26 +1242,18 @@ pub(crate) async fn run_mls_read(
 
         let mut mute_reason: Option<&'static str> = None;
         if let Some(ref engine) = filter_engine {
+            // Evaluate discreet mutes strictly on Stage-0-sanitized text so zero-width characters
+            // or NFKC lookalikes cannot evade keyword/hashtag filters while rendering normalized.
             let mut text_fields: Vec<&str> = Vec::new();
             if let Some(ref ren) = entry.rendered {
-                match &ren.decoded {
-                    DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
-                        body,
-                        reply_to,
-                        quote,
-                    }) => {
-                        text_fields.push(body.as_str());
-                        if let Some(r) = reply_to
-                            && let Some(ref ex) = r.excerpt
-                        {
-                            text_fields.push(ex.as_str());
-                        }
-                        if let Some(q) = quote {
-                            text_fields.push(q.quoted_text.as_str());
-                        }
-                    }
-                    DecodedMlsAppPayload::LegacyPlainText(s) => text_fields.push(s.as_str()),
-                    _ => {}
+                if let Some(ref clean_body) = ren.sanitized_body {
+                    text_fields.push(clean_body.as_str());
+                }
+                if let Some(ref clean_ex) = ren.sanitized_reply_excerpt {
+                    text_fields.push(clean_ex.as_str());
+                }
+                if let Some(ref clean_q) = ren.sanitized_quoted_text {
+                    text_fields.push(clean_q.as_str());
                 }
             }
             mute_reason =
@@ -1294,27 +1286,19 @@ pub(crate) async fn run_mls_read(
 
         match entry.rendered {
             Some(ren) => {
-                // Evaluate `[post_decrypt]` across ALL readable fields (`body`, `reply_to.excerpt`,
-                // and `quote.quoted_text`) so quarantine triggers on ANY malicious field and
-                // suppresses ALL decrypted text fields — even under `--unsafe-raw`!
+                // Evaluate `[post_decrypt]` across ALL Stage-0-sanitized readable fields (`body`,
+                // `reply_to.excerpt`, `quote.quoted_text`, and unsupported-schema notices) so
+                // quarantine triggers on ANY malicious field and suppresses ALL decrypted text
+                // fields — even under `--unsafe-raw`!
                 let mut hook_parts: Vec<&str> = Vec::new();
-                if let Some(ref clean_body) = ren.sanitized_body_for_cache {
+                if let Some(ref clean_body) = ren.sanitized_body {
                     hook_parts.push(clean_body.as_str());
                 }
-                if let DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
-                    reply_to: ref r_dec,
-                    quote: ref q_dec,
-                    ..
-                }) = ren.decoded
-                {
-                    if let Some(r) = r_dec
-                        && let Some(ref ex) = r.excerpt
-                    {
-                        hook_parts.push(ex.as_str());
-                    }
-                    if let Some(q) = q_dec {
-                        hook_parts.push(q.quoted_text.as_str());
-                    }
+                if let Some(ref clean_ex) = ren.sanitized_reply_excerpt {
+                    hook_parts.push(clean_ex.as_str());
+                }
+                if let Some(ref clean_q) = ren.sanitized_quoted_text {
+                    hook_parts.push(clean_q.as_str());
                 }
                 let mut quarantined = false;
                 let mut fenced_body_final: Option<String> = None;
@@ -1392,11 +1376,16 @@ pub(crate) async fn run_mls_read(
                         );
                     }
                     RenderedMlsPayload::UnsupportedVersion {
-                        schema_sanitized,
+                        schema_sanitized: _,
                         fenced_notice,
                     } => {
-                        obj.insert("schema".into(), json!(schema_sanitized));
-                        obj.insert("body".into(), json!(fenced_notice));
+                        // Emit a fixed constant schema identifier outside the NonceFence so
+                        // peer-chosen schema strings remain strictly fenced inside `body`.
+                        obj.insert("schema".into(), json!("unsupported_version"));
+                        obj.insert(
+                            "body".into(),
+                            json!(fenced_body_final.unwrap_or(fenced_notice)),
+                        );
                     }
                     RenderedMlsPayload::Reaction { .. } => {}
                 }

@@ -13,8 +13,8 @@
 use bba_cli::keychain::{
     KEYCHAIN_SERVICE_NAME, KeychainBackend, KeychainError, PassphraseResolutionInput,
     PassphraseSource, TtyPassphrasePrompt, build_linux_secret_tool_store_args,
-    build_macos_security_store_stdin, keychain_account_for_keystore, parse_env_bool,
-    resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
+    build_macos_security_store_stdin, decode_macos_keychain_secret, keychain_account_for_keystore,
+    parse_env_bool, resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
     validate_keychain_passphrase,
 };
 use std::cell::RefCell;
@@ -373,6 +373,112 @@ fn keychain_command_builders_keep_secrets_off_argv_and_reject_control_chars() {
         !linux_args.iter().any(|a| a.contains(secret)),
         "Linux secret-tool argv must never contain the passphrase"
     );
+}
+
+#[test]
+fn macos_keychain_envelope_round_trips_utf8_tabs_max_length_and_legacy_ascii() {
+    let long_utf8 = "🔑".repeat(1024); // 4,096 UTF-8 bytes (exact MAX_KEYCHAIN_PASSPHRASE_BYTES)
+    assert_eq!(long_utf8.len(), 4096);
+    let cases = [
+        "plain-ascii-secret-2026",
+        "pässwörd-🔑-日本語",
+        "col1\tcol2\twith\ttabs",
+        "bba-b64v1:literal-prefix-collision-test",
+        long_utf8.as_str(),
+    ];
+    for secret in cases {
+        let stdin_script = build_macos_security_store_stdin(
+            KEYCHAIN_SERVICE_NAME,
+            "keystore:0123456789abcdef",
+            secret,
+        )
+        .expect("build macOS store stdin");
+        let hex_part = stdin_script
+            .trim_end()
+            .rsplit_once(" -X ")
+            .expect("script must contain -X <hex>")
+            .1;
+        assert_eq!(hex_part.len() % 2, 0, "hex payload must have even length");
+        let mut stored_bytes = Vec::with_capacity(hex_part.len() / 2);
+        for i in (0..hex_part.len()).step_by(2) {
+            let byte = u8::from_str_radix(&hex_part[i..i + 2], 16).expect("valid hex byte");
+            // Every byte stored in macOS Keychain MUST be printable ASCII (`0x20..=0x7e`) so
+            // `/usr/bin/security find-generic-password -w` never switches to raw hex output.
+            assert!(
+                (0x20..=0x7e).contains(&byte),
+                "stored macOS keychain byte 0x{byte:02x} must be printable ASCII"
+            );
+            stored_bytes.push(byte);
+        }
+        let stored_stdout = format!("{}\n", String::from_utf8(stored_bytes).expect("ascii"));
+        let decoded = decode_macos_keychain_secret(&stored_stdout).expect("decode envelope");
+        assert_eq!(
+            decoded.as_str(),
+            secret,
+            "macOS keychain envelope must round-trip losslessly"
+        );
+    }
+
+    // Legacy raw ASCII items written before the `bba-b64v1:` envelope continue decoding cleanly.
+    let legacy = decode_macos_keychain_secret("legacy-raw-ascii-pass\n").expect("legacy decode");
+    assert_eq!(legacy.as_str(), "legacy-raw-ascii-pass");
+
+    // Malformed `bba-b64v1:` envelope fails closed rather than returning garbage bytes.
+    assert!(decode_macos_keychain_secret("bba-b64v1:!!!not-base64!!!\n").is_err());
+}
+
+#[test]
+fn stale_env_passphrase_file_does_not_block_unauthed_commands_or_cli_override() {
+    let dir = temp_dir("lazy-env-passfile");
+    let stale_path = dir.join("does-not-exist.pass");
+    let valid_pass_file = dir.join("valid.pass");
+    fs::write(&valid_pass_file, "override-passphrase-2026\n").expect("write pass file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&valid_pass_file, fs::Permissions::from_mode(0o600))
+            .expect("chmod 0600");
+    }
+    let ks_path = dir.join("ks-override.json");
+
+    // 1. Unauthenticated command (`bba version`) succeeds even when `BBA_PASSPHRASE_FILE` is stale.
+    let ver_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_PASSPHRASE_FILE", &stale_path)
+        .arg("version")
+        .output()
+        .expect("run bba version");
+    assert!(
+        ver_out.status.success(),
+        "unauthenticated `bba version` must not fail on stale BBA_PASSPHRASE_FILE: {}",
+        String::from_utf8_lossy(&ver_out.stderr)
+    );
+
+    // 2. Higher-precedence `--passphrase-file` succeeds even when `BBA_PASSPHRASE_FILE` is stale.
+    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_PASSPHRASE_FILE", &stale_path)
+        .args([
+            "init",
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            valid_pass_file.to_str().expect("pass file"),
+            "--json",
+        ])
+        .output()
+        .expect("run bba init with --passphrase-file override");
+    assert!(
+        init_out.status.success(),
+        "higher-precedence --passphrase-file must beat stale BBA_PASSPHRASE_FILE: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

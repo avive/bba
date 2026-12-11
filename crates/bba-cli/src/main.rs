@@ -99,7 +99,7 @@ pub(crate) struct GlobalOpts {
     pub(crate) mls_state_path: Option<PathBuf>,
     pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
     pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
-    pub(crate) env_passphrase_file: Option<Zeroizing<String>>,
+    pub(crate) env_passphrase_file_path: Option<PathBuf>,
     pub(crate) env_passphrase: Option<Zeroizing<String>>,
     pub(crate) use_keychain: bool,
     pub(crate) non_interactive: bool,
@@ -110,16 +110,34 @@ pub(crate) struct GlobalOpts {
 }
 
 impl GlobalOpts {
-    pub(crate) fn passphrase_input(&self) -> PassphraseResolutionInput {
-        PassphraseResolutionInput {
+    /// Build [`PassphraseResolutionInput`], reading `BBA_PASSPHRASE_FILE` lazily ONLY when
+    /// neither higher-precedence `--passphrase-file` nor `--passphrase-fd` was provided so
+    /// unauthenticated commands and explicit CLI overrides are never blocked by a stale env path.
+    pub(crate) fn resolve_passphrase_input(&self) -> Result<PassphraseResolutionInput, CliError> {
+        let has_cli_override = self
+            .cli_passphrase_file
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .cli_passphrase_fd
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+        let env_passphrase_file = if !has_cli_override
+            && let Some(ref path) = self.env_passphrase_file_path
+        {
+            Some(read_passphrase_file(path).map_err(bad_input)?)
+        } else {
+            None
+        };
+        Ok(PassphraseResolutionInput {
             cli_passphrase_file: self.cli_passphrase_file.clone(),
             cli_passphrase_fd: self.cli_passphrase_fd.clone(),
-            env_passphrase_file: self.env_passphrase_file.clone(),
+            env_passphrase_file,
             use_keychain_explicit: self.use_keychain,
             env_passphrase: self.env_passphrase.clone(),
             non_interactive: self.non_interactive,
             keystore_path: self.keystore_path.clone(),
-        }
+        })
     }
 
     pub(crate) fn has_explicit_passphrase_or_keychain(&self) -> bool {
@@ -130,10 +148,7 @@ impl GlobalOpts {
                 .cli_passphrase_fd
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty())
-            || self
-                .env_passphrase_file
-                .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
+            || self.env_passphrase_file_path.is_some()
             || self
                 .env_passphrase
                 .as_deref()
@@ -444,13 +459,10 @@ pub(crate) fn frame_board_view(
 }
 
 async fn run() -> Result<(), CliError> {
-    let env_passphrase_file = if let Ok(path) = std::env::var("BBA_PASSPHRASE_FILE")
-        && !path.trim().is_empty()
-    {
-        Some(read_passphrase_file(&PathBuf::from(path)).map_err(bad_input)?)
-    } else {
-        None
-    };
+    let env_passphrase_file_path = std::env::var("BBA_PASSPHRASE_FILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
     let env_passphrase = std::env::var("BBA_PASSPHRASE")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -464,7 +476,7 @@ async fn run() -> Result<(), CliError> {
         mls_state_path: None,
         cli_passphrase_file: None,
         cli_passphrase_fd: None,
-        env_passphrase_file,
+        env_passphrase_file_path,
         env_passphrase,
         use_keychain,
         non_interactive: false,
@@ -580,7 +592,7 @@ pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
     if let Some(cached) = opts.resolved_passphrase.get() {
         return Ok(cached.as_bytes());
     }
-    let input = opts.passphrase_input();
+    let input = opts.resolve_passphrase_input()?;
     let (secret, _src) = resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
         .map_err(|e| bad_input(e.to_string()))?;
     let cached = opts.resolved_passphrase.get_or_init(|| secret);
@@ -956,8 +968,9 @@ fn cmd_keystore_keychain(
     let account = keychain_account_for_keystore(&opts.keystore_path);
     match action.as_deref() {
         Some("save") => {
+            let input = opts.resolve_passphrase_input()?;
             let (secret, _src) =
-                resolve_passphrase_for_keychain_save_with(&opts.passphrase_input(), &StdioTtyPrompt)
+                resolve_passphrase_for_keychain_save_with(&input, &StdioTtyPrompt)
                     .map_err(|e| bad_input(e.to_string()))?;
             validate_keychain_passphrase(&secret).map_err(|e| bad_input(e.to_string()))?;
             // Verify the supplied passphrase unlocks `--keystore` BEFORE writing to OS Keychain.

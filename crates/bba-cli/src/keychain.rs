@@ -12,6 +12,7 @@
 //!   `--passphrase-file <0600-path>` or `--passphrase-fd <fd>`.
 
 use bba_crypto::sha384;
+use bba_proto::{b64_decode, b64_encode};
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,6 +27,15 @@ const KEYCHAIN_CMD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Maximum UTF-8 bytes accepted for a keystore passphrase stored in or loaded from OS Keychain.
 const MAX_KEYCHAIN_PASSPHRASE_BYTES: usize = 4096;
+
+/// Printable-ASCII envelope prefix stored in macOS Keychain so `/usr/bin/security
+/// find-generic-password -w` ALWAYS returns verbatim ASCII instead of switching to raw hex output
+/// for non-ASCII UTF-8 or `\t` bytes.
+const MACOS_KEYCHAIN_B64_PREFIX: &str = "bba-b64v1:";
+
+/// Maximum stdout bytes read from an OS keychain helper subprocess (accommodates `bba-b64v1:`
+/// base64 expansion of a 4 KiB passphrase plus any legacy hex output).
+const MAX_KEYCHAIN_STDOUT_BYTES: usize = MAX_KEYCHAIN_PASSPHRASE_BYTES * 2 + 256;
 
 /// Typed errors emitted by OS Keychain operations and passphrase resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,23 +161,61 @@ pub fn validate_keychain_passphrase(passphrase: &str) -> Result<(), KeychainErro
     Ok(())
 }
 
+/// Encode a validated passphrase into a strictly printable-ASCII (`0x20..=0x7e`) envelope for
+/// macOS Keychain storage so `/usr/bin/security find-generic-password -w` never switches to hex
+/// output on non-ASCII UTF-8 or `\t` bytes.
+fn encode_macos_keychain_secret(passphrase: &str) -> Result<Zeroizing<String>, KeychainError> {
+    validate_keychain_passphrase(passphrase)?;
+    let b64 = Zeroizing::new(b64_encode(passphrase.as_bytes()));
+    Ok(Zeroizing::new(format!(
+        "{MACOS_KEYCHAIN_B64_PREFIX}{}",
+        b64.as_str()
+    )))
+}
+
+/// Decode a passphrase returned by `/usr/bin/security find-generic-password -w` on macOS.
+///
+/// Unwraps the printable-ASCII `bba-b64v1:<base64>` envelope written by newer versions while
+/// falling back cleanly to raw ASCII strings for backward compatibility with legacy entries.
+pub fn decode_macos_keychain_secret(raw_stdout: &str) -> Result<Zeroizing<String>, KeychainError> {
+    let trimmed = raw_stdout.trim_end_matches(['\r', '\n']);
+    if trimmed.is_empty() {
+        return Err(KeychainError::NotFound);
+    }
+    if let Some(b64) = trimmed.strip_prefix(MACOS_KEYCHAIN_B64_PREFIX) {
+        let bytes = Zeroizing::new(b64_decode(b64).map_err(|_| {
+            KeychainError::CommandFailed(
+                "OS keychain entry has a malformed base64 passphrase envelope".into(),
+            )
+        })?);
+        let decoded = Zeroizing::new(String::from_utf8(bytes.to_vec()).map_err(|_| {
+            KeychainError::CommandFailed("OS keychain entry decoded to non-UTF-8 bytes".into())
+        })?);
+        validate_keychain_passphrase(&decoded)?;
+        return Ok(decoded);
+    }
+    Ok(Zeroizing::new(trimmed.to_string()))
+}
+
 /// Build the stdin batch script fed to `/usr/bin/security -i` on macOS.
 ///
-/// Uses `-X <hex>` strictly over stdin so the passphrase NEVER appears on process argv AND
-/// quotes, spaces, backslashes, or arbitrary UTF-8 bytes can never break batch command parsing.
+/// Wraps the passphrase in a printable-ASCII `bba-b64v1:<base64>` envelope and passes it via
+/// `-X <hex>` strictly over stdin so the passphrase NEVER appears on process argv, quotes/spaces
+/// can never break batch parsing, AND `/usr/bin/security find-generic-password -w` always
+/// round-trips arbitrary single-line UTF-8 and `\t` passphrases without switching to hex output.
 pub fn build_macos_security_store_stdin(
     service: &str,
     account: &str,
     passphrase: &str,
 ) -> Result<Zeroizing<String>, KeychainError> {
-    validate_keychain_passphrase(passphrase)?;
+    let envelope = encode_macos_keychain_secret(passphrase)?;
     if !is_safe_keychain_token(service) || !is_safe_keychain_token(account) {
         return Err(KeychainError::InvalidPassphrase(
             "keychain service/account identifier contains invalid characters".into(),
         ));
     }
-    let mut hex = Zeroizing::new(String::with_capacity(passphrase.len() * 2));
-    for b in passphrase.as_bytes() {
+    let mut hex = Zeroizing::new(String::with_capacity(envelope.len() * 2));
+    for b in envelope.as_bytes() {
         use std::fmt::Write as _;
         let _ = write!(&mut *hex, "{b:02x}");
     }
@@ -396,7 +444,7 @@ fn run_command_with_timeout(
     if let Some(mut out) = child.stdout.take() {
         let _ = out
             .by_ref()
-            .take((MAX_KEYCHAIN_PASSPHRASE_BYTES + 256) as u64)
+            .take(MAX_KEYCHAIN_STDOUT_BYTES as u64)
             .read_to_end(&mut stdout_buf);
     }
     let mut stderr_buf = Vec::new();
@@ -418,6 +466,14 @@ impl KeychainBackend for OsKeychainBackend {
         cmd.env_clear().arg("-i");
         let res = run_command_with_timeout(cmd, Some(script.as_bytes()), KEYCHAIN_CMD_TIMEOUT)?;
         if res.code == Some(0) {
+            // Verify immediate round-trip readability so corrupt/truncated keychain entries fail
+            // closed at save time rather than stranding the keystore on later unlock.
+            let round_trip = self.lookup(service, account)?;
+            if round_trip.as_str() != passphrase {
+                return Err(KeychainError::CommandFailed(
+                    "macOS keychain round-trip verification mismatch after store".into(),
+                ));
+            }
             return Ok(());
         }
         let err_str = String::from_utf8_lossy(&res.stderr);
@@ -447,11 +503,7 @@ impl KeychainBackend for OsKeychainBackend {
                         "OS keychain returned non-UTF-8 passphrase bytes".into(),
                     )
                 })?);
-                let trimmed = raw.trim_end_matches(['\r', '\n']);
-                if trimmed.is_empty() {
-                    return Err(KeychainError::NotFound);
-                }
-                Ok(Zeroizing::new(trimmed.to_string()))
+                decode_macos_keychain_secret(&raw)
             }
             Some(44) => Err(KeychainError::NotFound),
             _ => {
@@ -495,6 +547,14 @@ impl KeychainBackend for OsKeychainBackend {
         let cmd = build_linux_secret_tool_cmd(&args);
         let res = run_command_with_timeout(cmd, Some(passphrase.as_bytes()), KEYCHAIN_CMD_TIMEOUT)?;
         if res.code == Some(0) {
+            // Verify immediate round-trip readability so corrupt/truncated keychain entries fail
+            // closed at save time rather than stranding the keystore on later unlock.
+            let round_trip = self.lookup(service, account)?;
+            if round_trip.as_str() != passphrase {
+                return Err(KeychainError::CommandFailed(
+                    "macOS keychain round-trip verification mismatch after store".into(),
+                ));
+            }
             return Ok(());
         }
         let err_low = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();

@@ -146,10 +146,23 @@ fn create_or_harden_private_dir(dir: &Path, require_empty: bool) -> Result<(), C
 }
 
 /// Streaming atomic `0o600` JSONL writer using a sibling temp file + `sync_all` + `rename`.
+///
+/// Automatically removes its uncommitted temp file on `Drop` so early errors never leave partial
+/// `.tmp.<hex>` plaintext artifacts inside `--out <dir>`.
 struct AtomicJsonlWriter {
     target_path: PathBuf,
     tmp_path: PathBuf,
-    writer: BufWriter<File>,
+    writer: Option<BufWriter<File>>,
+    committed: bool,
+}
+
+impl Drop for AtomicJsonlWriter {
+    fn drop(&mut self) {
+        if !self.committed {
+            drop(self.writer.take());
+            let _ = fs::remove_file(&self.tmp_path);
+        }
+    }
 }
 
 impl AtomicJsonlWriter {
@@ -184,7 +197,8 @@ impl AtomicJsonlWriter {
         Ok(Self {
             target_path,
             tmp_path,
-            writer: BufWriter::new(file),
+            writer: Some(BufWriter::new(file)),
+            committed: false,
         })
     }
 
@@ -195,9 +209,15 @@ impl AtomicJsonlWriter {
                 format!("serialize export line: {e}"),
             )
         })?;
-        self.writer
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(CliError::local(
+                ErrorCode::InternalError,
+                "export writer already finalized",
+            ));
+        };
+        writer
             .write_all(line.as_bytes())
-            .and_then(|()| self.writer.write_all(b"\n"))
+            .and_then(|()| writer.write_all(b"\n"))
             .map_err(|e| {
                 let _ = fs::remove_file(&self.tmp_path);
                 CliError::local(
@@ -208,17 +228,21 @@ impl AtomicJsonlWriter {
     }
 
     fn finish(mut self) -> Result<(), CliError> {
-        if let Err(e) = self.writer.flush() {
-            let _ = fs::remove_file(&self.tmp_path);
+        let Some(mut writer) = self.writer.take() else {
+            return Err(CliError::local(
+                ErrorCode::InternalError,
+                "export writer already finalized",
+            ));
+        };
+        if let Err(e) = writer.flush() {
             return Err(CliError::local(
                 ErrorCode::InternalError,
                 format!("flush export file {}: {e}", self.tmp_path.display()),
             ));
         }
-        let file = match self.writer.into_inner() {
+        let file = match writer.into_inner() {
             Ok(f) => f,
             Err(e) => {
-                let _ = fs::remove_file(&self.tmp_path);
                 return Err(CliError::local(
                     ErrorCode::InternalError,
                     format!("flush buffered export file: {e}"),
@@ -226,7 +250,6 @@ impl AtomicJsonlWriter {
             }
         };
         if let Err(e) = file.sync_all() {
-            let _ = fs::remove_file(&self.tmp_path);
             return Err(CliError::local(
                 ErrorCode::InternalError,
                 format!("sync export file {}: {e}", self.tmp_path.display()),
@@ -234,7 +257,6 @@ impl AtomicJsonlWriter {
         }
         drop(file);
         if let Err(e) = fs::rename(&self.tmp_path, &self.target_path) {
-            let _ = fs::remove_file(&self.tmp_path);
             return Err(CliError::local(
                 ErrorCode::InternalError,
                 format!(
@@ -243,6 +265,7 @@ impl AtomicJsonlWriter {
                 ),
             ));
         }
+        self.committed = true;
         Ok(())
     }
 }
@@ -547,7 +570,7 @@ pub(crate) async fn cmd_export(
                             ExportSection::Inbox => {
                                 match serde_json::from_value::<SealedInboxItemDto>(item.clone()) {
                                     Ok(sealed) => {
-                                        let dec = inbox_decrypt_ctx
+                                        let row = match inbox_decrypt_ctx
                                             .decrypt_and_frame(
                                                 &sealed,
                                                 &client,
@@ -557,8 +580,17 @@ pub(crate) async fn cmd_export(
                                                 None,
                                                 true,
                                             )
-                                            .await?;
-                                        let row = decrypted_item_to_inbox_json(&dec, &sealed, opts);
+                                            .await
+                                        {
+                                            Ok(dec) => {
+                                                decrypted_item_to_inbox_json(&dec, &sealed, opts)
+                                            }
+                                            Err(e) => json!({
+                                                "event_id": sealed.event_id,
+                                                "decrypted": false,
+                                                "error": e.body.message,
+                                            }),
+                                        };
                                         dw.write_json_line(&row)?;
                                         dec_count += 1;
                                     }

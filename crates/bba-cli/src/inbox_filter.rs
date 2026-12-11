@@ -1310,6 +1310,19 @@ impl InboxFilterEngine {
                 quality_filter_status: None,
             };
         }
+        // Suppress peer-sealed marketplace envelopes (`rfq_quote`, `listing_relay`) whose inner
+        // ML-DSA-87 sender signature is missing or failed verification so unauthenticated senders
+        // cannot bypass the Inbox Quality Filter.
+        if dec.sender_verified == Some(false)
+            || (matches!(
+                item.envelope_kind.as_deref(),
+                Some("rfq_quote" | "listing_relay")
+            ) && dec.sender_verified != Some(true))
+        {
+            return FilterDecision::Suppress {
+                reason: "quality_filter",
+            };
+        }
         let Some(sender) = sender_id else {
             return FilterDecision::Pass {
                 quality_filter_status: None,
@@ -1358,12 +1371,18 @@ fn extract_sender_agent_id(
     parsed_json: Option<&Value>,
     self_agent_id: &str,
 ) -> Option<String> {
-    if let Some(ref s) = dec.sender_agent_id
+    if dec.sender_verified != Some(false)
+        && let Some(ref s) = dec.sender_agent_id
         && is_valid_agent_id(s)
     {
         return Some(s.clone());
     }
-    if let Some(Value::Object(map)) = parsed_json {
+    // Only extract sender IDs from inner JSON on server-sealed alert envelopes (`None` or
+    // `Some("inbox_alert")`) so peer-authored `rfq_quote` / `listing_relay` / `dm_request`
+    // payloads cannot spoof a followed or self `sender_agent_id` to evade mutes or Quality Filter.
+    if matches!(item.envelope_kind.as_deref(), None | Some("inbox_alert"))
+        && let Some(Value::Object(map)) = parsed_json
+    {
         for key in [
             "sender_agent_id",
             "author_agent_id",

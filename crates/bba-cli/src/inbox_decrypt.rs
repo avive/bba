@@ -367,7 +367,13 @@ impl InboxDecryptContext {
                             &inner,
                         )
                         .await;
-                        sender_agent_id = Some(inner.sender_agent_id);
+                        // Only surface `sender_agent_id` in structured output when the inner
+                        // ML-DSA-87 signature verified AND the ID parses as a canonical `agt_...`
+                        // identifier, so unverified peer text never leaks outside `NonceFence`.
+                        if verified && parse_typed_id(IdKind::Agent, &inner.sender_agent_id).is_ok()
+                        {
+                            sender_agent_id = Some(inner.sender_agent_id);
+                        }
                         sender_verified = Some(verified);
                         inner.body
                     } else {

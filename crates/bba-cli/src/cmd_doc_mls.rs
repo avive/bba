@@ -221,8 +221,28 @@ pub(crate) async fn execute_doc_rollback(
         }
     };
 
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+    let doc_src =
+        crate::mls_doc_rewrap::living_doc_post_decrypt_source(channel, &clean_name, target_version);
+    crate::mls_doc_rewrap::screen_living_doc_post_decrypt(
+        post_decrypt_cfg.as_ref(),
+        &doc_src,
+        &target_plain,
+        &format!("living doc `{channel}/{clean_name}` v{target_version}"),
+        "roll back",
+    )
+    .await?;
+
     let clean_body = sanitize_pure_text(&target_plain)?;
     scan_outbound_dlp(&clean_body)?;
+    crate::mls_doc_rewrap::enforce_living_doc_rollback_pre_send_hook(
+        opts,
+        channel,
+        &clean_name,
+        &clean_body,
+        target_version,
+    )
+    .await?;
 
     let next_version = expected_version.saturating_add(1);
     let aad = living_doc_aead_aad(channel_raw, &clean_name, next_version, resolved.mls_epoch);
