@@ -529,6 +529,71 @@ pub struct LocalMlsStateV1 {
     /// so bare `bba channel sync-mls` automatically rejoins prior memberships via External Commit
     /// even when no new Welcomes exist.
     pub pending_rejoin_channels: BTreeSet<String>,
+    /// Bounded persisted cache mapping living-doc re-seal keys (`<doc_cache_key>` or
+    /// `<doc_cache_key>#policy`) to the highest channel MLS epoch at which re-seal was already
+    /// settled (either the live server record is already at `>= cur_epoch`, a newer edit replaced
+    /// our cached revision, or the server returned `403 FORBIDDEN`/`409 CONFLICT` at `cur_epoch`).
+    /// Prevents readers and non-writers from refetching or retrying PUTs on every `sync-mls`.
+    pub doc_rewrap_settled_epochs: BTreeMap<String, u64>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_rejoin_channels`
+/// and without `doc_rewrap_settled_epochs`, retained so existing on-disk `mls-state.enc` files
+/// upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithPendingRejoins {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    welcome_transient_failures: BTreeMap<String, u8>,
+    cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+    pending_rejoin_channels: BTreeSet<String>,
+}
+
+impl From<LegacyLocalMlsStateV1WithPendingRejoins> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithPendingRejoins) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: old.pending_undecrypted_messages,
+            welcome_transient_failures: old.welcome_transient_failures,
+            cached_device_keys: old.cached_device_keys,
+            pending_rejoin_channels: old.pending_rejoin_channels,
+            doc_rewrap_settled_epochs: BTreeMap::new(),
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `cached_device_keys`
@@ -584,6 +649,7 @@ impl From<LegacyLocalMlsStateV1WithDeviceKeys> for LocalMlsStateV1 {
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -640,6 +706,7 @@ impl From<LegacyLocalMlsStateV1WithWelcomeFailures> for LocalMlsStateV1 {
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -695,6 +762,7 @@ impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -749,6 +817,7 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -845,6 +914,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -897,6 +967,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -948,6 +1019,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         }
     }
 }
@@ -968,6 +1040,7 @@ impl Drop for LocalMlsStateV1 {
         self.pending_undecrypted_messages.clear();
         self.welcome_transient_failures.clear();
         self.pending_rejoin_channels.clear();
+        self.doc_rewrap_settled_epochs.clear();
     }
 }
 
@@ -1004,6 +1077,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "pending_rejoin_channel_count",
                 &self.pending_rejoin_channels.len(),
+            )
+            .field(
+                "doc_rewrap_settled_epoch_count",
+                &self.doc_rewrap_settled_epochs.len(),
             )
             .finish()
     }
@@ -1334,6 +1411,7 @@ impl LocalMlsStateV1 {
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
             pending_rejoin_channels: BTreeSet::new(),
+            doc_rewrap_settled_epochs: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1600,8 +1678,11 @@ impl LocalMlsStateV1 {
     pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
         let key = doc_cache_key(channel_id, doc_name);
         let raw_key = format!("{channel_id}/{doc_name}");
+        let pol_key = format!("{key}#policy");
         let mut removed = self.living_doc_snapshots.remove(&key).is_some()
             | self.living_doc_policies.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&key);
+        let _ = self.doc_rewrap_settled_epochs.remove(&pol_key);
         if raw_key != key {
             removed |= self.living_doc_snapshots.remove(&raw_key).is_some()
                 | self.living_doc_policies.remove(&raw_key).is_some();
@@ -1616,6 +1697,7 @@ impl LocalMlsStateV1 {
         let key = doc_cache_key(channel_id, doc_name);
         let raw_key = format!("{channel_id}/{doc_name}");
         let mut removed = self.living_doc_snapshots.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&key);
         if raw_key != key {
             removed |= self.living_doc_snapshots.remove(&raw_key).is_some();
         }
@@ -1627,11 +1709,75 @@ impl LocalMlsStateV1 {
     pub fn evict_doc_policy_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
         let key = doc_cache_key(channel_id, doc_name);
         let raw_key = format!("{channel_id}/{doc_name}");
+        let pol_key = format!("{key}#policy");
         let mut removed = self.living_doc_policies.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&pol_key);
         if raw_key != key {
             removed |= self.living_doc_policies.remove(&raw_key).is_some();
         }
         removed
+    }
+
+    /// Return `true` when automatic re-seal for `(channel_id, doc_name)` (doc head or policy) has
+    /// already been settled at `>= cur_epoch` (live server record already at `cur_epoch`, newer
+    /// edit superseded the cached revision, or `403`/`409` already observed at `cur_epoch`).
+    #[must_use]
+    pub fn is_doc_rewrap_settled_at_epoch(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+        cur_epoch: u64,
+    ) -> bool {
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        self.doc_rewrap_settled_epochs
+            .get(&key)
+            .is_some_and(|&settled| settled >= cur_epoch)
+    }
+
+    /// Mark automatic re-seal for `(channel_id, doc_name)` (doc head or policy) settled through
+    /// `cur_epoch` (bounded to `<= 256` entries), returning `true` when updated.
+    pub fn mark_doc_rewrap_settled_at_epoch(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+        cur_epoch: u64,
+    ) -> bool {
+        const MAX_DOC_REWRAP_SETTLED: usize = 256;
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        if self
+            .doc_rewrap_settled_epochs
+            .get(&key)
+            .is_some_and(|&settled| settled >= cur_epoch)
+        {
+            return false;
+        }
+        self.doc_rewrap_settled_epochs.insert(key.clone(), cur_epoch);
+        while self.doc_rewrap_settled_epochs.len() > MAX_DOC_REWRAP_SETTLED {
+            let victim = self
+                .doc_rewrap_settled_epochs
+                .keys()
+                .find(|k| k.as_str() != key.as_str())
+                .cloned();
+            match victim {
+                Some(k) => {
+                    let _ = self.doc_rewrap_settled_epochs.remove(&k);
+                }
+                None => break,
+            }
+        }
+        true
     }
 
     /// Record a verified `(agent_raw, device_raw) -> ML-DSA-87 signing public key` entry in the
@@ -2293,8 +2439,12 @@ impl LocalMlsStateV1 {
 fn decode_mls_state_plain(path: &Path, plain: &[u8]) -> Result<LocalMlsStateV1, MlsStateError> {
     match postcard::from_bytes(plain) {
         Ok(s) => Ok(s),
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithDeviceKeys>(plain)
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingRejoins>(plain)
             .map(LocalMlsStateV1::from)
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithDeviceKeys>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
             .or_else(|_| {
                 postcard::from_bytes::<LegacyLocalMlsStateV1WithWelcomeFailures>(plain)
                     .map(LocalMlsStateV1::from)

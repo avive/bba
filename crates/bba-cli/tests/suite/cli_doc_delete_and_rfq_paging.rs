@@ -1393,6 +1393,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         policies: HashMap<String, LivingDocPolicyViewDto>,
         forbid_policy_put_doc: String,
         forbid_policy_put_active: bool,
+        member_notes_policy_put_hits: usize,
         authed_requests_seen: usize,
         authed_requests_missing_mlspub1: usize,
     }
@@ -1468,6 +1469,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         policies: HashMap::new(),
         forbid_policy_put_doc: "member-notes.md".to_string(),
         forbid_policy_put_active: false,
+        member_notes_policy_put_hits: 0,
         authed_requests_seen: 0,
         authed_requests_missing_mlspub1: 0,
     };
@@ -1769,6 +1771,9 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         .trim_start_matches(&format!("{chn_prefix}/docs/"))
                         .trim_end_matches("/policy")
                         .to_string();
+                    if name == st.forbid_policy_put_doc {
+                        st.member_notes_policy_put_hits += 1;
+                    }
                     if st.forbid_policy_put_active && name == st.forbid_policy_put_doc {
                         err_r(
                             StatusCode::FORBIDDEN,
@@ -1919,6 +1924,11 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             "Notes edit policy v1",
             "# Member Notes\nStill resealed when policy PUT is 403",
         ),
+        (
+            "cas-race.md",
+            "CAS policy v1",
+            "# CAS Doc v1",
+        ),
     ] {
         let out_pol = run_bba(
             &alice_dir,
@@ -2051,9 +2061,61 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "unexpected doc policy-get epoch-mismatch error: {pol_err_json}"
     );
 
-    // 4. Alice runs bare `bba channel sync-mls` (no `--channel` flag): merges Bob's External
-    //    Commit (`0 -> 1`) AND automatically re-seals `spec.md` (policy + doc) AND
-    //    `member-notes.md` (doc body re-sealed even though policy PUT returned `403 FORBIDDEN`)!
+    // 3b. Verify `bba doc put --expected-version 1` by Alice right after Bob's External Commit
+    //     catches up epoch `0 -> 1` WITHOUT auto-resealing cached docs inside `catch_up_commits`
+    //     (preventing both CAS races on user writes AND premature re-seal before `remove-member`!),
+    //     so `--expected-version 1` succeeds cleanly as v2 at epoch 1 while `spec.md` stays at
+    //     epoch 0 until Alice runs `bba channel sync-mls`.
+    let out_alice_cas_put = run_bba(
+        &alice_dir,
+        &server_url,
+        &alice_ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "put",
+            "--channel",
+            &chn_str,
+            "--name",
+            "cas-race.md",
+            "--body",
+            "# CAS Doc v2 without self-race",
+            "--expected-version",
+            "1",
+            "--policy-version",
+            "1",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_alice_cas_put.status.code(),
+        Some(0),
+        "doc put --expected-version 1 after peer External Commit must not race its own re-seal: {}",
+        String::from_utf8_lossy(&out_alice_cas_put.stderr)
+    );
+    // And Alice's read-only `bba doc get` on still-epoch-0 `spec.md` MUST NOT silently write
+    // and MUST point out that Alice's own local cache holds the verified snapshot!
+    let out_alice_get_before = run_bba(
+        &alice_dir,
+        &server_url,
+        &alice_ks_path,
+        &pass_file,
+        &["doc", "get", "--channel", &chn_str, "--name", "spec.md"],
+    )
+    .await?;
+    assert_eq!(out_alice_get_before.status.code(), Some(1));
+    let alice_get_err: Value = serde_json::from_slice(&out_alice_get_before.stderr)?;
+    assert!(
+        alice_get_err["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("your local mls-state.enc holds a digest-verified cache")),
+        "expected own-cache re-seal hint on Alice's doc get: {alice_get_err}"
+    );
+
+    // 4. Alice runs bare `bba channel sync-mls` (no `--channel` flag): even with 0 newly merged
+    //    commits (Alice already caught up to epoch 1 during `doc put`), bare `sync-mls` heals all
+    //    remaining epoch-0 cached docs (`spec.md` policy+doc AND `member-notes.md` doc body even
+    //    though policy PUT returned `403 FORBIDDEN`)!
     let out_alice_sync = run_bba(
         &alice_dir,
         &server_url,
@@ -2065,11 +2127,28 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
     assert_eq!(
         out_alice_sync.status.code(),
         Some(0),
-        "alice bare sync-mls catch-up + automatic doc re-seal failed: {}",
+        "alice bare sync-mls automatic doc re-seal failed: {}",
         String::from_utf8_lossy(&out_alice_sync.stderr)
     );
     let alice_sync_json: Value = serde_json::from_slice(&out_alice_sync.stdout)?;
-    assert_eq!(alice_sync_json["merged_commits"].as_u64(), Some(1));
+    assert_eq!(alice_sync_json["merged_commits"].as_u64(), Some(0));
+
+    // A SECOND bare `bba channel sync-mls` at the same epoch MUST skip already-settled epoch-1
+    // docs AND the settled `403 FORBIDDEN` policy on `member-notes.md` (zero repeated PUT retries)!
+    let out_alice_sync2 = run_bba(
+        &alice_dir,
+        &server_url,
+        &alice_ks_path,
+        &pass_file,
+        &["--json", "channel", "sync-mls"],
+    )
+    .await?;
+    assert_eq!(
+        out_alice_sync2.status.code(),
+        Some(0),
+        "second bare sync-mls failed: {}",
+        String::from_utf8_lossy(&out_alice_sync2.stderr)
+    );
 
     // 5. Bob now decrypts `spec.md`, its policy, AND `member-notes.md` cleanly at epoch 1!
     let out_bob_doc_after = run_bba(
@@ -2173,6 +2252,10 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         .join_next()
         .await
         .ok_or("mock server task missing")??;
+    assert_eq!(
+        final_st.member_notes_policy_put_hits, 2,
+        "member-notes.md policy PUT must happen once at epoch 0 and at most once at epoch 1 (settled after 403, never retried on second bare sync-mls)"
+    );
     assert!(
         final_st.authed_requests_seen > 0 && final_st.authed_requests_missing_mlspub1 == 0,
         "every authenticated CLI request must advertise X-BBA-Supported-Envelopes: mlspub1 (seen={}, missing={})",

@@ -468,12 +468,27 @@ pub(crate) async fn cmd_doc(
                 Err(err) => return Err(err),
             };
             if resolved.session.is_some() && view.mls_epoch != resolved.mls_epoch {
+                let has_own_verified_cache = resolved.session.as_ref().is_some_and(|s| {
+                    s.state
+                        .get_doc_snapshot(&channel, &name, view.version)
+                        .is_some_and(|snap| {
+                            snap.mls_epoch == view.mls_epoch
+                                && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
+                                && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
+                                    &snap.body_markdown,
+                                )
+                        })
+                });
                 let mut err = if view.mls_epoch < resolved.mls_epoch {
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}), waiting for an existing member to re-seal it; an existing member can run `bba channel sync-mls --channel {channel}`",
-                            view.version, view.mls_epoch, resolved.mls_epoch
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after an editor who cached v{} at epoch {} re-seals it via `bba channel sync-mls --channel {channel}`, or after an editor publishes a new version via `bba doc put`",
+                            view.version,
+                            view.mls_epoch,
+                            resolved.mls_epoch,
+                            view.version,
+                            view.mls_epoch
                         ),
                     )
                 } else {
@@ -485,10 +500,18 @@ pub(crate) async fn cmd_doc(
                         ),
                     )
                 };
-                err.body = err.body.with_hint(format!(
-                    "run `bba channel sync-mls --channel {channel}` (from an editor with a cached epoch-{} snapshot if the doc predates an External Commit join) and retry `bba doc get`",
-                    view.mls_epoch
-                ));
+                let hint = if view.mls_epoch < resolved.mls_epoch && has_own_verified_cache {
+                    format!(
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc get`",
+                        view.version, view.mls_epoch, resolved.mls_epoch
+                    )
+                } else {
+                    format!(
+                        "if an editor holds a cached epoch-{} snapshot of `{name}` v{}, they can re-seal it with `bba channel sync-mls --channel {channel}`; otherwise an editor must publish a fresh version via `bba doc put`",
+                        view.mls_epoch, view.version
+                    )
+                };
+                err.body = err.body.with_hint(hint);
                 return Err(err);
             }
             let nonce_vec = b64_decode(&view.nonce_b64)
@@ -975,12 +998,26 @@ pub(crate) async fn cmd_doc(
                 Err(err) => return Err(err),
             };
             if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
+                let has_own_verified_cache = resolved.session.as_ref().is_some_and(|s| {
+                    s.state.get_doc_policy(&channel, &name).is_some_and(|snap| {
+                        snap.policy_version == pol.policy_version
+                            && snap.mls_epoch == pol.mls_epoch
+                            && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
+                            && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
+                                &snap.body_markdown,
+                            )
+                    })
+                });
                 let mut err = if pol.mls_epoch < resolved.mls_epoch {
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}), waiting for a channel admin to re-seal it; an admin can run `bba channel sync-mls --channel {channel}`",
-                            pol.policy_version, pol.mls_epoch, resolved.mls_epoch
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after a channel admin who cached pv{} at epoch {} re-seals it via `bba channel sync-mls --channel {channel}`, or republishes it via `bba doc policy-put`",
+                            pol.policy_version,
+                            pol.mls_epoch,
+                            resolved.mls_epoch,
+                            pol.policy_version,
+                            pol.mls_epoch
                         ),
                     )
                 } else {
@@ -992,10 +1029,18 @@ pub(crate) async fn cmd_doc(
                         ),
                     )
                 };
-                err.body = err.body.with_hint(format!(
-                    "run `bba channel sync-mls --channel {channel}` (from an admin with a cached epoch-{} snapshot if the policy predates an External Commit join) and retry `bba doc policy-get`",
-                    pol.mls_epoch
-                ));
+                let hint = if pol.mls_epoch < resolved.mls_epoch && has_own_verified_cache {
+                    format!(
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc policy-get`",
+                        pol.policy_version, pol.mls_epoch, resolved.mls_epoch
+                    )
+                } else {
+                    format!(
+                        "if a channel admin holds a cached epoch-{} snapshot of `{name}` policy pv{}, they can re-seal it with `bba channel sync-mls --channel {channel}`; otherwise an admin must republish it via `bba doc policy-put`",
+                        pol.mls_epoch, pol.policy_version
+                    )
+                };
+                err.body = err.body.with_hint(hint);
                 return Err(err);
             }
             let (text, pi_warnings, signer_device_revoked, policy_pure_text_valid) =

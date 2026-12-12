@@ -559,7 +559,9 @@ pub(crate) async fn cmd_channel_sync_mls(
             .await
         {
             Ok(docs) => docs,
-            Err(err) if err.body.code == ErrorCode::Forbidden => Vec::new(),
+            Err(err) if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {
+                Vec::new()
+            }
             Err(err) => return Err(err),
         };
         let _ = rewrapped_docs;
@@ -584,15 +586,15 @@ pub(crate) async fn cmd_channel_sync_mls(
                 Ok(catch_up) => {
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;
-                    // When catch-up merged no new commits, still heal any previously deferred
-                    // living-doc re-seals cached on this channel.
-                    if catch_up.merged_commits == 0 && !catch_up.rejoined_via_external_commit {
-                        session
-                            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
-                                &client, &mut ks, opts, pass, &chn,
-                            )
-                            .await;
-                    }
+                    // Re-seal any cached living docs/policies still stuck on an earlier epoch
+                    // (for example after a peer's External Commit join or a previously deferred
+                    // re-seal). Runs strictly inside `sync-mls` (never inside `remove-member`,
+                    // `doc put`, or read commands) and skips already-settled epochs on disk.
+                    session
+                        .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                            &client, &mut ks, opts, pass, &chn,
+                        )
+                        .await;
                 }
                 Err(err) => {
                     eprintln!(

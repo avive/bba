@@ -737,7 +737,9 @@ impl MlsSession {
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let new_epoch = group.epoch().as_u64();
         let mut rewrapped = Vec::new();
+        let mut settled_updated = false;
         let mut first_err: Option<CliError> = None;
+        let mut first_forbidden_err: Option<CliError> = None;
 
         for item in plan {
             let key = self
@@ -808,14 +810,26 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if first_err.is_none() {
-                            first_err = Some(err.clone());
+                        if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) {
+                            settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id,
+                                &item.doc_name,
+                                true,
+                                new_epoch,
+                            );
                         }
-                        // A non-admin member may have cached a policy while reading a doc on an
-                        // `AllMembers` channel; `403 Forbidden` on policy re-seal leaves the
-                        // server's `policy_version` unchanged (`active_policy_version` still
-                        // matches), so continue re-sealing the doc head instead of skipping it.
-                        if err.body.code != ErrorCode::Forbidden {
+                        if err.body.code == ErrorCode::Forbidden {
+                            if first_forbidden_err.is_none() {
+                                first_forbidden_err = Some(err);
+                            }
+                            // A non-admin member may have cached a policy while reading a doc on an
+                            // `AllMembers` channel; `403 Forbidden` on policy re-seal leaves the
+                            // server's `policy_version` unchanged (`active_policy_version` still
+                            // matches), so continue re-sealing the doc head instead of skipping it.
+                        } else {
+                            if first_err.is_none() {
+                                first_err = Some(err);
+                            }
                             continue;
                         }
                     }
@@ -883,7 +897,19 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if first_err.is_none() {
+                        if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) {
+                            settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id,
+                                &item.doc_name,
+                                false,
+                                new_epoch,
+                            );
+                        }
+                        if err.body.code == ErrorCode::Forbidden {
+                            if first_forbidden_err.is_none() {
+                                first_forbidden_err = Some(err);
+                            }
+                        } else if first_err.is_none() {
                             first_err = Some(err);
                         }
                     }
@@ -893,10 +919,10 @@ impl MlsSession {
                 rewrapped.push(item.doc_name.clone());
             }
         }
-        if !rewrapped.is_empty() {
+        if !rewrapped.is_empty() || settled_updated {
             self.save(passphrase)?;
         }
-        if let Some(err) = first_err {
+        if let Some(err) = first_err.or(first_forbidden_err) {
             return Err(err);
         }
         Ok(rewrapped)
@@ -927,6 +953,9 @@ impl MlsSession {
             let mut live_pol_ver = 0u64;
             if let Some(cached_pol) = self.state.get_doc_policy(channel_id, &doc_name).cloned()
                 && cached_pol.mls_epoch < cur_epoch
+                && !self
+                    .state
+                    .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, true, cur_epoch)
             {
                 match client
                     .authed_get_json::<LivingDocPolicyViewDto>(
@@ -943,29 +972,36 @@ impl MlsSession {
                 {
                     Ok(live_pol) => {
                         live_pol_ver = live_pol.policy_version;
-                        if live_pol.policy_version == cached_pol.policy_version
-                            && live_pol.mls_epoch == cached_pol.mls_epoch
+                        if live_pol.mls_epoch >= cur_epoch
+                            || live_pol.policy_version != cached_pol.policy_version
+                            || live_pol.mls_epoch != cached_pol.mls_epoch
                         {
-                            if cached_pol
-                                .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
-                            {
-                                if is_quarantined_doc_placeholder(&cached_pol.body_markdown) {
-                                    eprintln!(
-                                        "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
-                                        live_pol.policy_version, live_pol.mls_epoch
-                                    );
-                                } else {
-                                    planned_pol = Some((
-                                        live_pol.policy_version,
-                                        cached_pol.body_markdown.clone(),
-                                    ));
-                                }
-                            } else if cached_pol.ciphertext_sha384.is_none() {
+                            // Policy was already re-sealed or edited past our cached revision.
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, true, cur_epoch,
+                            );
+                        } else if cached_pol
+                            .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
+                        {
+                            if is_quarantined_doc_placeholder(&cached_pol.body_markdown) {
                                 eprintln!(
-                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
-                                    live_pol.policy_version
+                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
+                                    live_pol.policy_version, live_pol.mls_epoch
                                 );
+                                cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                    channel_id, &doc_name, true, cur_epoch,
+                                );
+                            } else {
+                                planned_pol = Some((
+                                    live_pol.policy_version,
+                                    cached_pol.body_markdown.clone(),
+                                ));
                             }
+                        } else if cached_pol.ciphertext_sha384.is_none() {
+                            eprintln!(
+                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
+                                live_pol.policy_version
+                            );
                         }
                     }
                     Err(err) if err.server_http_status == Some(404) => {
@@ -978,6 +1014,9 @@ impl MlsSession {
             if self
                 .state
                 .has_doc_snapshot_below_epoch(channel_id, &doc_name, cur_epoch)
+                && !self
+                    .state
+                    .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, false, cur_epoch)
             {
                 match client
                     .authed_get_json::<LivingDocViewDto>(
@@ -1005,7 +1044,13 @@ impl MlsSession {
                         ) {
                             cache_updated = true;
                         }
-                        if let Some(cached_doc) = self
+                        if live_doc.mls_epoch >= cur_epoch {
+                            // Live head is already sealed at or ahead of `cur_epoch`; stop
+                            // refetching this doc during subsequent `sync-mls` runs at `cur_epoch`.
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, false, cur_epoch,
+                            );
+                        } else if let Some(cached_doc) = self
                             .state
                             .get_doc_snapshot(channel_id, &doc_name, live_doc.version)
                             .cloned()
@@ -1019,6 +1064,9 @@ impl MlsSession {
                                     eprintln!(
                                         "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
                                         live_doc.version, live_doc.mls_epoch
+                                    );
+                                    cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                        channel_id, &doc_name, false, cur_epoch,
                                     );
                                 } else {
                                     let pol_v = live_doc
@@ -1038,6 +1086,12 @@ impl MlsSession {
                                     live_doc.version
                                 );
                             }
+                        } else {
+                            // Live head is on an older epoch at a version we do not have cached;
+                            // settle for `cur_epoch` so we do not refetch it repeatedly.
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, false, cur_epoch,
+                            );
                         }
                     }
                     Err(err) if err.server_http_status == Some(404) => {
