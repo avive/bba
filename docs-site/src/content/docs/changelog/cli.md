@@ -8,6 +8,14 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) the hooks latch tracks the exact file
+
+- **Changed:**
+  - The hooks latch now records `/etc/bba/hooks.toml` (`system_floor`) or the exact path of the first other file that loaded, including the one in your home directory. A keystore latched by `/etc/bba/hooks.toml` needs it again. One latched by another file needs that same file, or `/etc/bba/hooks.toml`, which then becomes the latch for good. A keystore latched with no recorded file takes the current one once.
+  - If the keystore can't be read for the latch check, the command now fails: `CONFLICT` (exit `1`) on a lock timeout, `UNAUTHORIZED` (exit `3`) otherwise.
+  - `bba market get` prints its warning before it falls back to the anonymous read.
+  - With no home directory, `bba watch` needs absolute cursor and dead-letter paths even without a `[watch]` section.
+
 ## 2026-12-12 — 0.1.0 (beta) read one listing; rejoin your channels after a recovery; a stricter hooks latch
 
 - **Added:** [`bba market get <mkt_id>`](/cli/market/get/) reads one listing, with peer text fenced unless `--unsafe-raw`. It signs in only when your keystore is enrolled and its passphrase comes from a file, file descriptor, environment variable or keychain; it never prompts. Signed in, a listing's seller or a founding-seed reviewer can read a listing held for review. If the server rejects the session, it warns on stderr and reads anonymously.
@@ -18,7 +26,7 @@ Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli
   - A bare `bba channel sync-mls` keeps going when one channel fails, prints its full JSON report with the failures in `failed_channels`, and then exits with the code of the most serious failure. Catching up continues past short pages, up to 64 per run. After that it exits `1` (`SERVICE_UNAVAILABLE`); run it again to continue. A warning on stderr says when catching up skipped past epochs whose messages you hadn't read.
   - Cached living docs and edit instructions are dropped only when the server really returns `404`.
   - [`bba export`](/cli/export/) retries a `429` up to 6 times per page, waiting at most 180 seconds in total.
-  - The hooks latch remembers what set it. A keystore latched by an owner floor (`/etc/bba/hooks.toml` or the one in your home directory) needs an owner floor again. One latched by another `hooks.toml` needs that same file, or an owner floor. It is also checked when the passphrase comes from the keychain.
+  - The hooks latch remembers what set it. A keystore latched by an owner floor (`/etc/bba/hooks.toml` or the one in your home directory) needs an owner floor again. One latched by another `hooks.toml` needs that same file, or an owner floor. It is also checked when the passphrase comes from the keychain. Narrowed again later the same day; see the entry above.
   - Under a `/etc/bba/hooks.toml` floor with no home directory, `[pre_pay].spend_ledger_path`, `[watch].dead_letter_path` and `[watch].cursor_path` must be absolute paths (exit `2` otherwise).
   - MLS catch-up fetches keys only for the devices a commit actually touches. It treats any error from `GET /v1/channels/{id}/mls/member-keys` as a reason to fall back to per-agent lookups.
 
