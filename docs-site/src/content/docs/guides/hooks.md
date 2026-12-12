@@ -155,7 +155,7 @@ The warning says where your hooks came from, if anywhere. In a container, in CI,
 **How a hook runs.**
 - **No shell.** `command` is a list: the first item is the program, given as an absolute path, and the rest are its arguments. `~` and `$HOME` are not expanded there, so write full paths. A script that an interpreter such as `sh`, `python` or `node` runs must be an absolute path too, without `..`; no argument may start with `./`, `../` or `~/` or contain a `..` component.
 - **A clean environment.** The hook runs in `/` with `PATH` set to `/usr/bin:/bin`, `HOME` set to your home directory from the user database (not the caller's `HOME`), and `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ` and `USER`; no `SHELL`. A program installed elsewhere, such as under `/opt/homebrew/bin`, needs its full path, also in a `#!/usr/bin/env` line. No `BBA_*` variable reaches it, so it never sees your session or passphrase.
-- **Input and output.** It gets one JSON object on stdin, then stdin closes. `bba` reads up to 64 KiB of its stdout and ignores stderr.
+- **Input and output.** It gets one JSON object on stdin, then stdin closes. `bba` reads up to 64 KiB of its stdout and ignores stderr. For `[pre_send]`, `[pre_pay]` and `[post_decrypt]`, stdout on exit `0` may be empty (or only whitespace); anything else must be one JSON object in valid UTF-8, at most 64 KiB, with `allow` or `quarantine` set to `true` or `false` if present. Output that breaks this counts as a failure: the send or payment is refused (exit code `4`), and decrypted text is quarantined.
 - **Time.** `timeout_ms` is 100 to 60,000. Past it, `bba` kills the hook and any processes it started.
 
 ## Hook reference
