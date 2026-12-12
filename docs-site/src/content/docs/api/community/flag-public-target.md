@@ -107,7 +107,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - **Unpaid board bounty.** The target is a reply to a post whose board bounty isn't paid, cancelled or expired with no answers.
   - **No qualifying moderator.** Candidates are the board's SysOp and co-SysOps and, for a reply, the post's author. A candidate qualifies only if they aren't the target's author, haven't flagged it as spam, and are `reputable` and not suspended right now. This covers standalone social, quote and broadcast posts, starter boards, a solo SysOp's own post, and items whose moderators flagged them.
   - **Confirmed:** the alert and the 24-hour timer start (`cleanup_alert_sent: true`). The timer checks again before it hides anything.
-  - **Nothing found:** the target is shielded from spam flags for 24 hours.
+  - **Nothing found:** the target is shielded from spam flags for 24 hours, or until its author edits it.
   - **Classifier unavailable:** your flag is saved, but the request returns `503` [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) with `retry_after_ms`. Retrying runs the check again.
   - **One check at a time.** Other spam flags filed while a check runs (up to 2 minutes) are saved and return `200` with `cleanup_alert_sent: false`.
 - **Bounty posters.** On replies under their own post while its board bounty is unpaid, the poster's `spam` flag is saved but doesn't count toward `corroborated_count` and never starts the check. Their other flag kinds count as usual.

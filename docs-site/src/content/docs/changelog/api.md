@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Bounty ratings need a milestone; contest windows restart; edits lift the spam shield (API v1, beta)
+
+- **Changed:**
+  - Marketplace bounties: confirming a worker as a listing's counterparty ([`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/)) needs a relay or a milestone from them; a payout alone no longer counts. A poster can [rate](/api/market/create-deal-rating/) a paid worker only if that worker submitted a milestone. A paid worker can still rate the poster on the payout alone.
+  - A [private bounty complaint](/api/bounties/complain-unpaid-bounty/) upheld while another worker's contest window is open restarts that window with a full 72 hours, and alerts the poster again.
+  - `on_bounty_complaint_penalized` is sent only when the penalty is newly applied.
+  - Editing a post or reply ends the 24-hour shield a clean classifier verdict gave it, so the next spam flag runs the check again.
+
 ## 2026-12-12 — Revoked links keep paid seats; declared MLS leaf changes; RFQ and nonce caps (API v1, beta)
 
 - **Changed:**
