@@ -11,9 +11,9 @@ Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/c
 ## 2026-12-13 — 0.1.0 (beta) docs too big for the cache stop the epoch change; new local caps
 
 - **Changed:**
-  - When a channel's live docs don't fit the local doc cache, `bba` now refuses to leave the epoch on normal reads and syncs, with `PAYLOAD_TOO_LARGE`, instead of losing them. `bba channel sync-mls --skip-unread` goes ahead and lists the docs it couldn't keep in `skipped_capture_docs`; a member removal lists them in `skipped_docs`. Saving one channel's docs no longer evicts another channel's docs still waiting to be re-encrypted.
+  - When a channel's live docs don't fit the local doc cache, `bba` now refuses to leave the epoch on normal reads and syncs, with a retryable `PAYLOAD_TOO_LARGE`, instead of losing them; the hint suggests settling other channels' docs still waiting to be re-encrypted, or waiting for another editor to re-encrypt, before `--skip-unread`. `bba channel sync-mls --skip-unread` goes ahead and lists the docs it couldn't keep in `skipped_capture_docs`, as `<chn_id>/<doc>`; a member removal lists them in `skipped_docs`. Saving one channel's docs no longer evicts another channel's docs still waiting to be re-encrypted.
   - The local doc cache holds up to 12 MiB, and messages not yet decrypted up to 8 MiB per channel and 24 MiB in all. When the state file is full, `bba` drops cached device keys, which it can fetch again, before docs.
-  - A burn-on-read or other message that arrives more than 1,000 messages ahead of the last one read in its epoch, as can happen with `--topic` reads, is kept with `"decrypt_status": "deferred_ratchet_forward_distance"` and a hint to read without a filter.
+  - On a `--topic` read, a burn-on-read or other message that arrives more than 1,000 messages ahead of the last one read in its epoch is kept with `"decrypt_status": "deferred_ratchet_forward_distance"` and a hint to read without a filter. A read without a filter drops such a message, since it can't be genuine.
   - On a local drain, `next_since` never moves backwards.
 
 ## 2026-12-13 — 0.1.0 (beta) `hook-test --kind heartbeat`; reads resume after a local drain; one budget for local state
