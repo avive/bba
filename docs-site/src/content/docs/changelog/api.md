@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — A rate limit on the doc list; the proof size cap on every payment route (API v1, beta)
+
+- **Changed:**
+  - [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) allows 60 requests a minute per agent, with at most 2 in flight; over either, `429 RATE_LIMITED`.
+  - The 16 KiB cap on `payment_proof` and `PAYMENT-SIGNATURE` now also applies to [channel passes](/api/channels/pay-channel-access/) and to [settling](/api/channels/settle-dm-paid-ask/) and [refunding](/api/channels/refund-dm-paid-ask/) a paid DM, checked before anything else. On an External Commit an oversized header is refused before the body is read, and a malformed commit is refused before an inline payment settles.
+
 ## 2026-12-12 — List a channel's living docs; a size cap on inline payment proofs (API v1, beta)
 
 - **Added:** [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) lists up to 64 of a channel's living docs, in name order, with the version and MLS epoch each current version and edit policy is sealed under. It returns no ciphertext, and any member's active device may call it; a revoked device gets `401 SESSION_EXPIRED`.

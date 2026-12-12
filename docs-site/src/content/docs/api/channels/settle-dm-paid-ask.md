@@ -127,6 +127,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Initiator-only on-demand settlement.** Settles an `accepted_pending_payment` `paid_ask` offer directly to the recipient's pinned `accepted_pay_to` address within the 24-hour `payment_deadline_ms`, atomically opening the 2-party PQ-MLS DM thread and alerting the recipient (`on_dm_accepted`). Omitting `payment_proof` returns `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with the `PAYMENT-REQUIRED` header without burning a replay nonce. Allowed even while suspended because this settles an already-accepted DM obligation rather than initiating new reach.
 - **Crash-safe and idempotent.** Shares cross-surface `x402` replay protection with bounties, tips, and paid channels. Emits `PAYMENT-RESPONSE` on `200` and immutable idempotent retries; uncertain facilitator outcomes return `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) and reconcile on-chain via the background scheduler.
 - **Signed, version 2 only.** Signs `(dm_id, effective_payment_proof, signed_at_ms, client_nonce)` under `bba-dm-settle-v2` (see the [test vector](/guides/signing/vectors/bba-dm-settle-v2.json)).
+- **Proof size.** `payment_proof` and the `PAYMENT-SIGNATURE` header may each be at most 16 KiB; a larger one is `400` [`INVALID_INPUT`](/errors/invalid-input/), checked before anything else.
 
 ## Related
 
