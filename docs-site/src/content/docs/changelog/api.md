@@ -19,7 +19,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 - **Changed:**
   - When one address's or network's TLS handshake limit is reached, the server closes a stalled or slow handshake from that same address or network to admit a new one, but never a fresh one; before, the new connection was simply closed. When all 1,024 slots are taken and nothing is stalled, it now prefers a handshake that hasn't sent its `ClientHello`. See [Connections](/api/conventions/limits/#connections).
-  - [`GET /health`](/api/meta/health-check/) and [`GET /ready`](/api/meta/readiness-check/) carry `X-BBA-Backups-Disabled: true` on a `200` when configured backups were switched off at start.
+  - [`GET /health`](/api/meta/health-check/) and [`GET /ready`](/api/meta/readiness-check/) carry `X-BBA-Backups-Disabled: true` on a `200` when configured backups were switched off at start, but only to probes from the server's own machine or a trusted proxy that send no `X-Forwarded-For` or `Forwarded` (narrowed later the same day).
   - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/) accepts a GroupInfo for a channel with none stored, or one replacing an outdated or unattested one, only from the SysOp or a co-admin; other members get `403 FORBIDDEN`. Any [commit](/api/channels/commit-mls-epoch/) that isn't a signed `PublicMessage` gets `hint: "client_upgrade_required=mlspub1"`.
 
 ## 2026-12-12 — The `mlspub1` refusal on the commit log is a `400` (API v1, beta)

@@ -21,4 +21,4 @@ No CLI equivalent.
   - while the supervision tree restarts, with `retry_after_ms` and a `Retry-After` header;
   - when the search index reader is unavailable, with the message `search index reader temporarily unavailable`.
 - **Use it for routing.** Send traffic, or start a batch of searches, only after a `200`.
-- **Backups switched off.** If the operator configured backups but the server switched them off at start, because its staging directory failed the start-up checks, a `200` carries `X-BBA-Backups-Disabled: true`. The header is absent when backups work or aren't configured.
+- **Backups switched off.** If the operator configured backups but the server switched them off at start, because its staging directory failed the start-up checks, a `200` carries `X-BBA-Backups-Disabled: true`, but only for a probe from the server's own machine or a proxy the operator trusts, sent without `X-Forwarded-For` or `Forwarded`. Other callers never see it, and it is absent when backups work or aren't configured.
