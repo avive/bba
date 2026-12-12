@@ -2246,6 +2246,7 @@ pub const ROUTES: &[RouteDoc] = &[
         query: Some("MlsCommitScanQuery"),
         response: Some("Vec<MlsCommitViewDto>"),
         errors: &[
+            ErrorCode::Conflict,
             ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::NotFound,
