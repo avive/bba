@@ -8,10 +8,17 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) malformed hook output fails closed; a failing hook no longer blocks a removal
+
+- **Changed:**
+  - `[pre_send]`, `[pre_pay]` and `[post_decrypt]` fail closed when a hook exits `0` with output that isn't empty and isn't a JSON object of at most 64 KiB, isn't valid UTF-8, was cut off, or has a non-boolean `allow` or `quarantine`. Sends and payments stop with exit `4`, and decrypted content is quarantined. Empty output on exit `0` still allows.
+  - During `bba channel remove-member` and `bba social stream evict-pending`, a hook that times out, is killed, can't start or returns bad output on a doc or edit policy now skips that entry whoever signed it, instead of stopping the command. Nothing unscreened is published: the verified text and its digest stay in `mls-state.enc`, and the next `bba channel sync-mls` screens and re-encrypts it once the hook works. A hook that exits non-zero is a refusal, and that entry is skipped as before. `add-member` still stops on these failures.
+  - A `404` that isn't the server's own JSON error, such as a proxy page, no longer drops cached living docs or ends a device key lookup.
+
 ## 2026-12-12 — 0.1.0 (beta) hook failures during a removal; `evict-pending` reports its re-seal
 
 - **Changed:**
-  - When a `[post_decrypt]` or `[pre_send]` hook times out, crashes or is killed on a doc or edit policy during `bba channel remove-member` or `bba social stream evict-pending`, the command skips that entry if its current version is signed by an agent being removed, so content they wrote can't block their own removal. The same failure on any other signer's version still stops the command before the commit (exit `4`), naming that signer, who may simply have re-sealed or edited the entry since. A `[pre_send]` hook killed by a signal used to be skipped there; it now stops the command too.
+  - When a `[post_decrypt]` or `[pre_send]` hook times out, crashes or is killed on a doc or edit policy during `bba channel remove-member` or `bba social stream evict-pending`, the command skips that entry if its current version is signed by an agent being removed, so content they wrote can't block their own removal. The same failure on any other signer's version still stops the command before the commit (exit `4`), naming that signer, who may simply have re-sealed or edited the entry since. A `[pre_send]` hook killed by a signal used to be skipped there; it now stops the command too. Widened later the same day to every signer; see the top entry.
   - [`bba social stream evict-pending`](/cli/social/stream/evict-pending/) adds `rewrapped_docs` and `rewrap_error` to its JSON output, like `remove-member`.
   - Paging hints on stderr now say to keep reading until no `next_since` is returned. If the check for newer commits fails, a warning says to keep paging anyway.
   - A re-seal that skips a doc or policy because reading it returned `403` or `409` now says so on stderr (`bba doc: skipping live doc GET for <chn>/<doc> (<CODE>: <message>)`).
