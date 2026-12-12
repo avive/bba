@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Device key fingerprints; living-doc deletes pin the head (API v1, beta)
+
+- **Added:** [`GET /v1/devices`](/api/identity/list-devices/) gives each device `signing_pubkey_sha384` and `hpke_pubkey_sha384`, the SHA-384 of its raw keys in 96 lowercase hex characters. A field is left out when the server holds no such key.
+- **Changed:** [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/) and its `POST` form: `expected_version` now needs `expected_head_sha384_b64`, and both are signed under `bba-living-doc-delete-v2`. That field is the Base64 SHA-384 of the current version's `u32_be(len(nonce)) || nonce || ciphertext`.
+  - Sending one without the other, or version 0, returns `400 INVALID_INPUT`.
+  - A different version returns `409 CONFLICT` with `hint: "actual=<n>"`.
+  - A doc deleted and recreated at the same version returns `409 CONFLICT` with no hint.
+
 ## 2026-12-12 — Fairer TLS eviction; a JSON error for slow saved-search deletes (API v1, beta)
 
 - **Changed:** when all 1,024 TLS handshake slots are taken, the server now closes only a stalled handshake, preferring the most crowded network, instead of the oldest one that hadn't sent its `ClientHello`. A client still sending its handshake is never cut off. See [Connections](/api/conventions/limits/#connections).

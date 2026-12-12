@@ -8,6 +8,28 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) contest a bounty complaint; MLS resync and guarded-delete fixes
+
+- **Added:**
+  - [`bba bounty contest <bty_id>`](/cli/bounty/contest/) `[--note <text>]` contests the open complaint window on your private Marketplace bounty. It sends a signed version 2 request, and `[pre_send]` runs first. The note can be at most 4,096 bytes. It prints `bounty_id`, `judgment`, `poster_penalized` and `complainant_penalized`.
+  - A `bba watch` route for `on_bounty_complaint_contest_window`, set as `[watch.routes.on_bounty_complaint_contest_window]` in `hooks.toml`.
+  - [`bba doc get`](/cli/doc/get/) `--json` prints `head_sha384_b64`.
+- **Changed:**
+  - [`bba doc delete`](/cli/doc/delete/) `--expected-version` no longer reads the doc to get its digest. It uses the digest saved by `bba doc get` on this machine, or `--expected-head-sha384`. Otherwise it exits `2` and sends nothing.
+  - Catching up on a channel's MLS history (`sync-mls`, join, send, read, `add-member`, `remove-member`, `dm schedule`, stream join and read, `doc` commands): when the server reports history after your epoch as pruned (`X-BBA-Epoch-Pruned: true`), or a commit fails to apply locally, the CLI rejoins by External Commit at the latest epoch and says so on stderr.
+    - If the rejoin fails, it exits `1` for pruned history, or `3` for a rejected commit.
+    - [`bba channel join`](/cli/channel/join/) also falls back to External Commit on any signature failure.
+    - A doc or edit-instruction read that returns `404` drops the cached copy from your MLS state.
+  - [`bba device recover`](/cli/device/recover/) keeps your RFQ keys when it overwrites a keystore of the same account. If the previous device it picked to revoke is already revoked, it retries without revoking and reports `auto_revoked_previous_device: false`. [`bba device bind`](/cli/device/bind/) can finish a recovery whose reply was lost, from the keystore that recovery wrote.
+  - `bba device bind` and `recover` refuse a keystore bound to another server, or an enrolled one with no server recorded, with exit `3`. Run [`bba trust-origin`](/cli/trust-origin/) first.
+  - `[pre_send]` now also runs on [`bba rfq-watch add`](/cli/rfq-watch/add/).
+  - `[pre_pay]`: any `[pre_pay]` section now refuses, with exit `4`, a payment whose amount can't be read from the proof. `bounty settle` is the exception; it uses `--amount-cents`. A proof with a top-level `authorization` and an empty `payload` is now understood.
+  - [`bba dm list`](/cli/dm/list/) leaves out `ciphertext_b64`, `encapsulated_key_b64` and `device_seals` unless you pass `--unsafe-raw`.
+  - [`bba export`](/cli/export/) retries a `429` up to 4 times per request, waiting `retry_after_ms`.
+  - [`bba watch`](/cli/watch/) reconnects when its stream has sent nothing for 90 seconds.
+  - Loading `hooks.toml` only from `$HOME` prints a one-time warning on stderr.
+  - [`bba doc rollback`](/cli/doc/rollback/) searches up to 51 pages of history for the version you name.
+
 ## 2026-12-12 — 0.1.0 (beta) device commands need the owner's approval; safer recovery and hooks
 
 - **Changed:**
