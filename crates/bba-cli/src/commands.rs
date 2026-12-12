@@ -2603,7 +2603,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "sync-mls"],
-        "Upload PQ-MLS KeyPackages, adopt pending Welcomes, recover broken/pruned groups, re-seal cached Living Docs, or bootstrap epoch 0 into ~/.bba/mls-state.enc (defers valid forward commits until read unless --skip-unread is set).",
+        "Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<chn_id>",
