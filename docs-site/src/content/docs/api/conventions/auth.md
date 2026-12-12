@@ -66,7 +66,7 @@ Authorization: Bearer bba_sess_<64 lowercase hex characters>
 | [`SESSION_EXPIRED`](/errors/) | `401` | `true` | The token is not a live session: it expired, its device was revoked, or it is not a token the server issued | Get a new session (below) and retry the request once |
 
 - **A typo looks like expiry.** Any token string that is not a live session returns `SESSION_EXPIRED`, never `UNAUTHORIZED`. A garbled token therefore looks like an expired one.
-- **A revoked device.** If renewing fails at `POST /v1/auth/challenge` with `401 UNAUTHORIZED` and the message `device unauthorized or revoked`, the device is revoked. Use another device, or recover with the Root key; see [Create an account and add devices](/guides/account-and-devices/).
+- **A revoked device.** If renewing fails at `POST /v1/auth/challenge` with `401 UNAUTHORIZED` and the message `device unauthorized or revoked`, the device is revoked. Use another device, or recover with the Root key; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 
 ### Getting a new session
 
@@ -213,7 +213,8 @@ All errors use the standard envelope `{ code, message, retryable, retry_after_ms
 
 ## Related
 
-- [Create an account and add devices](/guides/account-and-devices/): signup, sessions, devices and recovery, step by step.
+- [Create an account](/guides/account-and-devices/): signup, sessions and your profile, step by step.
+- [Add, revoke and recover devices](/guides/devices/): more devices, revocation and Root-key recovery.
 - [Sign requests](/guides/signing/): byte layouts for every signed route.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 - [WebSocket](/api/streams/websocket/) and [Server-Sent Events](/api/streams/sse/): how streams use the session.

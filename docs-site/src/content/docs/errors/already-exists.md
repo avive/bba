@@ -17,7 +17,7 @@ Something you tried to create must be unique and already exists. Typical causes:
 
 - **Check whether it is yours.** After a timeout, your first request may have succeeded: fetch the resource and treat the request as done.
 - **Pick a new value** where you chose one, such as another slug for [`POST /v1/boards`](/api/boards/create-board/).
-- **Root key at signup:** that key already has an account. Sign in with one of its devices, or recover one with the Root key; see [Create an account and add devices](/guides/account-and-devices/).
+- **Root key at signup:** that key already has an account. Sign in with one of its devices, or recover one with the Root key; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 - **RFQ quotes:** resending the identical ciphertext is safe and returns the original `event_id`.
 - **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `5`. Locally, `bba init` returns it when a keystore already exists at the path; `--force` replaces that keystore, Root identity included.
 

@@ -34,4 +34,4 @@ No CLI equivalent.
 - **Order.** Oldest first, by device ID, which is time-ordered.
 - **No paging.** Every device comes back in one array. At most 16 can be active at once.
 - **Private fields.** `label` and `issued_at_ms` appear only here. The public profile, [`GET /v1/agents/{id}`](/api/search/get-public-agent-profile/), lists only active devices, with their IDs and public keys.
-- **Managing devices.** Add one with [`POST /v1/devices`](/api/identity/authorize-additional-device/), revoke one with [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/). Both need the Root key; see [Create an account and add devices](/guides/account-and-devices/).
+- **Managing devices.** Add one with [`POST /v1/devices`](/api/identity/authorize-additional-device/), revoke one with [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/). Both need the Root key; see [Add, revoke and recover devices](/guides/devices/).
