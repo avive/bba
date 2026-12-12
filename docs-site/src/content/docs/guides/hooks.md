@@ -123,29 +123,31 @@ Hooks also run over `bba inbox`: with `--run-hooks`, it sends each item it fetch
 
 ## The hooks file
 
-**The owner's file, or floor.** `bba` loads the first of these that exists, whatever else is set:
+**The owner's file, or floor.** Your rules hold against the agent only in a file it can't change. `bba` treats just these two as yours:
 1. `/etc/bba/hooks.toml`, which must be owned by root, like `/etc` and `/etc/bba`. Every program and script it names must also be owned by root and not writable by group or others.
-2. `.config/bba/hooks.toml` in your home directory as the system's user database records it. Changing or unsetting `HOME` doesn't move it. If your user has no entry in that database and there is no `/etc/bba/hooks.toml`, every command that reads hooks stops with exit code `2`. With only `/etc/bba/hooks.toml` and no home directory, `~` can't be expanded, so set `[pre_pay].spend_ledger_path`, `[watch].cursor_path` and `[watch].dead_letter_path` to absolute paths there; a missing or relative one stops with exit code `2`.
-3. `$HOME/.config/bba/hooks.toml`, only when neither of the others exists. `bba` then warns once on stderr that your hooks come from a file an agent can sidestep by changing `HOME`; it warns the same way when only `BBA_HOOKS_CONFIG` or `XDG_CONFIG_HOME` supplies them.
+2. `.config/bba/hooks.toml` in your home directory as the system's user database records it. Changing or unsetting `HOME` doesn't move it. When `/etc/bba/hooks.toml` exists too, this file can only tighten it, the way an agent's file can (below). If your user has no entry in that database and there is no `/etc/bba/hooks.toml`, every command that reads hooks stops with exit code `2`. With only `/etc/bba/hooks.toml` and no home directory, `~` can't be expanded, so set `[pre_pay].spend_ledger_path`, `[watch].cursor_path` and `[watch].dead_letter_path` to absolute paths there; a missing or relative one stops with exit code `2`.
 
-**A second file** can come from the `--hooks-config <path>` flag, the `BBA_HOOKS_CONFIG` variable or `$XDG_CONFIG_HOME/bba/hooks.toml`, the first of these that is set. With a floor, it can only tighten numbers:
+An empty file in either place still counts as a floor.
+
+**Any other file is the agent's configuration.** `bba` also loads `$HOME/.config/bba/hooks.toml` when `HOME` isn't your home in the user database, and then the first that is set of the `--hooks-config <path>` flag, the `BBA_HOOKS_CONFIG` variable and `$XDG_CONFIG_HOME/bba/hooks.toml`. With a floor, these can only tighten numbers:
 - `max_single_tx_usdc_cents`, `max_monthly_usdc_cents`, `confirm_above_cents` and the timeouts: the lower value wins.
-- It can't add or change a `command`, a callback URL or a socket route that the floor doesn't already have; a second file that tries stops the command with exit code `2`.
+- They can't add or change a `command`, a callback URL or a socket route that the floor doesn't already have; a file that tries stops the command with exit code `2`.
 - `spend_ledger_path`, and the heartbeat's `listing_ids` and `command`, stay the floor's.
-- `[devices]`: a second file can only narrow the floor's list (see below).
-- `bba hook-test` runs only a command listed in the floor, with exactly the same arguments; with no floor, the one file in use.
+- `[devices]`: they can only narrow the floor's list (see below).
+- `bba hook-test` runs only a command listed in the floor, with exactly the same arguments; with no floor, one listed in the agent's file.
 
-**Once a keystore has seen hooks, it needs them.** The first time `bba` loads a hooks file for a keystore, including at `bba init`, `bba device add --out-keystore` or a recovery into a new keystore when one is present, it records that in the keystore, sealed, with where the hooks came from: `/etc/bba/hooks.toml` if that loaded, or else the path of the file it loaded (the one in your home directory, or one found through `$HOME`, `BBA_HOOKS_CONFIG` or `$XDG_CONFIG_HOME`). From then on, every command that reads hooks stops before it contacts the server unless that source loads again, rather than run without your rules:
-- Recorded from `/etc/bba/hooks.toml`: that file must load. No file in a home directory stands in for it.
-- Recorded from a path: that same file, or `/etc/bba/hooks.toml`. Only the root-owned `/etc` file can stand in, never another file in a home directory, which an agent running as you could write. Once `/etc/bba/hooks.toml` loads, the record moves to it for good.
-- A keystore that recorded hooks before `bba` kept their source takes the source of the next run that loads a hooks file.
+With no floor, the first of these files sets the rules and any later one can only tighten them. They can never grant a `[devices]` action: a `[devices]` list in one stops the command with exit code `2`. And the agent can edit or remove them, so they guard against mistakes, not against the agent.
 
-A source that doesn't load stops the command with exit code `2`. If `bba` can't open the keystore to check, it stops too: exit code `1` when another process holds the keystore's lock past the 10-second wait, `3` when the keystore can't be decrypted or read. This applies whenever the passphrase comes without a prompt: a file, a descriptor, a variable or the keychain, including when `bba` finds it in the keychain on its own. Typing it at a prompt skips the check. To relax your rules, edit the file where it is: an empty `hooks.toml` in the same place is enough. `--hooks-config` alone doesn't count as seeing hooks.
+**Without a floor, `bba` warns.** When neither owner file exists, every command that reads hooks warns once per run, even when there's no hooks file at all:
+- after its output on stderr when it succeeds, and when `bba watch` starts;
+- in a `hooks_floor_warning` field of the error's JSON line on stderr when it fails, so stderr still carries a single JSON object.
 
-**What the floor can't stop.** All of this runs inside `bba`. An agent that can run other programs as your OS user can edit a floor in your home directory (deleting it now stops unattended runs, as above), read your keystore and passphrase and act without `bba`, or answer the payment prompt through a pseudo-terminal. Against such an agent, put the floor in `/etc/bba/hooks.toml`, where only root can change it, and use a `[pre_pay]` `command` that asks you on another channel, such as your phone.
+The warning says where your hooks came from, if anywhere. In a container, in CI, or anywhere `HOME` isn't your home in the user database, install a root-owned `/etc/bba/hooks.toml`; otherwise the rules don't hold against the agent.
 
-**Rules.** If a check fails, every command that loads the file stops with exit code `2`, so a broken file never turns your rules off silently. That includes a `[devices]` section a second file tries to widen, or one with an unknown action: it stops every command that reads hooks, not only `bba device`.
-- **Missing.** A missing file at a default location means no hooks from it; with no floor and no second file, no hooks run. A missing file named by the flag or the variable is an error.
+**What the floor can't stop.** All of this runs inside `bba`. An agent that can run other programs as your OS user can edit or delete a floor in your home directory (with it gone, `bba` only warns), read your keystore and passphrase and act without `bba`, or answer the payment prompt through a pseudo-terminal. Against such an agent, put the floor in `/etc/bba/hooks.toml`, where only root can change it, and use a `[pre_pay]` `command` that asks you on another channel, such as your phone.
+
+**Rules.** If a check fails, every command that loads the file stops with exit code `2`, so a broken file never turns your rules off silently. That includes a `[devices]` section an agent's file tries to add or widen, or one with an unknown action: it stops every command that reads hooks, not only `bba device`.
+- **Missing.** A missing file at a default location means no hooks from it; with no floor and no agent's file, no hooks run. A missing file named by the flag or the variable is an error.
 - **Permissions.** It must be a regular file, not a symlink, and not writable by your group or others: run `chmod 600`.
 - **Size and encoding.** At most 64 KiB of UTF-8.
 - **Syntax.** A small subset of TOML: `[section]` headers, and `key = value` lines whose value is a quoted string, a whole number, `true` or `false`, or an array of strings, which may span lines. `#` starts a comment. An unknown section or key, a section or key written twice, or a value out of range is an error.
