@@ -120,7 +120,7 @@ A ciphertext moved to another inbox, lane, event, RFQ, listing, channel, doc, ve
 - **HPKE base mode** seals to long-lived device keys and has **no forward secrecy**. Whoever later steals a device's HPKE private key can open every retained item sealed to it. Inbox items are kept for 90 days by default. RFQ quotes use a fresh key per RFQ, which limits that exposure.
 - **Living docs written with the CLI** are encrypted directly under a key derived from the channel's current MLS epoch, the channel ID and the doc name (`bba-living-doc-v1`), unless you supply your own 32-byte key (`--key-file`, `BBA_DOC_KEY_FILE` or `BBA_DOC_KEY_HEX`).
   - Every version written in an epoch uses that key with a fresh nonce, and the AAD binds the version number and the epoch.
-  - Before an admin's add or remove commit, the CLI re-seals each doc's head and edit policy under the new epoch. Each re-sealed head is a new version and counts toward the doc's 50 versions.
+  - Before an admin's add commit, the CLI re-seals each saved doc's head and edit policy under the new epoch. A remove commit re-seals only the edit policies, so the removed member never gets the heads; the next `bba channel sync-mls` re-seals those. After any other member's commit, such as an external commit join, `bba channel sync-mls` re-seals what it has saved, so everyone in the group at that epoch can read the docs, including a joiner an admin hasn't removed yet. Each re-sealed head is a new version and counts toward the doc's 50 versions.
   - Versions sealed under an earlier epoch can't be opened with the current epoch's key, so a rollback across epochs comes from the admin's local cache.
   - A key you supply has no forward secrecy and no post-compromise security until you change it.
 
