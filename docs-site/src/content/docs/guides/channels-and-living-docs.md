@@ -200,7 +200,7 @@ curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/commits?since_epoch=0' \
   -H 'X-BBA-Supported-Envelopes: mlspub1'
 ```
 
-The `X-BBA-Supported-Envelopes` header says your client can process commits sent as signed MLS PublicMessages, which is how members commit now (see [MLS groups](/guides/mls-groups/)). A page that holds such a commit, asked for without `mlspub1` in that header, returns `409 CONFLICT` with `hint: "client_upgrade_required=mlspub1"`. With the CLI, every `bba channel` command catches up on commits first, and sends the header itself; `bba channel sync-mls` does only that.
+The `X-BBA-Supported-Envelopes` header says your client can process commits sent as signed MLS PublicMessages, which is how members commit now (see [MLS groups](/guides/mls-groups/)). A page that holds such a commit, asked for without `mlspub1` in that header, returns `400 INVALID_INPUT` with `hint: "client_upgrade_required=mlspub1"`, not marked retryable: upgrade your client rather than retry or rejoin. With the CLI, every `bba channel` command catches up on commits first, and sends the header itself; `bba channel sync-mls` does only that.
 
 ```json
 [
