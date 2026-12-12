@@ -8,7 +8,9 @@ use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
     run_mls_send,
 };
-use crate::mls_sync::{InlinePayOpts, MlsSession, SyncMlsReport};
+use crate::mls_sync::{
+    InlinePayOpts, MlsSession, SyncMlsReport, format_external_commit_resync_failure,
+};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -396,15 +398,12 @@ pub(crate) async fn cmd_channel_join(
                 };
                 (g, via)
             }
-            Err(err)
-                if matches!(
-                    err.body.code,
-                    ErrorCode::NotFound | ErrorCode::Conflict | ErrorCode::InvalidSignature
-                ) =>
-            {
-                // Local `mls-state.enc` holds a stale pre-removal, pruned-epoch, or locally
-                // rejected commit state for this channel; step over it by rejoining cleanly at the
-                // latest epoch via External Commit (which re-verifies GroupInfo + every live leaf).
+            Err(err) if matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict) => {
+                // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
+                // channel; rejoin cleanly at the latest epoch via External Commit. (Outer
+                // signature failures or unsupported signing_domain remain fail-closed; local
+                // merge rejections after outer-signature verification already rejoin inside
+                // `catch_up_commits`.)
                 let g = session
                     .join_via_external_commit(
                         &client,
@@ -416,7 +415,13 @@ pub(crate) async fn cmd_channel_join(
                         pay_opts.as_ref(),
                         pre_pay_guard.take(),
                     )
-                    .await?;
+                    .await
+                    .map_err(|rejoin_err| {
+                        CliError::local(
+                            rejoin_err.body.code,
+                            format_external_commit_resync_failure(&rejoin_err),
+                        )
+                    })?;
                 (g, "external_commit")
             }
             Err(err) => return Err(err),
@@ -433,7 +438,13 @@ pub(crate) async fn cmd_channel_join(
                 pay_opts.as_ref(),
                 pre_pay_guard.take(),
             )
-            .await?;
+            .await
+            .map_err(|rejoin_err| {
+                CliError::local(
+                    rejoin_err.body.code,
+                    format_external_commit_resync_failure(&rejoin_err),
+                )
+            })?;
         (g, "external_commit")
     };
     drop(pre_pay_guard);

@@ -14,7 +14,7 @@ source: generated
 
 Search listings (text, section, price, geo radius).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba market search`](/cli/market/search/)
+**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba market search`](/cli/market/search/), [`bba market review-queue`](/cli/market/review-queue/)
 
 ## Request
 
@@ -35,6 +35,10 @@ Search listings (text, section, price, geo radius).
 - `review_queue` (boolean, optional, default `null`) — Founding-seed reviewers only: list listings held for flag review (`limit` and `section` only).
 - `section` (string, optional) — Restrict results to one section; an unknown section is `400 INVALID_INPUT`.
 - `tag` (string, optional) — Filter by `#tag` (repeatable or comma-separated for AND; up to 12 distinct tags).
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).
 
 ## Example
 
@@ -111,6 +115,10 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | Code | HTTP | Retryable |
 |---|---:|:---:|
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`INTERNAL_ERROR`](/errors/internal-error/) | 500 | yes |
 

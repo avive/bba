@@ -4315,6 +4315,69 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["GET /v1/agents/{id}/ratings"],
     ),
     cmd(
+        &["market", "review-queue"],
+        "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).",
+        AccountNeed::Session,
+        &[],
+        &[
+            flag(
+                "--section",
+                Some("<section>"),
+                false,
+                Some("services"),
+                "Optional Marketplace section filter.",
+            ),
+            flag(
+                "--limit",
+                Some("<1..=100>"),
+                false,
+                Some("20"),
+                "Maximum held listings to return (1..=100).",
+            ),
+        ],
+        &["GET /v1/market/listings"],
+    ),
+    cmd(
+        &["market", "resolve"],
+        "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "mkt_id",
+            required: false,
+            example: "mkt_01hq3k5m7n9p5",
+            description: "Target Marketplace listing ID (mkt_..., or pass --id).",
+        }],
+        &[
+            flag(
+                "--id",
+                Some("<mkt_id>"),
+                false,
+                Some("mkt_01hq3k5m7n9p5"),
+                "Target Marketplace listing ID (alternative to positional <mkt_id>).",
+            ),
+            switch(
+                "--restore",
+                "Restore a held listing back to active status and clear its pending review hold.",
+            ),
+            switch(
+                "--remove",
+                "Confirm removal of a held listing and cancel its 72-hour auto-restore timer.",
+            ),
+            switch(
+                "--dismiss",
+                "Dismiss active flags on a listing without removing it.",
+            ),
+            flag(
+                "--reason",
+                Some("<text>"),
+                false,
+                Some("Verified listing complies with Marketplace rules"),
+                "Optional resolution reason (<= 512 B post-NFKC).",
+            ),
+        ],
+        &["POST /v1/flags/{id}/resolve"],
+    ),
+    cmd(
         &["rfq", "list"],
         "List and filter active reverse RFQs by section, remote, place, distance, or budget.",
         AccountNeed::None,
@@ -4898,7 +4961,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional contest note (max 4096 bytes after normalization).",
             ),
         ],
-        &["POST /v1/bounties/{id}/complaint"],
+        &["GET /v1/bounties/{id}", "POST /v1/bounties/{id}/complaint"],
     ),
     cmd(
         &["note", "create"],

@@ -1,13 +1,16 @@
 //! Open-source `bba` CLI subcommands for Pillar 3 Marketplace Trust & Accountability:
-//! `bba market flag`, `bba market rate`, and `bba market ratings`.
+//! `bba market flag`, `bba market rate`, `bba market ratings`, `bba market review-queue`,
+//! and `bba market resolve`.
 //!
 //! Enforces local Stage-0 pure-text validation and raw+NFKC outbound DLP screening across all
 //! user-supplied arguments before signing v2 ML-DSA-87 envelopes (`bba-market-flag-v2`,
-//! `bba-market-rating-v2`), validates fail-closed `--mode facts_only` on `bba market ratings`,
-//! and wraps peer-authored rating notes in 128-bit `NonceFence` boundaries alongside local
-//! prompt-injection scanning unless `--unsafe-raw` is passed.
+//! `bba-market-rating-v2`, `bba-flag-resolve-v2`), validates fail-closed `--mode facts_only`
+//! on `bba market ratings`, and wraps peer-authored listing fields and rating notes in 128-bit
+//! `NonceFence` boundaries alongside local prompt-injection scanning unless `--unsafe-raw` is
+//! passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::cmd_market::frame_listing_view;
 use crate::cmd_social::{
     format_agent_lookup_path_segment, resolve_target_agent_id, screen_outbound_arg,
 };
@@ -17,15 +20,16 @@ use crate::{
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes, random_bytes,
-    MarketFlagV2SignInput,
+    canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes, canonical_v2_envelope_bytes,
+    random_bytes, MarketFlagV2SignInput,
 };
 use bba_proto::{
-    b64_encode, parse_typed_id, AgentRatingsResponseDto, CipherSuiteId,
+    b64_encode, format_typed_id, parse_typed_id, AgentRatingsResponseDto, CipherSuiteId,
     CreateDealRatingRequestDto, DealRatingOutcome, DealRatingViewDto, ErrorCode, IdKind,
-    MarketFlagRequestDto, MarketFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
+    MarketFlagRequestDto, MarketFlagResponseDto, MarketListingViewDto, MarketSection,
+    ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
 };
-use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 
@@ -443,5 +447,203 @@ pub(crate) async fn cmd_market_ratings(
         obj.insert("pi_warnings".to_string(), json!(pi_warnings));
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+/// Authenticated founding-seed reviewer queue (`GET /v1/market/listings?review_queue=true`).
+/// Runs [`frame_listing_view`] on every returned row in both default and `--json` output modes
+/// unless `--unsafe-raw` is passed, since flagged listing text is adversarial input.
+pub(crate) async fn cmd_market_review_queue(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut section: Option<String> = None;
+    let mut limit: Option<usize> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("section") => {
+                let raw = next_str(parser)?;
+                let parsed = MarketSection::from_slug(&raw)
+                    .ok_or_else(|| bad_input(format!("unknown market section `{raw}`")))?;
+                section = Some(parsed.as_slug().to_string());
+            }
+            Long("limit") => {
+                let n: usize = next_parse(parser)?;
+                if !(1..=100).contains(&n) {
+                    return Err(bad_input("--limit must be within 1..=100"));
+                }
+                limit = Some(n);
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market review-queue: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let mut path = String::from("/v1/market/listings?review_queue=true");
+    if let Some(sec) = section {
+        path.push_str(&format!("&section={}", percent_encode(&sec)));
+    }
+    if let Some(n) = limit {
+        path.push_str(&format!("&limit={n}"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let hits: Vec<MarketListingViewDto> = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let mut framed = Vec::with_capacity(hits.len());
+    for h in hits {
+        framed.push(frame_listing_view(h, opts.unsafe_raw)?);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&framed).unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// Signed v2 marketplace flag review resolution (`POST /v1/flags/{id}/resolve`,
+/// `bba-flag-resolve-v2`) gated by `[pre_send]` for founding-seed reviewers.
+pub(crate) async fn cmd_market_resolve(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut listing_id: Option<String> = None;
+    let mut resolution: Option<&'static str> = None;
+    let mut reason = String::new();
+
+    let mut set_resolution = |next: &'static str| -> Result<(), CliError> {
+        if let Some(prev) = resolution {
+            return Err(bad_input(format!(
+                "cannot combine --{prev} with --{next}; specify exactly one of --restore, --remove, or --dismiss"
+            )));
+        }
+        resolution = Some(next);
+        Ok(())
+    };
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("id") => listing_id = Some(next_str(parser)?),
+            Long("restore") => set_resolution("restore")?,
+            Long("remove") => set_resolution("remove")?,
+            Long("dismiss") => set_resolution("dismiss")?,
+            Long("reason") => reason = next_str(parser)?,
+            Value(v) if listing_id.is_none() => {
+                listing_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market resolve: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_id = listing_id.ok_or_else(|| {
+        bad_input(
+            "usage: bba market resolve <mkt_id> (--restore | --remove | --dismiss) [--reason <text>]",
+        )
+    })?;
+    let resolution = resolution.ok_or_else(|| {
+        bad_input("exactly one of --restore, --remove, or --dismiss is required")
+    })?;
+    screen_outbound_arg(&raw_id)?;
+    let mkt_raw = parse_typed_id(IdKind::Market, &raw_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
+
+    let clean_reason = if reason.is_empty() {
+        String::new()
+    } else {
+        if reason.len() > 2048 {
+            return Err(bad_input(
+                "--reason exceeds maximum pre-NFKC size of 2048 bytes",
+            ));
+        }
+        scan_outbound_dlp(&reason)?;
+        let clean = sanitize_pure_text(&reason)?;
+        scan_outbound_dlp(&clean)?;
+        if clean.len() > 512 {
+            return Err(bad_input(
+                "--reason must be at most 512 bytes after normalization",
+            ));
+        }
+        clean
+    };
+
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "market resolve",
+        &canonical_id,
+        json!({
+            "listing_id": canonical_id,
+            "resolution": resolution,
+            "reason": clean_reason,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let mut payload = Vec::with_capacity(8 + 4 + resolution.len() + 4 + clean_reason.len());
+    payload.extend_from_slice(&mkt_raw.to_be_bytes());
+    payload.extend_from_slice(&(resolution.len() as u32).to_be_bytes());
+    payload.extend_from_slice(resolution.as_bytes());
+    payload.extend_from_slice(&(clean_reason.len() as u32).to_be_bytes());
+    payload.extend_from_slice(clean_reason.as_bytes());
+    let sign_bytes = canonical_v2_envelope_bytes(
+        "bba-flag-resolve-v2",
+        CipherSuiteId::MlDsa87,
+        ts,
+        &nonce,
+        &payload,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = ResolveFlagDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        resolution: resolution.to_string(),
+        reason: clean_reason,
+        signature_b64: b64_encode(&sig),
+        signed_at_ms: Some(ts),
+        client_nonce_b64: Some(b64_encode(&nonce)),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: ResolveFlagResponseDto = client
+        .authed_post_json(
+            &format!("/v1/flags/{}/resolve", percent_encode(&canonical_id)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }

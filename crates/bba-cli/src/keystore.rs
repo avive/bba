@@ -161,6 +161,11 @@ pub struct LocalKeystoreState {
     /// (or temporary `pending:<pubkey-fp>` key before `POST /v1/rfqs` returns its assigned ID).
     #[serde(default)]
     rfq_ephemeral_keys: BTreeMap<String, EphemeralRfqKey>,
+    /// Sealed latch recording that an ambient or owner-floor `hooks.toml` was active with this
+    /// keystore so later runs fail closed (exit 2) if `HOME`/`XDG_CONFIG_HOME`/`BBA_HOOKS_CONFIG`
+    /// is changed to skip all hooks.
+    #[serde(default)]
+    hooks_floor_observed: bool,
 }
 
 impl Drop for LocalKeystoreState {
@@ -188,6 +193,7 @@ impl std::fmt::Debug for LocalKeystoreState {
             .field("session_origin", &self.session_origin)
             .field("trusted_origin", &self.trusted_origin)
             .field("rfq_ephemeral_key_count", &self.rfq_ephemeral_keys.len())
+            .field("hooks_floor_observed", &self.hooks_floor_observed)
             .finish()
     }
 }
@@ -235,6 +241,25 @@ impl LocalKeystoreState {
             session_origin: None,
             trusted_origin: None,
             rfq_ephemeral_keys: BTreeMap::new(),
+            hooks_floor_observed: false,
+        }
+    }
+
+    /// Return `true` when an ambient or owner-floor `hooks.toml` was previously loaded with this
+    /// keystore so later runs fail closed if no hooks config loads at all.
+    #[must_use]
+    pub const fn hooks_floor_observed(&self) -> bool {
+        self.hooks_floor_observed
+    }
+
+    /// Seal the `hooks_floor_observed` latch on this keystore, returning `true` when it
+    /// transitioned from `false` to `true`.
+    pub fn mark_hooks_floor_observed(&mut self) -> bool {
+        if self.hooks_floor_observed {
+            false
+        } else {
+            self.hooks_floor_observed = true;
+            true
         }
     }
 

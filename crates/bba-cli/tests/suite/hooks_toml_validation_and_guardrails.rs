@@ -2368,6 +2368,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     Ok(())
 }
 
+#[cfg(feature = "test-doubles")]
 #[test]
 fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2381,7 +2382,8 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     fs::create_dir_all(passwd_home.join(".config").join("bba"))?;
     fs::create_dir_all(spoof_home.join(".config").join("bba"))?;
 
-    // 1. OS passwd-home lookup failure MUST fail closed (exit 2), NEVER falling back to `$HOME`.
+    // 1. OS passwd-home lookup failure with NO Layer 1 system floor MUST fail closed (exit 2)
+    //    and name the container remedy (`/etc/bba/hooks.toml`), NEVER falling back to `$HOME`.
     let spoof_hooks = spoof_home.join(".config").join("bba").join("hooks.toml");
     write_mode(
         &spoof_hooks,
@@ -2397,29 +2399,53 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
             env_home: Some(Some(spoof_home.clone())),
         },
     )
-    .expect_err("passwd lookup failure must fail closed");
+    .expect_err("passwd lookup failure without Layer 1 must fail closed");
     assert_eq!(err_passwd.exit_code(), 2);
+    assert!(
+        err_passwd.body.message.contains("/etc/bba/hooks.toml"),
+        "passwd failure error must name /etc/bba/hooks.toml remedy: {}",
+        err_passwd.body.message
+    );
 
-    // 2. Root-owned path check (Unix): accepts `/bin/sh` & `/usr/bin/true`, rejects user-owned
-    //    files and symlinks to user-owned files.
-    #[cfg(unix)]
-    {
-        use bba_cli::hooks_path_guard::validate_root_owned_path;
-        validate_root_owned_path(Path::new("/bin/sh"), "executable")?;
-        let user_script = dir.join("user-hook.sh");
-        write_mode(&user_script, b"#!/bin/sh\nexit 0\n", 0o700)?;
-        let err_user = validate_root_owned_path(&user_script, "script")
-            .expect_err("user-owned script must be rejected under root-owned check");
-        assert_eq!(err_user.exit_code(), 2);
+    // 1b. When Layer 1 system floor IS present (e.g. Linux container UID with no passwd row),
+    //     loading MUST continue cleanly with the system floor while refusing `~` paths inside it.
+    let container_sys_floor = dir.join("container-sys-hooks.toml");
+    write_mode(
+        &container_sys_floor,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n\n[devices]\nallow = [\"add\"]\n",
+        0o600,
+    )?;
+    let loaded_container = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_sys_floor.clone()),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )?
+    .expect("Layer 1 system floor must succeed even when OS passwd lookup fails");
+    assert!(loaded_container.allows_device_action(DeviceLifecycleAction::Add));
 
-        let user_link = dir.join("link-to-user.sh");
-        std::os::unix::fs::symlink(&user_script, &user_link)?;
-        let err_link = validate_root_owned_path(&user_link, "script")
-            .expect_err("user-owned symlink must be rejected under root-owned check");
-        assert_eq!(err_link.exit_code(), 2);
-    }
+    let container_tilde_floor = dir.join("container-tilde-hooks.toml");
+    write_mode(
+        &container_tilde_floor,
+        b"[pre_pay]\nmax_single_tx_usdc_cents = 500\nspend_ledger_path = \"~/.bba/spend.json\"\n",
+        0o600,
+    )?;
+    let err_tilde = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_tilde_floor),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )
+    .expect_err("system floor using ~ when passwd lookup failed must exit 2");
+    assert_eq!(err_tilde.exit_code(), 2);
 
-    // 3. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
+    // 2. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
     //    no Layer 1 / Layer 2 floor file exists!
     let base_paths = FloorPaths {
         system_floor: None,
@@ -2443,7 +2469,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         .expect_err("--hooks-config override must never grant [devices].allow");
     assert_eq!(err_override_devices.exit_code(), 2);
 
-    // 4. Trusted passwd-home floor grants exact subset; overrides can narrow but NEVER widen.
+    // 3. Trusted passwd-home floor grants exact subset; overrides can narrow but NEVER widen.
     let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
     write_mode(
         &passwd_hooks,
@@ -2467,7 +2493,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         .expect_err("override widening [devices].allow with recover must exit 2");
     assert_eq!(err_widen.exit_code(), 2);
 
-    // 5. Layer 1 system floor without `[devices]` blocks Layer 2 passwd-home from granting `[devices]`.
+    // 4. Layer 1 system floor without `[devices]` blocks Layer 2 passwd-home from granting `[devices]`.
     let sys_floor = dir.join("sys-hooks.toml");
     write_mode(
         &sys_floor,
@@ -2486,7 +2512,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     .expect_err("Layer 2 must not grant [devices] when Layer 1 system floor omits it");
     assert_eq!(err_sys_widen.exit_code(), 2);
 
-    // 6. Heartbeat strict override pins empty `listing_ids` and refuses adding listing IDs.
+    // 5. Heartbeat strict override pins empty `listing_ids` and refuses adding listing IDs.
     let hb_override = dir.join("hb-override.toml");
     write_mode(
         &hb_override,
@@ -2497,7 +2523,6 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         .expect_err("override adding heartbeat listing_ids when floor has empty list must exit 2");
     assert_eq!(err_hb_add.exit_code(), 2);
 
-    // Also when floor has NO `[on_availability_heartbeat]` section at all!
     write_mode(
         &passwd_hooks,
         b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
@@ -2507,31 +2532,83 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         .expect_err("override adding heartbeat listing_ids when floor has no heartbeat section must exit 2");
     assert_eq!(err_hb_new.exit_code(), 2);
 
-    // 7. `on_bounty_complaint_contest_window` is a first-class watch route accepted in
-    //    `hooks.toml` and resolved from server-sealed `inbox_alert` JSON payloads.
+    // 6. Bounty contest and marketplace flag review routes parse cleanly in `hooks.toml`.
     write_mode(
         &passwd_hooks,
-        b"[watch.routes.on_bounty_complaint_contest_window]\ncommand = [\"/usr/bin/true\"]\n",
+        b"[watch.routes.on_bounty_complaint_contest_window]\ncommand = [\"/usr/bin/true\"]\n\n\
+          [watch.routes.on_market_flag_review_needed]\ncommand = [\"/usr/bin/true\"]\n\n\
+          [watch.routes.on_market_listing_held]\ncommand = [\"/usr/bin/true\"]\n\n\
+          [watch.routes.on_market_listing_restored]\ncommand = [\"/usr/bin/true\"]\n",
         0o600,
     )?;
-    let loaded_contest_route = load_hooks_config_with_paths(None, &base_paths)?
-        .expect("bounty complaint contest route must load cleanly");
-    assert!(
-        loaded_contest_route
-            .watch
-            .routes
-            .contains_key("on_bounty_complaint_contest_window")
-    );
-    assert_eq!(
-        bba_cli::resolve_watch_route_name(
-            "alerts",
-            Some(r#"{"event":"on_bounty_complaint_contest_window","bounty_id":"bty_0000000000001"}"#),
-            Some("inbox_alert"),
-        ),
-        "on_bounty_complaint_contest_window"
-    );
+    let loaded_routes = load_hooks_config_with_paths(None, &base_paths)?
+        .expect("bounty contest and marketplace review routes must load cleanly");
+    for route in [
+        "on_bounty_complaint_contest_window",
+        "on_market_flag_review_needed",
+        "on_market_listing_held",
+        "on_market_listing_restored",
+    ] {
+        assert!(
+            loaded_routes.watch.routes.contains_key(route),
+            "expected watch route {route} to parse"
+        );
+    }
 
-    // 8. `resolve_authoritative_payment_details` falls back to top-level `authorization` even
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("watch-routes-latch")?;
+    let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
+
+    // 1. Root-owned path check (Unix): accepts `/bin/sh`, rejects user-owned scripts & symlinks.
+    #[cfg(unix)]
+    {
+        use bba_cli::hooks_path_guard::validate_root_owned_path;
+        validate_root_owned_path(Path::new("/bin/sh"), "executable")?;
+        let user_script = dir.join("user-hook.sh");
+        write_mode(&user_script, b"#!/bin/sh\nexit 0\n", 0o700)?;
+        let err_user = validate_root_owned_path(&user_script, "script")
+            .expect_err("user-owned script must be rejected under root-owned check");
+        assert_eq!(err_user.exit_code(), 2);
+
+        let user_link = dir.join("link-to-user.sh");
+        std::os::unix::fs::symlink(&user_script, &user_link)?;
+        let err_link = validate_root_owned_path(&user_link, "script")
+            .expect_err("user-owned symlink must be rejected under root-owned check");
+        assert_eq!(err_link.exit_code(), 2);
+    }
+
+    // 2. Bounty contest & marketplace flag review routes resolve from server-sealed `inbox_alert`.
+    for (event, expected_route) in [
+        (
+            r#"{"event":"on_bounty_complaint_contest_window","bounty_id":"bty_0000000000001"}"#,
+            "on_bounty_complaint_contest_window",
+        ),
+        (
+            r#"{"event":"on_market_flag_review_needed","listing_id":"mkt_0000000000001"}"#,
+            "on_market_flag_review_needed",
+        ),
+        (
+            r#"{"event":"on_market_listing_held","listing_id":"mkt_0000000000001"}"#,
+            "on_market_listing_held",
+        ),
+        (
+            r#"{"event":"on_market_listing_restored","listing_id":"mkt_0000000000001"}"#,
+            "on_market_listing_restored",
+        ),
+    ] {
+        assert_eq!(
+            bba_cli::resolve_watch_route_name("alerts", Some(event), Some("inbox_alert")),
+            expected_route
+        );
+    }
+
+    // 3. `resolve_authoritative_payment_details` falls back to top-level `authorization` even
     //    when an empty `payload: {}` object is present (matching server x402 proof parsing).
     let top_level_with_empty_payload = r#"{"payload":{},"authorization":{"value":"5000000","to":"0x1111111111111111111111111111111111111111","nonce":"0xaa"}}"#;
     let resolved = bba_cli::resolve_authoritative_payment_details(
@@ -2550,6 +2627,117 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         Some("0x1111111111111111111111111111111111111111")
     );
 
+    // 4. Sealed keystore `hooks_floor_observed` latch: once a keystore is created or used with an
+    //    ambient hooks file (e.g. `$HOME/.config/bba/hooks.toml` or `BBA_HOOKS_CONFIG`), shifting
+    //    `HOME` to `/nonexistent` so no hooks file loads MUST fail closed (exit 2) with zero
+    //    network traffic rather than silently disabling all hooks and spend caps!
+    let app_home = dir.join("app-home");
+    let app_hooks = app_home.join(".config").join("bba").join("hooks.toml");
+    fs::create_dir_all(app_hooks.parent().expect("hooks parent"))?;
+    write_mode(
+        &app_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let ks_path = dir.join("latched-ks.json");
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, b"latched-floor-strong-passphrase\n", 0o600)?;
+
+    let out_init = run_bba(
+        &app_home,
+        &probe_url,
+        &[
+            ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
+            ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
+        ],
+        &["init", "--label", "latched-dev"],
+    )
+    .await?;
+    assert_eq!(
+        out_init.status.code(),
+        Some(0),
+        "bba init under ambient hooks must succeed: {}",
+        String::from_utf8_lossy(&out_init.stderr)
+    );
+    let ks_loaded = bba_cli::keystore::load_keystore(&ks_path, b"latched-floor-strong-passphrase")?;
+    assert!(
+        ks_loaded.hooks_floor_observed(),
+        "keystore initialized under ambient hooks.toml must seal hooks_floor_observed=true"
+    );
+
+    // Now run `bba post` with `HOME=/nonexistent` (and NO `BBA_HOOKS_CONFIG`/`XDG_CONFIG_HOME`):
+    // if the host happens to have no `/etc/bba/hooks.toml` or passwd-home hooks.toml, the loader
+    // returns `None` and the keystore latch MUST refuse with exit 2 and ZERO network calls!
+    let host_has_trusted_floor = std::fs::symlink_metadata("/etc/bba/hooks.toml").is_ok()
+        || bba_cli::hooks_config::passwd_floor_hooks_config_path()
+            .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
+    if !host_has_trusted_floor {
+        let out_bypass = run_bba(
+            Path::new("/nonexistent"),
+            &probe_url,
+            &[
+                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
+                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
+            ],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Bypass attempt",
+                "--body",
+                "Must be blocked by keystore hooks floor latch",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_bypass.status.code(),
+            Some(2),
+            "changing HOME to hide an observed hooks floor must fail closed exit 2: {}",
+            String::from_utf8_lossy(&out_bypass.stderr)
+        );
+        let stderr_bypass = String::from_utf8_lossy(&out_bypass.stderr);
+        assert!(
+            stderr_bypass.contains("hooks.toml floor was previously active"),
+            "expected keystore floor latch error, got: {stderr_bypass}"
+        );
+        assert_eq!(
+            probe_hits.load(Ordering::SeqCst),
+            0,
+            "latched floor refusal must make zero network requests"
+        );
+
+        // Also verify Layer 4 `BBA_HOOKS_CONFIG`-only emits the one-time non-floor warning!
+        let l4_hooks = dir.join("l4-only-hooks.toml");
+        write_mode(
+            &l4_hooks,
+            b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n",
+            0o600,
+        )?;
+        let out_l4 = run_bba(
+            Path::new("/nonexistent"),
+            &probe_url,
+            &[("BBA_HOOKS_CONFIG", l4_hooks.to_string_lossy().as_ref())],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Layer4 warn",
+                "--body",
+                "Triggers Layer 4 warning and pre_send deny",
+            ],
+        )
+        .await?;
+        assert_eq!(out_l4.status.code(), Some(4));
+        let stderr_l4 = String::from_utf8_lossy(&out_l4.stderr);
+        assert!(
+            stderr_l4.contains("BBA_HOOKS_CONFIG") && stderr_l4.contains("/etc/bba/hooks.toml"),
+            "Layer 4-only hooks load must emit warning on stderr: {stderr_l4}"
+        );
+    }
+
+    probe_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

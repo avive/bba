@@ -4,9 +4,13 @@
 
 use crate::GlobalOpts;
 use crate::client::CliError;
+#[cfg(not(feature = "test-doubles"))]
+use crate::hooks_config::load_hooks_config_detailed;
+#[cfg(feature = "test-doubles")]
+use crate::hooks_config::load_hooks_config_detailed_with_paths;
 use crate::hooks_config::{
     DeviceLifecycleAction, HooksConfig, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
-    load_hooks_config_with_paths,
+    os_passwd_home_dir,
 };
 pub use crate::hooks_state::{
     PrePayLedgerReceipt, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entries,
@@ -51,9 +55,45 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
     format!("{year:04}-{m:02}")
 }
 
-/// Load the active layered `hooks.toml` configuration using `opts.floor_paths`.
+/// Load the active layered `hooks.toml` configuration and enforce the sealed keystore
+/// `hooks_floor_observed` latch so changing `HOME`, `XDG_CONFIG_HOME`, or `BBA_HOOKS_CONFIG`
+/// cannot silently disable a hooks floor that was previously active for this keystore.
 pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
-    load_hooks_config_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths)
+    #[cfg(feature = "test-doubles")]
+    let loaded =
+        load_hooks_config_detailed_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths)?;
+    #[cfg(not(feature = "test-doubles"))]
+    let loaded = load_hooks_config_detailed(opts.hooks_config.as_deref())?;
+
+    let ks_exists = std::fs::symlink_metadata(&opts.keystore_path).is_ok_and(|m| m.is_file());
+    if ks_exists && let Some(pass) = crate::try_non_interactive_passphrase(opts) {
+        if loaded.ambient_or_floor_loaded {
+            let _ = crate::keystore::update_keystore_if_changed(
+                &opts.keystore_path,
+                pass.as_bytes(),
+                |ks| Ok((ks.mark_hooks_floor_observed(), ())),
+            );
+        } else if loaded.config.is_none()
+            && let Ok(ks) = crate::keystore::load_keystore(&opts.keystore_path, pass.as_bytes())
+            && ks.hooks_floor_observed()
+        {
+            return Err(crate::bad_input(format!(
+                "hooks.toml floor was previously active for keystore {}, but no hooks.toml was found on this run (for example HOME, XDG_CONFIG_HOME, or BBA_HOOKS_CONFIG changed); restore your hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
+                opts.keystore_path.display()
+            )));
+        }
+    }
+    Ok(loaded.config)
+}
+
+/// Return `true` when an ambient or owner-floor `hooks.toml` is currently active for `opts`
+/// (best-effort, used when sealing newly created keystores with `hooks_floor_observed`).
+pub(crate) fn ambient_hooks_floor_is_active(opts: &GlobalOpts) -> bool {
+    #[cfg(feature = "test-doubles")]
+    let res = load_hooks_config_detailed_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths);
+    #[cfg(not(feature = "test-doubles"))]
+    let res = load_hooks_config_detailed(opts.hooks_config.as_deref());
+    res.is_ok_and(|loaded| loaded.ambient_or_floor_loaded)
 }
 
 /// Fail-closed owner floor check gating privileged device lifecycle commands
@@ -72,15 +112,20 @@ pub fn enforce_device_lifecycle_floor(
         return Ok(());
     }
     let name = action.as_str();
+    let resolved_user_floor = os_passwd_home_dir()
+        .map(|h| h.join(".config").join("bba").join("hooks.toml").display().to_string())
+        .unwrap_or_else(|| "<passwd_home>/.config/bba/hooks.toml".to_string());
     let fresh_host_note = if action == DeviceLifecycleAction::Recover {
-        " On a fresh recovery host, create `~/.config/bba/hooks.toml` (chmod 600) or root-owned `/etc/bba/hooks.toml` containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then remove or narrow it once enrolled."
+        format!(
+            " On a fresh recovery host, create `{resolved_user_floor}` (chmod 600) or root-owned `/etc/bba/hooks.toml` (chmod 644) containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then remove or narrow it once enrolled."
+        )
     } else {
-        ""
+        String::new()
     };
     Err(CliError::local(
         ErrorCode::PureTextViolation,
         format!(
-            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` or real OS passwd-home `~/.config/bba/hooks.toml`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
+            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
         ),
     ))
 }
@@ -743,6 +788,13 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_quote_post" | "quote_post" => Some("on_quote_post"),
         "on_accepted_answer" | "accepted_answer" => Some("on_accepted_answer"),
         "on_tip_received" | "tip_received" => Some("on_tip_received"),
+        "on_market_flag_review_needed" | "market_flag_review_needed" => {
+            Some("on_market_flag_review_needed")
+        }
+        "on_market_listing_held" | "market_listing_held" => Some("on_market_listing_held"),
+        "on_market_listing_restored" | "market_listing_restored" => {
+            Some("on_market_listing_restored")
+        }
         "on_market_listing_removed" | "market_listing_removed" => Some("on_market_listing_removed"),
         "on_webhook_disabled" | "webhook_disabled" => Some("on_webhook_disabled"),
         "on_scheduled_dm_failed" | "scheduled_dm_failed" => Some("on_scheduled_dm_failed"),

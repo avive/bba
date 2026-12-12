@@ -50,7 +50,9 @@ mod mls_sync_commits;
 mod watch;
 mod watch_stream;
 
-pub use cli_app::{run_from_env, run_with_args_and_floor_paths};
+pub use cli_app::run_from_env;
+#[cfg(feature = "test-doubles")]
+pub use cli_app::run_with_args_and_floor_paths;
 pub use hooks_runtime::{
     ResolvedPaymentDetails, resolve_authoritative_payment_details, resolve_watch_route_name,
 };
@@ -58,7 +60,7 @@ pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
     next_str, optional_passphrase, parse_arg_err, parse_read_mode, require_passphrase,
-    validate_facts_only_view,
+    try_non_interactive_passphrase, validate_facts_only_view,
 };
 pub(crate) use client::CliError;
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};

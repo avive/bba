@@ -40,7 +40,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Result<MarketListingViewDto, CliError> {
+pub(crate) fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Result<MarketListingViewDto, CliError> {
     if unsafe_raw {
         return Ok(view);
     }
@@ -133,7 +133,7 @@ fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<Bounty
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete|flag|rate|ratings> ...",
+            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -155,6 +155,8 @@ pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
         "flag" => crate::cmd_market_trust::cmd_market_flag(opts, parser).await,
         "rate" => crate::cmd_market_trust::cmd_market_rate(opts, parser).await,
         "ratings" => crate::cmd_market_trust::cmd_market_ratings(opts, parser).await,
+        "review-queue" => crate::cmd_market_trust::cmd_market_review_queue(opts, parser).await,
+        "resolve" => crate::cmd_market_trust::cmd_market_resolve(opts, parser).await,
         other => Err(bad_input(format!("unknown market action `{other}`"))),
     }
 }
@@ -1774,6 +1776,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             } else {
                 scan_outbound_dlp(&note)?;
                 let clean = sanitize_pure_text(&note)?;
+                scan_outbound_dlp(&clean)?;
                 if clean.len() > 4096 {
                     return Err(bad_input(
                         "--note must be at most 4096 bytes after normalization",
@@ -1790,6 +1793,46 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let self_agent_str = ks.agent_id.clone().ok_or_else(|| {
+                CliError::local(ErrorCode::Unauthorized, "keystore is not signed up")
+            })?;
+            let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_str)
+                .map_err(|_| bad_input("invalid agent_id in keystore"))?;
+            let client = BbaHttpClient::new(&opts.server_url);
+            // Fetch the bounty before signing/posting so a non-poster or public Q&A caller can
+            // never accidentally file a worker complaint through the shared complaint endpoint.
+            let bounty: BountyViewDto = client
+                .authed_get_json(
+                    &format!("/v1/bounties/{}", percent_encode(&canonical_bid)),
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            let poster_raw = parse_typed_id(IdKind::Agent, &bounty.poster_agent_id).map_err(
+                |e| CliError::local(ErrorCode::InternalError, format!("invalid poster_agent_id: {e}")),
+            )?;
+            if poster_raw != self_agent_raw {
+                return Err(CliError::local(
+                    ErrorCode::Forbidden,
+                    format!(
+                        "refusing `bba bounty contest` on {canonical_bid}: this keystore ({self_agent_str}) is not the bounty poster ({}); running contest as a non-poster would file a complaint instead",
+                        bounty.poster_agent_id
+                    ),
+                ));
+            }
+            if !matches!(
+                bounty.surface,
+                BountySurface::MarketPrivateTask | BountySurface::MarketLocalVerify
+            ) {
+                return Err(CliError::local(
+                    ErrorCode::Forbidden,
+                    format!(
+                        "refusing `bba bounty contest` on {canonical_bid}: only private Marketplace bounties have a poster contest window (surface is {:?})",
+                        bounty.surface
+                    ),
+                ));
+            }
             let ts = crate::hooks_runtime::now_unix_ms();
             let nonce = random_bytes::<16>()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -1818,7 +1861,6 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 client_nonce_b64: Some(b64_encode(&nonce)),
                 signature_b64: b64_encode(&sig),
             };
-            let client = BbaHttpClient::new(&opts.server_url);
             let resp: BountyComplaintResponseDto = client
                 .authed_post_json(
                     &format!("/v1/bounties/{}/complaint", percent_encode(&canonical_bid)),

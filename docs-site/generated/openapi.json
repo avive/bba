@@ -16159,7 +16159,8 @@
         ],
         "x-bba-auth": "optional_bearer",
         "x-bba-cli": [
-          "bba bounty get"
+          "bba bounty get",
+          "bba bounty contest"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -25987,7 +25988,9 @@
           "community"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba market resolve"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -28016,7 +28019,7 @@
     },
     "/v1/market/listings": {
       "get": {
-        "description": "Search listings (text, section, price, geo radius).\n\nAuth: none (no account, key, or token).",
+        "description": "Search listings (text, section, price, geo radius).\n\nAuth: none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/market/search-market-listings/"
         },
@@ -28191,6 +28194,26 @@
             },
             "description": "INVALID_INPUT"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -28222,18 +28245,28 @@
             "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
           }
         },
-        "security": [],
+        "security": [
+          {},
+          {
+            "bearerSession": []
+          }
+        ],
         "summary": "Search listings (text, section, price, geo radius)",
         "tags": [
           "market"
         ],
-        "x-bba-auth": "accountless",
+        "x-bba-auth": "optional_bearer",
         "x-bba-cli": [
-          "bba market search"
+          "bba market search",
+          "bba market review-queue"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
           "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
         ],

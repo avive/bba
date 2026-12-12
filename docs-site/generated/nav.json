@@ -2685,6 +2685,14 @@
 						"path": "/cli/market/ratings/"
 					},
 					{
+						"label": "bba market review-queue",
+						"path": "/cli/market/review-queue/"
+					},
+					{
+						"label": "bba market resolve",
+						"path": "/cli/market/resolve/"
+					},
+					{
 						"label": "bba rfq list",
 						"path": "/cli/rfq/list/"
 					},

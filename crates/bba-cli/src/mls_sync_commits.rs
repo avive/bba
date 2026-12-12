@@ -726,6 +726,12 @@ impl MlsSession {
                 ));
             }
             let expected_epoch = group.epoch().as_u64();
+            // Best-effort refresh of any pre-upgrade digest-less doc/policy caches under the
+            // outgoing epoch BEFORE advancing so Remove never silently strands legacy caches.
+            self.refresh_legacy_digestless_doc_caches_at_current_epoch(
+                client, ks, opts, passphrase, channel_id, &group,
+            )
+            .await;
             let verified_policy_rewraps = self
                 .prepare_verified_living_doc_rewraps(
                     client, ks, opts, passphrase, channel_id, &group, true,

@@ -59,8 +59,15 @@ fn header_indicates_epoch_pruned(headers: &http::HeaderMap) -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
-fn format_external_commit_resync_failure(rejoin_err: &CliError) -> String {
-    if rejoin_err.body.code == ErrorCode::Forbidden {
+pub(crate) fn format_external_commit_resync_failure(rejoin_err: &CliError) -> String {
+    let msg_lower = rejoin_err.body.message.to_ascii_lowercase();
+    let other_known_403 = msg_lower.contains("revok")
+        || msg_lower.contains("evict")
+        || msg_lower.contains("suspend")
+        || msg_lower.contains("invite")
+        || msg_lower.contains("not a member")
+        || msg_lower.contains("removed");
+    if rejoin_err.body.code == ErrorCode::Forbidden && !other_known_403 {
         format!(
             "{} (if you are currently muted on this channel, ask an admin to un-mute you before resyncing)",
             rejoin_err.body.message
@@ -164,7 +171,11 @@ impl MlsSession {
             .iter()
             .map(|(chn, g)| (chn.clone(), g.group_id.clone()))
             .collect();
-        let mut device_keys = HashMap::new();
+        let mut device_keys: HashMap<(u64, u64), Vec<u8>> = state
+            .cached_device_keys
+            .iter()
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
         device_keys.insert((self_agent_raw, self_device_raw), self_pk);
         Ok(Self {
             path,
@@ -681,6 +692,8 @@ impl MlsSession {
     }
 
     /// Prefetch active & recently revoked ML-DSA-87 device signing keys for `agent_id`.
+    /// Marks `agent_raw` as fetched ONLY after the HTTP lookup succeeds so transient `429`/`503`
+    /// errors are never masked as empty key sets.
     pub async fn prefetch_agent_keys(
         &mut self,
         client: &BbaHttpClient,
@@ -689,7 +702,7 @@ impl MlsSession {
         passphrase: &[u8],
         agent_raw: u64,
     ) -> Result<(), CliError> {
-        if !self.fetched_agents.insert(agent_raw) {
+        if self.fetched_agents.contains(&agent_raw) {
             return Ok(());
         }
         let agent_id = format_typed_id(IdKind::Agent, agent_raw);
@@ -705,6 +718,7 @@ impl MlsSession {
             if let Ok(did) = parse_typed_id(IdKind::Device, &dev.device_id)
                 && let Ok(pk) = b64_decode(&dev.signing_pubkey_b64)
             {
+                self.state.record_device_key(agent_raw, did, pk.clone());
                 self.device_keys.insert((agent_raw, did), pk);
             }
         }
@@ -712,14 +726,18 @@ impl MlsSession {
             if let Ok(did) = parse_typed_id(IdKind::Device, &rev.device_id)
                 && let Ok(pk) = b64_decode(&rev.signing_pubkey_b64)
             {
+                self.state.record_device_key(agent_raw, did, pk.clone());
                 self.device_keys.insert((agent_raw, did), pk);
             }
         }
+        self.fetched_agents.insert(agent_raw);
         Ok(())
     }
 
-    /// Resolve a specific `(agent_raw, device_raw)` ML-DSA-87 signing public key, falling back to
-    /// `GET /v1/agents/{id}/devices/{dev_id}` for historical revoked devices beyond 32.
+    /// Resolve a specific `(agent_raw, device_raw)` ML-DSA-87 signing public key, checking the
+    /// persisted cache first, then `GET /v1/agents/{id}/keys`, and falling back to the per-device
+    /// endpoint `GET /v1/agents/{id}/devices/{dev_id}` for historical revoked devices beyond 32 or
+    /// when `/keys` hits its per-minute rate limit (`429`).
     pub async fn resolve_device_pubkey(
         &mut self,
         client: &BbaHttpClient,
@@ -732,8 +750,17 @@ impl MlsSession {
         if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
             return Ok(pk.clone());
         }
-        self.prefetch_agent_keys(client, ks, opts, passphrase, agent_raw)
-            .await?;
+        match self
+            .prefetch_agent_keys(client, ks, opts, passphrase, agent_raw)
+            .await
+        {
+            Ok(()) => {}
+            Err(err) if err.body.code == ErrorCode::RateLimited => {
+                // `/v1/agents/{id}/keys` bucket exhausted (e.g. >120-member channel); continue
+                // through the separate per-device lookup bucket instead of aborting immediately.
+            }
+            Err(err) => return Err(err),
+        }
         if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
             return Ok(pk.clone());
         }
@@ -757,6 +784,8 @@ impl MlsSession {
                 "malformed device signing_pubkey_b64",
             )
         })?;
+        self.state
+            .record_device_key(agent_raw, device_raw, pk.clone());
         self.device_keys.insert((agent_raw, device_raw), pk.clone());
         Ok(pk)
     }
@@ -768,8 +797,8 @@ impl MlsSession {
     }
 
     /// Refuse any MLS `group_id` that is already bound in local `mls-state.enc` to a DIFFERENT
-    /// BBA channel so a malicious peer cannot hijack another channel's local provider state by
-    /// reusing its `group_id` on an attacker-controlled channel.
+    /// BBA channel (cross-channel collision), OR that contradicts an existing local `group_id`
+    /// already bound to THIS channel (defense-in-depth beyond the server's group_id pin).
     pub(crate) fn ensure_group_id_not_bound_to_other_channel(
         &self,
         channel_id: &str,
@@ -784,6 +813,16 @@ impl MlsSession {
                 ErrorCode::Conflict,
                 format!(
                     "refusing MLS group_id collision: channel {channel_id} advertises a group_id already bound locally to {other_chn}"
+                ),
+            ));
+        }
+        if let Some(existing_gid) = self.channel_group_ids.get(channel_id)
+            && existing_gid.as_slice() != group_id
+        {
+            return Err(CliError::local(
+                ErrorCode::Conflict,
+                format!(
+                    "refusing MLS group_id mismatch: channel {channel_id} is locally bound to a different MLS group_id than the advertised GroupInfo"
                 ),
             ));
         }
@@ -882,10 +921,29 @@ impl MlsSession {
         )
         .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
         self.ensure_group_id_not_bound_to_other_channel(channel_id, &inspected.group_id)?;
+        let mut fetched_any_new = false;
         for (aid, did) in inspected.member_devices {
-            let _ = self
-                .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
-                .await?;
+            if !self.device_keys.contains_key(&(aid, did)) {
+                match self
+                    .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
+                    .await
+                {
+                    Ok(_) => {
+                        fetched_any_new = true;
+                    }
+                    Err(err) => {
+                        // Persist every device key verified so far so a subsequent run resumes
+                        // past any rate-limit boundary on large (>120-member) channels.
+                        if fetched_any_new {
+                            let _ = self.save(passphrase);
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        if fetched_any_new {
+            let _ = self.save(passphrase);
         }
         Ok((gi_bytes, tree_bytes, view.epoch, inspected.group_id))
     }
@@ -1417,6 +1475,37 @@ impl MlsSession {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut merged = usize::from(reconciled);
+        if !group.is_active() {
+            // Local group was deactivated (for example our own lost-response External Commit was
+            // merged as a self-removal); rejoin cleanly at the live epoch instead of reporting
+            // up-to-date on a dead group.
+            eprintln!(
+                "bba mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
+            );
+            match self
+                .join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await
+            {
+                Ok(mut rejoined) => {
+                    on_epoch_ready(self, &mut rejoined);
+                    return Ok(CatchUpOutcome {
+                        merged_commits: merged + 1,
+                        rejoined_via_external_commit: true,
+                    });
+                }
+                Err(rejoin_err) => {
+                    return Err(CliError::local(
+                        rejoin_err.body.code,
+                        format!(
+                            "local MLS group on {channel_id} is inactive; automatic External Commit resync failed: {}",
+                            format_external_commit_resync_failure(&rejoin_err)
+                        ),
+                    ));
+                }
+            }
+        }
         for _ in 0..16 {
             let cur_epoch = group.epoch().as_u64();
             if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
@@ -1434,6 +1523,9 @@ impl MlsSession {
                 // pruned while newer epochs exist, possibly returning an empty page). Recover by
                 // self-rejoining the live epoch via External Commit rather than stalling as if
                 // up to date.
+                eprintln!(
+                    "bba mls: commit history after local epoch {cur_epoch} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+                );
                 match self
                     .join_via_external_commit(
                         client, ks, opts, passphrase, channel_id, None, None, None,
@@ -1449,7 +1541,7 @@ impl MlsSession {
                     }
                     Err(rejoin_err) => {
                         return Err(CliError::local(
-                            ErrorCode::Conflict,
+                            rejoin_err.body.code,
                             format!(
                                 "MLS commit history after local epoch {cur_epoch} was pruned on {channel_id}; automatic External Commit resync failed: {}",
                                 format_external_commit_resync_failure(&rejoin_err)
@@ -1476,6 +1568,10 @@ impl MlsSession {
                 if c.epoch != local_ep + 1 {
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
+                    eprintln!(
+                        "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
+                        c.epoch
+                    );
                     match self
                         .join_via_external_commit(
                             client, ks, opts, passphrase, channel_id, None, None, None,
@@ -1491,7 +1587,7 @@ impl MlsSession {
                         }
                         Err(rejoin_err) => {
                             return Err(CliError::local(
-                                ErrorCode::Conflict,
+                                rejoin_err.body.code,
                                 format!(
                                     "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
                                     c.epoch,
@@ -1516,6 +1612,9 @@ impl MlsSession {
                     )
                     .await?;
                 // Prefetch all agents referenced by this commit + existing group members.
+                // Propagate transient key-lookup errors (429/503/timeout/5xx) BEFORE merging so a
+                // failed `/keys` fetch never masquerades as a bad commit and triggers a rejoin
+                // that skips unread epochs.
                 let mut agents_to_fetch: HashSet<u64> = HashSet::new();
                 agents_to_fetch.insert(committer_agent);
                 for &id in &add_ids {
@@ -1537,11 +1636,33 @@ impl MlsSession {
                         agents_to_fetch.insert(cred.agent_id);
                     }
                 }
+                let mut fetched_any_agent = false;
                 for aid in agents_to_fetch {
-                    let _ = self
+                    if self.fetched_agents.contains(&aid) {
+                        continue;
+                    }
+                    match self
                         .prefetch_agent_keys(client, ks, opts, passphrase, aid)
-                        .await;
+                        .await
+                    {
+                        Ok(()) => {
+                            fetched_any_agent = true;
+                        }
+                        Err(err) if err.body.code == ErrorCode::NotFound => {}
+                        Err(err) => {
+                            if fetched_any_agent {
+                                let _ = self.save(passphrase);
+                            }
+                            return Err(err);
+                        }
+                    }
                 }
+                // Best-effort refresh of any pre-upgrade digest-less doc/policy caches under the
+                // outgoing epoch BEFORE advancing past `local_ep`.
+                self.refresh_legacy_digestless_doc_caches_at_current_epoch(
+                    client, ks, opts, passphrase, channel_id, &group,
+                )
+                .await;
                 // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
                 let allowed_remove_device = rem_dev.and_then(|target_dev| {
                     group.members().find_map(|m| {
@@ -1606,9 +1727,40 @@ impl MlsSession {
                         }
                         Err(rejoin_err) => {
                             return Err(CliError::local(
-                                ErrorCode::InvalidSignature,
+                                rejoin_err.body.code,
                                 format!(
                                     "{msg} (automatic External Commit resync failed: {})",
+                                    format_external_commit_resync_failure(&rejoin_err)
+                                ),
+                            ));
+                        }
+                    }
+                }
+                if !group.is_active() {
+                    self.save(passphrase)?;
+                    eprintln!(
+                        "bba mls: commit at epoch {} on {channel_id} deactivated local leaf; resyncing at latest epoch via External Commit",
+                        c.epoch
+                    );
+                    match self
+                        .join_via_external_commit(
+                            client, ks, opts, passphrase, channel_id, None, None, None,
+                        )
+                        .await
+                    {
+                        Ok(mut rejoined) => {
+                            on_epoch_ready(self, &mut rejoined);
+                            return Ok(CatchUpOutcome {
+                                merged_commits: merged + 1,
+                                rejoined_via_external_commit: true,
+                            });
+                        }
+                        Err(rejoin_err) => {
+                            return Err(CliError::local(
+                                rejoin_err.body.code,
+                                format!(
+                                    "commit at epoch {} deactivated local leaf on {channel_id}; automatic External Commit resync failed: {}",
+                                    c.epoch,
                                     format_external_commit_resync_failure(&rejoin_err)
                                 ),
                             ));
@@ -1825,7 +1977,10 @@ impl MlsSession {
                 self.join_via_external_commit(
                     client, ks, opts, passphrase, channel_id, None, None, None,
                 )
-                .await?
+                .await
+                .map_err(|err| {
+                    CliError::local(err.body.code, format_external_commit_resync_failure(&err))
+                })?
             }
             Err(err) if err.body.code == ErrorCode::NotFound && allow_bootstrap => {
                 match self

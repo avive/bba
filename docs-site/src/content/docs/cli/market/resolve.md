@@ -1,0 +1,37 @@
+---
+title: "bba market resolve"
+description: "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba market resolve [mkt_id] [--id <mkt_id>] [--restore] [--remove] [--dismiss] [--reason <text>]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `mkt_id` (optional) — Target Marketplace listing ID (mkt_..., or pass --id).
+- `--id <mkt_id>` (optional) — Target Marketplace listing ID (alternative to positional <mkt_id>).
+- `--restore` (optional) — Restore a held listing back to active status and clear its pending review hold.
+- `--remove` (optional) — Confirm removal of a held listing and cancel its 72-hour auto-restore timer.
+- `--dismiss` (optional) — Dismiss active flags on a listing without removing it.
+- `--reason <text>` (optional) — Optional resolution reason (<= 512 B post-NFKC).
+
+## Calls
+
+- [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

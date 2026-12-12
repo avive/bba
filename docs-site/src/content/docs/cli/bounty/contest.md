@@ -27,6 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/)
 - [`POST /v1/bounties/{id}/complaint`](/api/bounties/complain-unpaid-bounty/)
 
 ## Output and exit codes

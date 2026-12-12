@@ -9,17 +9,24 @@
 //!   lifecycle, subset `[devices]` floors, in-place keystore overwrite protection, `--out-keystore`
 //!   + auto-revoke / `--keep-old-device`, crash-safe `--overwrite-keystore`, and `--keep-device-key`.
 
+#[cfg(feature = "test-doubles")]
 use bba_cli::hooks_config::FloorPaths;
+#[cfg(feature = "test-doubles")]
 use bba_cli::keystore::{LocalKeystoreState, load_keystore, save_keystore};
+#[cfg(feature = "test-doubles")]
 use bba_cli::run_with_args_and_floor_paths;
+#[cfg(feature = "test-doubles")]
+use bba_crypto::{HpkePrivateKey, PqHpkeBox};
 use bba_crypto::{
-    HpkePrivateKey, ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, PqHpkeBox,
-    canonical_auth_challenge_bytes, canonical_device_recover_replace_v2_bytes,
-    canonical_device_revoke_bytes, sha384, verify_device_auth_cert, verify_ml_dsa_87,
+    ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, canonical_auth_challenge_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
+    verify_device_auth_cert, verify_ml_dsa_87,
 };
+#[cfg(feature = "test-doubles")]
+use bba_proto::ErrorCode;
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto, ErrorCode,
+    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto,
     IdKind, RecoverDeviceChallengeDto, RecoverDeviceRequestDto, RevokeDeviceResponseDto,
     RootRevokeDeviceRequestDto, SignupVerifyResponseDto, StandingTier, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
@@ -830,22 +837,32 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     // Default production `bba` binary (without `--features test-doubles`) MUST completely ignore
     // `BBA_TEST_PASSWD_HOME` and still refuse `device add` fail-closed (exit 4)!
-    let out_ignored_test_env = run_bba_env(
-        &dir,
-        &server_url,
-        &ks1_path,
-        &pass_file,
-        &[("BBA_TEST_PASSWD_HOME", spoof_home.to_str().unwrap_or(""))],
-        &["device", "add", "--label", "should-stay-blocked"],
-    )
-    .await?;
-    assert_eq!(
-        out_ignored_test_env.status.code(),
-        Some(4),
-        "default production binary must ignore BBA_TEST_PASSWD_HOME and refuse device add (exit 4): {}",
-        String::from_utf8_lossy(&out_ignored_test_env.stderr)
-    );
+    #[cfg(not(feature = "test-doubles"))]
+    {
+        let out_ignored_test_env = run_bba_env(
+            &dir,
+            &server_url,
+            &ks1_path,
+            &pass_file,
+            &[("BBA_TEST_PASSWD_HOME", spoof_home.to_str().unwrap_or(""))],
+            &["device", "add", "--label", "should-stay-blocked"],
+        )
+        .await?;
+        assert_eq!(
+            out_ignored_test_env.status.code(),
+            Some(4),
+            "default production binary must ignore BBA_TEST_PASSWD_HOME and refuse device add (exit 4): {}",
+            String::from_utf8_lossy(&out_ignored_test_env.stderr)
+        );
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+        assert_eq!(PROTOCOL_VERSION, 1);
+        let _ = fs::remove_dir_all(&dir);
+        return Ok(());
+    }
 
+    #[cfg(feature = "test-doubles")]
+    {
     // 4. Isolated owner-floor E2E (using `FloorPaths` pointing to `dir/passwd-home` with NO
     //    host filesystem mutation): test subset floor `[devices] allow = ["add"]` first!
     let passwd_home = dir.join("passwd-home");
@@ -1320,6 +1337,28 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             )
             .map_err(|e| format!("stage pending rfq key: {e:?}"))?;
         save_keystore(&ks_rec_out_path, worker_pass_str.as_bytes(), &ks_before_ow)?;
+        // Seed a sibling `mls-state.enc` bound to the pre-recovery device so we prove in-place
+        // rotating `device recover --overwrite-keystore` moves it aside cleanly rather than
+        // wedging subsequent channel/DM/doc commands with a device-ID conflict!
+        let mls_sibling = dir.join("mls-state.enc");
+        let old_signer = ks_before_ow.device_signer()?;
+        let old_dev_id = ks_before_ow.device_id.clone().expect("old device id");
+        let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling)?;
+        let (mut old_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
+            &mls_sibling,
+            worker_pass_str.as_bytes(),
+            &agent_str,
+            &old_dev_id,
+            &server_url,
+            &old_signer,
+            1_770_000_000_000,
+        )?;
+        bba_cli::mls_state::save_mls_state_locked(
+            &mls_sibling,
+            worker_pass_str.as_bytes(),
+            &mut old_mls,
+            &lock,
+        )?;
     }
 
     run_with_args_and_floor_paths(
@@ -1337,6 +1376,24 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         isolated_floor.clone(),
     )
     .await?;
+    let mls_sibling_after = dir.join("mls-state.enc");
+    assert!(
+        !mls_sibling_after.exists(),
+        "in-place rotating device recover must move stale mls-state.enc aside so new device starts clean"
+    );
+    let mls_backups: Vec<_> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("mls-state.enc.pre-recover-")
+        })
+        .collect();
+    assert_eq!(
+        mls_backups.len(),
+        1,
+        "expected exactly one rotated mls-state backup after in-place recovery: {mls_backups:?}"
+    );
     let leftover_staging: Vec<_> = fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
         .filter(|e| {
@@ -1350,6 +1407,31 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "staging keystore must be cleaned up after atomic save: {leftover_staging:?}"
     );
     let ks_after_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let new_ow_signer = ks_after_ow.device_signer()?;
+    let new_ow_dev_id = ks_after_ow.device_id.clone().expect("new ow device id");
+    let (mut fresh_mls, _fresh_client, existed) = bba_cli::mls_state::load_or_init_mls_state(
+        &mls_sibling_after,
+        worker_pass_str.as_bytes(),
+        &agent_str,
+        &new_ow_dev_id,
+        &server_url,
+        &new_ow_signer,
+        1_770_000_000_000,
+    )?;
+    assert!(
+        !existed,
+        "post-recover mls-state.enc must initialize fresh for the rotated device without conflict"
+    );
+    {
+        let fresh_lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        bba_cli::mls_state::save_mls_state_locked(
+            &mls_sibling_after,
+            worker_pass_str.as_bytes(),
+            &mut fresh_mls,
+            &fresh_lock,
+        )?;
+    }
+    let mls_fresh_bytes = fs::read(&mls_sibling_after)?;
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());
     assert_ne!(ow_sig_fp, rec_out_sig_fp);
     assert!(ks_after_ow.root_seed.is_some());
@@ -1371,6 +1453,53 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert!(
         ks_after_ow.pending_rfq_keypair(pending_rfq_fp)?.is_some(),
         "pending RFQ key must also survive --overwrite-keystore device rotation"
+    );
+
+    // 7d-bis. Same-account `--out-keystore` MUST ALSO carry over active + pending RFQ ephemeral
+    //         keys while leaving the co-located `mls-state.enc` completely untouched.
+    let ks_out_rfq_path = dir.join("ks-recovered-out-rfq.json");
+    run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--out-keystore",
+            ks_out_rfq_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            pass_file.to_str().unwrap_or(""),
+            "--keep-old-device",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    assert_eq!(
+        fs::read(&mls_sibling_after)?,
+        mls_fresh_bytes,
+        "--out-keystore must leave existing co-located mls-state.enc untouched"
+    );
+    let ks_out_rfq = load_keystore(&ks_out_rfq_path, pass_str.as_bytes())?;
+    let (out_rfq_suite, out_rfq_sk, _out_rfq_pk) = ks_out_rfq
+        .rfq_keypair(&active_rfq_id)?
+        .expect("active RFQ key must carry over into same-account --out-keystore");
+    assert_eq!(out_rfq_suite, rfq_suite);
+    let out_opened_quote = rfq_box.open_oneshot(
+        &rfq_enc,
+        &HpkePrivateKey::new(out_rfq_sk.to_vec()),
+        b"bba-rfq-quote-info",
+        b"rfq_test_aad",
+        &rfq_ct,
+    )?;
+    assert_eq!(
+        out_opened_quote.as_slice(),
+        b"confidential seller quote surviving device rotation"
+    );
+    assert!(
+        ks_out_rfq.pending_rfq_keypair(pending_rfq_fp)?.is_some(),
+        "pending RFQ key must also carry over into same-account --out-keystore"
     );
 
     // 7e. `device recover --keep-device-key` retains the exact existing device signing keypair.
@@ -1673,7 +1802,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         .ok_or("mock server task missing")??;
     assert_eq!(st.verified_add_count, 2);
     assert_eq!(st.verified_revoke_ids.len(), 2);
-    assert_eq!(st.verified_recover_count, 6);
+    assert_eq!(st.verified_recover_count, 7);
     // Expected revocations during recovery:
     // 1) explicit `--revoke-device <dev2>` on fresh recovery
     // 2) auto-revoke `<rec1>` during `--out-keystore` rotation
@@ -1692,4 +1821,5 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
+    }
 }

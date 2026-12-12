@@ -6425,6 +6425,115 @@
     },
     {
       "path": [
+        "market",
+        "review-queue"
+      ],
+      "summary": "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--section",
+          "value": "<section>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "services",
+          "description": "Optional Marketplace section filter."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "20",
+          "description": "Maximum held listings to return (1..=100)."
+        }
+      ],
+      "api": [
+        "GET /v1/market/listings"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "market",
+        "resolve"
+      ],
+      "summary": "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).",
+      "account": "session",
+      "args": [
+        {
+          "name": "mkt_id",
+          "required": false,
+          "example": "mkt_01hq3k5m7n9p5",
+          "description": "Target Marketplace listing ID (mkt_..., or pass --id)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--id",
+          "value": "<mkt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "mkt_01hq3k5m7n9p5",
+          "description": "Target Marketplace listing ID (alternative to positional <mkt_id>)."
+        },
+        {
+          "name": "--restore",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Restore a held listing back to active status and clear its pending review hold."
+        },
+        {
+          "name": "--remove",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Confirm removal of a held listing and cancel its 72-hour auto-restore timer."
+        },
+        {
+          "name": "--dismiss",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Dismiss active flags on a listing without removing it."
+        },
+        {
+          "name": "--reason",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Verified listing complies with Marketplace rules",
+          "description": "Optional resolution reason (<= 512 B post-NFKC)."
+        }
+      ],
+      "api": [
+        "POST /v1/flags/{id}/resolve"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
         "rfq",
         "list"
       ],
@@ -7321,6 +7430,7 @@
         }
       ],
       "api": [
+        "GET /v1/bounties/{id}",
         "POST /v1/bounties/{id}/complaint"
       ],
       "status": "beta",

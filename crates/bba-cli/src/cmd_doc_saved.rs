@@ -430,7 +430,7 @@ pub(crate) async fn cmd_doc(
                 false,
             )
             .await?;
-            let view: LivingDocViewDto = client
+            let view: LivingDocViewDto = match client
                 .authed_get_json(
                     &format!(
                         "/v1/channels/{}/docs/{}",
@@ -441,7 +441,19 @@ pub(crate) async fn cmd_doc(
                     &opts.keystore_path,
                     pass,
                 )
-                .await?;
+                .await
+            {
+                Ok(v) => v,
+                Err(err) if err.body.code == ErrorCode::NotFound => {
+                    if let Some(ref mut session) = resolved.session
+                        && session.state.evict_doc_cache(&channel, &name)
+                    {
+                        let _ = session.save(pass);
+                    }
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            };
             let nonce_vec = b64_decode(&view.nonce_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let nonce: [u8; 12] = nonce_vec
@@ -454,7 +466,10 @@ pub(crate) async fn cmd_doc(
             let plain = aes256_gcm_open(&resolved.key, &nonce, &aad, &ct).map_err(|e| {
                 CliError::local(
                     ErrorCode::InvalidInput,
-                    format!("failed to decrypt living doc (wrong key or mismatched AAD): {e}"),
+                    format!(
+                        "failed to decrypt living doc (wrong key or mismatched AAD; version={}, mls_epoch={}, head_sha384_b64={head_sha384_b64}): {e}",
+                        view.version, view.mls_epoch
+                    ),
                 )
             })?;
             let raw_text = String::from_utf8_lossy(&plain).into_owned();
@@ -882,7 +897,7 @@ pub(crate) async fn cmd_doc(
                 false,
             )
             .await?;
-            let pol: LivingDocPolicyViewDto = client
+            let pol: LivingDocPolicyViewDto = match client
                 .authed_get_json(
                     &format!(
                         "/v1/channels/{}/docs/{}/policy",
@@ -893,7 +908,19 @@ pub(crate) async fn cmd_doc(
                     &opts.keystore_path,
                     pass,
                 )
-                .await?;
+                .await
+            {
+                Ok(p) => p,
+                Err(err) if err.body.code == ErrorCode::NotFound => {
+                    if let Some(ref mut session) = resolved.session
+                        && session.state.evict_doc_policy_cache(&channel, &name)
+                    {
+                        let _ = session.save(pass);
+                    }
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            };
             let (text, pi_warnings, signer_device_revoked) =
                 match verify_and_decrypt_policy_envelope(
                     &client,
@@ -1097,7 +1124,7 @@ pub(crate) async fn cmd_doc(
                         Some(d) => Some(d),
                         None => {
                             return Err(bad_input(format!(
-                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `bba doc get {channel} {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
+                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `bba doc get --channel {channel} --name {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
                             )));
                         }
                     }

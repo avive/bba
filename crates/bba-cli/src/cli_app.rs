@@ -24,6 +24,7 @@ use bba_safety::{
     sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
 };
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+#[cfg(feature = "test-doubles")]
 use crate::hooks_config::FloorPaths;
 use crate::hooks_runtime::{enforce_pre_send_hook, load_hooks_config_for_opts};
 use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
@@ -67,6 +68,7 @@ pub(crate) struct GlobalOpts {
     pub(crate) non_interactive: bool,
     pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
     pub(crate) hooks_config: Option<PathBuf>,
+    #[cfg(feature = "test-doubles")]
     pub(crate) floor_paths: FloorPaths,
     pub(crate) json_output: bool,
     pub(crate) unsafe_raw: bool,
@@ -160,6 +162,10 @@ pub async fn run_from_env() -> ExitCode {
 /// Library entry point executing a CLI command with explicit arguments, server/keystore settings,
 /// and [`FloorPaths`] so integration tests can verify owner floor policies against isolated
 /// temporary directories without modifying `/etc/bba/hooks.toml` or the host user's passwd home.
+///
+/// Compiled strictly under the opt-in `test-doubles` feature so default production binaries carry
+/// zero test-only entry points.
+#[cfg(feature = "test-doubles")]
 pub async fn run_with_args_and_floor_paths(
     args: &[&str],
     server_url: &str,
@@ -476,6 +482,7 @@ async fn run() -> Result<(), CliError> {
         non_interactive: false,
         resolved_passphrase: std::sync::OnceLock::new(),
         hooks_config: None,
+        #[cfg(feature = "test-doubles")]
         floor_paths: FloorPaths::production(),
         json_output: false,
         unsafe_raw: false,
@@ -605,6 +612,23 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
     } else {
         Ok(None)
     }
+}
+
+/// Resolve a keystore passphrase strictly without interactive TTY prompting (returning `None`
+/// when no cached, CLI, env, or non-interactive keychain credential is available). Used for
+/// best-effort sealed keystore `hooks_floor_observed` enforcement before network traffic.
+pub(crate) fn try_non_interactive_passphrase(opts: &GlobalOpts) -> Option<Zeroizing<String>> {
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Some(cached.clone());
+    }
+    if !opts.has_explicit_passphrase_or_keychain() {
+        return None;
+    }
+    let mut input = opts.resolve_passphrase_input().ok()?;
+    input.non_interactive = true;
+    resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
+        .ok()
+        .map(|(secret, _)| secret)
 }
 
 #[derive(Clone, Copy)]
@@ -750,6 +774,9 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     }
     let mut state = LocalKeystoreState::generate(&clean_label)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if hooks_runtime::ambient_hooks_floor_is_active(opts) {
+        let _ = state.mark_hooks_floor_observed();
+    }
     let root = state
         .root_identity()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;

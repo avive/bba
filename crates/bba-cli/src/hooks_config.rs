@@ -54,7 +54,7 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 26 canonical callback route names plus `"default"`.
+/// Closed 29 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
@@ -80,6 +80,9 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_quote_post",
     "on_accepted_answer",
     "on_tip_received",
+    "on_market_flag_review_needed",
+    "on_market_listing_held",
+    "on_market_listing_restored",
     "on_market_listing_removed",
     "on_webhook_disabled",
     "default",
@@ -244,9 +247,9 @@ impl HooksConfig {
 
 /// Authoritative filesystem roots for layered `hooks.toml` floor loading.
 ///
-/// Production CLI invocations unconditionally use [`FloorPaths::production()`]. Integration tests
-/// may construct isolated temporary paths without mutating `/etc/bba/hooks.toml` or the host
-/// user's real passwd home directory.
+/// Compiled strictly under the opt-in `test-doubles` feature so default production binaries carry
+/// zero test-harness injection types or entry points.
+#[cfg(feature = "test-doubles")]
 #[derive(Debug, Clone)]
 pub struct FloorPaths {
     pub system_floor: Option<PathBuf>,
@@ -255,10 +258,10 @@ pub struct FloorPaths {
     pub env_home: Option<Option<PathBuf>>,
 }
 
+#[cfg(feature = "test-doubles")]
 impl FloorPaths {
     #[must_use]
     pub fn production() -> Self {
-        #[cfg(feature = "test-doubles")]
         if let Ok(raw) = std::env::var("BBA_TEST_PASSWD_HOME") {
             let trimmed = raw.trim();
             if !trimmed.is_empty() {
@@ -279,6 +282,34 @@ impl FloorPaths {
             passwd_home: None,
             env_home: None,
         }
+    }
+}
+
+/// Detailed result of layered `hooks.toml` resolution used by runtime enforcement to distinguish
+/// ambient/floor hooks from one-shot `--hooks-config` CLI overrides.
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedHooks {
+    pub config: Option<HooksConfig>,
+    /// `true` when at least one ambient or owner-floor layer loaded (Layer 1 `/etc/bba/hooks.toml`,
+    /// Layer 2 OS passwd-home, Layer 3 `$HOME`, or Layer 4 `BBA_HOOKS_CONFIG`/`$XDG_CONFIG_HOME`).
+    pub ambient_or_floor_loaded: bool,
+}
+
+/// Return `true` on Unix when `/etc/bba/hooks.toml` exists as a regular root-owned file under
+/// root-owned ancestors so container UIDs without a passwd entry may execute hooks with `HOME=/`.
+pub(crate) fn has_valid_root_owned_system_floor() -> bool {
+    #[cfg(unix)]
+    {
+        let path = Path::new(SYSTEM_FLOOR_HOOKS_PATH);
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        crate::hooks_path_guard::validate_root_owned_system_floor_parents_for(path).is_ok()
+            && validate_hooks_file_meta(path, &meta, true, true).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        false
     }
 }
 
@@ -507,26 +538,51 @@ pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf
     resolve_hooks_config_path_with_env_home(explicit_cli, env_home_dir().as_deref())
 }
 
-fn resolve_hooks_config_path_with_env_home(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layer4Source {
+    ExplicitCli,
+    EnvHooksConfig,
+    XdgConfigHome,
+    EnvHome,
+}
+
+fn resolve_hooks_config_path_with_source(
     explicit_cli: Option<&Path>,
     env_home: Option<&Path>,
-) -> Option<(PathBuf, bool)> {
+) -> Option<(PathBuf, bool, Layer4Source)> {
     if let Some(p) = explicit_cli {
-        return Some((p.to_path_buf(), true));
+        return Some((p.to_path_buf(), true, Layer4Source::ExplicitCli));
     }
     if let Ok(env_path) = std::env::var("BBA_HOOKS_CONFIG") {
         let trimmed = env_path.trim();
         if !trimmed.is_empty() {
-            return Some((PathBuf::from(trimmed), true));
+            return Some((PathBuf::from(trimmed), true, Layer4Source::EnvHooksConfig));
         }
     }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         let trimmed = xdg.trim();
         if !trimmed.is_empty() {
-            return Some((PathBuf::from(trimmed).join("bba").join("hooks.toml"), false));
+            return Some((
+                PathBuf::from(trimmed).join("bba").join("hooks.toml"),
+                false,
+                Layer4Source::XdgConfigHome,
+            ));
         }
     }
-    env_home.map(|h| (h.join(".config").join("bba").join("hooks.toml"), false))
+    env_home.map(|h| {
+        (
+            h.join(".config").join("bba").join("hooks.toml"),
+            false,
+            Layer4Source::EnvHome,
+        )
+    })
+}
+
+fn resolve_hooks_config_path_with_env_home(
+    explicit_cli: Option<&Path>,
+    env_home: Option<&Path>,
+) -> Option<(PathBuf, bool)> {
+    resolve_hooks_config_path_with_source(explicit_cli, env_home).map(|(p, exp, _)| (p, exp))
 }
 
 #[derive(Debug, Clone)]
@@ -912,69 +968,143 @@ fn apply_hooks_layer(
 /// `[devices].allow` or introduces any command, route target, or heartbeat listing ID not already
 /// present in the active floor.
 pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
-    load_hooks_config_with_paths(explicit_cli, &FloorPaths::production())
+    Ok(load_hooks_config_detailed(explicit_cli)?.config)
+}
+
+pub(crate) fn load_hooks_config_detailed(
+    explicit_cli: Option<&Path>,
+) -> Result<LoadedHooks, CliError> {
+    #[cfg(feature = "test-doubles")]
+    {
+        load_hooks_config_detailed_with_paths(explicit_cli, &FloorPaths::production())
+    }
+    #[cfg(not(feature = "test-doubles"))]
+    {
+        #[cfg(unix)]
+        let system_floor = Some(Path::new(SYSTEM_FLOOR_HOOKS_PATH));
+        #[cfg(not(unix))]
+        let system_floor: Option<&Path> = None;
+        load_hooks_layers(
+            explicit_cli,
+            system_floor,
+            true,
+            os_passwd_home_dir_strict(),
+            env_home_dir(),
+        )
+    }
 }
 
 fn warn_home_fallback_once(env_floor_path: &Path, passwd_floor_path: &Path) {
     static WARNED_HOME_FALLBACK: AtomicBool = AtomicBool::new(false);
     if !WARNED_HOME_FALLBACK.swap(true, Ordering::AcqRel) {
         eprintln!(
-            "bba hooks: warning: loaded hooks.toml only from $HOME fallback ({}) because neither /etc/bba/hooks.toml nor OS passwd-home floor ({}) exists; $HOME fallback is not an agent-tamper-proof owner floor — install /etc/bba/hooks.toml or place the floor under the OS passwd home",
+            "bba hooks: warning: loaded hooks.toml only from $HOME fallback ({}) because neither /etc/bba/hooks.toml nor OS passwd-home floor ({}) exists; $HOME fallback is not an agent-tamper-proof owner floor — install root-owned /etc/bba/hooks.toml or place the floor under the OS passwd home",
             env_floor_path.display(),
             passwd_floor_path.display(),
         );
     }
 }
 
-/// Layered `hooks.toml` loader accepting explicit [`FloorPaths`] so production uses the real OS
-/// system/passwd floors while integration tests can exercise every floor and failure mode in
-/// isolated temporary directories.
+fn warn_override_only_once(selected_path: &Path, source: Layer4Source) {
+    static WARNED_OVERRIDE_ONLY: AtomicBool = AtomicBool::new(false);
+    if !WARNED_OVERRIDE_ONLY.swap(true, Ordering::AcqRel) {
+        let source_desc = match source {
+            Layer4Source::ExplicitCli => "--hooks-config",
+            Layer4Source::EnvHooksConfig => "BBA_HOOKS_CONFIG",
+            Layer4Source::XdgConfigHome => "$XDG_CONFIG_HOME/bba/hooks.toml",
+            Layer4Source::EnvHome => "$HOME/.config/bba/hooks.toml",
+        };
+        eprintln!(
+            "bba hooks: warning: loaded hooks.toml only from {source_desc} ({}) with no trusted owner floor (/etc/bba/hooks.toml or OS passwd home); environment/flag overrides are not tamper-proof — install root-owned /etc/bba/hooks.toml for non-bypassable enforcement",
+            selected_path.display(),
+        );
+    }
+}
+
+/// Layered `hooks.toml` loader accepting explicit [`FloorPaths`] so integration tests can exercise
+/// every floor and failure mode in isolated temporary directories (compiled strictly under
+/// `test-doubles`).
+#[cfg(feature = "test-doubles")]
 pub fn load_hooks_config_with_paths(
     explicit_cli: Option<&Path>,
     paths: &FloorPaths,
 ) -> Result<Option<HooksConfig>, CliError> {
-    let passwd_home = match &paths.passwd_home {
-        Some(Ok(p)) => p.clone(),
-        Some(Err(msg)) => {
-            return Err(bad_input(format!(
-                "cannot resolve OS passwd home directory for hooks.toml floor: {msg}"
-            )));
-        }
-        None => os_passwd_home_dir_strict().map_err(|msg| {
-            bad_input(format!(
-                "cannot resolve OS passwd home directory for hooks.toml floor: {msg}"
-            ))
-        })?,
+    Ok(load_hooks_config_detailed_with_paths(explicit_cli, paths)?.config)
+}
+
+#[cfg(feature = "test-doubles")]
+pub(crate) fn load_hooks_config_detailed_with_paths(
+    explicit_cli: Option<&Path>,
+    paths: &FloorPaths,
+) -> Result<LoadedHooks, CliError> {
+    let passwd_home_res = match &paths.passwd_home {
+        Some(res) => res.clone(),
+        None => os_passwd_home_dir_strict(),
     };
     let env_home = match &paths.env_home {
         Some(opt) => opt.clone(),
         None => env_home_dir(),
     };
-    let effective_override_home = env_home.as_deref().unwrap_or(passwd_home.as_path());
+    load_hooks_layers(
+        explicit_cli,
+        paths.system_floor.as_deref(),
+        paths.require_system_root_owned,
+        passwd_home_res,
+        env_home,
+    )
+}
 
+fn load_hooks_layers(
+    explicit_cli: Option<&Path>,
+    system_floor: Option<&Path>,
+    require_system_root_owned: bool,
+    passwd_home_res: Result<PathBuf, String>,
+    env_home: Option<PathBuf>,
+) -> Result<LoadedHooks, CliError> {
+    let passwd_home_opt = passwd_home_res.as_ref().ok().map(PathBuf::as_path);
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
+    let mut ambient_or_floor_loaded = false;
 
-    // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`.
-    if let Some(ref sys_path) = paths.system_floor {
+    // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
+    // UIDs without an OS passwd entry still run cleanly under an installed system floor (with `~`
+    // refused if no passwd home is available).
+    if let Some(sys_path) = system_floor {
         let sys_loaded = load_single_hooks_file(
             sys_path,
             false,
-            paths.require_system_root_owned,
-            Some(passwd_home.as_path()),
+            require_system_root_owned,
+            passwd_home_opt,
         )?;
+        if sys_loaded.is_some() {
+            ambient_or_floor_loaded = true;
+        }
         apply_hooks_layer(&mut active_floor, sys_loaded, true)?;
     }
 
     // Layer 2: real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (immune to `HOME`
     // manipulation, with `~` and default `spend-ledger.json` pinned to `<passwd_home>`).
-    let passwd_floor_path = passwd_home.join(".config").join("bba").join("hooks.toml");
-    let passwd_loaded = load_single_hooks_file(
-        &passwd_floor_path,
-        false,
-        false,
-        Some(passwd_home.as_path()),
-    )?;
-    apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
+    // When OS passwd resolution fails AND no Layer 1 system floor is active, fail closed (exit 2)
+    // with explicit container/host remedies.
+    let passwd_floor_path = match &passwd_home_res {
+        Ok(passwd_home) => {
+            let p = passwd_home.join(".config").join("bba").join("hooks.toml");
+            let passwd_loaded =
+                load_single_hooks_file(&p, false, false, Some(passwd_home.as_path()))?;
+            if passwd_loaded.is_some() {
+                ambient_or_floor_loaded = true;
+            }
+            apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
+            Some(p)
+        }
+        Err(_) if active_floor.is_some() => None,
+        Err(msg) => {
+            return Err(bad_input(format!(
+                "cannot resolve OS passwd home directory for hooks.toml floor ({msg}); add a passwd entry for this UID or install a root-owned /etc/bba/hooks.toml system floor"
+            )));
+        }
+    };
+
+    let effective_override_home = env_home.as_deref().or(passwd_home_opt);
 
     // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` points elsewhere (acts as fallback hook
     // config when Layers 1–2 are absent — NEVER permitted to grant `[devices].allow` — or as a
@@ -990,19 +1120,26 @@ pub fn load_hooks_config_with_paths(
                 &env_floor_path,
                 false,
                 false,
-                Some(effective_override_home),
+                effective_override_home,
             )?;
+            if env_loaded.is_some() {
+                ambient_or_floor_loaded = true;
+            }
             apply_hooks_layer(&mut active_floor, env_loaded, false)?;
-            if !had_trusted_floor && active_floor.is_some() {
-                warn_home_fallback_once(&env_floor_path, &passwd_floor_path);
+            if !had_trusted_floor
+                && active_floor.is_some()
+                && let Some(ref pfp) = passwd_floor_path
+            {
+                warn_home_fallback_once(&env_floor_path, pfp);
             }
         }
     }
 
     // Layer 4: explicit `--hooks-config`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/bba/hooks.toml`
     // (NEVER permitted to grant `[devices].allow`).
-    if let Some((selected_path, selected_explicit)) =
-        resolve_hooks_config_path_with_env_home(explicit_cli, env_home.as_deref())
+    let had_any_before_layer4 = active_floor.is_some();
+    if let Some((selected_path, selected_explicit, source)) =
+        resolve_hooks_config_path_with_source(explicit_cli, env_home.as_deref())
     {
         let already_loaded = active_floor
             .as_ref()
@@ -1012,13 +1149,30 @@ pub fn load_hooks_config_with_paths(
                 &selected_path,
                 selected_explicit,
                 false,
-                Some(effective_override_home),
+                effective_override_home,
             )?;
+            let loaded_now = selected_loaded.is_some();
             apply_hooks_layer(&mut active_floor, selected_loaded, false)?;
+            if loaded_now {
+                if matches!(
+                    source,
+                    Layer4Source::EnvHooksConfig
+                        | Layer4Source::XdgConfigHome
+                        | Layer4Source::EnvHome
+                ) {
+                    ambient_or_floor_loaded = true;
+                }
+                if !had_trusted_floor && !had_any_before_layer4 {
+                    warn_override_only_once(&selected_path, source);
+                }
+            }
         }
     }
 
-    Ok(active_floor.map(|(cfg, _)| cfg))
+    Ok(LoadedHooks {
+        config: active_floor.map(|(cfg, _)| cfg),
+        ambient_or_floor_loaded,
+    })
 }
 
 fn validate_hooks_file_meta(
@@ -1051,8 +1205,13 @@ fn validate_hooks_file_meta(
         }
         let mode = meta.permissions().mode() & 0o777;
         if mode & 0o022 != 0 {
+            let chmod_hint = if require_root_owned {
+                "chmod 644"
+            } else {
+                "chmod 600"
+            };
             return Err(bad_input(format!(
-                "refusing group- or world-writable hooks config {} (mode {:04o}; run `chmod 600`)",
+                "refusing group- or world-writable hooks config {} (mode {:04o}; run `{chmod_hint}`)",
                 path.display(),
                 mode
             )));

@@ -189,7 +189,7 @@ pub(crate) async fn execute_doc_rollback(
     let (expected_version, policy_version, head_hint) = match explicit_expected_version {
         Some(ev) => (ev, explicit_policy_version.unwrap_or(0), None),
         None => {
-            let cur: LivingDocViewDto = client
+            let cur: LivingDocViewDto = match client
                 .authed_get_json(
                     &format!(
                         "/v1/channels/{}/docs/{}",
@@ -200,7 +200,19 @@ pub(crate) async fn execute_doc_rollback(
                     &opts.keystore_path,
                     passphrase,
                 )
-                .await?;
+                .await
+            {
+                Ok(v) => v,
+                Err(err) if err.body.code == ErrorCode::NotFound => {
+                    if let Some(ref mut session) = resolved.session
+                        && session.state.evict_doc_cache(channel, &clean_name)
+                    {
+                        let _ = session.save(passphrase);
+                    }
+                    return Err(err);
+                }
+                Err(err) => return Err(err),
+            };
             let pv = explicit_policy_version
                 .unwrap_or_else(|| cur.policy.as_ref().map(|p| p.policy_version).unwrap_or(0));
             (cur.version, pv, Some(cur))
@@ -214,7 +226,7 @@ pub(crate) async fn execute_doc_rollback(
 
     // 1. Always resolve the live server target revision first so a deleted-and-recreated doc
     //    restarting at version 1 can never silently roll back to stale local cache plaintext.
-    let found = fetch_live_doc_revision(
+    let found = match fetch_live_doc_revision(
         client,
         ks,
         opts,
@@ -224,7 +236,19 @@ pub(crate) async fn execute_doc_rollback(
         target_version,
         head_hint.as_ref(),
     )
-    .await?;
+    .await
+    {
+        Ok(rev) => rev,
+        Err(err) if err.body.code == ErrorCode::NotFound => {
+            if let Some(ref mut session) = resolved.session
+                && session.state.evict_doc_cache(channel, &clean_name)
+            {
+                let _ = session.save(passphrase);
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
 
     // 2. Accept a locally cached forward-secret snapshot ONLY when both `mls_epoch` AND the
     //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision.

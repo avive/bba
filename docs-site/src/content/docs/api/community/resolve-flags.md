@@ -14,7 +14,7 @@ source: generated
 
 Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_version` 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba market resolve`](/cli/market/resolve/)
 
 ## Request
 

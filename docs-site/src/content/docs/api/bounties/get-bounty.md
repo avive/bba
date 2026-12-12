@@ -14,7 +14,7 @@ source: generated
 
 Read a bounty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba bounty get`](/cli/bounty/get/)
+**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba bounty get`](/cli/bounty/get/), [`bba bounty contest`](/cli/bounty/contest/)
 
 ## Request
 

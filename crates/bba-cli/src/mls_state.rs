@@ -20,7 +20,9 @@ use bba_crypto::{
     RootIdentity, SealedKeystore, living_doc_head_digest_sha384, open_mls_state, random_bytes,
     seal_mls_state, sha384,
 };
-use bba_proto::{EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_decode, parse_typed_id};
+use bba_proto::{
+    EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -516,6 +518,65 @@ pub struct LocalMlsStateV1 {
     pub topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
     pub pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     pub welcome_transient_failures: BTreeMap<String, u8>,
+    /// Bounded persisted cache of verified `(agent_raw, device_raw) -> ML-DSA-87 signing public
+    /// key` entries so multi-run External Commit joins and Welcome adoptions in large (>120-member)
+    /// channels make durable progress across `/v1/agents/{id}/keys` rate-limit windows.
+    pub cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with digest-bound doc snapshots
+/// and `welcome_transient_failures` but without `cached_device_keys`, retained so existing
+/// on-disk `mls-state.enc` files upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithWelcomeFailures {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    welcome_transient_failures: BTreeMap<String, u8>,
+}
+
+impl From<LegacyLocalMlsStateV1WithWelcomeFailures> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithWelcomeFailures) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: old.pending_undecrypted_messages,
+            welcome_transient_failures: old.welcome_transient_failures,
+            cached_device_keys: BTreeMap::new(),
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_undecrypted_messages`
@@ -567,6 +628,7 @@ impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
             topic_receive_snapshots: old.topic_receive_snapshots,
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         }
     }
 }
@@ -619,6 +681,7 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             topic_receive_snapshots: old.topic_receive_snapshots,
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         }
     }
 }
@@ -713,6 +776,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         }
     }
 }
@@ -763,6 +827,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         }
     }
 }
@@ -812,6 +877,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         }
     }
 }
@@ -1137,6 +1203,20 @@ fn read_regular_mls_state_bytes(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>
     Ok(Some(buf))
 }
 
+/// Normalize a typed `chn_...` ID to canonical Crockford casing for local doc-cache keying so
+/// alternate spellings of the same channel ID always share one cache entry and evict cleanly.
+fn canonical_channel_cache_id(channel_id: &str) -> String {
+    if let Ok(raw) = parse_typed_id(IdKind::Channel, channel_id) {
+        format_typed_id(IdKind::Channel, raw)
+    } else {
+        channel_id.to_string()
+    }
+}
+
+fn doc_cache_key(channel_id: &str, doc_name: &str) -> String {
+    format!("{}/{doc_name}", canonical_channel_cache_id(channel_id))
+}
+
 impl LocalMlsStateV1 {
     /// Construct a fresh encrypted MLS state container bound strictly to
     /// `(agent_id, device_id, trusted_origin)` and initialized from a newly generated
@@ -1177,6 +1257,7 @@ impl LocalMlsStateV1 {
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
+            cached_device_keys: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1296,8 +1377,33 @@ impl LocalMlsStateV1 {
         if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
             return;
         }
-        let key = format!("{channel_id}/{doc_name}");
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        if raw_key != key
+            && let Some(mut legacy_list) = self.living_doc_snapshots.remove(&raw_key)
+        {
+            self.living_doc_snapshots
+                .entry(key.clone())
+                .or_default()
+                .append(&mut legacy_list);
+        }
         let list = self.living_doc_snapshots.entry(key.clone()).or_default();
+        // If this live head's digest differs from an existing cached entry at the same version,
+        // the server doc was deleted and recreated as a new incarnation; clear all prior entries.
+        let incarnation_changed = ciphertext_sha384.as_deref().is_some_and(|new_digest| {
+            list.iter().any(|s| {
+                s.version == version
+                    && s.ciphertext_sha384
+                        .as_deref()
+                        .is_some_and(|old_digest| old_digest != new_digest)
+            })
+        });
+        if incarnation_changed {
+            list.clear();
+        }
+        // Recording a live head at `version` proves any cached versions strictly above `version`
+        // belong to a deleted prior incarnation and must be evicted so they cannot shadow it.
+        list.retain(|s| s.version <= version);
         if let Some(existing) = list.iter_mut().find(|s| s.version == version) {
             existing.mls_epoch = mls_epoch;
             existing.body_markdown = body_markdown;
@@ -1319,6 +1425,56 @@ impl LocalMlsStateV1 {
         self.enforce_doc_cache_bounds(&key);
     }
 
+    /// Prune cached Living Doc snapshots that contradict a live server head `(live_version,
+    /// live_digest)`: drops any entries above `live_version`, and clears the doc's snapshot list
+    /// if the entry at `live_version` carries a different SHA-384 envelope digest.
+    pub fn prune_stale_doc_snapshots_for_live_head(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        live_version: u64,
+        live_digest: Option<&[u8]>,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut changed = false;
+        if raw_key != key
+            && let Some(mut legacy_list) = self.living_doc_snapshots.remove(&raw_key)
+        {
+            self.living_doc_snapshots
+                .entry(key.clone())
+                .or_default()
+                .append(&mut legacy_list);
+            changed = true;
+        }
+        let Some(list) = self.living_doc_snapshots.get_mut(&key) else {
+            return changed;
+        };
+        let incarnation_changed = live_digest.is_some_and(|new_d| {
+            list.iter().any(|s| {
+                s.version == live_version
+                    && s.ciphertext_sha384
+                        .as_deref()
+                        .is_some_and(|old_d| old_d != new_d)
+            })
+        });
+        if incarnation_changed {
+            list.clear();
+            changed = true;
+        } else {
+            let before = list.len();
+            list.retain(|s| s.version <= live_version);
+            if list.len() < before {
+                changed = true;
+            }
+        }
+        if list.is_empty() {
+            let _ = self.living_doc_snapshots.remove(&key);
+            changed = true;
+        }
+        changed
+    }
+
     /// Record a decrypted admin `edit_instructions` policy snapshot for automatic epoch re-wrap,
     /// bound to its exact `ciphertext_sha384` envelope digest.
     #[allow(
@@ -1338,7 +1494,11 @@ impl LocalMlsStateV1 {
         if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
             return;
         }
-        let key = format!("{channel_id}/{doc_name}");
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        if raw_key != key {
+            let _ = self.living_doc_policies.remove(&raw_key);
+        }
         self.living_doc_policies.insert(
             key.clone(),
             LocalDocPolicySnapshot {
@@ -1356,17 +1516,60 @@ impl LocalMlsStateV1 {
     /// (for example after `bba doc delete` succeeds on the server or a live `GET` returns `404`),
     /// returning `true` if any cached entry was removed.
     pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
-        let key = format!("{channel_id}/{doc_name}");
-        let removed_snap = self.living_doc_snapshots.remove(&key).is_some();
-        let removed_pol = self.living_doc_policies.remove(&key).is_some();
-        removed_snap || removed_pol
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut removed = self.living_doc_snapshots.remove(&key).is_some()
+            | self.living_doc_policies.remove(&key).is_some();
+        if raw_key != key {
+            removed |= self.living_doc_snapshots.remove(&raw_key).is_some()
+                | self.living_doc_policies.remove(&raw_key).is_some();
+        }
+        removed
     }
 
     /// Evict only the cached admin policy snapshot for `(channel_id, doc_name)` (for example when
     /// `GET /docs/{name}/policy` returns `404 NotFound`), returning `true` if removed.
     pub fn evict_doc_policy_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
-        let key = format!("{channel_id}/{doc_name}");
-        self.living_doc_policies.remove(&key).is_some()
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut removed = self.living_doc_policies.remove(&key).is_some();
+        if raw_key != key {
+            removed |= self.living_doc_policies.remove(&raw_key).is_some();
+        }
+        removed
+    }
+
+    /// Record a verified `(agent_raw, device_raw) -> ML-DSA-87 signing public key` entry in the
+    /// bounded persisted key cache (`<= 4096` entries), returning `true` when inserted or updated.
+    pub fn record_device_key(
+        &mut self,
+        agent_raw: u64,
+        device_raw: u64,
+        pubkey: Vec<u8>,
+    ) -> bool {
+        const MAX_CACHED_DEVICE_KEYS: usize = 4096;
+        if pubkey.is_empty() || pubkey.len() > 4096 {
+            return false;
+        }
+        let key = (agent_raw, device_raw);
+        if self.cached_device_keys.get(&key) == Some(&pubkey) {
+            return false;
+        }
+        self.cached_device_keys.insert(key, pubkey);
+        while self.cached_device_keys.len() > MAX_CACHED_DEVICE_KEYS {
+            let victim = self
+                .cached_device_keys
+                .keys()
+                .find(|&&k| k != key)
+                .copied();
+            match victim {
+                Some(k) => {
+                    let _ = self.cached_device_keys.remove(&k);
+                }
+                None => break,
+            }
+        }
+        true
     }
 
     /// Increment and return the consecutive transient failure counter for `welcome_id`, bounded to
@@ -1407,10 +1610,61 @@ impl LocalMlsStateV1 {
         doc_name: &str,
         version: u64,
     ) -> Option<&LocalDocRollbackSnapshot> {
-        let key = format!("{channel_id}/{doc_name}");
+        let key = doc_cache_key(channel_id, doc_name);
         self.living_doc_snapshots
             .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
             .and_then(|list| list.iter().find(|s| s.version == version))
+    }
+
+    /// Return `true` when at least one cached Living Doc snapshot for `(channel_id, doc_name)`
+    /// belongs to an epoch strictly earlier than `epoch`.
+    #[must_use]
+    pub fn has_doc_snapshot_below_epoch(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        epoch: u64,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        self.living_doc_snapshots
+            .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&raw_key))
+            .is_some_and(|list| list.iter().any(|s| s.mls_epoch < epoch))
+    }
+
+    /// Return `(doc_name, doc_needs_digest, policy_needs_digest)` for every cached doc/policy on
+    /// `channel_id` at `cur_epoch` whose cached snapshot was loaded from a pre-upgrade state file
+    /// without a SHA-384 envelope digest.
+    #[must_use]
+    pub fn cached_docs_needing_digest_refresh_at_epoch(
+        &self,
+        channel_id: &str,
+        cur_epoch: u64,
+    ) -> Vec<(String, bool, bool)> {
+        let mut out = Vec::new();
+        for doc_name in self.cached_doc_names_for_channel(channel_id) {
+            let key = doc_cache_key(channel_id, &doc_name);
+            let raw_key = format!("{channel_id}/{doc_name}");
+            let doc_needs = self
+                .living_doc_snapshots
+                .get(&key)
+                .or_else(|| self.living_doc_snapshots.get(&raw_key))
+                .is_some_and(|list| {
+                    list.iter()
+                        .any(|s| s.mls_epoch == cur_epoch && s.ciphertext_sha384.is_none())
+                });
+            let pol_needs = self
+                .living_doc_policies
+                .get(&key)
+                .or_else(|| self.living_doc_policies.get(&raw_key))
+                .is_some_and(|p| p.mls_epoch == cur_epoch && p.ciphertext_sha384.is_none());
+            if doc_needs || pol_needs {
+                out.push((doc_name, doc_needs, pol_needs));
+            }
+        }
+        out
     }
 
     /// Return the newest cached Living Doc snapshot for `(channel_id, doc_name)`.
@@ -1420,9 +1674,10 @@ impl LocalMlsStateV1 {
         channel_id: &str,
         doc_name: &str,
     ) -> Option<&LocalDocRollbackSnapshot> {
-        let key = format!("{channel_id}/{doc_name}");
+        let key = doc_cache_key(channel_id, doc_name);
         self.living_doc_snapshots
             .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
             .and_then(|list| list.iter().max_by_key(|s| s.version))
     }
 
@@ -1433,23 +1688,33 @@ impl LocalMlsStateV1 {
         channel_id: &str,
         doc_name: &str,
     ) -> Option<&LocalDocPolicySnapshot> {
-        let key = format!("{channel_id}/{doc_name}");
-        self.living_doc_policies.get(&key)
+        let key = doc_cache_key(channel_id, doc_name);
+        self.living_doc_policies
+            .get(&key)
+            .or_else(|| self.living_doc_policies.get(&format!("{channel_id}/{doc_name}")))
     }
 
     /// List all distinct cached Living Doc names belonging to `channel_id` (across both doc
     /// snapshots and policies) for automatic `E -> E+1` epoch re-wrap on member `Add`.
     #[must_use]
     pub fn cached_doc_names_for_channel(&self, channel_id: &str) -> Vec<String> {
-        let prefix = format!("{channel_id}/");
+        let canon = canonical_channel_cache_id(channel_id);
+        let canon_prefix = format!("{canon}/");
+        let raw_prefix = format!("{channel_id}/");
         let mut names = std::collections::BTreeSet::new();
         for k in self.living_doc_snapshots.keys() {
-            if let Some(name) = k.strip_prefix(&prefix) {
+            if let Some(name) = k
+                .strip_prefix(&canon_prefix)
+                .or_else(|| k.strip_prefix(&raw_prefix))
+            {
                 names.insert(name.to_string());
             }
         }
         for k in self.living_doc_policies.keys() {
-            if let Some(name) = k.strip_prefix(&prefix) {
+            if let Some(name) = k
+                .strip_prefix(&canon_prefix)
+                .or_else(|| k.strip_prefix(&raw_prefix))
+            {
                 names.insert(name.to_string());
             }
         }
@@ -1963,10 +2228,14 @@ pub fn load_or_init_mls_state(
     })?);
     let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
         Ok(s) => s,
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingUndecrypted>(
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithWelcomeFailures>(
             &plain,
         )
         .map(LocalMlsStateV1::from)
+        .or_else(|_| {
+            postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingUndecrypted>(&plain)
+                .map(LocalMlsStateV1::from)
+        })
         .or_else(|_| {
             postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(&plain)
                 .map(LocalMlsStateV1::from)
@@ -2004,7 +2273,7 @@ pub fn load_or_init_mls_state(
     {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
-            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines",
+            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `bba device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `bba channel sync-mls` to rejoin channels with the new device)",
         ));
     }
     state.prune_cached_messages(now_ms);

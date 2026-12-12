@@ -247,11 +247,22 @@ async fn cmd_dm_request(
     let resp: DmViewDto = client
         .authed_post_json("/v1/dms/requests", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+    strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+/// Strip unfenced peer-supplied Base64 ciphertext fields from `DmViewDto` JSON unless
+/// `--unsafe-raw` is explicitly passed.
+fn strip_untrusted_dm_wire_fields(val: &mut Value, unsafe_raw: bool) {
+    if !unsafe_raw
+        && let Some(obj) = val.as_object_mut()
+    {
+        obj.remove("ciphertext_b64");
+        obj.remove("encapsulated_key_b64");
+        obj.remove("device_seals");
+    }
 }
 
 async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
@@ -451,13 +462,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
         // Strip raw peer-supplied Base64 ciphertext fields from `dm list` unless `--unsafe-raw`
         // is passed (`dm list` is non-destructive and already emits fenced `decrypted_body`).
-        if !opts.unsafe_raw
-            && let Some(obj) = val.as_object_mut()
-        {
-            obj.remove("ciphertext_b64");
-            obj.remove("encapsulated_key_b64");
-            obj.remove("device_seals");
-        }
+        strip_untrusted_dm_wire_fields(&mut val, opts.unsafe_raw);
         out_items.push(val);
     }
 
@@ -565,10 +570,9 @@ async fn cmd_dm_action(
         )
         .await;
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+    strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -709,6 +713,7 @@ async fn cmd_dm_payment(
         }
     };
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
+    strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
     let pr_hdr = resp_headers
         .get("payment-response")
         .and_then(|v| v.to_str().ok())

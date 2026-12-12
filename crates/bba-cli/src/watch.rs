@@ -169,9 +169,18 @@ pub(crate) async fn run_json_hook_command(
     if let Some(path_val) = std::env::var_os("PATH") {
         cmd.env("PATH", path_val);
     }
-    let passwd_home = crate::hooks_config::os_passwd_home_dir_strict()
-        .map_err(|e| format!("refusing to run callback hook without verified OS passwd home: {e}"))?;
-    cmd.env("HOME", passwd_home);
+    let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
+        Ok(p) => p,
+        Err(_) if crate::hooks_config::has_valid_root_owned_system_floor() => {
+            std::path::PathBuf::from("/")
+        }
+        Err(e) => {
+            return Err(format!(
+                "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
+            ));
+        }
+    };
+    cmd.env("HOME", child_home);
 
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {

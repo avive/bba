@@ -102,6 +102,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
 - [`GET /v1/inbox`](/api/inbox/scan-inbox/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
+- [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
 - [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)
 - [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/)

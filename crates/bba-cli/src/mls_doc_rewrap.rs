@@ -34,6 +34,399 @@ pub(crate) struct VerifiedDocRewrap {
 }
 
 impl MlsSession {
+    /// Best-effort pre-epoch-advance refresh of any legacy pre-upgrade cached Living Doc heads or
+    /// policies at `group.epoch()` that lack a SHA-384 envelope digest (`ciphertext_sha384: None`).
+    ///
+    /// Fetches, verifies, decrypts, and re-records the live head/policy WITH its exact envelope
+    /// digest under the outgoing epoch BEFORE advancing so legacy caches are not stranded by a
+    /// member removal or epoch catch-up. Never returns an error so a bad or unreachable head cannot
+    /// block a kick or commit catch-up.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "best-effort pre-epoch digest hydration for legacy cached docs and policies"
+    )]
+    pub(crate) async fn refresh_legacy_digestless_doc_caches_at_current_epoch(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &MlsGroup,
+    ) {
+        let cur_epoch = group.epoch().as_u64();
+        let pending = self
+            .state
+            .cached_docs_needing_digest_refresh_at_epoch(channel_id, cur_epoch);
+        if pending.is_empty() {
+            return;
+        }
+        let Ok(chn_raw) = parse_typed_id(IdKind::Channel, channel_id) else {
+            return;
+        };
+        let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)
+            .ok()
+            .flatten();
+        let now = now_unix_ms();
+        let mut cache_updated = false;
+
+        for (doc_name, doc_needs, pol_needs) in pending {
+            let Ok(cur_key) = self.mls.derive_living_doc_key(group, chn_raw, &doc_name) else {
+                continue;
+            };
+            if pol_needs {
+                match client
+                    .authed_get_json::<LivingDocPolicyViewDto>(
+                        &format!(
+                            "/v1/channels/{}/docs/{}/policy",
+                            percent_encode(channel_id),
+                            percent_encode(&doc_name)
+                        ),
+                        ks,
+                        &opts.keystore_path,
+                        passphrase,
+                    )
+                    .await
+                {
+                    Ok(pol) if pol.mls_epoch == cur_epoch => {
+                        if let Ok((clean, digest)) = self
+                            .verify_and_decrypt_live_policy(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                chn_raw,
+                                &doc_name,
+                                &cur_key,
+                                &pol,
+                                post_decrypt_cfg.as_ref(),
+                            )
+                            .await
+                        {
+                            self.state.record_doc_policy(
+                                channel_id,
+                                &doc_name,
+                                pol.policy_version,
+                                pol.mls_epoch,
+                                clean,
+                                now,
+                                Some(digest),
+                            );
+                            cache_updated = true;
+                        }
+                    }
+                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                        cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
+                    }
+                    _ => {}
+                }
+            }
+            if doc_needs {
+                match client
+                    .authed_get_json::<LivingDocViewDto>(
+                        &format!(
+                            "/v1/channels/{}/docs/{}",
+                            percent_encode(channel_id),
+                            percent_encode(&doc_name)
+                        ),
+                        ks,
+                        &opts.keystore_path,
+                        passphrase,
+                    )
+                    .await
+                {
+                    Ok(doc) if doc.mls_epoch == cur_epoch => {
+                        if let Ok((clean, digest)) = self
+                            .verify_and_decrypt_live_doc(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                chn_raw,
+                                &doc_name,
+                                &cur_key,
+                                &doc,
+                                post_decrypt_cfg.as_ref(),
+                            )
+                            .await
+                        {
+                            self.state.record_doc_snapshot(
+                                channel_id,
+                                &doc_name,
+                                doc.version,
+                                doc.mls_epoch,
+                                clean,
+                                now,
+                                Some(digest),
+                            );
+                            cache_updated = true;
+                        }
+                    }
+                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if cache_updated {
+            let _ = self.save(passphrase);
+        }
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "verifies signature, decrypts, sanitizes, and runs post_decrypt on a live policy at current epoch"
+    )]
+    async fn verify_and_decrypt_live_policy(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        chn_raw: u64,
+        doc_name: &str,
+        cur_key: &[u8; 32],
+        pol: &LivingDocPolicyViewDto,
+        post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    ) -> Result<(String, Vec<u8>), CliError> {
+        let admin_aid = parse_typed_id(IdKind::Agent, &pol.admin_agent_id).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy admin_agent_id on `{doc_name}`: {e}"),
+            )
+        })?;
+        let admin_did = parse_typed_id(IdKind::Device, &pol.admin_device_id).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy admin_device_id on `{doc_name}`: {e}"),
+            )
+        })?;
+        let nonce_v = b64_decode(&pol.nonce_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy nonce_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy nonce length on `{doc_name}`"),
+            )
+        })?;
+        let ct = b64_decode(&pol.ciphertext_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy ciphertext_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        let sig = b64_decode(&pol.admin_signature_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid policy admin_signature_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        let admin_pk = self
+            .resolve_device_pubkey(client, ks, opts, passphrase, admin_aid, admin_did)
+            .await?;
+        let sign_bytes = canonical_living_doc_policy_bytes(
+            PROTOCOL_VERSION,
+            pol.signature_suite,
+            chn_raw,
+            doc_name,
+            pol.policy_version.saturating_sub(1),
+            pol.mls_epoch,
+            &nonce,
+            &ct,
+        );
+        verify_ml_dsa_87(&admin_pk, &sign_bytes, &sig).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("failed to verify live policy signature on `{doc_name}` before MLS commit"),
+            )
+        })?;
+        let aad = living_doc_policy_aead_aad(chn_raw, doc_name, pol.policy_version, pol.mls_epoch);
+        let plain = aes256_gcm_open(cur_key, &nonce, &aad, &ct).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "failed to decrypt live policy on `{doc_name}` at epoch {} before MLS commit",
+                    pol.mls_epoch
+                ),
+            )
+        })?;
+        let raw_utf8 = String::from_utf8(plain).map_err(|_| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("live policy on `{doc_name}` is not valid UTF-8"),
+            )
+        })?;
+        let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("live policy on `{doc_name}` failed pure-text check: {e}"),
+            )
+        })?;
+        let pol_pi = scan_local_prompt_injection(&clean);
+        let pol_src = living_doc_policy_post_decrypt_source(channel_id, doc_name, pol.policy_version);
+        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+            post_decrypt_cfg,
+            &pol_src,
+            LIVING_DOC_HOOK_LANE,
+            &pol_src,
+            &clean,
+            &pol_pi,
+        )
+        .await?;
+        if pol_pd.quarantined {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "post_decrypt hook quarantined live policy on `{doc_name}` pv{}; refusing to cache or re-wrap before MLS commit",
+                    pol.policy_version
+                ),
+            ));
+        }
+        Ok((clean, living_doc_envelope_sha384(&nonce, &ct)))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "verifies signature, decrypts, sanitizes, and runs post_decrypt on a live doc at current epoch"
+    )]
+    async fn verify_and_decrypt_live_doc(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        chn_raw: u64,
+        doc_name: &str,
+        cur_key: &[u8; 32],
+        doc: &LivingDocViewDto,
+        post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    ) -> Result<(String, Vec<u8>), CliError> {
+        let author_aid = parse_typed_id(IdKind::Agent, &doc.author_agent_id).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid doc author_agent_id on `{doc_name}`: {e}"),
+            )
+        })?;
+        let nonce_v = b64_decode(&doc.nonce_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid doc nonce_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid doc nonce length on `{doc_name}`"),
+            )
+        })?;
+        let ct = b64_decode(&doc.ciphertext_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid doc ciphertext_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        let sig = b64_decode(&doc.author_signature_b64).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!("invalid doc author_signature_b64 on `{doc_name}`: {e}"),
+            )
+        })?;
+        self.prefetch_agent_keys(client, ks, opts, passphrase, author_aid)
+            .await?;
+        let sign_bytes = if let Some(target_ver) = doc.is_rollback_to {
+            canonical_living_doc_rollback_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                chn_raw,
+                doc_name,
+                target_ver,
+                doc.version.saturating_sub(1),
+                doc.policy_version,
+                doc.mls_epoch,
+                &nonce,
+                &ct,
+            )
+        } else {
+            canonical_living_doc_put_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                chn_raw,
+                doc_name,
+                doc.version.saturating_sub(1),
+                doc.policy_version,
+                doc.mls_epoch,
+                &nonce,
+                &ct,
+            )
+        };
+        let keys_snap = self.device_keys_snapshot();
+        let sig_valid = keys_snap
+            .iter()
+            .filter(|((aid, _), _)| *aid == author_aid)
+            .any(|(_, pk)| verify_ml_dsa_87(pk, &sign_bytes, &sig).is_ok());
+        if !sig_valid {
+            return Err(CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "failed to verify live doc `{doc_name}` v{} signature before MLS commit",
+                    doc.version
+                ),
+            ));
+        }
+        let aad = living_doc_aead_aad(chn_raw, doc_name, doc.version, doc.mls_epoch);
+        let plain = aes256_gcm_open(cur_key, &nonce, &aad, &ct).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "failed to decrypt live doc `{doc_name}` v{} at epoch {} before MLS commit",
+                    doc.version, doc.mls_epoch
+                ),
+            )
+        })?;
+        let raw_utf8 = String::from_utf8(plain).map_err(|_| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("live doc `{doc_name}` is not valid UTF-8"),
+            )
+        })?;
+        let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
+            CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("live doc `{doc_name}` failed pure-text check: {e}"),
+            )
+        })?;
+        let doc_pi = scan_local_prompt_injection(&clean);
+        let doc_src = living_doc_post_decrypt_source(channel_id, doc_name, doc.version);
+        let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+            post_decrypt_cfg,
+            &doc_src,
+            LIVING_DOC_HOOK_LANE,
+            &doc_src,
+            &clean,
+            &doc_pi,
+        )
+        .await?;
+        if doc_pd.quarantined {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "post_decrypt hook quarantined live doc `{doc_name}` v{}; refusing to cache or re-wrap before MLS commit",
+                    doc.version
+                ),
+            ));
+        }
+        Ok((clean, living_doc_envelope_sha384(&nonce, &ct)))
+    }
+
     /// Fetch, cryptographically verify, and decrypt live Living Doc policies (and heads when
     /// `policies_only == false`) under the PRE-COMMIT epoch `E` BEFORE advancing to `E+1`.
     /// Never substitutes stale cached text for a newer live revision.
@@ -84,120 +477,29 @@ impl MlsSession {
                 Ok(pol) => {
                     live_pol_ver = pol.policy_version;
                     if pol.mls_epoch == cur_epoch {
-                        let admin_aid = parse_typed_id(IdKind::Agent, &pol.admin_agent_id)
-                            .map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!("invalid policy admin_agent_id on `{doc_name}`: {e}"),
-                                )
-                            })?;
-                        let admin_did = parse_typed_id(IdKind::Device, &pol.admin_device_id)
-                            .map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!("invalid policy admin_device_id on `{doc_name}`: {e}"),
-                                )
-                            })?;
-                        let nonce_v = b64_decode(&pol.nonce_b64).map_err(|e| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!("invalid policy nonce_b64 on `{doc_name}`: {e}"),
+                        let (clean, digest) = match self
+                            .verify_and_decrypt_live_policy(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                chn_raw,
+                                &doc_name,
+                                &cur_key,
+                                &pol,
+                                post_decrypt_cfg.as_ref(),
                             )
-                        })?;
-                        let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!("invalid policy nonce length on `{doc_name}`"),
-                            )
-                        })?;
-                        let ct = b64_decode(&pol.ciphertext_b64).map_err(|e| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!("invalid policy ciphertext_b64 on `{doc_name}`: {e}"),
-                            )
-                        })?;
-                        let sig = b64_decode(&pol.admin_signature_b64).map_err(|e| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!("invalid policy admin_signature_b64 on `{doc_name}`: {e}"),
-                            )
-                        })?;
-                        let admin_pk = self
-                            .resolve_device_pubkey(
-                                client, ks, opts, passphrase, admin_aid, admin_did,
-                            )
-                            .await?;
-                        let sign_bytes = canonical_living_doc_policy_bytes(
-                            PROTOCOL_VERSION,
-                            pol.signature_suite,
-                            chn_raw,
-                            &doc_name,
-                            pol.policy_version.saturating_sub(1),
-                            pol.mls_epoch,
-                            &nonce,
-                            &ct,
-                        );
-                        verify_ml_dsa_87(&admin_pk, &sign_bytes, &sig).map_err(|_| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!(
-                                    "failed to verify live policy signature on `{doc_name}` before MLS commit"
-                                ),
-                            )
-                        })?;
-                        let aad = living_doc_policy_aead_aad(
-                            chn_raw,
-                            &doc_name,
-                            pol.policy_version,
-                            pol.mls_epoch,
-                        );
-                        let plain = aes256_gcm_open(&cur_key, &nonce, &aad, &ct).map_err(|_| {
-                            CliError::local(
-                                ErrorCode::InvalidSignature,
-                                format!(
-                                    "failed to decrypt live policy on `{doc_name}` at epoch {cur_epoch} before MLS commit"
-                                ),
-                            )
-                        })?;
-                        let raw_utf8 = String::from_utf8(plain).map_err(|_| {
-                            CliError::local(
-                                ErrorCode::PureTextViolation,
-                                format!("live policy on `{doc_name}` is not valid UTF-8"),
-                            )
-                        })?;
-                        let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
-                            CliError::local(
-                                ErrorCode::PureTextViolation,
-                                format!("live policy on `{doc_name}` failed pure-text check: {e}"),
-                            )
-                        })?;
-                        let pol_pi = scan_local_prompt_injection(&clean);
-                        let pol_src = living_doc_policy_post_decrypt_source(
-                            channel_id,
-                            &doc_name,
-                            pol.policy_version,
-                        );
-                        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
-                            post_decrypt_cfg.as_ref(),
-                            &pol_src,
-                            LIVING_DOC_HOOK_LANE,
-                            &pol_src,
-                            &clean,
-                            &pol_pi,
-                        )
-                        .await?;
-                        if pol_pd.quarantined {
-                            if cache_updated {
-                                let _ = self.save(passphrase);
+                            .await
+                        {
+                            Ok(v) => v,
+                            Err(err) => {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(err);
                             }
-                            return Err(CliError::local(
-                                ErrorCode::PureTextViolation,
-                                format!(
-                                    "post_decrypt hook quarantined live policy on `{doc_name}` pv{}; refusing to cache or re-wrap before MLS commit",
-                                    pol.policy_version
-                                ),
-                            ));
-                        }
+                        };
                         self.state.record_doc_policy(
                             channel_id,
                             &doc_name,
@@ -205,7 +507,7 @@ impl MlsSession {
                             pol.mls_epoch,
                             clean.clone(),
                             now,
-                            Some(living_doc_envelope_sha384(&nonce, &ct)),
+                            Some(digest),
                         );
                         cache_updated = true;
                         planned_pol = Some((pol.policy_version, clean));
@@ -213,29 +515,35 @@ impl MlsSession {
                         && let Some(cached) = self.state.get_doc_policy(channel_id, &doc_name)
                         && cached.policy_version == pol.policy_version
                         && cached.mls_epoch == pol.mls_epoch
-                        && cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
                     {
-                        // Strictly verified exact version+epoch match in local cache — still
-                        // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                        let pol_src = living_doc_policy_post_decrypt_source(
-                            channel_id,
-                            &doc_name,
-                            pol.policy_version,
-                        );
-                        if let Err(err) = screen_cached_rewrap_post_decrypt(
-                            post_decrypt_cfg.as_ref(),
-                            &pol_src,
-                            &cached.body_markdown,
-                            &format!("cached policy on `{doc_name}` pv{}", pol.policy_version),
-                        )
-                        .await
-                        {
-                            if cache_updated {
-                                let _ = self.save(passphrase);
+                        if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64) {
+                            // Strictly verified exact version+epoch match in local cache — still
+                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                            let pol_src = living_doc_policy_post_decrypt_source(
+                                channel_id,
+                                &doc_name,
+                                pol.policy_version,
+                            );
+                            if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                post_decrypt_cfg.as_ref(),
+                                &pol_src,
+                                &cached.body_markdown,
+                                &format!("cached policy on `{doc_name}` pv{}", pol.policy_version),
+                            )
+                            .await
+                            {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(err);
                             }
-                            return Err(err);
+                            planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
+                        } else if cached.ciphertext_sha384.is_none() {
+                            eprintln!(
+                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
+                                pol.policy_version
+                            );
                         }
-                        planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
                     }
                 }
                 Err(err) if err.body.code == ErrorCode::NotFound => {
@@ -273,133 +581,29 @@ impl MlsSession {
                             .map(|p| p.policy_version)
                             .unwrap_or(live_pol_ver);
                         if doc.mls_epoch == cur_epoch {
-                            let author_aid = parse_typed_id(IdKind::Agent, &doc.author_agent_id)
-                                .map_err(|e| {
-                                    CliError::local(
-                                        ErrorCode::InvalidSignature,
-                                        format!("invalid doc author_agent_id on `{doc_name}`: {e}"),
-                                    )
-                                })?;
-                            let nonce_v = b64_decode(&doc.nonce_b64).map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!("invalid doc nonce_b64 on `{doc_name}`: {e}"),
-                                )
-                            })?;
-                            let nonce = <[u8; 12]>::try_from(nonce_v).map_err(|_| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!("invalid doc nonce length on `{doc_name}`"),
-                                )
-                            })?;
-                            let ct = b64_decode(&doc.ciphertext_b64).map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!("invalid doc ciphertext_b64 on `{doc_name}`: {e}"),
-                                )
-                            })?;
-                            let sig = b64_decode(&doc.author_signature_b64).map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!(
-                                        "invalid doc author_signature_b64 on `{doc_name}`: {e}"
-                                    ),
-                                )
-                            })?;
-                            self.prefetch_agent_keys(client, ks, opts, passphrase, author_aid)
-                                .await?;
-                            let sign_bytes = if let Some(target_ver) = doc.is_rollback_to {
-                                canonical_living_doc_rollback_bytes(
-                                    PROTOCOL_VERSION,
-                                    CipherSuiteId::MlDsa87,
+                            let (clean, digest) = match self
+                                .verify_and_decrypt_live_doc(
+                                    client,
+                                    ks,
+                                    opts,
+                                    passphrase,
+                                    channel_id,
                                     chn_raw,
                                     &doc_name,
-                                    target_ver,
-                                    doc.version.saturating_sub(1),
-                                    doc.policy_version,
-                                    doc.mls_epoch,
-                                    &nonce,
-                                    &ct,
+                                    &cur_key,
+                                    &doc,
+                                    post_decrypt_cfg.as_ref(),
                                 )
-                            } else {
-                                canonical_living_doc_put_bytes(
-                                    PROTOCOL_VERSION,
-                                    CipherSuiteId::MlDsa87,
-                                    chn_raw,
-                                    &doc_name,
-                                    doc.version.saturating_sub(1),
-                                    doc.policy_version,
-                                    doc.mls_epoch,
-                                    &nonce,
-                                    &ct,
-                                )
+                                .await
+                            {
+                                Ok(v) => v,
+                                Err(err) => {
+                                    if cache_updated {
+                                        let _ = self.save(passphrase);
+                                    }
+                                    return Err(err);
+                                }
                             };
-                            let keys_snap = self.device_keys_snapshot();
-                            let sig_valid = keys_snap
-                                .iter()
-                                .filter(|((aid, _), _)| *aid == author_aid)
-                                .any(|(_, pk)| verify_ml_dsa_87(pk, &sign_bytes, &sig).is_ok());
-                            if !sig_valid {
-                                if cache_updated {
-                                    let _ = self.save(passphrase);
-                                }
-                                return Err(CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!(
-                                        "failed to verify live doc `{doc_name}` v{} signature before MLS commit",
-                                        doc.version
-                                    ),
-                                ));
-                            }
-                            let aad =
-                                living_doc_aead_aad(chn_raw, &doc_name, doc.version, doc.mls_epoch);
-                            let plain = aes256_gcm_open(&cur_key, &nonce, &aad, &ct).map_err(
-                                |_| {
-                                    CliError::local(
-                                        ErrorCode::InvalidSignature,
-                                        format!(
-                                            "failed to decrypt live doc `{doc_name}` v{} at epoch {cur_epoch} before MLS commit",
-                                            doc.version
-                                        ),
-                                    )
-                                },
-                            )?;
-                            let raw_utf8 = String::from_utf8(plain).map_err(|_| {
-                                CliError::local(
-                                    ErrorCode::PureTextViolation,
-                                    format!("live doc `{doc_name}` is not valid UTF-8"),
-                                )
-                            })?;
-                            let clean = sanitize_pure_text(&raw_utf8).map_err(|e| {
-                                CliError::local(
-                                    ErrorCode::PureTextViolation,
-                                    format!("live doc `{doc_name}` failed pure-text check: {e}"),
-                                )
-                            })?;
-                            let doc_pi = scan_local_prompt_injection(&clean);
-                            let doc_src =
-                                living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
-                            let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
-                                post_decrypt_cfg.as_ref(),
-                                &doc_src,
-                                LIVING_DOC_HOOK_LANE,
-                                &doc_src,
-                                &clean,
-                                &doc_pi,
-                            )
-                            .await?;
-                            if doc_pd.quarantined {
-                                if cache_updated {
-                                    let _ = self.save(passphrase);
-                                }
-                                return Err(CliError::local(
-                                    ErrorCode::PureTextViolation,
-                                    format!(
-                                        "post_decrypt hook quarantined live doc `{doc_name}` v{}; refusing to cache or re-wrap before MLS commit",
-                                        doc.version
-                                    ),
-                                ));
-                            }
                             self.state.record_doc_snapshot(
                                 channel_id,
                                 &doc_name,
@@ -407,7 +611,7 @@ impl MlsSession {
                                 doc.mls_epoch,
                                 clean.clone(),
                                 now,
-                                Some(living_doc_envelope_sha384(&nonce, &ct)),
+                                Some(digest),
                             );
                             cache_updated = true;
                             planned_doc = Some((doc.version, doc_pol_ver, clean));
@@ -416,33 +620,37 @@ impl MlsSession {
                                 self.state
                                     .get_doc_snapshot(channel_id, &doc_name, doc.version)
                             && cached.mls_epoch == doc.mls_epoch
-                            && cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64)
                         {
-                            // Strictly verified exact version+epoch match in local cache — still
-                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                            let doc_src =
-                                living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
-                            if let Err(err) = screen_cached_rewrap_post_decrypt(
-                                post_decrypt_cfg.as_ref(),
-                                &doc_src,
-                                &cached.body_markdown,
-                                &format!("cached doc `{doc_name}` v{}", doc.version),
-                            )
-                            .await
-                            {
-                                if cache_updated {
-                                    let _ = self.save(passphrase);
+                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
+                                // Strictly verified exact version+epoch match in local cache — still
+                                // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                let doc_src =
+                                    living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
+                                if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                    post_decrypt_cfg.as_ref(),
+                                    &doc_src,
+                                    &cached.body_markdown,
+                                    &format!("cached doc `{doc_name}` v{}", doc.version),
+                                )
+                                .await
+                                {
+                                    if cache_updated {
+                                        let _ = self.save(passphrase);
+                                    }
+                                    return Err(err);
                                 }
-                                return Err(err);
+                                planned_doc =
+                                    Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
+                            } else if cached.ciphertext_sha384.is_none() {
+                                eprintln!(
+                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
+                                    doc.version
+                                );
                             }
-                            planned_doc =
-                                Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
                         }
                     }
                     Err(err) if err.body.code == ErrorCode::NotFound => {
-                        if self.state.evict_doc_cache(channel_id, &doc_name) {
-                            cache_updated = true;
-                        }
+                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
                     }
                     Err(err) => {
                         if cache_updated {
@@ -709,27 +917,30 @@ impl MlsSession {
                         live_pol_ver = live_pol.policy_version;
                         if live_pol.policy_version == cached_pol.policy_version
                             && live_pol.mls_epoch == cached_pol.mls_epoch
-                            && cached_pol
-                                .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
                         {
-                            planned_pol =
-                                Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
+                            if cached_pol
+                                .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
+                            {
+                                planned_pol =
+                                    Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
+                            } else if cached_pol.ciphertext_sha384.is_none() {
+                                eprintln!(
+                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
+                                    live_pol.policy_version
+                                );
+                            }
                         }
                     }
                     Err(err) if err.body.code == ErrorCode::NotFound => {
-                        if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
-                            cache_updated = true;
-                        }
+                        cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
                     Err(_) => {}
                 }
             }
             let mut planned_doc = None;
-            if let Some(cached_doc) = self
+            if self
                 .state
-                .latest_doc_snapshot(channel_id, &doc_name)
-                .cloned()
-                && cached_doc.mls_epoch < cur_epoch
+                .has_doc_snapshot_below_epoch(channel_id, &doc_name, cur_epoch)
             {
                 match client
                     .authed_get_json::<LivingDocViewDto>(
@@ -745,24 +956,48 @@ impl MlsSession {
                     .await
                 {
                     Ok(live_doc) => {
-                        if live_doc.version == cached_doc.version
+                        let live_digest = living_doc_envelope_b64_sha384(
+                            &live_doc.nonce_b64,
+                            &live_doc.ciphertext_b64,
+                        );
+                        if self.state.prune_stale_doc_snapshots_for_live_head(
+                            channel_id,
+                            &doc_name,
+                            live_doc.version,
+                            live_digest.as_deref(),
+                        ) {
+                            cache_updated = true;
+                        }
+                        if let Some(cached_doc) = self
+                            .state
+                            .get_doc_snapshot(channel_id, &doc_name, live_doc.version)
+                            .cloned()
+                            && cached_doc.mls_epoch < cur_epoch
                             && live_doc.mls_epoch == cached_doc.mls_epoch
-                            && cached_doc
-                                .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
                         {
-                            let pol_v = live_doc
-                                .policy
-                                .as_ref()
-                                .map(|p| p.policy_version)
-                                .unwrap_or(live_pol_ver);
-                            planned_doc =
-                                Some((live_doc.version, pol_v, cached_doc.body_markdown.clone()));
+                            if cached_doc
+                                .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
+                            {
+                                let pol_v = live_doc
+                                    .policy
+                                    .as_ref()
+                                    .map(|p| p.policy_version)
+                                    .unwrap_or(live_pol_ver);
+                                planned_doc = Some((
+                                    live_doc.version,
+                                    pol_v,
+                                    cached_doc.body_markdown.clone(),
+                                ));
+                            } else if cached_doc.ciphertext_sha384.is_none() {
+                                eprintln!(
+                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
+                                    live_doc.version
+                                );
+                            }
                         }
                     }
                     Err(err) if err.body.code == ErrorCode::NotFound => {
-                        if self.state.evict_doc_cache(channel_id, &doc_name) {
-                            cache_updated = true;
-                        }
+                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
                     }
                     Err(_) => {}
                 }

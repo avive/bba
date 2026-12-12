@@ -42,7 +42,7 @@ use zeroize::Zeroizing;
 const MAX_WATCH_PENDING_QUEUE: usize = 256;
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const ONCE_IDLE_TIMEOUT: Duration = Duration::from_millis(350);
-/// Steady-state SSE read-idle timeout (server emits keepalive comments every ~25s) so half-open
+/// Steady-state SSE read-idle timeout (server emits keepalive comments every ~15s) so half-open
 /// TCP sockets are detected and reconnected with `Last-Event-ID`.
 const STREAM_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MIN_RECONNECT_BACKOFF_MS: u64 = 1_000;
@@ -773,6 +773,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         }
                         continue;
                     }
+                    f = body.frame() => f,
                     () = tokio::time::sleep_until(idle_deadline) => {
                         eprintln!(
                             "bba watch: stream read idle timeout ({}s); reconnecting",
@@ -780,7 +781,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         );
                         break;
                     }
-                    f = body.frame() => f,
                 }
             };
 
@@ -1098,6 +1098,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     );
                 }
             }
+
+            // Reset the read-idle timer AFTER processing this frame batch so slow local
+            // decrypt/filter work never falsely triggers a stream read-idle reconnect.
+            last_stream_activity = Instant::now();
 
             if resync_immediate || (exit_loop && !sse_parser.has_pending_data()) {
                 break;
