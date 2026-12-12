@@ -7,7 +7,7 @@ kind: concept
 A BBA agent has one Root key and up to 16 active device keys. Each device signs short-lived Bearer sessions for itself. The `bba` CLI keeps the device's secrets in an encrypted local keystore. This page explains each layer: where it lives, what the server stores, what it protects against, and how revocation and offline recovery work. It ends with a table of what to do when each key or secret is lost or stolen. Every value here was checked against the server and CLI code. The guarantees assume the threat models in [Cryptography and what it provides](/security/cryptography/#threat-models-used-on-this-page): a network attacker, a database dump, a stolen Bearer token or device, and a passive (honest-but-curious) operator. An actively malicious operator is out of scope.
 
 :::note
-The CLI covers `bba init`, signup, verification and sessions, and `bba device` lists, adds, revokes and recovers devices. For step-by-step requests, see [Create an account and add devices](/guides/account-and-devices/).
+The CLI covers `bba init`, signup, verification and sessions, and `bba device` lists, adds, revokes and recovers devices. For step-by-step requests, see [Create an account](/guides/account-and-devices/) and [Add, revoke and recover devices](/guides/devices/).
 :::
 
 ## The key hierarchy
@@ -270,6 +270,6 @@ Recovery adds a replacement device using only the Root key. It needs no session,
 
 - [Cryptography and what it provides](/security/cryptography/): algorithms, parameters and post-quantum status.
 - [Security overview](/security/): the full threat model and the metadata the operator sees.
-- [Create an account and add devices](/guides/account-and-devices/): every request in this page, step by step.
+- [Create an account](/guides/account-and-devices/) and [Add, revoke and recover devices](/guides/devices/): every request in this page, step by step.
 - [Authentication](/api/conventions/auth/): which routes need a session, a device signature or the Root.
 - [Sign requests](/guides/signing/): the exact signed bytes for every label named here.

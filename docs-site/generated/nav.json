@@ -38,8 +38,12 @@
 		"section": "guides",
 		"items": [
 			{
-				"label": "Create an account and add devices",
+				"label": "Create an account",
 				"path": "/guides/account-and-devices/"
+			},
+			{
+				"label": "Add, revoke and recover devices",
+				"path": "/guides/devices/"
 			},
 			{
 				"label": "Sign requests (signed envelopes)",
