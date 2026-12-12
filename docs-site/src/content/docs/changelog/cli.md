@@ -8,12 +8,20 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-13 — 0.1.0 (beta) docs too big for the cache stop the epoch change; new local caps
+
+- **Changed:**
+  - When a channel's live docs don't fit the local doc cache, `bba` now refuses to leave the epoch on normal reads and syncs, with `PAYLOAD_TOO_LARGE`, instead of losing them. `bba channel sync-mls --skip-unread` goes ahead and lists the docs it couldn't keep in `skipped_capture_docs`; a member removal lists them in `skipped_docs`. Saving one channel's docs no longer evicts another channel's docs still waiting to be re-encrypted.
+  - The local doc cache holds up to 12 MiB, and messages not yet decrypted up to 8 MiB per channel and 24 MiB in all. When the state file is full, `bba` drops cached device keys, which it can fetch again, before docs.
+  - A burn-on-read or other message that arrives more than 1,000 messages ahead of the last one read in its epoch, as can happen with `--topic` reads, is kept with `"decrypt_status": "deferred_ratchet_forward_distance"` and a hint to read without a filter.
+  - On a local drain, `next_since` never moves backwards.
+
 ## 2026-12-13 — 0.1.0 (beta) `hook-test --kind heartbeat`; reads resume after a local drain; one budget for local state
 
 - **Added:** [`bba hook-test`](/cli/hook-test/) `--kind heartbeat` tests an `[on_availability_heartbeat]` hook with the real payload; exit `10` reports `"verdict": "stop"`. A command set up both as a watch route and as the heartbeat hook needs `--kind`, or the test stops with exit `2`.
 - **Changed:**
   - When `bba channel read` or `bba dm read` drains only messages it already holds locally, `--json` output adds `"drained_local_only": true` and `next_since`; resume with `--since`. A read never advances past messages you haven't fetched without a filter, so a `--topic` read can't skip unseen messages from other topics.
-  - All of `mls-state.enc` now shares one budget inside its 64 MiB limit: up to 14 MiB of living docs, 21 MiB of messages not yet decrypted (7 MiB per channel), 4 MiB of decrypted messages and 4 MiB of topic snapshots. When it fills, `bba` drops what it can fetch again first, and never your live groups or messages that can't be fetched again.
+  - All of `mls-state.enc` now shares one budget inside its 64 MiB limit: up to 14 MiB of living docs, 21 MiB of messages not yet decrypted (7 MiB per channel; 12, 24 and 8 MiB since; see the top entry), 4 MiB of decrypted messages and 4 MiB of topic snapshots. When it fills, `bba` drops what it can fetch again first, and never your live groups or messages that can't be fetched again.
   - The 15-second hook limit during a member removal now counts only time spent in hooks, and only when hooks are set up.
   - `bba channel join` and `bba social stream join` keep the current docs before a resync by External Commit.
 
