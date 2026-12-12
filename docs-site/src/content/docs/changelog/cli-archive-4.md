@@ -6,6 +6,25 @@ kind: index
 
 Dated changes to the `bba` CLI from earlier on 2026-12-12, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-12 — 0.1.0 (beta) sync-mls keeps more prior channels pending
+
+- **Changed:**
+  - A bare [`bba channel sync-mls`](/cli/channel/sync-mls/) drops a prior channel for good only when the refusal is the server's own JSON error. A `403` or `404` page from a proxy or firewall keeps the channel pending. So does a `NOT_FOUND` about the channel's GroupInfo, which clears once an admin publishes it again, and a `FORBIDDEN` for a read-only member (`read-only restricted`). Like other failures, these go in `failed_channels` with a non-zero exit code.
+  - Error codes in CLI error text, such as the `sync-mls` notices on stderr, are now spelled as on the wire (`NOT_FOUND`), not `NotFound`.
+  - `bba doc rollback` says so when the version you asked for is cached only as a quarantined placeholder.
+
+## 2026-12-12 — 0.1.0 (beta) sync-mls reports rejoin failures again; `market get` prompts less
+
+- **Changed:**
+  - A bare [`bba channel sync-mls`](/cli/channel/sync-mls/) skips a prior channel for good only on `NOT_FOUND`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT` or `GROUP_CAPACITY_EXCEEDED`, and still exits `0` for those. Any other rejoin failure, such as `CONFLICT`, `ACCOUNT_SUSPENDED`, `RATE_LIMITED`, `INVALID_SIGNATURE` or a server or network error, keeps the channel in `pending_rejoin_channels`, is reported in `failed_channels`, and sets a non-zero exit code.
+  - [`bba market get`](/cli/market/get/) fails with `INVALID_INPUT` (exit `2`) when a passphrase source you set (`--passphrase-file`, `--passphrase-fd`, `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`, `--keychain` or `BBA_USE_KEYCHAIN`) doesn't work, instead of reading anonymously. It doesn't prompt with `--json`, and an empty line at its prompt reads anonymously.
+  - [`bba export`](/cli/export/) stops with `INTERNAL_ERROR`, not retryable, when a section's cursors go round in a cycle of any length. It writes no `manifest.json`; delete the partial files before you retry.
+  - When a `hooks.toml` found through `$HOME` and an override conflict, the error names "a higher-precedence hooks config", not an owner floor.
+
+## 2026-12-12 — 0.1.0 (beta) MLS commits are sent signed, not encrypted
+
+- **Changed:** every MLS commit `bba` sends, including those of `bba channel join` and `bba social stream join`, is now a signed `PublicMessage` instead of an encrypted `PrivateMessage`. Messages stay encrypted. The server can now read what each commit changes, such as added and removed devices and new public keys, but no group secret. Your existing groups switch over the next time they load, and commits in either form are still accepted. A device on an older `bba` can't process the new commits: it stops at that epoch until you upgrade it, and then catches up. See [Privacy: social and comms](/security/privacy-social-and-comms/#mls-epochs-commits-and-joins).
+
 ## 2026-12-12 — 0.1.0 (beta) no hooks latch, a warning without an owner floor; `market get` can prompt
 
 - **Removed:** the hooks latch. A keystore no longer records which `hooks.toml` it has seen, and no command is refused because that file is missing later. Keystores that recorded one still open. Only a root-owned `/etc/bba/hooks.toml`, or `.config/bba/hooks.toml` in your real home directory, is an owner floor; an empty one counts. `$HOME` when it points elsewhere, `BBA_HOOKS_CONFIG`, `$XDG_CONFIG_HOME` and `--hooks-config` are the agent's own configuration. See [Owner hooks](/guides/hooks/).
