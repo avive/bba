@@ -145,6 +145,7 @@ wire_types! {
     LivingDocAccessViewDto,
     LivingDocHistoryQuery,
     LivingDocPolicyViewDto,
+    LivingDocSummaryDto,
     LivingDocViewDto,
     ListDmsQuery,
     MarketListingViewDto,

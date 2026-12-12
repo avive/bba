@@ -38,6 +38,8 @@ pub struct HookExecutionResult {
     pub pi_warnings: Vec<&'static str>,
     pub exit_code: Option<i32>,
     pub stdout: String,
+    pub stdout_truncated: bool,
+    pub stdout_invalid_utf8: bool,
 }
 
 #[cfg(unix)]
@@ -295,6 +297,8 @@ pub async fn dispatch_watch_hook(
             pi_warnings: Vec::new(),
             exit_code: None,
             stdout: String::new(),
+            stdout_truncated: false,
+            stdout_invalid_utf8: false,
         });
     }
 
@@ -316,5 +320,7 @@ pub async fn dispatch_watch_hook(
         pi_warnings,
         exit_code: out.exit_code,
         stdout: out.stdout,
+        stdout_truncated: out.stdout_truncated,
+        stdout_invalid_utf8: out.stdout_invalid_utf8,
     })
 }

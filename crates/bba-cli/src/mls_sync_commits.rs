@@ -24,6 +24,15 @@ use bba_proto::{
 };
 use std::collections::HashSet;
 
+/// Outcome of [`MlsSession::commit_remove_agents`] after the MLS `Remove` commit has been
+/// accepted by the server and best-effort Living Doc re-sealing has completed.
+pub struct RemoveCommitOutcome {
+    pub channel: PrivateChannelDto,
+    pub rewrapped_docs: Vec<String>,
+    pub skipped_docs: Vec<String>,
+    pub rewrap_error: Option<CliError>,
+}
+
 fn reconciled_channel_dto(
     channel_id: &str,
     self_agent_id: &str,
@@ -445,6 +454,7 @@ impl MlsSession {
                     client, ks, opts, passphrase, channel_id, &group, false,
                 )
                 .await?
+                .plan
             };
             let new_leaves = (existing_leaves.len() + pending_targets.len()) as u32;
             let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = pending_targets
@@ -752,6 +762,8 @@ impl MlsSession {
     /// Once the `Remove` commit has been accepted by the server and merged locally, any post-commit
     /// doc re-seal failure is returned in the optional third tuple element (never as `Err`) so the
     /// CLI emits the committed removal JSON plus `rewrap_error` and exits `0`.
+    /// Stage, sign, and submit an MLS `Remove` commit for `remove_agents` and re-seal verified
+    /// Living Docs into the successor epoch.
     #[allow(
         clippy::too_many_arguments,
         reason = "handles staged Remove commit, optional expiry-only domain, 409 catch-up retry, and automatic Living Doc epoch re-wrap"
@@ -766,7 +778,7 @@ impl MlsSession {
         remove_agents: &[u64],
         remove_strs: &[String],
         remove_if_expired_only: bool,
-    ) -> Result<(PrivateChannelDto, Vec<String>, Option<CliError>), CliError> {
+    ) -> Result<RemoveCommitOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let _ = self
@@ -799,17 +811,13 @@ impl MlsSession {
                 ));
             }
             let expected_epoch = group.epoch().as_u64();
-            // Best-effort refresh of any pre-upgrade digest-less doc/policy caches under the
-            // outgoing epoch BEFORE advancing so Remove never silently strands legacy caches.
-            self.refresh_legacy_digestless_doc_caches_at_current_epoch(
-                client, ks, opts, passphrase, channel_id, &group,
-            )
-            .await;
-            let verified_rewraps = self
+            let prepared_rewraps = self
                 .prepare_verified_living_doc_rewraps(
                     client, ks, opts, passphrase, channel_id, &group, true,
                 )
                 .await?;
+            let verified_rewraps = prepared_rewraps.plan;
+            let skipped_docs = prepared_rewraps.skipped_docs;
             let new_leaves = total_leaves.saturating_sub(targets.len() as u32);
             let staged = self
                 .mls
@@ -934,7 +942,12 @@ impl MlsSession {
                             &verified_rewraps,
                         )
                         .await;
-                    return Ok((dto, rewrapped, rewrap_err));
+                    return Ok(RemoveCommitOutcome {
+                        channel: dto,
+                        rewrapped_docs: rewrapped,
+                        skipped_docs,
+                        rewrap_error: rewrap_err,
+                    });
                 }
                 Err(err)
                     if err.body.code == ErrorCode::Conflict
@@ -961,16 +974,17 @@ impl MlsSession {
                                 &verified_rewraps,
                             )
                             .await;
-                        return Ok((
-                            reconciled_channel_dto(
+                        return Ok(RemoveCommitOutcome {
+                            channel: reconciled_channel_dto(
                                 channel_id,
                                 &self.self_agent_id,
                                 group.epoch().as_u64(),
                                 new_leaves,
                             ),
-                            rewrapped,
-                            rewrap_err,
-                        ));
+                            rewrapped_docs: rewrapped,
+                            skipped_docs,
+                            rewrap_error: rewrap_err,
+                        });
                     }
                     let _ = self
                         .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
@@ -1012,16 +1026,17 @@ impl MlsSession {
                                 &verified_rewraps,
                             )
                             .await;
-                        return Ok((
-                            reconciled_channel_dto(
+                        return Ok(RemoveCommitOutcome {
+                            channel: reconciled_channel_dto(
                                 channel_id,
                                 &self.self_agent_id,
                                 group.epoch().as_u64(),
                                 new_leaves,
                             ),
-                            rewrapped,
-                            rewrap_err,
-                        ));
+                            rewrapped_docs: rewrapped,
+                            skipped_docs,
+                            rewrap_error: rewrap_err,
+                        });
                     }
                     return Err(err);
                 }

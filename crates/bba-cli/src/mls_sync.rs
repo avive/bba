@@ -24,11 +24,12 @@ use bba_crypto::{
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
-    ChannelMemberKeysPageDto, ChannelPayMode, CipherSuiteId, ErrorCode, GroupInfoViewDto,
-    HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto, MlsWelcomeUploadDto,
-    MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto, PutGroupInfoRequestDto,
-    UploadKeyPackageItemDto, UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ChannelMemberKeysPageDto, ChannelPayMode, CipherSuiteId, DmListResponseDto, ErrorCode,
+    GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto,
+    MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto,
+    PutGroupInfoRequestDto, UploadKeyPackageItemDto, UploadKeyPackagesRequestDto,
+    UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -188,6 +189,17 @@ pub(crate) struct SyncMlsReport {
     pub failed_channels: Vec<SyncChannelFailure>,
 }
 
+/// Outcome of fetching and verifying pending device-scoped Welcomes.
+#[derive(Debug, Default)]
+pub(crate) struct WelcomeSyncResult {
+    pub adopted: usize,
+    /// Channels whose matching pending Welcome(s) encountered a transient or retained retryable
+    /// verification error (such as `503`/`429`/`5xx` on historical `GroupInfo` or a retained
+    /// `<3`-attempt `403`/`409`/`400`) and remain pending on the server. Callers MUST NOT fall
+    /// through to External Commit for any channel in this map.
+    pub paused_channels: HashMap<String, CliError>,
+}
+
 /// Locked, decrypted single-device OpenMLS client session owning the `.bba-mls-state.lock`
 /// advisory lock across one CLI command execution.
 pub(crate) struct MlsSession {
@@ -203,6 +215,9 @@ pub(crate) struct MlsSession {
     device_keys: HashMap<(u64, u64), Vec<u8>>,
     fetched_agents: HashSet<u64>,
     prefetched_member_key_channels: HashSet<String>,
+    /// Lazily populated in-memory map of active DM backing `chn_...` -> `dm_...` IDs from
+    /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `bba dm read <dm_id>`.
+    dm_ids_by_channel: Option<HashMap<String, String>>,
 }
 
 impl MlsSession {
@@ -267,7 +282,54 @@ impl MlsSession {
             device_keys,
             fetched_agents: HashSet::new(),
             prefetched_member_key_channels: HashSet::new(),
+            dm_ids_by_channel: None,
         })
+    }
+
+    /// Resolve the active 1:1 DM ID (`dm_...`) backed by `channel_id`, if any, via a single lazy
+    /// paginated walk of `GET /v1/dms?view=active&limit=100` cached in memory for this session.
+    pub(crate) async fn resolve_dm_id_for_channel(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) -> Option<String> {
+        if self.dm_ids_by_channel.is_none() {
+            let mut map = HashMap::new();
+            let mut before: Option<String> = None;
+            for _ in 0..8 {
+                let mut path = "/v1/dms?view=active&limit=100".to_string();
+                if let Some(ref cur) = before {
+                    path.push_str(&format!("&before={}", percent_encode(cur)));
+                }
+                let Ok(page) = client
+                    .authed_get_json::<DmListResponseDto>(
+                        &path,
+                        ks,
+                        &opts.keystore_path,
+                        passphrase,
+                    )
+                    .await
+                else {
+                    break;
+                };
+                for d in &page.dms {
+                    if let Some(ref chn) = d.channel_id {
+                        map.insert(chn.clone(), d.dm_id.clone());
+                    }
+                }
+                if page.next_cursor.is_none() || page.dms.is_empty() {
+                    break;
+                }
+                before = page.next_cursor;
+            }
+            self.dm_ids_by_channel = Some(map);
+        }
+        self.dm_ids_by_channel
+            .as_ref()
+            .and_then(|m| m.get(channel_id).cloned())
     }
 
     /// Acquire `.bba-mls-state.lock` and open an existing `mls-state.enc` if present on disk,
@@ -1147,7 +1209,7 @@ impl MlsSession {
             .await
         {
             Ok(pk) => pk,
-            Err(err) if err.server_http_status == Some(404) => {
+            Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
                 if fetched_any_new {
                     let _ = self.save(passphrase);
                 }
@@ -1233,7 +1295,9 @@ impl MlsSession {
                     Ok(_) => {
                         fetched_any_new = true;
                     }
-                    Err(err) if err.server_http_status == Some(404) => {
+                    Err(err)
+                        if err.parsed_from_api_error && err.server_http_status == Some(404) =>
+                    {
                         if fetched_any_new {
                             let _ = self.save(passphrase);
                         }
@@ -1310,6 +1374,11 @@ impl MlsSession {
 
     /// Fetch and adopt pending device-scoped Welcomes (`GET /v1/mls/welcomes`), saving local
     /// MLS state BEFORE sending idempotent Welcome acks (`POST /v1/mls/welcomes/{id}/ack`).
+    ///
+    /// When `filter_channel` is `Some(target_chn)` and a matching pending Welcome encountered a
+    /// transient/retryable verification failure (without adopting any Welcome for `target_chn`),
+    /// propagates that error so callers NEVER fall through to External Commit and skip Welcome-epoch
+    /// unread history.
     pub async fn sync_welcomes(
         &mut self,
         client: &BbaHttpClient,
@@ -1318,8 +1387,31 @@ impl MlsSession {
         passphrase: &[u8],
         filter_channel: Option<&str>,
     ) -> Result<usize, CliError> {
+        let mut res = self
+            .sync_welcomes_detailed(client, ks, opts, passphrase, filter_channel)
+            .await?;
+        if let Some(target_chn) = filter_channel
+            && res.adopted == 0
+            && let Some(err) = res.paused_channels.remove(target_chn)
+        {
+            return Err(err);
+        }
+        Ok(res.adopted)
+    }
+
+    /// Detailed variant of [`Self::sync_welcomes`] returning both the count of adopted Welcomes
+    /// and any channels whose pending Welcome(s) paused transiently on verification.
+    pub(crate) async fn sync_welcomes_detailed(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        filter_channel: Option<&str>,
+    ) -> Result<WelcomeSyncResult, CliError> {
         let mut since: Option<String> = None;
         let mut adopted = 0usize;
+        let mut paused_channels: HashMap<String, CliError> = HashMap::new();
         for _ in 0..8 {
             let mut path = "/v1/mls/welcomes?limit=100".to_string();
             if let Some(ref cur) = since {
@@ -1372,11 +1464,13 @@ impl MlsSession {
                 {
                     Ok(res) => res,
                     Err(err)
-                        if matches!(
-                            err.body.code,
-                            ErrorCode::NotFound | ErrorCode::InvalidSignature
-                        ) || (err.body.code == ErrorCode::Conflict
-                            && err.body.message.contains("refusing MLS group_id collision:")) =>
+                        if (err.body.code == ErrorCode::NotFound && err.parsed_from_api_error)
+                            || err.body.code == ErrorCode::InvalidSignature
+                            || (err.body.code == ErrorCode::Conflict
+                                && err
+                                    .body
+                                    .message
+                                    .contains("refusing MLS group_id collision:")) =>
                     {
                         eprintln!(
                             "bba mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
@@ -1391,10 +1485,11 @@ impl MlsSession {
                         continue;
                     }
                     Err(err)
-                        if matches!(
-                            err.body.code,
-                            ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::Conflict
-                        ) =>
+                        if err.parsed_from_api_error
+                            && matches!(
+                                err.body.code,
+                                ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::Conflict
+                            ) =>
                     {
                         let attempts = self.state.record_welcome_transient_failure(&w.welcome_id);
                         if attempts >= crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD {
@@ -1417,6 +1512,7 @@ impl MlsSession {
                                 err.body.message
                             );
                             let _ = self.save(passphrase);
+                            paused_channels.entry(w.channel_id.clone()).or_insert(err);
                         }
                         continue;
                     }
@@ -1426,13 +1522,17 @@ impl MlsSession {
                             ErrorCode::RateLimited
                                 | ErrorCode::ServiceUnavailable
                                 | ErrorCode::InternalError
-                        ) =>
+                        ) || !err.parsed_from_api_error =>
                     {
                         eprintln!(
                             "bba mls: pausing Welcome sync at {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
-                        return Ok(adopted);
+                        paused_channels.entry(w.channel_id.clone()).or_insert(err);
+                        return Ok(WelcomeSyncResult {
+                            adopted,
+                            paused_channels,
+                        });
                     }
                     Err(err) => return Err(err),
                 };
@@ -1540,7 +1640,10 @@ impl MlsSession {
             }
             since = last_id;
         }
-        Ok(adopted)
+        Ok(WelcomeSyncResult {
+            adopted,
+            paused_channels,
+        })
     }
 
     #[allow(
@@ -2115,13 +2218,16 @@ impl MlsSession {
         if fetched_any_agent {
             self.save(passphrase)?;
         }
-        let read_cmd = if dm_peer_agent_raw.is_some() {
-            "bba dm read"
-        } else {
-            "bba channel read"
+        let dm_id = self
+            .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
+            .await;
+        let read_hint = match dm_id {
+            Some(ref dm) => format!("bba dm read {dm}"),
+            None if dm_peer_agent_raw.is_some() => "bba dm read <dm_id>".to_string(),
+            None => format!("bba channel read {channel_id}"),
         };
         eprintln!(
-            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
+            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
             c.epoch
         );
         Ok(CatchUpOutcome {
@@ -2417,12 +2523,18 @@ impl MlsSession {
                         &add_ids,
                     )
                     .await?;
-                // Best-effort refresh of any pre-upgrade digest-less doc/policy caches under the
-                // outgoing epoch BEFORE advancing past `local_ep`.
-                self.refresh_legacy_digestless_doc_caches_at_current_epoch(
-                    client, ks, opts, passphrase, channel_id, &group,
-                )
-                .await;
+                // Capture ALL live current-epoch Living Doc heads & policies (including newly
+                // created docs and edits over already-cached versions) strictly BEFORE retiring
+                // outgoing epoch `local_ep` on non-DM channels, publishing nothing yet so later
+                // `remove-member` or `sync-mls` runs never lose unread edits across intervening
+                // peer commits. Retryable list/GET/key-lookup/save errors propagate before merging
+                // so outgoing epoch keys are never retired prematurely.
+                if dm_peer_agent_raw.is_none() {
+                    self.capture_live_doc_heads_at_current_epoch(
+                        client, ks, opts, passphrase, channel_id, &group,
+                    )
+                    .await?;
+                }
                 // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
                 let allowed_remove_device = rem_dev.and_then(|target_dev| {
                     group.members().find_map(|m| {
@@ -2774,7 +2886,10 @@ impl MlsSession {
                     err
                 })?
             }
-            Err(err) if err.body.code == ErrorCode::NotFound && allow_bootstrap => {
+            Err(err)
+                if err.parsed_from_api_error
+                    && err.body.code == ErrorCode::NotFound
+                    && allow_bootstrap => {
                 match self
                     .bootstrap_channel_epoch0(client, ks, opts, passphrase, channel_id)
                     .await

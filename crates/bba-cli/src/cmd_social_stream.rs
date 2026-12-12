@@ -6,7 +6,10 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
-use crate::mls_sync::{InlinePayOpts, MlsSession, fresh_v2_nonce, now_unix_ms};
+use crate::mls_sync::{
+    InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce,
+    is_client_upgrade_required_error, now_unix_ms,
+};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -430,21 +433,82 @@ async fn cmd_stream_join(
     let adopted = session
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))
         .await?;
+    let mut pending_commits_deferred = false;
     let (group, joined_via) = if adopted > 0
         || (view.is_member && session.channel_group_ids.contains_key(&view.channel_id))
     {
-        let catch_up = session
-            .catch_up_commits(&client, &mut ks, opts, pass, &view.channel_id, None)
-            .await?;
-        let g = session
-            .load_channel_group(&view.channel_id)?
-            .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
-        let via = if catch_up.rejoined_via_external_commit {
-            "external_commit"
-        } else {
-            "welcome"
-        };
-        (g, via)
+        // Preserve unread Welcome-epoch or current-epoch stream broadcasts under
+        // `.max_past_epochs(0)` by probing `/mls/commits?limit=1` read-only instead of eagerly
+        // merging valid contiguous commits during `social stream join`.
+        match session
+            .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &view.channel_id)
+            .await
+        {
+            Ok(JoinCommitProbeOutcome::UpToDate { .. }) => {
+                let g = session
+                    .load_channel_group(&view.channel_id)?
+                    .ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                (g, "welcome")
+            }
+            Ok(JoinCommitProbeOutcome::DeferredForUnread {
+                local_epoch,
+                next_server_epoch,
+            }) => {
+                pending_commits_deferred = true;
+                eprintln!(
+                    "bba mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `bba social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `bba channel sync-mls {} --skip-unread` to advance without reading)",
+                    target, view.channel_id, view.channel_id
+                );
+                let g = session
+                    .load_channel_group(&view.channel_id)?
+                    .ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                (g, "welcome")
+            }
+            Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
+                eprintln!(
+                    "bba mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
+                    target, view.channel_id
+                );
+                let g = session
+                    .join_via_external_commit(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &view.channel_id,
+                        None,
+                        pay_opts.as_ref(),
+                        pre_pay_guard.take(),
+                    )
+                    .await?;
+                (g, "external_commit")
+            }
+            Err(err)
+                if adopted == 0
+                    && err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
+                    && !is_client_upgrade_required_error(&err) =>
+            {
+                let g = session
+                    .join_via_external_commit(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &view.channel_id,
+                        None,
+                        pay_opts.as_ref(),
+                        pre_pay_guard.take(),
+                    )
+                    .await?;
+                (g, "external_commit")
+            }
+            Err(err) => return Err(err),
+        }
     } else {
         let g = session
             .join_via_external_commit(
@@ -462,16 +526,16 @@ async fn cmd_stream_join(
     };
     drop(pre_pay_guard);
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "owner_agent_id": view.owner_agent_id,
-            "channel_id": view.channel_id,
-            "mls_epoch": group.epoch().as_u64(),
-            "joined_via": joined_via,
-        }))
-        .unwrap_or_default()
-    );
+    let mut out = json!({
+        "owner_agent_id": view.owner_agent_id,
+        "channel_id": view.channel_id,
+        "mls_epoch": group.epoch().as_u64(),
+        "joined_via": joined_via,
+    });
+    if pending_commits_deferred && let Some(obj) = out.as_object_mut() {
+        obj.insert("pending_commits_deferred".into(), json!(true));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }
 
@@ -715,7 +779,7 @@ async fn cmd_stream_evict_pending(
             false,
         )
         .await?;
-    let (dto, rewrapped_docs, rewrap_error) = session
+    let outcome = session
         .commit_remove_agents(
             &client,
             &mut ks,
@@ -729,17 +793,22 @@ async fn cmd_stream_evict_pending(
         .await?;
 
     let mut out = json!({
-        "channel_id": dto.channel_id,
-        "mls_epoch": dto.mls_epoch,
-        "active_device_leaves": dto.active_device_leaves,
+        "channel_id": outcome.channel.channel_id,
+        "mls_epoch": outcome.channel.mls_epoch,
+        "active_device_leaves": outcome.channel.active_device_leaves,
         "evicted_agents": remove_strs,
     });
-    if !rewrapped_docs.is_empty()
+    if !outcome.rewrapped_docs.is_empty()
         && let Some(obj) = out.as_object_mut()
     {
-        obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
+        obj.insert("rewrapped_docs".into(), json!(outcome.rewrapped_docs));
     }
-    if let Some(err) = rewrap_error
+    if !outcome.skipped_docs.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("skipped_docs".into(), json!(outcome.skipped_docs));
+    }
+    if let Some(err) = outcome.rewrap_error
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("rewrap_error".into(), json!(err.body));

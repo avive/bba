@@ -2794,6 +2794,8 @@ async fn cmd_hook_test(
             "pi_warnings": res.pi_warnings,
             "exit_code": res.exit_code,
             "stdout": res.stdout,
+            "stdout_truncated": res.stdout_truncated,
+            "stdout_invalid_utf8": res.stdout_invalid_utf8,
         })
     );
     Ok(())

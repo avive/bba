@@ -4,7 +4,7 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, decode_hex_32_zeroizing, read_key_hex_file};
 use crate::mls_state::{living_doc_envelope_b64_sha384, living_doc_envelope_sha384};
-use crate::mls_sync::{MlsSession, now_unix_ms};
+use crate::mls_sync::{CommitCatchUpMode, MlsSession, now_unix_ms};
 use crate::{GlobalOpts, bad_input, keystore_err};
 use bba_crypto::{
     PROTOCOL_VERSION, aes256_gcm_open, aes256_gcm_seal, canonical_living_doc_rollback_bytes,
@@ -43,6 +43,7 @@ pub(crate) async fn resolve_doc_key_and_session(
     key_file: Option<&Path>,
     explicit_epoch: Option<u64>,
     allow_bootstrap: bool,
+    catch_up_mode: CommitCatchUpMode,
 ) -> Result<ResolvedDocKey, CliError> {
     if let Some(kf) = key_file {
         let key = read_key_hex_file(kf, "doc key file").map_err(bad_input)?;
@@ -76,7 +77,7 @@ pub(crate) async fn resolve_doc_key_and_session(
     // No explicit key file/env provided: derive via `MLS-Exporter` from `~/.bba/mls-state.enc`!
     let mut session = MlsSession::open(opts, ks, passphrase)?;
     let (group, _rep) = session
-        .ensure_channel_group(
+        .ensure_channel_group_with_options(
             client,
             ks,
             opts,
@@ -85,6 +86,7 @@ pub(crate) async fn resolve_doc_key_and_session(
             None,
             allow_bootstrap,
             true,
+            catch_up_mode,
         )
         .await?;
     let derived = session
@@ -239,7 +241,7 @@ pub(crate) async fn execute_doc_rollback(
     .await
     {
         Ok(rev) => rev,
-        Err(err) if err.server_http_status == Some(404) => {
+        Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
             if let Some(ref mut session) = resolved.session
                 && session.state.evict_doc_cache(channel, &clean_name)
             {

@@ -717,15 +717,49 @@ pub(crate) async fn run_mls_read(
     // carrying forged `BBASDM01`/`BBASDM02` magic bytes can never trigger key lookups or stall
     // epoch advancement. Treat definitive `404 NotFound` from the key directory as permanent
     // (skipping without halting epoch advance or retaining undecrypted rows).
-    let is_server_marked_scheduled_dm = |msg: &EncryptedChannelMessageViewDto| -> bool {
-        dm_id_raw.is_some()
-            && msg.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
+    //
+    // Defense-in-depth when `bba channel read <chn_id>` is invoked directly on a DM backing
+    // channel (`dm_id_raw.is_none()`): detect server-marked scheduled DM rows, refuse to advance
+    // past their epoch, retain them in `pending_undecrypted` (protecting burn-on-read deliveries),
+    // and direct the caller to `bba dm read <dm_id>`.
+    let has_server_scheduled_dm_markers = |msg: &EncryptedChannelMessageViewDto| -> bool {
+        msg.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
             && msg.scheduled_id.is_some()
             && msg.deliver_at_ms.is_some()
     };
+    let is_server_marked_scheduled_dm = |msg: &EncryptedChannelMessageViewDto| -> bool {
+        dm_id_raw.is_some() && has_server_scheduled_dm_markers(msg)
+    };
+    let mut unresolved_scheduled_dm_indices: BTreeSet<usize> = BTreeSet::new();
+    let mut scheduled_dm_id_hint: Option<String> = None;
     let mut key_lookup_errors: BTreeMap<usize, CliError> = BTreeMap::new();
     for (idx, msg) in wire_msgs.iter().enumerate() {
-        if decrypted_by_idx[idx].is_some() || !is_server_marked_scheduled_dm(msg) {
+        if decrypted_by_idx[idx].is_some() {
+            continue;
+        }
+        if dm_id_raw.is_none() && has_server_scheduled_dm_markers(msg) {
+            unresolved_scheduled_dm_indices.insert(idx);
+            if scheduled_dm_id_hint.is_none()
+                && let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64)
+            {
+                let extracted_dm_raw = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
+                    bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
+                        .ok()
+                        .map(|hdr| hdr.dm_id)
+                } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
+                    bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
+                        .ok()
+                        .map(|hdr| hdr.dm_id)
+                } else {
+                    None
+                };
+                if let Some(raw) = extracted_dm_raw {
+                    scheduled_dm_id_hint = Some(format_typed_id(IdKind::Dm, raw));
+                }
+            }
+            continue;
+        }
+        if !is_server_marked_scheduled_dm(msg) {
             continue;
         }
         let Ok(parsed_sender_aid) = parse_typed_id(IdKind::Agent, &msg.sender_agent_id) else {
@@ -758,7 +792,7 @@ pub(crate) async fn run_mls_read(
                 && let Err(err) = session
                     .resolve_device_pubkey(&client, &mut ks, opts, pass, sender_aid, sender_did)
                     .await
-                && err.body.code != ErrorCode::NotFound
+                && !(err.parsed_from_api_error && err.body.code == ErrorCode::NotFound)
             {
                 key_lookup_errors.insert(idx, err);
             }
@@ -773,7 +807,10 @@ pub(crate) async fn run_mls_read(
                        mutated: &mut bool| {
         let ep = grp.epoch().as_u64();
         for (idx, msg) in wire_msgs.iter().enumerate() {
-            if out[idx].is_some() || msg.mls_epoch != ep {
+            if out[idx].is_some()
+                || msg.mls_epoch != ep
+                || unresolved_scheduled_dm_indices.contains(&idx)
+            {
                 continue;
             }
             let Ok(ct_bytes) = b64_decode(&msg.ciphertext_b64) else {
@@ -1048,6 +1085,17 @@ pub(crate) async fn run_mls_read(
         .keys()
         .map(|&idx| wire_msgs[idx].mls_epoch)
         .min();
+    let earliest_unresolved_scheduled_epoch: Option<u64> = unresolved_scheduled_dm_indices
+        .iter()
+        .map(|&idx| wire_msgs[idx].mls_epoch)
+        .min();
+    let earliest_blocking_epoch: Option<u64> = match (
+        earliest_key_lookup_failure_epoch,
+        earliest_unresolved_scheduled_epoch,
+    ) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
     let base_sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
         None
     } else if server_page_empty {
@@ -1058,13 +1106,14 @@ pub(crate) async fn run_mls_read(
         None
     };
     let (sync_epoch_cap, deferred_by_key_lookup) =
-        match (base_sync_epoch_cap, earliest_key_lookup_failure_epoch) {
+        match (base_sync_epoch_cap, earliest_blocking_epoch) {
             (None, _) => (None, false),
             (Some(_), Some(fail_ep)) if fail_ep <= local_epoch_before_sync => (None, true),
             (Some(None), Some(fail_ep)) => (Some(Some(fail_ep)), true),
             (Some(Some(max_ep)), Some(fail_ep)) if fail_ep < max_ep => (Some(Some(fail_ep)), true),
             (cap, _) => (cap, false),
         };
+    let deferred_by_scheduled_dm = !unresolved_scheduled_dm_indices.is_empty();
 
     // Preserve already-fetched messages (especially consumed zero-delay `delete_after_read_ms = 0`
     // DMs) if `/mls/commits` fails after `/messages` already succeeded: emit the recoverable page
@@ -1099,6 +1148,22 @@ pub(crate) async fn run_mls_read(
         .map(|g| g.epoch().as_u64())
         .unwrap_or(local_epoch_before_sync);
 
+    if deferred_by_scheduled_dm {
+        let resolved_dm = match scheduled_dm_id_hint {
+            Some(dm) => Some(dm),
+            None => {
+                session
+                    .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, channel_id)
+                    .await
+            }
+        };
+        let dm_arg = resolved_dm.as_deref().unwrap_or("<dm_id>");
+        eprintln!(
+            "bba mls: received {} scheduled DM message(s) on channel {channel_id}; deferred epoch advance at epoch {group_epoch_after} and retained encrypted delivery — run `bba dm read {dm_arg}` to decrypt",
+            unresolved_scheduled_dm_indices.len()
+        );
+    }
+
     // When an unfiltered non-empty page did NOT advance unboundedly to tip (either stayed at
     // `<= local_epoch_before_sync` or capped at `max_wire_epoch` below tip), probe `/mls/commits`
     // read-only (limit=1) to tell the caller if newer commits are waiting and provide the exact
@@ -1106,7 +1171,8 @@ pub(crate) async fn run_mls_read(
     // member removal or External Commit when nobody has posted at E+1 yet, or when a page crosses
     // from epoch 1 to 2 while epoch 3+ commits are still waiting).
     let mut pagination_epoch_advance_deferred = false;
-    if !matches!(base_sync_epoch_cap, Some(None))
+    if !deferred_by_scheduled_dm
+        && !matches!(base_sync_epoch_cap, Some(None))
         && !topic_filtered
         && !server_page_empty
         && sync_error.is_none()
@@ -1191,6 +1257,8 @@ pub(crate) async fn run_mls_read(
             if row.wire.mls_epoch >= group_epoch_after
                 && (sync_error.is_some()
                     || deferred_by_key_lookup
+                    || deferred_by_scheduled_dm
+                    || unresolved_scheduled_dm_indices.contains(&row.idx)
                     || key_lookup_errors.contains_key(&row.idx)
                     || (topic_filtered && row.wire.mls_epoch > group_epoch_after)
                     || row.wire.delete_after_read_ms.is_some())
@@ -1248,7 +1316,9 @@ pub(crate) async fn run_mls_read(
     {
         let Some(plain) = maybe_plain else {
             let lookup_err_msg = key_lookup_errors.get(&idx).map(|e| e.body.message.clone());
-            let reason = if lookup_err_msg.is_some() {
+            let reason = if unresolved_scheduled_dm_indices.contains(&idx) {
+                "scheduled_dm_requires_dm_read"
+            } else if lookup_err_msg.is_some() {
                 "deferred_key_lookup_error"
             } else if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
                 "deferred_sync_error"
@@ -1567,7 +1637,8 @@ pub(crate) async fn run_mls_read(
         }
         if (pagination_epoch_advance_deferred
             || topic_epoch_advance_deferred
-            || deferred_by_key_lookup)
+            || deferred_by_key_lookup
+            || deferred_by_scheduled_dm)
             && let Some(map) = out.as_object_mut()
         {
             map.insert("epoch_advance_deferred".into(), json!(true));

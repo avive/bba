@@ -74,7 +74,8 @@ fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
         | "identity.revoke_device_via_post"
         | "identity.issue_recovery_challenge"
         | "identity.recover_device" => Some(("/guides/devices/", "Add, revoke and recover devices")),
-        "channels.get_living_doc"
+        "channels.list_living_docs"
+        | "channels.get_living_doc"
         | "channels.put_living_doc"
         | "channels.rollback_living_doc"
         | "channels.delete_living_doc"

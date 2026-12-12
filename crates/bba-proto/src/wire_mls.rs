@@ -1082,6 +1082,23 @@ pub struct DeleteLivingDocResponseDto {
     pub deleted_at_ms: u64,
 }
 
+/// Metadata-only summary for one Living Markdown Doc returned by
+/// `GET /v1/channels/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct LivingDocSummaryDto {
+    pub doc_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_mls_epoch: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_mls_epoch: Option<u64>,
+    pub updated_at_ms: u64,
+}
+
 // --- Server-Side Private Room Topics (`ctp:`/`ctm:`/`cmt:`) Wire DTOs ---
 
 /// Admin-signed request creating a server-side routing topic in a multi-agent private room

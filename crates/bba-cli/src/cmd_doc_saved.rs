@@ -82,7 +82,7 @@ async fn verify_and_decrypt_policy_envelope(
         )
         .await
         .map_err(|mut e| {
-            if e.body.code == ErrorCode::NotFound {
+            if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound {
                 CliError::local(
                     ErrorCode::InvalidSignature,
                     format!(
@@ -134,7 +134,7 @@ async fn verify_and_decrypt_policy_envelope(
             )
             .await
             .map_err(|mut e| {
-                if e.body.code == ErrorCode::NotFound {
+                if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound {
                     CliError::local(
                         ErrorCode::InvalidSignature,
                         format!(
@@ -358,6 +358,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 true,
+                crate::mls_sync::CommitCatchUpMode::MergeAll,
             )
             .await?;
             let exp_ver = expected_version.unwrap_or(0);
@@ -440,6 +441,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 false,
+                crate::mls_sync::CommitCatchUpMode::DeferUnread,
             )
             .await?;
             let view: LivingDocViewDto = match client
@@ -900,6 +902,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 true,
+                crate::mls_sync::CommitCatchUpMode::MergeAll,
             )
             .await?;
             let next_pv = expected_policy_version.saturating_add(1);
@@ -978,6 +981,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 false,
+                crate::mls_sync::CommitCatchUpMode::DeferUnread,
             )
             .await?;
             let pol: LivingDocPolicyViewDto = match client
@@ -1177,6 +1181,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 false,
+                crate::mls_sync::CommitCatchUpMode::MergeAll,
             )
             .await?;
             execute_doc_rollback(

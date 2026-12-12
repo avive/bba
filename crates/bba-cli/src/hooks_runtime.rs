@@ -144,6 +144,15 @@ pub async fn enforce_pre_send_hook(
                 )
                 .with_hook_runtime_failure()
             })?;
+        if out.stdout_truncated {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "pre_send hook failed closed: stdout exceeded 64 KiB cap on outbound `{command}`"
+                ),
+            )
+            .with_hook_runtime_failure());
+        }
         match out.exit_code {
             Some(0) => {}
             None => {
@@ -163,15 +172,6 @@ pub async fn enforce_pre_send_hook(
                     ),
                 ));
             }
-        }
-        if out.stdout_truncated {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!(
-                    "pre_send hook failed closed: stdout exceeded 64 KiB cap on outbound `{command}`"
-                ),
-            )
-            .with_hook_runtime_failure());
         }
         if out.stdout_invalid_utf8 {
             return Err(CliError::local(
@@ -689,6 +689,15 @@ pub async fn check_pre_pay_guardrail(
                 )
                 .with_hook_runtime_failure()
             })?;
+            if out.stdout_truncated {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_pay hook failed closed: stdout exceeded 64 KiB cap on `{command}`"
+                    ),
+                )
+                .with_hook_runtime_failure());
+            }
             match out.exit_code {
                 Some(0) => {}
                 None => {
@@ -706,15 +715,6 @@ pub async fn check_pre_pay_guardrail(
                         format!("pre_pay hook rejected `{command}` (exit_code=Some({code}))"),
                     ));
                 }
-            }
-            if out.stdout_truncated {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_pay hook failed closed: stdout exceeded 64 KiB cap on `{command}`"
-                    ),
-                )
-                .with_hook_runtime_failure());
             }
             if out.stdout_invalid_utf8 {
                 return Err(CliError::local(
@@ -798,9 +798,13 @@ pub fn load_post_decrypt_config(
 pub struct PostDecryptOutcome {
     pub fenced_body: String,
     pub quarantined: bool,
-    /// `true` when the hook process timed out, failed to spawn, or terminated via signal rather
-    /// than returning an explicit policy quarantine verdict.
+    /// `true` when the hook process timed out, failed to spawn, terminated via signal, or emitted
+    /// malformed/truncated/non-UTF-8 stdout rather than returning an explicit policy quarantine
+    /// verdict.
     pub hook_failed: bool,
+    /// Human-readable reason populated when `hook_failed` is `true` so callers (such as Living Doc
+    /// re-wrap warnings and errors) report the exact cause instead of a generic timeout label.
+    pub hook_error_reason: Option<String>,
 }
 
 /// Wrap sanitized decrypted text in a fresh 128-bit `NonceFence` and run optional `[post_decrypt]`
@@ -821,6 +825,7 @@ pub async fn apply_post_decrypt_hook(
             fenced_body,
             quarantined: false,
             hook_failed: false,
+            hook_error_reason: None,
         });
     };
     if pd.hooks.is_empty() {
@@ -828,6 +833,7 @@ pub async fn apply_post_decrypt_hook(
             fenced_body,
             quarantined: false,
             hook_failed: false,
+            hook_error_reason: None,
         });
     }
     let payload = json!({
@@ -839,7 +845,7 @@ pub async fn apply_post_decrypt_hook(
     });
     for hook in &pd.hooks {
         let timeout = Duration::from_millis(hook.timeout_ms);
-        let (should_quarantine, hook_failed) = match run_json_hook_command(
+        let (should_quarantine, hook_failed, hook_error_reason) = match run_json_hook_command(
             &hook.command[0],
             &hook.command[1..],
             &payload,
@@ -847,27 +853,44 @@ pub async fn apply_post_decrypt_hook(
         )
         .await
         {
+            Ok(out) if out.stdout_truncated => {
+                (true, true, Some("stdout exceeded 64 KiB cap".to_string()))
+            }
             Ok(out) if out.exit_code == Some(0) => {
-                if out.stdout_truncated || out.stdout_invalid_utf8 {
-                    (true, true)
+                if out.stdout_invalid_utf8 {
+                    (true, true, Some("stdout is not valid UTF-8".to_string()))
                 } else {
                     let trimmed = out.stdout.trim();
                     if trimmed.is_empty() {
-                        (false, false)
+                        (false, false, None)
                     } else {
                         match serde_json::from_str::<Value>(trimmed) {
                             Ok(v) if v.is_object() => match v.get("quarantine") {
-                                Some(Value::Bool(true)) => (true, false),
-                                Some(Value::Bool(false)) | None => (false, false),
-                                Some(_) => (true, true),
+                                Some(Value::Bool(true)) => (true, false, None),
+                                Some(Value::Bool(false)) | None => (false, false, None),
+                                Some(_) => (
+                                    true,
+                                    true,
+                                    Some("`quarantine` field must be a boolean".to_string()),
+                                ),
                             },
-                            _ => (true, true),
+                            Ok(_) => (
+                                true,
+                                true,
+                                Some("non-empty stdout must be a JSON object".to_string()),
+                            ),
+                            Err(e) => (
+                                true,
+                                true,
+                                Some(format!("non-empty stdout is not valid JSON ({e})")),
+                            ),
                         }
                     }
                 }
             }
-            Ok(out) if out.exit_code.is_some() => (true, false),
-            Ok(_) | Err(_) => (true, true),
+            Ok(out) if out.exit_code.is_some() => (true, false, None),
+            Ok(_) => (true, true, Some("terminated by signal".to_string())),
+            Err(e) => (true, true, Some(e)),
         };
         if should_quarantine {
             let q_fence = NonceFence::generate()?;
@@ -875,6 +898,7 @@ pub async fn apply_post_decrypt_hook(
                 fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
                 quarantined: true,
                 hook_failed,
+                hook_error_reason,
             });
         }
     }
@@ -882,6 +906,7 @@ pub async fn apply_post_decrypt_hook(
         fenced_body,
         quarantined: false,
         hook_failed: false,
+        hook_error_reason: None,
     })
 }
 

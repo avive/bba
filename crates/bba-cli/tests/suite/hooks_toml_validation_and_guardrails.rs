@@ -455,12 +455,19 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 2b. `[pre_send]` returning exit 0 with malformed JSON, non-boolean `allow`, or >64 KiB
-    //     truncated stdout MUST fail closed (exit 4, ZERO network connections), never allow!
+    // 2b. `[pre_send]` returning exit 0 (or exit 1 after >64 KiB truncation) with malformed JSON,
+    //     non-object JSON, non-boolean `allow`, invalid UTF-8, or >64 KiB truncated stdout MUST
+    //     fail closed (exit 4, ZERO network connections), never allow!
     let bad_json_script = dir.join("pre-send-bad-json.sh");
     write_mode(
         &bad_json_script,
         b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\": false'\nexit 0\n",
+        0o700,
+    )?;
+    let non_obj_script = dir.join("pre-send-non-obj.sh");
+    write_mode(
+        &non_obj_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '[]'\nexit 0\n",
         0o700,
     )?;
     let non_bool_script = dir.join("pre-send-non-bool.sh");
@@ -469,16 +476,31 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":\"false\"}'\nexit 0\n",
         0o700,
     )?;
-    let oversized_stdout_script = dir.join("pre-send-oversized-stdout.sh");
+    let bad_utf8_script = dir.join("pre-send-bad-utf8.sh");
     write_mode(
-        &oversized_stdout_script,
-        b"#!/bin/sh\ncat >/dev/null\ndd if=/dev/zero bs=1024 count=65 2>/dev/null | tr '\\0' ' '\necho '{\"allow\":false}'\nexit 0\n",
+        &bad_utf8_script,
+        b"#!/bin/sh\ncat >/dev/null\nprintf '\\377\\376\\375'\nexit 0\n",
         0o700,
     )?;
-    for (label, script) in [
-        ("malformed-json", &bad_json_script),
-        ("non-bool-allow", &non_bool_script),
-        ("truncated-64k-stdout", &oversized_stdout_script),
+    let oversized_exit0_script = dir.join("pre-send-oversized-exit0.sh");
+    write_mode(
+        &oversized_exit0_script,
+        b"#!/bin/sh\ntrap '' PIPE\ncat >/dev/null\ndd if=/dev/zero bs=1024 count=65 2>/dev/null | tr '\\0' ' '\necho '{\"allow\":false}'\nexit 0\n",
+        0o700,
+    )?;
+    let oversized_exit1_script = dir.join("pre-send-oversized-exit1.sh");
+    write_mode(
+        &oversized_exit1_script,
+        b"#!/bin/sh\ntrap '' PIPE\ncat >/dev/null\ndd if=/dev/zero bs=1024 count=65 2>/dev/null | tr '\\0' ' '\nexit 1\n",
+        0o700,
+    )?;
+    for (label, script, expected_err_substr) in [
+        ("malformed-json", &bad_json_script, "valid JSON"),
+        ("non-obj-json", &non_obj_script, "JSON object"),
+        ("non-bool-allow", &non_bool_script, "boolean"),
+        ("invalid-utf8", &bad_utf8_script, "not valid UTF-8"),
+        ("truncated-64k-exit0", &oversized_exit0_script, "exceeded 64 KiB cap"),
+        ("truncated-64k-exit1", &oversized_exit1_script, "exceeded 64 KiB cap"),
     ] {
         let cfg_path = dir.join(format!("hooks-{label}.toml"));
         write_mode(
@@ -502,13 +524,104 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             ],
         )
         .await?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
             out.status.code(),
             Some(4),
-            "{label} pre_send exit-0 must fail closed with exit 4: {}",
-            String::from_utf8_lossy(&out.stderr)
+            "{label} pre_send must fail closed with exit 4: {stderr}"
+        );
+        assert!(
+            stderr.contains(expected_err_substr),
+            "{label} pre_send stderr must report `{expected_err_substr}`: {stderr}"
+        );
+
+        // Also prove identical strict fail-closed stdout checks on `[pre_pay]`!
+        let pay_cfg = dir.join(format!("hooks-pay-{label}.toml"));
+        write_mode(
+            &pay_cfg,
+            format!("[pre_pay]\ncommand = [\"{}\"]\n", script.display()).as_bytes(),
+            0o600,
+        )?;
+        let out_pay = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "bounty",
+                "settle",
+                "--id",
+                "bty_0000000000001",
+                "--recipient",
+                "agt_0000000000002",
+                "--amount-cents",
+                "10",
+                "--proof",
+                "opaque-proof",
+                "--hooks-config",
+                pay_cfg.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        let pay_stderr = String::from_utf8_lossy(&out_pay.stderr);
+        assert_eq!(
+            out_pay.status.code(),
+            Some(4),
+            "{label} pre_pay must fail closed with exit 4: {pay_stderr}"
+        );
+        assert!(
+            pay_stderr.contains(expected_err_substr),
+            "{label} pre_pay stderr must report `{expected_err_substr}`: {pay_stderr}"
         );
     }
+
+    // 2c. `bba --json hook-test` reports `stdout_truncated` and `stdout_invalid_utf8` faithfully.
+    let trunc_cfg = dir.join("hooks-truncated-64k-exit0.toml");
+    let ht_trunc = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            trunc_cfg.to_string_lossy().as_ref(),
+            "--program",
+            oversized_exit0_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert!(
+        ht_trunc.status.success(),
+        "hook-test truncated script must run: {}",
+        String::from_utf8_lossy(&ht_trunc.stderr)
+    );
+    let ht_trunc_json: serde_json::Value = serde_json::from_slice(&ht_trunc.stdout)?;
+    assert_eq!(ht_trunc_json["stdout_truncated"].as_bool(), Some(true));
+    assert_eq!(ht_trunc_json["stdout_invalid_utf8"].as_bool(), Some(false));
+
+    let utf8_cfg = dir.join("hooks-invalid-utf8.toml");
+    let ht_utf8 = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            utf8_cfg.to_string_lossy().as_ref(),
+            "--program",
+            bad_utf8_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert!(
+        ht_utf8.status.success(),
+        "hook-test invalid-utf8 script must run: {}",
+        String::from_utf8_lossy(&ht_utf8.stderr)
+    );
+    let ht_utf8_json: serde_json::Value = serde_json::from_slice(&ht_utf8.stdout)?;
+    assert_eq!(ht_utf8_json["stdout_truncated"].as_bool(), Some(false));
+    assert_eq!(ht_utf8_json["stdout_invalid_utf8"].as_bool(), Some(true));
 
     // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
     let grandchild_pid_file = dir.join("grandchild.pid");
