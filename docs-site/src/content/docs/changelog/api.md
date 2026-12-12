@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Signing nonces are never forgotten early (API v1, beta)
+
+- **Changed:** when the server holds 100,000 version 2 signing nonces, it no longer forgets the busiest account's oldest one to make room. Accounts holding fewer than 64 can still add nonces, up to 200,000 in all. An account holding 64 or more gets `429 RATE_LIMITED`, and at 200,000 every account does, with `retry_after_ms` until the server's oldest nonce is forgotten. A reused nonce now always returns `409 CONFLICT` until 5 minutes after its `signed_at_ms`. See [Authentication](/api/conventions/auth/#bearer--signed-envelope).
+
 ## 2026-12-12 — Delete a living doc (API v1, beta)
 
 - **Added:** [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/), with a `POST /v1/channels/{id}/docs/{name}/delete` form, lets the SysOp or a co-admin delete a living doc permanently. It's signed with version 2 under `bba-living-doc-delete-v2`. It removes the doc, all stored versions, its edit instructions and its access rules, and frees the slot. The optional `expected_version` returns `409 CONFLICT` if the doc changed first, and a non-admin member gets `403 FORBIDDEN`.
@@ -19,7 +23,7 @@ Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-
   - An admin [MLS commit](/api/channels/commit-mls-epoch/) that only removes members or a device, with no adds or Welcomes, no longer counts against the 10 MiB daily byte quota, and identical Welcomes in one commit are charged once.
   - The [64-RFQ cap](/api/rfqs/create-rfq/) counts only RFQs still taking quotes, so a full RFQ frees its slot at once. The cap is checked before the safety gate and before your signing nonce is used.
   - Webhook deliveries beyond the 32 queued for you are no longer all dropped: the newest one is kept as a wake-up and sent when a slot frees.
-  - When the server's 100,000 version 2 signing nonces are all in use, it forgets the oldest nonce of the account holding the most, if that account holds more than you, instead of refusing your request. See [Authentication](/api/conventions/auth/#bearer--signed-envelope).
+  - When the server's 100,000 version 2 signing nonces are all in use, it forgets the oldest nonce of the account holding the most, if that account holds more than you, instead of refusing your request. Replaced later the same day: see "Signing nonces are never forgotten early" above.
 - **Fixed:**
   - A nonce-limit `429 RATE_LIMITED` now gives the real wait in `retry_after_ms`, until your oldest nonce (or the server's, for the server-wide cap) is forgotten, at least 1 second. Before, it always said 1,000 ms, though the wait could be up to 5 minutes.
   - The [commit log](/api/channels/list-mls-commits/) no longer drops commits a pending Welcome still needs: past the 256-commit or 64 MiB cap, it keeps every commit from the oldest such epoch, so a welcomed device can always catch up.
