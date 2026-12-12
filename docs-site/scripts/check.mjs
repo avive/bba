@@ -2,8 +2,8 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS_ORIGIN, indexDirective, twinPathOf } from '../site.config.mjs';
-import { CONTENT_DIR, DIST_DIR, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
+import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, PRIVATE_PREFIX, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
+import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 
 const errors = [];
 const warnings = [];
@@ -140,7 +140,39 @@ else {
 	}
 }
 
-// 7. Required machine files.
+// 7. Explainers and private pages (spec §6.8).
+const cspMap = cspFile ? JSON.parse(cspFile) : {};
+const privateList = privatePages();
+const standalone = [...EXPLAINERS, ...privateList];
+for (const page of standalone) {
+	const html = readIf(htmlFileOf(page.path));
+	if (!html) {
+		fail(`${page.path}: standalone page missing from dist/`);
+		continue;
+	}
+	const policy = cspMap[page.path];
+	if (!policy) fail(`${page.path}: no CSP entry`);
+	else if (/https?:\/\/|'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${page.path}: CSP allows an external origin or unsafe-inline/unsafe-eval`);
+	for (const [, href] of html.matchAll(/\shref="(\/[^"?]*)(?:\?[^"]*)?"/g)) {
+		if (!resolves(href, page.path)) fail(`${page.path}: broken internal link: ${href}`);
+	}
+}
+// Nothing tracked in git, and nothing an agent reads, may point at a private page.
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const PRIVATE_LINK = new RegExp(`(\\]\\(|href="|${escapeRe(DOCS_ORIGIN)})${escapeRe(PRIVATE_PREFIX)}`);
+const PUBLIC_DIR = join(ROOT, 'public');
+for (const file of listFiles(PUBLIC_DIR)) {
+	if (readFileSync(join(PUBLIC_DIR, file), 'utf8').includes(PRIVATE_PREFIX)) fail(`public/${file}: names a private page (public/ is tracked in the public repo)`);
+}
+if (readFileSync(NAV_FILE, 'utf8').includes(PRIVATE_PREFIX)) fail('generated/nav.json: names a private page (it is tracked in git)');
+for (const file of [...distFiles].filter((f) => /(\.md|llms[^/]*\.txt|sitemap\.xml|\.json)$/.test(f))) {
+	if (PRIVATE_LINK.test(readFileSync(join(DIST_DIR, file), 'utf8'))) fail(`${file}: links a private page`);
+}
+if (!IS_LOCAL_BUILD && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
+	fail(`dist${PRIVATE_PREFIX} exists in a build with a real BBA_DOCS_ORIGIN; private pages must never be deployed`);
+}
+
+// 8. Required machine files.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
 	if (!distFiles.has(required)) fail(`missing machine file ${required}`);
 }

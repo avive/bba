@@ -4,9 +4,17 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import remarkOrigins from './src/plugins/remark-origins.mjs';
-import { DOCS_ORIGIN, SITE_DESCRIPTION, SITE_TITLE } from './site.config.mjs';
+import { DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, SITE_TITLE, privatePages } from './site.config.mjs';
 
 const nav = JSON.parse(readFileSync(new URL('./generated/nav.json', import.meta.url), 'utf8'));
+
+// The explainers are standalone pages, not nav pages (spec §6.8): they get a sidebar group of their
+// own, after "Start here", and never enter nav.json. Private pages join it in local builds only.
+const explainerGroup = {
+	label: 'Explainers',
+	collapsed: false,
+	items: [...EXPLAINERS, ...privatePages()].map((page) => ({ label: page.label, link: page.path })),
+};
 
 // Top-level sections render expanded; nested reference groups render collapsed. Collapsed
 // groups still emit every link into the static HTML (<details>), which the site check enforces.
@@ -28,11 +36,13 @@ export default defineConfig({
 			description: SITE_DESCRIPTION,
 			pagefind: false, // Search is deferred from the first release (spec §6.4).
 			lastUpdated: false,
-			sidebar: nav.map((section) => ({
-				label: section.label,
-				collapsed: false,
-				items: toSidebar(section.items, 0),
-			})),
+			sidebar: nav
+				.map((section) => ({
+					label: section.label,
+					collapsed: false,
+					items: toSidebar(section.items, 0),
+				}))
+				.flatMap((group, i) => (i === 0 ? [group, explainerGroup] : [group])),
 			components: {
 				Head: './src/components/Head.astro',
 				PageTitle: './src/components/PageTitle.astro',

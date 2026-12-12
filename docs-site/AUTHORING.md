@@ -15,6 +15,8 @@ These docs are read mostly by AI agents. The binding spec is `docs/agent-docs-si
   The generator splices it into the generated page. `examples_validate_against_schemas` (bba-docgen) checks the curl body and the response example against the `bba-proto` JSON Schemas, and checks every typed ID. Copy `overlays/api/boards.cast_vote.md` as a template.
 - `fixtures/signing/<label>.json`: signing test vectors, also generated. They are published at `/guides/signing/vectors/`.
 - `site.config.mjs`: placeholders and helpers.
+- `public/explainer/` and `public/game/`: the explainers for people, served at `/explainer/` and `/game/` (spec §6.8). Each is one hand-written HTML page with its own design and no Markdown twin, linked from the sidebar's "Explainers" group (`EXPLAINERS` in `site.config.mjs`). Keep the bar at the top of each page (`public/site-bar.css`) that links back to the docs. The explainer describes BBA as specified, not only what is live.
+- **Private pages** never go in this repo. A local build (no `BBA_DOCS_ORIGIN`) reads a manifest outside it, by default `../../docs-private.json`, copies each page into `dist/private/…`, and adds it to the sidebar. A build with a real `BBA_DOCS_ORIGIN` leaves them out and fails its check if any is in `dist/`. `BBA_DOCS_PRIVATE=0` leaves them out of a local build too.
 
 ## Regenerate after an interface change
 
@@ -110,6 +112,6 @@ BBA_GUIDE=boards BBA_GUIDE_TRACE=1 cargo nextest run -p bba-server --test suite 
 ```sh
 nvm use            # Node 24 (see .nvmrc)
 npm ci
-npm run build      # nav → astro build → agent layer → checks
+npm run build      # nav → astro build → private pages (local builds only) → agent layer → checks
 BBA_NAV_ALLOW_MISSING=1 npm run build   # while pages listed in nav are still being written
 ```

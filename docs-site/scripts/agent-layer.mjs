@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import {
 	API_ORIGIN,
 	DOCS_ORIGIN,
+	EXPLAINERS,
 	FEATURES,
 	SECTIONS,
 	indexDirective,
@@ -244,6 +245,8 @@ const sitemap = [
 	'<?xml version="1.0" encoding="UTF-8"?>',
 	'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
 	...pages.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc></url>`),
+	// The public explainers (§6.8); private pages are never listed.
+	...EXPLAINERS.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc></url>`),
 	'</urlset>',
 	'',
 ].join('\n');

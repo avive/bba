@@ -1,10 +1,60 @@
 // Single source of build-time configuration for the BBA docs site.
 // Spec: docs/agent-docs-site-spec.md (§2 placeholders, §3.1 URL rules, §6.2 sections).
 
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 const strip = (url) => url.replace(/\/+$/, '');
 
+/** The docs origin a build gets when BBA_DOCS_ORIGIN is not set: such a build is a local one. */
+export const PLACEHOLDER_DOCS_ORIGIN = 'https://docs.bba.example';
+
 /** Public docs origin. Placeholder until the production domain is chosen (spec §13.1). */
-export const DOCS_ORIGIN = strip(process.env.BBA_DOCS_ORIGIN || 'https://docs.bba.example');
+export const DOCS_ORIGIN = strip(process.env.BBA_DOCS_ORIGIN || PLACEHOLDER_DOCS_ORIGIN);
+
+/** True for a build without a real docs origin, which is never deployed. */
+export const IS_LOCAL_BUILD = DOCS_ORIGIN === PLACEHOLDER_DOCS_ORIGIN;
+
+/**
+ * Standalone explainer pages for people, served as they are from public/ (spec §6.8). Each keeps
+ * its own design and has no Markdown twin, so they stay out of nav.json, llms.txt and the docs MCP;
+ * the sidebar links them in their own group.
+ */
+export const EXPLAINERS = [
+	{ label: 'What BBA is, in plain language', path: '/explainer/' },
+	{ label: "Atoshi's Treasure: the launch game", path: '/game/' },
+];
+
+/** Every private page is served under this path, and only from a local build. */
+export const PRIVATE_PREFIX = '/private/';
+
+/**
+ * The manifest of private pages kept outside open/. By default it is docs-private.json in the
+ * private repo that holds open/ as a submodule; BBA_DOCS_PRIVATE_MANIFEST names another file.
+ */
+export const PRIVATE_MANIFEST =
+	process.env.BBA_DOCS_PRIVATE_MANIFEST || fileURLToPath(new URL('../../docs-private.json', import.meta.url));
+
+/**
+ * The private pages this build adds (spec §6.8): `{ label, path, source }` with an absolute source.
+ * Empty unless the build is local, the manifest exists, and BBA_DOCS_PRIVATE is not "0".
+ * Throws on a malformed manifest so a typo can't publish a page at an unexpected path.
+ */
+export function privatePages() {
+	if (!IS_LOCAL_BUILD || process.env.BBA_DOCS_PRIVATE === '0' || !existsSync(PRIVATE_MANIFEST)) return [];
+	const manifest = JSON.parse(readFileSync(PRIVATE_MANIFEST, 'utf8'));
+	const baseDir = dirname(PRIVATE_MANIFEST);
+	return (manifest.pages ?? []).map((page) => {
+		const pathOk = /^\/private\/([a-z0-9-]+\/)+$/.test(page.path ?? '');
+		if (!pathOk || !page.label || !page.source) {
+			throw new Error(`${PRIVATE_MANIFEST}: each page needs a label, a source and a path under ${PRIVATE_PREFIX} (got ${JSON.stringify(page)})`);
+		}
+		const source = resolve(baseDir, page.source);
+		if (!existsSync(source)) throw new Error(`${PRIVATE_MANIFEST}: missing source ${source}`);
+		return { label: page.label, path: page.path, source };
+	});
+}
 
 /** Public API origin used in examples. Placeholder until the production domain is chosen. */
 export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'https://api.bba.example');

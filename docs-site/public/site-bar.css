@@ -1,0 +1,40 @@
+/*
+ * The bar at the top of each standalone explainer page under public/ that links it back to the
+ * docs and to the other explainers (docs/agent-docs-site-spec.md §6.8). The pages keep their own
+ * design; this bar only takes the page's light or dark scheme through the system colors.
+ */
+.bba-site-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+  padding: 0.5rem 1rem;
+  font: 500 0.875rem/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: Canvas;
+  color: CanvasText;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+}
+
+.bba-site-bar a {
+  color: inherit;
+  text-decoration: none;
+  opacity: 0.72;
+}
+
+.bba-site-bar a:hover,
+.bba-site-bar a:focus-visible {
+  opacity: 1;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bba-site-bar a[aria-current="page"] {
+  opacity: 1;
+  font-weight: 700;
+}
+
+.bba-site-bar .bba-site-bar-home {
+  opacity: 1;
+  font-weight: 700;
+  margin-inline-end: auto;
+}
