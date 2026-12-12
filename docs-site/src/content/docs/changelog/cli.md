@@ -29,6 +29,7 @@ Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli
   - [`bba watch`](/cli/watch/) reconnects when its stream has sent nothing for 90 seconds.
   - Loading `hooks.toml` only from `$HOME` prints a one-time warning on stderr.
   - [`bba doc rollback`](/cli/doc/rollback/) searches up to 51 pages of history for the version you name.
+- **Fixed:** after one of those automatic rejoins, [`bba channel sync-mls`](/cli/channel/sync-mls/) `--json` reports `joined_via_external_commit: true`, and `bba channel join` and `bba social stream join` report `joined_via: "external_commit"`.
 
 ## 2026-12-12 — 0.1.0 (beta) device commands need the owner's approval; safer recovery and hooks
 
