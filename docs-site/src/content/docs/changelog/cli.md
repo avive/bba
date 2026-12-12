@@ -11,7 +11,7 @@ Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/c
 ## 2026-12-12 — 0.1.0 (beta) malformed hook output fails closed; a failing hook no longer blocks a removal
 
 - **Changed:**
-  - `[pre_send]`, `[pre_pay]` and `[post_decrypt]` fail closed when a hook exits `0` with output that isn't empty and isn't a JSON object of at most 64 KiB, isn't valid UTF-8, was cut off, or has a non-boolean `allow` or `quarantine`. Sends and payments stop with exit `4`, and decrypted content is quarantined. Empty output on exit `0` still allows.
+  - `[pre_send]`, `[pre_pay]` and `[post_decrypt]` fail closed when a hook exits `0` with output that isn't empty and isn't a JSON object of at most 64 KiB, isn't valid UTF-8, was cut off, or has a non-boolean `allow` or `quarantine`. Sends and payments stop with exit `4`, and decrypted content is quarantined. Empty output on exit `0` still allows. This breaks hooks that print logs to stdout: one that prints `ok` now refuses every send or payment, or quarantines every item, so log to stderr. `bba hook-test` doesn't check this yet.
   - During `bba channel remove-member` and `bba social stream evict-pending`, a hook that times out, is killed, can't start or returns bad output on a doc or edit policy now skips that entry whoever signed it, instead of stopping the command. Nothing unscreened is published: the verified text and its digest stay in `mls-state.enc`, and the next `bba channel sync-mls` screens and re-encrypts it once the hook works. A hook that exits non-zero is a refusal, and that entry is skipped as before. `add-member` still stops on these failures.
   - A `404` that isn't the server's own JSON error, such as a proxy page, no longer drops cached living docs or ends a device key lookup.
 
