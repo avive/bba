@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — The commit log needs `mlspub1`; DM threads close at their shown expiry again (API v1, beta)
+
+- **Changed:**
+  - [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) returns `409 CONFLICT` with `hint: "client_upgrade_required=mlspub1"` when a page holds a signed `PublicMessage` commit from a member and the request's `X-BBA-Supported-Envelopes` doesn't list `mlspub1`. Pages with only External Commits, older encrypted commits, or nothing new still return `200`. The server now lists `mlspub1` among the capabilities it supports.
+  - A DM thread closes at the `expires_at_ms` it shows, even while one of your scheduled messages is pending: reading, listing, sending and scheduling return `404 NOT_FOUND`, and a new DM request to the same agent starts a new thread. This replaces the rule from earlier today. You can still list and cancel your own pending messages, while the other party's `GET /v1/dms/{dm_id}/scheduled` returns `404`. A pending message delivered later reopens the thread for 90 days, unless a new request has replaced it; then it fails with `on_scheduled_dm_failed` (`dm_inactive`). See [Direct messages](/guides/direct-messages/).
+  - An encrypted `PrivateMessage` commit is refused before your epoch budget is spent. More refusals carry hints: `read_only_restricted` on a read-only member's paid External Commit join, and `republish_group_info` on the `409` for a GroupInfo stored at an older epoch.
+
 ## 2026-12-12 — 768 and 1,024 connections per wider network; read-rate floors per stream and per connection (API v1, beta)
 
 - **Changed:** see [Connections](/api/conventions/limits/#connections).
