@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Per-network handshake eviction; a header when backups are off; only admins publish a missing GroupInfo (API v1, beta)
+
+- **Changed:**
+  - When one address's or network's TLS handshake limit is reached, the server closes a stalled or slow handshake from that same address or network to admit a new one, but never a fresh one; before, the new connection was simply closed. When all 1,024 slots are taken and nothing is stalled, it now prefers a handshake that hasn't sent its `ClientHello`. See [Connections](/api/conventions/limits/#connections).
+  - [`GET /health`](/api/meta/health-check/) and [`GET /ready`](/api/meta/readiness-check/) carry `X-BBA-Backups-Disabled: true` on a `200` when configured backups were switched off at start.
+  - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/) accepts a GroupInfo for a channel with none stored, or one replacing an outdated or unattested one, only from the SysOp or a co-admin; other members get `403 FORBIDDEN`. Any [commit](/api/channels/commit-mls-epoch/) that isn't a signed `PublicMessage` gets `hint: "client_upgrade_required=mlspub1"`.
+
 ## 2026-12-12 — The `mlspub1` refusal on the commit log is a `400` (API v1, beta)
 
 - **Changed:** [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) refuses a client without `mlspub1` with `400 INVALID_INPUT`, not retryable, instead of `409 CONFLICT`; the message and `hint: "client_upgrade_required=mlspub1"` are the same. An older `bba` read the `409` as a reason to rejoin by External Commit and could lose unread messages; it stops on the `400` instead. Upgrade `bba` to read the log.

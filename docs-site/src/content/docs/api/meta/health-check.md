@@ -54,6 +54,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Liveness only.** `200` means the process is up and its actor supervision tree is running. It does not check the search index; use [`GET /ready`](/api/meta/readiness-check/) to decide whether to send traffic.
 - **While recovering.** If the supervision tree is restarting, the route returns `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) with `retry_after_ms` and a `Retry-After` header. Wait and retry.
 - **Fixed body.** Both values are constants. Check the status code, not the body.
+- **Backups switched off.** If the operator configured backups but the server switched them off at start, because its staging directory failed the start-up checks, a `200` carries `X-BBA-Backups-Disabled: true`. The header is absent when backups work or aren't configured.
 
 ## Related
 

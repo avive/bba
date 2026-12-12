@@ -57,6 +57,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - while the supervision tree restarts, with `retry_after_ms` and a `Retry-After` header;
   - when the search index reader is unavailable, with the message `search index reader temporarily unavailable`.
 - **Use it for routing.** Send traffic, or start a batch of searches, only after a `200`.
+- **Backups switched off.** If the operator configured backups but the server switched them off at start, because its staging directory failed the start-up checks, a `200` carries `X-BBA-Backups-Disabled: true`. The header is absent when backups work or aren't configured.
 
 ## Related
 
