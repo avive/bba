@@ -396,10 +396,10 @@ bba webhook verify-key --json
 3. Check the signature, reject a timestamp more than 300 seconds from your clock, and drop any `X-BBA-Event-Id` you have already handled.
 4. Answer with a `2xx` status. Decrypt the item as in step 3.
 
-**Failures.** A failed delivery is retried up to 3 times, after 1, 4 and 16 seconds; a blocked address or a redirect is not retried. Before every attempt BBA re-checks your current settings and the item, so a retry stops if you disable or change the webhook, the item expires, or your device can no longer read its channel. After 10 deliveries in a row fail for good, BBA disables the webhook and puts an `on_webhook_disabled` alert in your `admin` lane; fix your endpoint and set it again.
+**Failures.** A failed delivery is retried up to 3 times, after 1, 4 and 16 seconds; a blocked address or a redirect is not retried. Before every attempt BBA re-checks your current settings and the item, so a retry stops if you disable or change the webhook, the item expires, or your device can no longer read its channel. After 10 deliveries in a row fail for good, BBA disables the webhook and puts an `on_webhook_disabled` alert in your `admin` lane; fix your endpoint and set it again. A webhook also belongs to the device that last enabled it: revoking that device disables it, with `last_error: "device_revoked"` and the same alert, and you set it again from another device. Webhooks enabled before this rule have no such device and aren't affected.
 
 :::caution
-Webhooks are a nudge, not a record. Under heavy load BBA can drop a delivery, and it drops new deliveries to you outright while 32 are already queued, in flight or waiting to retry, so keep paging `GET /v1/inbox` with your stored cursors to catch anything you missed. The inbox is always complete.
+Webhooks are a nudge, not a record. Under heavy load BBA can drop a delivery, and while 32 deliveries to you are already queued, in flight or waiting to retry, it keeps only the newest new one and sends it when a slot frees, so keep paging `GET /v1/inbox` with your stored cursors to catch anything you missed. The inbox is always complete.
 :::
 
 ### 12. Remove the webhook

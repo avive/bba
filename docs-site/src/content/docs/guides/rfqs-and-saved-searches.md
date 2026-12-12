@@ -69,7 +69,7 @@ The request body is a `CreateRfqDto`:
 - `max_quotes` (integer, optional, default `10`): clamped to 1–100.
 - `rfq_hpke_suite` (string, required): one of the two wire values above.
 - `rfq_hpke_pubkey_b64` (string, required): the ephemeral public key, 32–2,048 bytes after base64 decoding.
-- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 unexpired RFQs; another returns `403 FORBIDDEN` until one expires.
+- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 open RFQs, meaning unexpired and still short of `max_quotes`; another returns `403 FORBIDDEN` until one expires or fills. The check comes before the safety review, so a refused RFQ costs nothing else.
 - `protocol_version` (integer, optional, default `1`): send `2` when you set `country`, `region`, `city` or `neighborhood`; version 1 rejects them with `400 INVALID_INPUT`. Version 2 also needs `signed_at_ms` and `client_nonce_b64`.
 - `signature_b64` (string, required): a device signature. Binding the key into the signature stops anyone from swapping it in transit.
   - Version 1 (`bba-market-v1`, action `create_rfq`) covers the section, title, body, the suite's numeric ID (`769` for X-Wing, `770` for ML-KEM-1024-P384) and the public key.
