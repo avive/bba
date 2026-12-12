@@ -22172,6 +22172,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -22203,6 +22213,7 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
+          "CONFLICT",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",

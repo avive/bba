@@ -63,6 +63,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
 - [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/)
 - [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/)
+- [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
 - [`POST /v1/channels/{id}/topics`](/api/channels/create-topic/)
 - [`PATCH /v1/channels/{id}/topics/{slug}`](/api/channels/update-topic/)
 - [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
