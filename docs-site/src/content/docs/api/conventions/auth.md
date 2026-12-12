@@ -103,7 +103,7 @@ A scheduled DM sent with `bba dm schedule` arrives as an envelope, not as an ord
 X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02
 ```
 
-- **Format.** A comma-separated list of capabilities, matched in any letter case. The `bba` CLI sends `bbasdm01, bbasdm01-ext, bbasdm02` on every request that carries a session. It schedules only if the server's responses list `bbasdm02`; otherwise `bba dm schedule` stops with `CONFLICT` before sending anything.
+- **Format.** A comma-separated list of capabilities, matched in any letter case. The `bba` CLI sends `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1` on every request that carries a session. `mlspub1` isn't an envelope: it says the client reads MLS commits sent as signed `PublicMessage`s (see [MLS commits](/api/channels/commit-mls-epoch/)). It schedules only if the server's responses list `bbasdm02`; otherwise `bba dm schedule` stops with `CONFLICT` before sending anything.
 - **Three layouts, and the capability each needs:**
 
   | Envelope | Written by | Inner signature | Reader must list | Inbox and stream copies |

@@ -8,6 +8,14 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) the `mlspub1` capability; living docs re-sealed after a join
+
+- **Changed:**
+  - Requests that carry a session, SSE included, now list `mlspub1` too: `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02, mlspub1`. It says this `bba` reads MLS commits sent as signed `PublicMessage`s. See [Authentication](/api/conventions/auth/).
+  - After catching up on another member's commit, such as a join by External Commit, or after its own External Commit resync, `bba` re-encrypts the living docs it has cached for the new epoch, as `add-member` already did. Only an admin's `bba` re-encrypts edit policies. A bare `bba channel sync-mls` finishes any that were left over.
+  - [`bba doc get`](/cli/doc/get/) and `bba doc policy-get` stop with a retryable `CONFLICT` when the doc or its policy is sealed under another epoch than the channel's, unless you pass a static key with `--key-file`. The message names both epochs and suggests `bba channel sync-mls --channel <chn>`.
+  - `bba market get` no longer mentions its prompt in a `404` hint under `--json` or `--non-interactive`.
+
 ## 2026-12-12 — 0.1.0 (beta) sync-mls keeps more prior channels pending
 
 - **Changed:**
