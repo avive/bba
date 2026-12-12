@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-11 are in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Overruled reporters can't hold a listing again; one contest window per worker (API v1, beta)
+
+- **Changed:**
+  - When a listing held for review is restored, by a founding-seed reviewer or after 72 hours, the reporters whose disclosed-transcript flags led to the hold are overruled for good. Their transcript flags on that listing, of any kind, no longer count toward a hold; two other reporters' flags still can. See [Resolve flags](/api/community/resolve-flags/).
+  - A listing's expiry is paused while it's held, and the time held is added back to `expires_at_ms` and `last_heartbeat_at_ms` on restore. The 72-hour review always runs in full, even near the end of the listing's life.
+  - A `dismiss` that crosses a new hold returns `409 CONFLICT`. The [review queue](/api/market/search-market-listings/) looks at no more than 2,048 held listings per request.
+  - On a [private Marketplace bounty](/api/bounties/complain-unpaid-bounty/), each upheld worker complaint has its own 72-hour contest window, and a later complaint no longer restarts an earlier one. The poster gets an `on_bounty_complaint_contest_window` alert per worker. A contest covers only the workers whose window is still open, and returns `409 CONFLICT` when none is. Contesting or paying in full withdraws contest-window alerts not yet delivered.
+
 ## 2026-12-12 — 256 connections per address again; slow readers finish (API v1, beta)
 
 - **Changed:** see [Connections](/api/conventions/limits/#connections).
