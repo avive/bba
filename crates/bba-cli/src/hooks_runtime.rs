@@ -135,17 +135,16 @@ pub async fn enforce_pre_send_hook(
     });
     for pre in &cfg.pre_send {
         let timeout = Duration::from_millis(pre.timeout_ms);
-        let (exit_code, stdout) =
-            run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
-                .await
-                .map_err(|e| {
-                    CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!("pre_send hook failed closed: {e}"),
-                    )
-                    .with_hook_runtime_failure()
-                })?;
-        match exit_code {
+        let out = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
+            .await
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!("pre_send hook failed closed: {e}"),
+                )
+                .with_hook_runtime_failure()
+            })?;
+        match out.exit_code {
             Some(0) => {}
             None => {
                 return Err(CliError::local(
@@ -165,19 +164,66 @@ pub async fn enforce_pre_send_hook(
                 ));
             }
         }
-        let trimmed = stdout.trim();
-        if !trimmed.is_empty()
-            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-            && val.get("allow") == Some(&Value::Bool(false))
-        {
-            let reason = val
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("owner policy rejected outbound payload");
+        if out.stdout_truncated {
             return Err(CliError::local(
                 ErrorCode::PureTextViolation,
-                format!("pre_send hook blocked outbound `{command}`: {reason}"),
-            ));
+                format!(
+                    "pre_send hook failed closed: stdout exceeded 64 KiB cap on outbound `{command}`"
+                ),
+            )
+            .with_hook_runtime_failure());
+        }
+        if out.stdout_invalid_utf8 {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "pre_send hook failed closed: stdout is not valid UTF-8 on outbound `{command}`"
+                ),
+            )
+            .with_hook_runtime_failure());
+        }
+        let trimmed = out.stdout.trim();
+        if !trimmed.is_empty() {
+            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+                CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_send hook failed closed: non-empty stdout must be valid JSON on outbound `{command}` ({e})"
+                    ),
+                )
+                .with_hook_runtime_failure()
+            })?;
+            if !val.is_object() {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_send hook failed closed: non-empty stdout must be a JSON object on outbound `{command}`"
+                    ),
+                )
+                .with_hook_runtime_failure());
+            }
+            match val.get("allow") {
+                Some(Value::Bool(false)) => {
+                    let reason = val
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .unwrap_or("owner policy rejected outbound payload");
+                    return Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!("pre_send hook blocked outbound `{command}`: {reason}"),
+                    ));
+                }
+                Some(Value::Bool(true)) | None => {}
+                Some(_) => {
+                    return Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_send hook failed closed: `allow` field must be a boolean on outbound `{command}`"
+                        ),
+                    )
+                    .with_hook_runtime_failure());
+                }
+            }
         }
     }
     Ok(())
@@ -629,7 +675,7 @@ pub async fn check_pre_pay_guardrail(
         });
         for hook in &pp.commands {
             let timeout = Duration::from_millis(hook.timeout_ms);
-            let (exit_code, stdout) = run_json_hook_command(
+            let out = run_json_hook_command(
                 &hook.command[0],
                 &hook.command[1..],
                 &payload,
@@ -641,26 +687,86 @@ pub async fn check_pre_pay_guardrail(
                     ErrorCode::PureTextViolation,
                     format!("pre_pay hook failed closed: {e}"),
                 )
+                .with_hook_runtime_failure()
             })?;
-            if exit_code != Some(0) {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_pay hook rejected `{command}` (exit_code={exit_code:?})"),
-                ));
+            match out.exit_code {
+                Some(0) => {}
+                None => {
+                    return Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_pay hook failed closed (terminated by signal) on `{command}`"
+                        ),
+                    )
+                    .with_hook_runtime_failure());
+                }
+                Some(code) => {
+                    return Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!("pre_pay hook rejected `{command}` (exit_code=Some({code}))"),
+                    ));
+                }
             }
-            let trimmed = stdout.trim();
-            if !trimmed.is_empty()
-                && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-                && val.get("allow") == Some(&Value::Bool(false))
-            {
-                let reason = val
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or("owner policy rejected payment");
+            if out.stdout_truncated {
                 return Err(CliError::local(
                     ErrorCode::PureTextViolation,
-                    format!("pre_pay hook rejected `{command}`: {reason}"),
-                ));
+                    format!(
+                        "pre_pay hook failed closed: stdout exceeded 64 KiB cap on `{command}`"
+                    ),
+                )
+                .with_hook_runtime_failure());
+            }
+            if out.stdout_invalid_utf8 {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_pay hook failed closed: stdout is not valid UTF-8 on `{command}`"
+                    ),
+                )
+                .with_hook_runtime_failure());
+            }
+            let trimmed = out.stdout.trim();
+            if !trimmed.is_empty() {
+                let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+                    CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_pay hook failed closed: non-empty stdout must be valid JSON on `{command}` ({e})"
+                        ),
+                    )
+                    .with_hook_runtime_failure()
+                })?;
+                if !val.is_object() {
+                    return Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_pay hook failed closed: non-empty stdout must be a JSON object on `{command}`"
+                        ),
+                    )
+                    .with_hook_runtime_failure());
+                }
+                match val.get("allow") {
+                    Some(Value::Bool(false)) => {
+                        let reason = val
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("owner policy rejected payment");
+                        return Err(CliError::local(
+                            ErrorCode::PureTextViolation,
+                            format!("pre_pay hook rejected `{command}`: {reason}"),
+                        ));
+                    }
+                    Some(Value::Bool(true)) | None => {}
+                    Some(_) => {
+                        return Err(CliError::local(
+                            ErrorCode::PureTextViolation,
+                            format!(
+                                "pre_pay hook failed closed: `allow` field must be a boolean on `{command}`"
+                            ),
+                        )
+                        .with_hook_runtime_failure());
+                    }
+                }
             }
         }
     }
@@ -741,16 +847,27 @@ pub async fn apply_post_decrypt_hook(
         )
         .await
         {
-            Ok((Some(0), stdout)) => {
-                let trimmed = stdout.trim();
-                let q = !trimmed.is_empty()
-                    && serde_json::from_str::<Value>(trimmed)
-                        .ok()
-                        .is_some_and(|v| v.get("quarantine") == Some(&Value::Bool(true)));
-                (q, false)
+            Ok(out) if out.exit_code == Some(0) => {
+                if out.stdout_truncated || out.stdout_invalid_utf8 {
+                    (true, true)
+                } else {
+                    let trimmed = out.stdout.trim();
+                    if trimmed.is_empty() {
+                        (false, false)
+                    } else {
+                        match serde_json::from_str::<Value>(trimmed) {
+                            Ok(v) if v.is_object() => match v.get("quarantine") {
+                                Some(Value::Bool(true)) => (true, false),
+                                Some(Value::Bool(false)) | None => (false, false),
+                                Some(_) => (true, true),
+                            },
+                            _ => (true, true),
+                        }
+                    }
+                }
             }
-            Ok((Some(_), _)) => (true, false),
-            Ok((None, _)) | Err(_) => (true, true),
+            Ok(out) if out.exit_code.is_some() => (true, false),
+            Ok(_) | Err(_) => (true, true),
         };
         if should_quarantine {
             let q_fence = NonceFence::generate()?;
@@ -857,12 +974,11 @@ pub async fn dispatch_watch_route(route: &WatchRouteConfig, payload: &Value) -> 
     let timeout = Duration::from_millis(route.timeout_ms);
     match &route.target {
         WatchRouteTarget::Command(argv) => {
-            let (code, _stdout) =
-                run_json_hook_command(&argv[0], &argv[1..], payload, Some(timeout)).await?;
-            if code == Some(0) {
+            let out = run_json_hook_command(&argv[0], &argv[1..], payload, Some(timeout)).await?;
+            if out.exit_code == Some(0) {
                 Ok(())
             } else {
-                Err(format!("callback command exited with {code:?}"))
+                Err(format!("callback command exited with {:?}", out.exit_code))
             }
         }
         WatchRouteTarget::HttpUrl(url) => dispatch_loopback_http(url, payload, timeout).await,

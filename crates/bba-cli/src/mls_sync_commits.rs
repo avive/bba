@@ -442,7 +442,7 @@ impl MlsSession {
                 Vec::new()
             } else {
                 self.prepare_verified_living_doc_rewraps(
-                    client, ks, opts, passphrase, channel_id, &group, None,
+                    client, ks, opts, passphrase, channel_id, &group, false,
                 )
                 .await?
             };
@@ -807,13 +807,7 @@ impl MlsSession {
             .await;
             let verified_rewraps = self
                 .prepare_verified_living_doc_rewraps(
-                    client,
-                    ks,
-                    opts,
-                    passphrase,
-                    channel_id,
-                    &group,
-                    Some(remove_strs),
+                    client, ks, opts, passphrase, channel_id, &group, true,
                 )
                 .await?;
             let new_leaves = total_leaves.saturating_sub(targets.len() as u32);

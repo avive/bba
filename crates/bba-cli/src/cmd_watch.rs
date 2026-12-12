@@ -352,14 +352,15 @@ async fn execute_heartbeat_pass(
             )
             .await
             {
-                Ok((Some(0), _)) => {}
-                Ok((Some(10), _)) => {
+                Ok(out) if out.exit_code == Some(0) => {}
+                Ok(out) if out.exit_code == Some(10) => {
                     stop_ids.insert(mkt_id.clone());
                     continue;
                 }
-                Ok((code, _)) => {
+                Ok(out) => {
                     eprintln!(
-                        "bba watch: on_availability_heartbeat hook exited {code:?} for {mkt_id}; skipping"
+                        "bba watch: on_availability_heartbeat hook exited {:?} for {mkt_id}; skipping",
+                        out.exit_code
                     );
                     continue;
                 }

@@ -203,7 +203,7 @@ pub(crate) async fn execute_doc_rollback(
                 .await
             {
                 Ok(v) => v,
-                Err(err) if err.server_http_status == Some(404) => {
+                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_snapshots_only(channel, &clean_name)
                     {

@@ -1780,7 +1780,10 @@ impl MlsSession {
                             Ok(_) => {
                                 fetched_any_agent = true;
                             }
-                            Err(err) if err.server_http_status == Some(404) => {
+                            Err(err)
+                                if err.parsed_from_api_error
+                                    && err.server_http_status == Some(404) =>
+                            {
                                 // Unknown/nonexistent device key means this commit cannot pass BBA
                                 // verification; stop immediately so fake `Add` lists cannot burn
                                 // the caller's `/devices` quota.

@@ -1253,6 +1253,8 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     let dlp_v1 = "# DLP Doc v1\nClean baseline before secret leak.";
     let quota_v1 = "# Quota Doc v1\nHits 429 during post-remove re-seal.";
     let hook_bomb_v1 = "# Hook Bomb v1\nClean baseline before departing-author hook crash.";
+    let laundered_pd_v1 = "# Laundered PD v1\nClean baseline before remaining-member edit.";
+    let laundered_ps_v1 = "# Laundered PreSend v1\nClean baseline before remaining-member edit.";
     for (name, body, pv) in [
         ("notes.md", notes_v1, Some("1")),
         ("runbook.md", runbook_v1, None),
@@ -1260,6 +1262,8 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         ("dlp-poison.md", dlp_v1, None),
         ("quota-doc.md", quota_v1, None),
         ("hook-bomb.md", hook_bomb_v1, None),
+        ("laundered-pd.md", laundered_pd_v1, None),
+        ("laundered-presend.md", laundered_ps_v1, None),
     ] {
         let mut args = vec!["--json", "doc", "put", "--channel", &chn_str, "--name", name, "--body", body];
         if let Some(p) = pv {
@@ -1340,6 +1344,40 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     )
     .await?;
     assert!(out_bob_bomb.status.success(), "bob put hook-bomb v2: {}", String::from_utf8_lossy(&out_bob_bomb.stderr));
+
+    // 2b) Remaining member Carol (NOT being removed) writes unread epoch-1 edits to
+    //     `laundered-pd.md` and `laundered-presend.md` that will trigger real `[post_decrypt]` and
+    //     `[pre_send]` hook timeouts during Bob's removal, proving removal succeeds for every
+    //     author without publishing unscreened text while preserving Carol's verified unread edits
+    //     in Alice's local cache for later `sync-mls` re-screening!
+    let carol_pd_v2 = "# Carol Unread PD v2\nCAROL_POST_DECRYPT_TIMEOUT preserved across removal.";
+    let carol_ps_v2 = "# Carol Unread PreSend v2\nCAROL_PRE_SEND_TIMEOUT preserved across removal.";
+    for (name, body) in [
+        ("laundered-pd.md", carol_pd_v2),
+        ("laundered-presend.md", carol_ps_v2),
+    ] {
+        let out = run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &[
+                "--json",
+                "doc",
+                "put",
+                "--channel",
+                &chn_str,
+                "--name",
+                name,
+                "--expected-version",
+                "1",
+                "--body",
+                body,
+            ],
+        )
+        .await?;
+        assert!(out.status.success(), "carol put {name} v2: {}", String::from_utf8_lossy(&out.stderr));
+    }
 
     // 3) Bob plants raw invalid-UTF-8 in `poison.md` v2 and an outbound-DLP secret in `dlp-poison.md`
     //    v2 directly under epoch 1's real `MLS-Exporter` key + Bob's ML-DSA-87 signature.
@@ -1464,79 +1502,93 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         drx.await?;
     }
 
-    // 3b) Hook runtime crash (SIGKILL) on a REMAINING member's doc (`quota-doc.md`, authored by
-    //     Alice) MUST still fail closed BEFORE committing the removal (keeping epoch at 1) and
-    //     include actionable recovery guidance naming the doc and author.
-    let crash_alice_script = tmp.join("crash_on_alice_doc.sh");
+    // 3b) `[post_decrypt]` exiting 0 with >64 KiB truncated stdout MUST quarantine fail-closed on
+    //     `bba doc get` (never leaking plaintext).
+    let truncated_pd_script = tmp.join("truncated_pd.sh");
     write_mode(
-        &crash_alice_script,
-        b"#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *\"Hits 429 during post-remove\"*) kill -9 $$ ;;\nesac\necho '{\"quarantine\":false}'\n",
+        &truncated_pd_script,
+        b"#!/bin/sh\ncat >/dev/null\ndd if=/dev/zero bs=1024 count=65 2>/dev/null | tr '\\0' ' '\necho '{\"quarantine\":true}'\nexit 0\n",
         0o700,
     )?;
-    let crash_alice_hooks = tmp.join("crash_alice_hooks.toml");
+    let truncated_pd_hooks = tmp.join("truncated_pd_hooks.toml");
     write_mode(
-        &crash_alice_hooks,
+        &truncated_pd_hooks,
         format!(
             "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
-            crash_alice_script.display()
+            truncated_pd_script.display()
         )
         .as_bytes(),
         0o600,
     )?;
-    let crash_alice_hooks_str = crash_alice_hooks.to_string_lossy().to_string();
-    let kick_abort = run_bba(
+    let truncated_pd_hooks_str = truncated_pd_hooks.to_string_lossy().to_string();
+    let doc_get_trunc = run_bba(
         &alice.dir,
         &server_url,
         &alice.ks_path,
         &alice.pass_file,
         &[
             "--hooks-config",
-            &crash_alice_hooks_str,
+            &truncated_pd_hooks_str,
             "--json",
-            "channel",
-            "remove-member",
+            "doc",
+            "get",
             "--channel",
             &chn_str,
-            "--agent",
-            &bob.aid_str,
+            "--name",
+            "quota-doc.md",
         ],
     )
     .await?;
-    let kick_abort_stderr = String::from_utf8_lossy(&kick_abort.stderr);
+    assert!(
+        doc_get_trunc.status.success(),
+        "doc get with truncated post_decrypt stdout must still return JSON: {}",
+        String::from_utf8_lossy(&doc_get_trunc.stderr)
+    );
+    let doc_get_trunc_json: Value = serde_json::from_slice(&doc_get_trunc.stdout)?;
     assert_eq!(
-        kick_abort.status.code(),
-        Some(4),
-        "hook runtime failure on a remaining member's doc must fail closed (exit 4): {kick_abort_stderr}"
+        doc_get_trunc_json["quarantined"].as_bool(),
+        Some(true),
+        "truncated >64 KiB post_decrypt stdout must quarantine fail-closed: {doc_get_trunc_json}"
     );
     assert!(
-        kick_abort_stderr.contains("check your [post_decrypt]/[pre_send] hook health")
-            && kick_abort_stderr.contains(&alice.aid_str),
-        "remaining-member hook runtime failure must surface actionable recovery hint: {kick_abort_stderr}"
+        doc_get_trunc_json["fenced"]
+            .as_str()
+            .is_some_and(|s| s.contains("[quarantined by post_decrypt hook]") && !s.contains("Hits 429")),
+        "truncated >64 KiB post_decrypt stdout must never leak plaintext: {doc_get_trunc_json}"
     );
 
-    // 4) Alice kicks Bob (`1 -> 2`) WITH a `[post_decrypt]` hook that crashes (SIGKILL) on Bob's
-    //    crafted `hook-bomb.md` v2: MUST succeed (exit 0) despite the departing author's hook
-    //    crash, poisoned policy/heads, AND post-commit `429` on `quota-doc.md`, capturing &
-    //    re-sealing Bob's unread legitimate `notes.md` v2 -> v3 + policy pv2 + `runbook.md`
-    //    v2 -> v3 at epoch 2, skipping `hook-bomb.md`, `poison.md` (policy + head) &
-    //    `dlp-poison.md`, and surfacing `rewrap_error.code == "RATE_LIMITED"`!
-    let crash_bob_script = tmp.join("crash_on_bob_bomb.sh");
+    // 4) Alice kicks Bob (`1 -> 2`) WITH BOTH:
+    //    - `[post_decrypt]` (`timeout_ms = 200`) that times out on remaining member Carol's unread
+    //      `laundered-pd.md` v2 AND crashes (SIGKILL) on Bob's `hook-bomb.md` v2;
+    //    - `[pre_send]` (`timeout_ms = 200`) that times out on remaining member Carol's unread
+    //      `laundered-presend.md` v2.
+    //    MUST succeed (exit 0) despite hook timeouts/crashes across EVERY author, poisoned
+    //    policy/heads, AND post-commit `429` on `quota-doc.md` — publishing NOTHING unscreened
+    //    while caching Carol's verified unread edits locally for later `sync-mls` re-screening!
+    let remove_pd_script = tmp.join("remove_pd_hook.sh");
     write_mode(
-        &crash_bob_script,
-        b"#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *BOB_HOOK_SIGKILL_BOMB*) kill -9 $$ ;;\nesac\necho '{\"quarantine\":false}'\n",
+        &remove_pd_script,
+        b"#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *BOB_HOOK_SIGKILL_BOMB*) kill -9 $$ ;;\n  *CAROL_POST_DECRYPT_TIMEOUT*) sleep 2 ;;\nesac\necho '{\"quarantine\":false}'\n",
         0o700,
     )?;
-    let crash_bob_hooks = tmp.join("crash_bob_hooks.toml");
+    let remove_ps_script = tmp.join("remove_ps_hook.sh");
     write_mode(
-        &crash_bob_hooks,
+        &remove_ps_script,
+        b"#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *CAROL_PRE_SEND_TIMEOUT*) sleep 2 ;;\nesac\necho '{\"allow\":true}'\n",
+        0o700,
+    )?;
+    let remove_hooks = tmp.join("remove_hooks.toml");
+    write_mode(
+        &remove_hooks,
         format!(
-            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
-            crash_bob_script.display()
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 200\n\n[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 200\n",
+            remove_pd_script.display(),
+            remove_ps_script.display()
         )
         .as_bytes(),
         0o600,
     )?;
-    let crash_bob_hooks_str = crash_bob_hooks.to_string_lossy().to_string();
+    let remove_hooks_str = remove_hooks.to_string_lossy().to_string();
     let kick = run_bba(
         &alice.dir,
         &server_url,
@@ -1544,7 +1596,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         &alice.pass_file,
         &[
             "--hooks-config",
-            &crash_bob_hooks_str,
+            &remove_hooks_str,
             "--json",
             "channel",
             "remove-member",
@@ -1558,15 +1610,17 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     let kick_stderr = String::from_utf8_lossy(&kick.stderr);
     assert!(
         kick.status.success(),
-        "remove-member must exit 0 once Remove commits even with departing-author hook crash, poisoned policy/heads, and post-commit 429 re-seal error: {kick_stderr}"
+        "remove-member must exit 0 once Remove commits even with hook timeouts/crashes across authors, poisoned policy/heads, and post-commit 429 re-seal error: {kick_stderr}"
     );
     assert!(
         kick_stderr.contains("skipping live policy re-wrap")
             && kick_stderr.contains("poison.md")
             && kick_stderr.contains("dlp-poison.md")
             && kick_stderr.contains("hook-bomb.md")
+            && kick_stderr.contains("laundered-pd.md")
+            && kick_stderr.contains("laundered-presend.md")
             && kick_stderr.contains("RATE_LIMITED"),
-        "remove-member must warn on skipped departing-author hook crash, poisoned policy/heads, and post-commit 429: {kick_stderr}"
+        "remove-member must warn on skipped hook timeouts/crashes, poisoned policy/heads, and post-commit 429: {kick_stderr}"
     );
     let kick_json: Value = serde_json::from_slice(&kick.stdout)?;
     assert_eq!(kick_json["mls_epoch"].as_u64(), Some(2));
@@ -1585,11 +1639,31 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         rewrapped_list.contains(&"notes.md".to_string())
             && rewrapped_list.contains(&"runbook.md".to_string())
             && !rewrapped_list.contains(&"hook-bomb.md".to_string())
+            && !rewrapped_list.contains(&"laundered-pd.md".to_string())
+            && !rewrapped_list.contains(&"laundered-presend.md".to_string())
             && !rewrapped_list.contains(&"poison.md".to_string())
             && !rewrapped_list.contains(&"dlp-poison.md".to_string())
             && !rewrapped_list.contains(&"quota-doc.md".to_string()),
         "unexpected rewrapped_docs after remove-member: {rewrapped_list:?}"
     );
+    // Confirm neither hook-timeout doc was published unscreened during removal (still epoch 1).
+    {
+        let (itx, irx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Inspect {
+                f: Box::new(move |st| {
+                    json!({
+                        "laundered_pd_epoch": st.channels[&chn_raw].docs["laundered-pd.md"].mls_epoch,
+                        "laundered_ps_epoch": st.channels[&chn_raw].docs["laundered-presend.md"].mls_epoch,
+                    })
+                }),
+                reply: itx,
+            })
+            .await?;
+        let pre_retry = irx.await?;
+        assert_eq!(pre_retry["laundered_pd_epoch"].as_u64(), Some(1));
+        assert_eq!(pre_retry["laundered_ps_epoch"].as_u64(), Some(1));
+    }
 
     // 5) Remaining member Carol advances to epoch 2 and decrypts Bob's legitimate unread `notes.md`
     //    v2 cleanly at (v3, epoch 2), plus its re-sealed policy (pv2, epoch 2)!
@@ -1813,9 +1887,13 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
             f: Box::new(move |st| {
                 let d = &st.channels[&chn_raw].docs["dlp-poison.md"];
                 let q = &st.channels[&chn_raw].docs["quota-doc.md"];
+                let lpd = &st.channels[&chn_raw].docs["laundered-pd.md"];
+                let lps = &st.channels[&chn_raw].docs["laundered-presend.md"];
                 json!({
                     "dlp_epoch": d.mls_epoch,
                     "quota_epoch": q.mls_epoch,
+                    "laundered_pd_epoch": lpd.mls_epoch,
+                    "laundered_ps_epoch": lps.mls_epoch,
                 })
             }),
             reply: itx,
@@ -1832,6 +1910,37 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         Some(2),
         "post-remove 429 quota-doc.md must recover via bare sync-mls to epoch 2: {docs_after}"
     );
+    assert_eq!(
+        docs_after["laundered_pd_epoch"].as_u64(),
+        Some(2),
+        "cached post_decrypt-timeout doc must re-seal cleanly to epoch 2 once hook recovers: {docs_after}"
+    );
+    assert_eq!(
+        docs_after["laundered_ps_epoch"].as_u64(),
+        Some(2),
+        "cached pre_send-timeout doc must re-seal cleanly to epoch 2 once hook recovers: {docs_after}"
+    );
+    // Remaining member Carol decrypts BOTH recovered unread docs cleanly at epoch 2!
+    for (name, expected_body) in [
+        ("laundered-pd.md", carol_pd_v2),
+        ("laundered-presend.md", carol_ps_v2),
+    ] {
+        let out = run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "doc", "get", "--channel", &chn_str, "--name", name],
+        )
+        .await?;
+        assert!(out.status.success(), "carol get recovered {name}: {}", String::from_utf8_lossy(&out.stderr));
+        let v: Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(v["mls_epoch"].as_u64(), Some(2));
+        assert!(
+            v["fenced"].as_str().is_some_and(|s| s.contains(expected_body)),
+            "carol must decrypt recovered unread {name} at epoch 2: {v}"
+        );
+    }
 
     let _ = stop_tx.send(());
     tasks.abort_all();

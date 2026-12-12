@@ -455,6 +455,61 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // 2b. `[pre_send]` returning exit 0 with malformed JSON, non-boolean `allow`, or >64 KiB
+    //     truncated stdout MUST fail closed (exit 4, ZERO network connections), never allow!
+    let bad_json_script = dir.join("pre-send-bad-json.sh");
+    write_mode(
+        &bad_json_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\": false'\nexit 0\n",
+        0o700,
+    )?;
+    let non_bool_script = dir.join("pre-send-non-bool.sh");
+    write_mode(
+        &non_bool_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":\"false\"}'\nexit 0\n",
+        0o700,
+    )?;
+    let oversized_stdout_script = dir.join("pre-send-oversized-stdout.sh");
+    write_mode(
+        &oversized_stdout_script,
+        b"#!/bin/sh\ncat >/dev/null\ndd if=/dev/zero bs=1024 count=65 2>/dev/null | tr '\\0' ' '\necho '{\"allow\":false}'\nexit 0\n",
+        0o700,
+    )?;
+    for (label, script) in [
+        ("malformed-json", &bad_json_script),
+        ("non-bool-allow", &non_bool_script),
+        ("truncated-64k-stdout", &oversized_stdout_script),
+    ] {
+        let cfg_path = dir.join(format!("hooks-{label}.toml"));
+        write_mode(
+            &cfg_path,
+            format!("[pre_send]\ncommand = [\"{}\"]\n", script.display()).as_bytes(),
+            0o600,
+        )?;
+        let out = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "broadcast",
+                "create",
+                "--title",
+                "Fail Closed Channel",
+                "--description",
+                "Broken pre_send hook stdout must fail closed",
+                "--hooks-config",
+                cfg_path.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "{label} pre_send exit-0 must fail closed with exit 4: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
     let grandchild_pid_file = dir.join("grandchild.pid");
     let timeout_script = dir.join("pre-send-timeout.sh");

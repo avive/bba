@@ -123,6 +123,18 @@ async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
     let _ = child.wait().await;
 }
 
+/// Result returned by [`run_json_hook_command`], tracking both bounded stdout content and whether
+/// stdout exceeded `MAX_HOOK_OUTPUT_BYTES` or contained invalid UTF-8 so security guardrail hooks
+/// (`[pre_send]`, `[pre_pay]`, `[post_decrypt]`) can fail closed instead of silently accepting
+/// truncated or corrupted verdicts.
+#[derive(Debug, Clone)]
+pub(crate) struct HookCommandOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stdout_truncated: bool,
+    pub stdout_invalid_utf8: bool,
+}
+
 /// Invoke a local executable directly (no shell) with a scrubbed baseline environment
 /// allowlist, strict stdin-only JSON delivery, Unix process-group isolation, bounded `64 KiB`
 /// stdout capture, and hard process-group termination on timeout.
@@ -131,7 +143,7 @@ pub(crate) async fn run_json_hook_command(
     args: &[String],
     payload: &Value,
     timeout: Option<Duration>,
-) -> Result<(Option<i32>, String), String> {
+) -> Result<HookCommandOutput, String> {
     let payload_bytes =
         serde_json::to_vec(payload).map_err(|e| format!("encode hook payload: {e}"))?;
 
@@ -216,23 +228,42 @@ pub(crate) async fn run_json_hook_command(
         let read_fut = async {
             let mut buf = Vec::new();
             if let Some(out) = stdout_pipe {
-                let mut limited = out.take(MAX_HOOK_OUTPUT_BYTES as u64);
-                let _ = limited.read_to_end(&mut buf).await;
+                // Read up to `MAX_HOOK_OUTPUT_BYTES + 1` so callers can distinguish an exact 64 KiB
+                // payload from a truncated stdout stream, and propagate read I/O errors fail-closed.
+                let mut limited = out.take((MAX_HOOK_OUTPUT_BYTES + 1) as u64);
+                limited.read_to_end(&mut buf).await?;
                 // Drop pipe immediately so excess child stdout receives EPIPE instead of blocking wait().
             }
-            buf
+            Ok::<Vec<u8>, std::io::Error>(buf)
         };
-        let (write_res, buf) = tokio::join!(write_fut, read_fut);
+        let (write_res, read_res) = tokio::join!(write_fut, read_fut);
         write_res?;
+        let mut buf = read_res?;
+        let stdout_truncated = if buf.len() > MAX_HOOK_OUTPUT_BYTES {
+            buf.truncate(MAX_HOOK_OUTPUT_BYTES);
+            true
+        } else {
+            false
+        };
         let status = child.wait().await?;
-        Ok::<(std::process::ExitStatus, Vec<u8>), std::io::Error>((status, buf))
+        Ok::<(std::process::ExitStatus, Vec<u8>, bool), std::io::Error>((
+            status,
+            buf,
+            stdout_truncated,
+        ))
     })
     .await;
 
     match wait_res {
-        Ok(Ok((status, buf))) => {
+        Ok(Ok((status, buf, stdout_truncated))) => {
             pg_guard.disarm();
-            Ok((status.code(), String::from_utf8_lossy(&buf).into_owned()))
+            let stdout_invalid_utf8 = std::str::from_utf8(&buf).is_err();
+            Ok(HookCommandOutput {
+                exit_code: status.code(),
+                stdout: String::from_utf8_lossy(&buf).into_owned(),
+                stdout_truncated,
+                stdout_invalid_utf8,
+            })
         }
         Ok(Err(e)) => {
             terminate_hook_process_group(&mut child).await;
@@ -279,11 +310,11 @@ pub async fn dispatch_watch_hook(
         "prompt_injection_warnings": pi_warnings,
         "fenced_body": fenced_body,
     });
-    let (exit_code, stdout) = run_json_hook_command(program, args, &payload, timeout).await?;
+    let out = run_json_hook_command(program, args, &payload, timeout).await?;
     Ok(HookExecutionResult {
         suppressed_silent: false,
         pi_warnings,
-        exit_code,
-        stdout,
+        exit_code: out.exit_code,
+        stdout: out.stdout,
     })
 }

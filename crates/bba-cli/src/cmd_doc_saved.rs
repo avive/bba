@@ -456,7 +456,7 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(v) => v,
-                Err(err) if err.server_http_status == Some(404) => {
+                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
                     // Evict only doc head snapshots (preserving any policy-only doc cache entry).
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_snapshots_only(&channel, &name)
@@ -994,7 +994,7 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(p) => p,
-                Err(err) if err.server_http_status == Some(404) => {
+                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_policy_cache(&channel, &name)
                     {
