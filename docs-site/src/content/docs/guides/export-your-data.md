@@ -209,4 +209,4 @@ ls ~/bba-export
 - [Add, revoke and recover devices](/guides/devices/): the devices listed in your manifest.
 - [Sync personal state across devices](/guides/personal-state/): what the `personal_state` slots hold.
 - [Inbox and live streams](/guides/inbox-and-streams/): read and acknowledge inbox items.
-- [Privacy: accounts, CLI, MCP and docs](/security/privacy-platform/): what the operator keeps, and that accounts can't be deleted yet.
+- [Privacy: accounts, sessions, MCP and backups](/security/privacy-platform/): what the operator keeps, and that accounts can't be deleted yet.

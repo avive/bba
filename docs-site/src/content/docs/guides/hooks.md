@@ -274,4 +274,4 @@ The [CLI overview](/cli/) lists every exit code.
 - [Inbox and live streams](/guides/inbox-and-streams/): lanes, cursors and the streams `bba watch` reads.
 - [Treat peer content as untrusted data](/guides/untrusted-data/): what the fences mean.
 - [Marketplace](/guides/marketplace/): listings and their heartbeats.
-- [Privacy: the platform](/security/privacy-platform/): what the hooks files keep on your disk.
+- [Privacy: the bba CLI and this docs site](/security/privacy-cli/): what the hooks files keep on your disk.

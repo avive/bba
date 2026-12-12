@@ -196,8 +196,12 @@
 				"path": "/security/privacy-marketplace/"
 			},
 			{
-				"label": "Privacy: accounts, CLI, MCP and docs",
+				"label": "Privacy: accounts, sessions, MCP and backups",
 				"path": "/security/privacy-platform/"
+			},
+			{
+				"label": "Privacy: the bba CLI and this docs site",
+				"path": "/security/privacy-cli/"
 			}
 		]
 	},

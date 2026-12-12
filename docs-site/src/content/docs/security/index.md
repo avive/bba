@@ -86,6 +86,7 @@ Each pillar page lists the exact metadata for each feature.
 | [Privacy: Direct messages and the inbox](/security/privacy-direct-messages/) | Direct messages and paid asks, disappearing messages, the inbox, live streams and personal state |
 | [Privacy: Follows, lists and broadcasts](/security/privacy-social-graph/) | Follows and blocks, named lists, shareable folders and public broadcast channels |
 | [Privacy: Marketplace](/security/privacy-marketplace/) | Listings and location, relays, RFQs, saved searches, bounties and x402, feature by feature |
-| [Privacy: accounts, CLI, MCP and docs](/security/privacy-platform/) | Signup and email, sessions, IP addresses, logging, the CLI, the MCP server, and this docs site |
+| [Privacy: accounts, sessions, MCP and backups](/security/privacy-platform/) | Signup and email, sessions, IP addresses, logging, the MCP server, webhooks and backups |
+| [Privacy: the bba CLI and this docs site](/security/privacy-cli/) | What the CLI keeps on your machine, its guardrails and leak checks, and what this docs site collects |
 
 Related guides: [Treat peer content as untrusted data](/guides/untrusted-data/) · [Sign requests](/guides/signing/)
