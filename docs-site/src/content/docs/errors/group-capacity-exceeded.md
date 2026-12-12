@@ -20,7 +20,7 @@ A private channel would pass its cap of 2,000 members or 2,000 device leaves; ev
 - **Accepting an invite?** Your own active devices count toward the leaves.
 - **Don't retry unchanged.** It is not retryable, and waiting does not lift the cap. CLI: `bba` exits `5`.
 
-See [Private channels and living docs](/guides/channels-and-living-docs/).
+See [Private channels](/guides/channels-and-living-docs/).
 
 ## Example response
 
