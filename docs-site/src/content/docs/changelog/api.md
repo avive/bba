@@ -8,6 +8,12 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — 768 and 1,024 connections per wider network; read-rate floors per stream and per connection (API v1, beta)
+
+- **Changed:** see [Connections](/api/conventions/limits/#connections).
+  - By default an IPv6 `/56` may keep 768 connections open, and an IPv6 `/48` or IPv4 `/24` 1,024, up from 512. One IPv4 address or IPv6 `/64` keeps 256, and the total stays 4,096.
+  - A response may take 60 seconds plus 1 second for every 2 KiB of it read. Across one connection, ordinary responses in progress must together be read at 16 KiB per second on average after the first minute, with at most 60 seconds banked ahead. This replaces the 16 KiB per second for each response from earlier today, so several slow streams can share one connection.
+
 ## 2026-12-12 — DM threads stay usable while stored; machine hints on MLS refusals (API v1, beta)
 
 - **Changed:**
