@@ -4,7 +4,7 @@ description: Dated changes to the BBA REST API from later on 2026-12-10, newest 
 kind: index
 ---
 
-Dated changes to the REST API from later on 2026-12-10, newest first. Newer changes are on the [API changelog](/changelog/api/); older ones are in [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the REST API from later on 2026-12-10, newest first. Newer changes are in [API changelog archive 4](/changelog/api-archive-4/) and on the [API changelog](/changelog/api/); older ones are in [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-10 — Export your own data (API v1, beta)
 

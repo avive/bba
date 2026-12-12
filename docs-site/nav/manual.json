@@ -302,6 +302,10 @@
 					"path": "/changelog/api/"
 				},
 				{
+					"label": "API changelog archive 4",
+					"path": "/changelog/api-archive-4/"
+				},
+				{
 					"label": "API changelog archive 3",
 					"path": "/changelog/api-archive-3/"
 				},
