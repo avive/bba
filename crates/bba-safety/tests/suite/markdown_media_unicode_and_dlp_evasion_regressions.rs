@@ -157,9 +157,29 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         r#"<div style="a:\' 'b/*' ;background-image:url(data:image\/png;base64,iVBORw0KGgo=);c:'*/'">"#,
         "<div style='a:\"x\n;b:\"/*\";background-image:url(data:image\\/png;base64,iVBORw0KGgo=);c:\"*/\"'>",
         r#"<div style="--a:'data:image\/png;base64,iVBORw0KGgo=';background-image:image-set(var(--a) 1x)">"#,
-        // WHATWG declarative `<meta http-equiv="refresh">` without literal `url=`
+        // WHATWG declarative `<meta http-equiv="refresh">` without literal `url=` (including `.5` delay)
         r#"<meta http-equiv="refresh" content="0;data: text/html,x">"#,
         r#"<meta http-equiv="refresh" content="0 'data:x,hi'">"#,
+        r#"<meta http-equiv="refresh" content=".5;data: text/html,x">"#,
+        r#"<meta content=".5;data: text/html,x" http-equiv="refresh">"#,
+        r#"<meta http-equiv="&#114;efresh" content=".5;data: text/html,x">"#,
+        // Foreign `<math>` / `<svg>` combined with raw-text / `<noscript>` tags (HTML5 §13.2.6.5
+        // integration points, breakout tags, and mixed MathML/HTML raw-text parsing differentials)
+        r#"<div><noscript><p title="</noscript><math><title><p><a href="data: text/html,x">click</a></title></math><i title="">x</i></noscript></div>"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><a href="data: text/html,x">click</a></title></math>">"#,
+        r#"<div><math><p><xmp><x title="</xmp><math><title><p><a href="data: text/html,x">click</a></title></math>">"#,
+        r#"<div><math><mi><title><x title="</title></mi><xmp><p><a href="data: text/html,x">click</a></xmp></math>">"#,
+        r#"<div><math><annotation-xml encoding="text/html"><title><x title="</title></annotation-xml><title><p><a href="data: text/html,x">click</a></title></math>">"#,
+        r#"<div><noscript><p title="</noscript><math><textarea><p><a href="data: text/html,x">click</a></textarea></math><i title="">x</i></noscript></div>"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><a href="data:text,hello">click</a></title></math>">"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><form action="data: text/html,x"><button>go</button></form></title></math>">"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><meta http-equiv="refresh" content="0;data: text/html,x"></title></math>">"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><span style="background:url(data: image/png;base64,AAAA)">x</span></title></math>">"#,
+        r#"<div><math><mtext><textarea><x title="</textarea></mtext><title><p><a href="data:text/html,x">click</a></title></math>">"#,
+        // GFM footnote definitions (referenced and unreferenced) and unused CommonMark ref defs
+        "see[^1]\n\n[^1]: <a href=\"data: text/html,x\"> \"click me\"",
+        "[^1]: <a href=\"data: text/html,x\"> \"click me\"",
+        "[unused]: <a href=\"data: text/html,x\">",
     ] {
         assert_eq!(
             sanitize_pure_text(blocked),
@@ -187,12 +207,17 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         // Benign HTML metadata and script/style comments must never false-positive.
         r#"<meta content="Response data: 42">"#,
         r#"<meta name="description" content="Response data: 42, application/json; charset=utf-8">"#,
+        r#"<meta name="d" content="2 data: none">"#,
         r#"<script>// Response data: none</script>"#,
+        r#"<script>console.log("data: none, ok")</script>"#,
         "<script>// Response data: none; x = 1\nconst y = \"Response data: 42\";</script>",
         r#"<script>/* Response data: text/csv, 42 */ const ok = "hello\é";</script>"#,
         r#"<style>/* Response data: none; */ body::after { content: "Response data: 42"; }</style>"#,
         r#"<style>p::after{content:"see url(data:x)"}</style>"#,
+        r#"<span style="content:'data: text/plain'">x</span>"#,
         r#"<noscript>Please enable JavaScript. Response data: 42</noscript>"#,
+        r#"<math><mi>x</mi><mo>+</mo><mn>1</mn></math>"#,
+        r#"Code example: `<math><title>demo</title></math>`"#,
     ] {
         assert!(
             sanitize_pure_text(benign).is_ok(),
@@ -215,16 +240,69 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         t1.elapsed() < std::time::Duration::from_millis(500),
         "unclosed raw-text/noscript scanning must stay linear O(N)"
     );
-    // Repeated unclosed `<style>` inside foreign `<math>` MUST stay strictly O(N) (never quadratic).
+    // Repeated unclosed `<style>` inside foreign `<math>` MUST reject fail-closed in O(N) time.
     let mut math_style_noise = String::from("<div><math>");
     while math_style_noise.len() + "<style>".len() <= bba_safety::MAX_TEXT_BYTES {
         math_style_noise.push_str("<style>");
     }
     let t2 = std::time::Instant::now();
-    assert!(sanitize_pure_text(&math_style_noise).is_ok());
+    assert_eq!(
+        sanitize_pure_text(&math_style_noise),
+        Err(SafetyError::DataUriDisallowed)
+    );
     assert!(
         t2.elapsed() < std::time::Duration::from_millis(500),
         "repeated unclosed foreign <math><style> scanning must stay linear O(N)"
+    );
+    // Repeated unterminated `url(` in CSS (`<style>` and `style=` attr, with prose quotes + inline
+    // fragment triggering multiple render passes) MUST stay strictly O(N) (never quadratic).
+    let mut url_noise_style = String::from("Quote \"x\" <p><style>");
+    while url_noise_style.len() + "url(".len() + 16 <= bba_safety::MAX_TEXT_BYTES {
+        url_noise_style.push_str("url(");
+    }
+    url_noise_style.push_str("</style></p>");
+    let t3 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&url_noise_style).is_ok());
+    assert!(
+        t3.elapsed() < std::time::Duration::from_millis(500),
+        "repeated unterminated CSS url( scanning must stay linear O(N), took {:?}",
+        t3.elapsed()
+    );
+    let mut url_noise_attr = String::from("Quote \"x\" <div style=\"");
+    while url_noise_attr.len() + "url(".len() + 10 <= bba_safety::MAX_TEXT_BYTES {
+        url_noise_attr.push_str("url(");
+    }
+    url_noise_attr.push_str("\">x</div>");
+    let t4 = std::time::Instant::now();
+    assert!(sanitize_pure_text(&url_noise_attr).is_ok());
+    assert!(
+        t4.elapsed() < std::time::Duration::from_millis(500),
+        "repeated unterminated style= url( scanning must stay linear O(N), took {:?}",
+        t4.elapsed()
+    );
+    // Benign 64 KiB wide GFM table with short rows + inline `<b>` MUST NOT blow up into 2.4 MB
+    // of padded empty `<td></td>` cells or trip the fail-closed rendered-HTML size cap!
+    let mut wide_table = String::from("<b>Table</b>\n\n|");
+    for col in 0..100 {
+        wide_table.push_str(&format!("c{col}|"));
+    }
+    wide_table.push_str("\n|");
+    for _ in 0..100 {
+        wide_table.push_str("-|");
+    }
+    wide_table.push('\n');
+    while wide_table.len() + "|a|\n".len() <= bba_safety::MAX_TEXT_BYTES {
+        wide_table.push_str("|a|\n");
+    }
+    let t5 = std::time::Instant::now();
+    assert!(
+        sanitize_pure_text(&wide_table).is_ok(),
+        "benign wide padded GFM table must not false-positive"
+    );
+    assert!(
+        t5.elapsed() < std::time::Duration::from_millis(500),
+        "wide GFM table scanning must stay fast, took {:?}",
+        t5.elapsed()
     );
     // Heavy `&lt;` expansion pushing rendered HTML past 128 KiB MUST NOT fail open!
     let mut heavy_lt_payload = String::from(
