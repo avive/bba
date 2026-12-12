@@ -50,13 +50,16 @@ bba device list
     "device_id": "dev_01hq3k5m7n9p4",
     "label": "laptop",
     "hpke_suite": "HpkeXwingChaCha20Poly1305",
+    "signing_pubkey_sha384": "4f0c…9a1e",
+    "hpke_pubkey_sha384": "b72d…03c5",
     "issued_at_ms": 1796644800000,
     "revoked_at_ms": null
   }
 ]
 ```
 
-The list includes revoked devices; their `revoked_at_ms` is set.
+- **Revoked devices** are listed too; their `revoked_at_ms` is set.
+- **Fingerprints.** `signing_pubkey_sha384` and `hpke_pubkey_sha384` are lowercase hex SHA-384 digests (96 characters) of the device's keys. Whoever adds a device chooses its label, so compare the fingerprints with what `bba init --json` or `bba device add` printed for that machine to spot a device you didn't add.
 
 ### 2. Add another device
 
