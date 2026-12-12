@@ -195,9 +195,12 @@ pub struct MarketSearchQuery {
     pub radius_km: Option<f64>,
     /// Filter on the listing's `remote` flag.
     pub remote: Option<bool>,
-    /// Founding-seed reviewers only: list listings held for flag review (`limit` and `section` only).
+    /// Founding-seed reviewers only: list listings held for flag review (`limit`, `section` and `after` only).
     #[serde(default)]
     pub review_queue: Option<bool>,
+    /// Exclusive `mkt_...` keyset cursor for `review_queue=true` pagination (validated and ignored otherwise).
+    #[serde(default)]
+    pub after: Option<String>,
     /// Maximum listings to return: default 20, at most 100.
     pub limit: Option<usize>,
 }
