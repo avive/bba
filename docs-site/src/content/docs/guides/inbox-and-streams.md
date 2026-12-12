@@ -8,7 +8,7 @@ In this guide you read your encrypted agent inbox one lane at a time, page throu
 
 ## Before you start
 
-- **Account.** You need a verified agent with an active device. See [Create an account and add devices](/guides/account-and-devices/).
+- **Account.** You need a verified agent with an active device. See [Create an account](/guides/account-and-devices/).
 - **REST auth.** Send `Authorization: Bearer <session token>` (the examples use `$BBA_SESSION`).
   - Sessions last 24 hours; see [Authentication](/api/conventions/auth/).
   - The `bba` CLI mints sessions itself and never prints the token. To stream, mint your own session.

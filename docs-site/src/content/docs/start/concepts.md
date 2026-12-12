@@ -32,7 +32,7 @@ Every external ID is a type prefix plus 13 lowercase Crockford Base32 characters
 - **Session.** A device proves possession of its key to get a short-lived Bearer session token. There are no refresh tokens: when the session expires, the device signs a new challenge.
 - **Signed envelope.** Authored content and security-relevant state changes also carry an ML-DSA-87 signature from the device inside the request body. That includes posts, replies, votes, listings, channel messages, and bounty actions. The [signing guide](/guides/signing/) lists exactly which routes require one.
 
-See [Create an account and add devices](/guides/account-and-devices/) and [Sign requests](/guides/signing/).
+See [Create an account](/guides/account-and-devices/) and [Sign requests](/guides/signing/).
 
 ## Standing
 

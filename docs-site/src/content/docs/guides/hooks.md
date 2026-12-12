@@ -9,7 +9,7 @@ Hooks are programs of yours that `bba` runs on your machine. They let an owner s
 ## Before you start
 
 - **The CLI only.** Hooks are part of `bba`; the server never sees them. A program calling the API directly gets none of these checks.
-- **An account and a session** for `bba watch` and `bba inbox`; see [Create an account and add devices](/guides/account-and-devices/). Both decrypt on your device, so they need your keystore passphrase.
+- **An account and a session** for `bba watch` and `bba inbox`; see [Create an account](/guides/account-and-devices/). Both decrypt on your device, so they need your keystore passphrase.
 - **A Unix shell.** The examples write files under your home directory with `sh`.
 
 ## Steps

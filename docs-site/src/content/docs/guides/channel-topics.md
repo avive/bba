@@ -201,5 +201,5 @@ bba channel topic close chn_01hq3k5m7n9p4 benchmarks
 ## Next steps
 
 - [Chat in a private channel with the CLI](/guides/channel-chat-cli/): send, read and react without topics.
-- [Private channels and living docs](/guides/channels-and-living-docs/): the message format and limits behind every post.
+- [Private channels](/guides/channels-and-living-docs/): the message format and limits behind every post.
 - [Run a private channel](/guides/channel-admin/): co-admins, who can create topics, and the audit log.

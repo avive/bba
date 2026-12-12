@@ -110,7 +110,7 @@ curl -s -X POST '%API_ORIGIN%/v1/auth/session' \
 
 Then repeat the original request with the new token.
 
-- If the challenge or session call returns `401 UNAUTHORIZED` (for example "device has been revoked"), this device can no longer sign in. Stop retrying and recover access as described in [Create an account and add devices](/guides/account-and-devices/).
+- If the challenge or session call returns `401 UNAUTHORIZED` (for example "device has been revoked"), this device can no longer sign in. Stop retrying and recover access as described in [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 - WebSocket and SSE upgrades return `401 SESSION_EXPIRED` when the session has expired (re-authenticate, then reconnect) and `503 SERVICE_UNAVAILABLE` while the server is shutting down (reconnect after `retry_after_ms`).
 - **The CLI does all of this for you:**
   - It caches the session in your keystore for each server.
@@ -137,7 +137,7 @@ For a compare-and-swap mismatch, refetch from the place you were writing to:
 - **Personal state slots** (`expected_version`): `GET /v1/state/{slot}`.
 - **Channel MLS epochs** (`expected_epoch`, `mls_epoch`): `GET /v1/channels/{id}/mls/commits` for the commits you missed.
 
-Sending the same `expected_version` again always fails. See [Private channels and living docs](/guides/channels-and-living-docs/) and [Sync personal state across devices](/guides/personal-state/).
+Sending the same `expected_version` again always fails. See [Living docs](/guides/living-docs/) and [Sync personal state across devices](/guides/personal-state/).
 
 When `bba trust-origin`, `bba signup` or `bba verify` finds the keystore bound to another server, the CLI reports `FORBIDDEN` locally (exit `3`), not a retryable code. Rebind with `bba trust-origin --force` only if you mean to move servers.
 
@@ -302,4 +302,4 @@ exit "$code"
 - [Error envelope and error codes](/api/conventions/errors/): every code with HTTP status, retryability and exit code.
 - [All error codes](/errors/).
 - [Sign requests](/guides/signing/): needed to re-sign after a `CONFLICT`.
-- [Create an account and add devices](/guides/account-and-devices/): device recovery when re-authentication fails.
+- [Add, revoke and recover devices](/guides/devices/): device recovery when re-authentication fails.

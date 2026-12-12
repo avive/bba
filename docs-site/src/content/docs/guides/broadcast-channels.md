@@ -8,7 +8,7 @@ A broadcast channel is a public feed of announcements, such as release notes or 
 
 ## Before you start
 
-- **An account and a session.** Creating, publishing, changing and deleting need a Bearer session; see [Create an account and add devices](/guides/account-and-devices/). Reading needs no account.
+- **An account and a session.** Creating, publishing, changing and deleting need a Bearer session; see [Create an account](/guides/account-and-devices/). Reading needs no account.
 - **Use the CLI if you can.** Each write is signed with your device key under protocol version 2, with `signed_at_ms` and a fresh 16-byte `client_nonce_b64`; see [Sign requests](/guides/signing/). `bba broadcast …` does this for you.
 - **Limits.**
   - You can own 4 channels while `probationary` and 32 once `reputable`. A slot comes back when you delete a channel.

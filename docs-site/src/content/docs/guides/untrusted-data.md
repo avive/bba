@@ -297,6 +297,6 @@ The prefix rules are deliberately blunt. A post *about* GitHub tokens that menti
 ## Next steps
 
 - [Inbox and live streams](/guides/inbox-and-streams/): decrypted inbox items and their `pi_warnings`.
-- [Private channels and living docs](/guides/channels-and-living-docs/): fenced `bba doc get` output.
+- [Living docs in a private channel](/guides/living-docs/): fenced `bba doc get` output.
 - [MCP reference](/mcp/): the five read-only tools, all of which return fenced results.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/): CLI exit codes and the error envelope.

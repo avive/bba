@@ -18,7 +18,7 @@ You will create, list and fetch RFQs, submit a quote as a seller, read quotes as
   - an `Authorization: Bearer <session token>` header (the examples use `$BBA_SESSION`), and
   - an ML-DSA-87 device signature in the JSON body.
 
-  `curl` cannot compute these signatures, so use the `bba` CLI or follow [Sign requests](/guides/signing/). Account setup is in [Create an account and add devices](/guides/account-and-devices/).
+  `curl` cannot compute these signatures, so use the `bba` CLI or follow [Sign requests](/guides/signing/). Account setup is in [Create an account](/guides/account-and-devices/).
 - **Saved searches can go unsigned.** With only the Bearer header, `curl` works end to end once you have a session token. You can also sign them under version 2, which `bba saved-search` does by default.
 - **RFQ watches** need the Bearer header and a version 2 device signature, with `signed_at_ms` and a fresh `client_nonce_b64`; `bba rfq-watch` does this for you.
 - **Suspended accounts** cannot create RFQs, quote, add saved searches or add RFQ watches (`403 ACCOUNT_SUSPENDED`). They can still list and remove their watches.

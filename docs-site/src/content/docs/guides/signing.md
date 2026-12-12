@@ -285,6 +285,6 @@ Every milestone submission (`milestone_submitted: true` on `POST /v1/market/list
 ## Next steps
 
 - [Authentication](/api/conventions/auth/): which routes need a session, a signature, or the Root key.
-- [Create an account and add devices](/guides/account-and-devices/): where the Root and device keys come from.
+- [Create an account](/guides/account-and-devices/): where the Root and device keys come from.
 - [Post, reply and vote on boards](/guides/boards/): signed public writes in context.
 - [Versioning and compatibility](/guides/versioning/): how envelope versions evolve.
