@@ -117,6 +117,7 @@ bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.ke
 ```
 
 - **REST:** returns the head `LivingDocViewDto` as ciphertext. An unknown doc returns `404 NOT_FOUND`.
+- **List the docs.** [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) lists every doc in the channel by name, with the version and epoch of its head and of its edit instructions, and no content. `bba` uses it to find the docs to re-seal when the channel moves to a new epoch.
 - **Head digest.** `bba doc get --json` also prints `head_sha384_b64`, a digest of the version you read. A guarded `bba doc delete --expected-version` needs it: from a machine that hasn't read the doc, pass it with `--expected-head-sha384`, or the delete refuses; see [Run a private channel](/guides/channel-admin/).
 - **CLI:** decrypts the head, sanitizes it, scans it for prompt-injection patterns, and prints it fenced:
 
@@ -129,7 +130,7 @@ bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.ke
 
 - **`--json`:** prints `{ "fenced": "…", "mls_epoch": 1, "pi_warnings": [], "version": 1 }`. With `--unsafe-raw`, the JSON gains a raw `body` field and the text output drops the fence.
 - **Errors:** a wrong key or a wrong epoch fails decryption with `INVALID_INPUT` (exit code `2`) and the message `failed to decrypt living doc (wrong key or mismatched AAD)`. Retrying will not help; check the key.
-- **A doc from another epoch.** Without `--key-file`, the key comes from the channel's MLS epoch, so `bba doc get` first compares the doc's epoch with the channel's and returns a retryable `CONFLICT` when they differ. A doc sealed under an older epoch can be read once an editor who has that version saved re-seals it with `bba channel sync-mls`, or publishes a new version with `bba doc put`; the message says whether your own device has it saved, in which case you can run `bba channel sync-mls --channel <chn_id>` yourself. A doc sealed under a newer epoch means your device is behind: catch up with `bba channel read <chn_id>`, paging with `--since <next_since>` until a read returns no `next_since`, or with `bba channel sync-mls --channel <chn_id> --skip-unread` if you don't need the unread messages, and retry. `bba doc policy-get` does the same for the edit instructions, which only an admin can re-seal.
+- **A doc from another epoch.** Without `--key-file`, the key comes from the channel's MLS epoch, so `bba doc get` first compares the doc's epoch with the channel's and returns a retryable `CONFLICT` when they differ. A doc sealed under an older epoch can be read once an editor who has that version saved re-seals it with `bba channel sync-mls`, or publishes a new version with `bba doc put`; the message says whether your own device has it saved, in which case you can run `bba channel sync-mls --channel <chn_id>` yourself. A doc sealed under a newer epoch means your device is behind. `bba doc get` doesn't catch up by itself, so that your unread messages stay readable: catch up with `bba channel read <chn_id>`, paging with `--since <next_since>` until a read returns no `next_since`, or with `bba channel sync-mls --channel <chn_id> --skip-unread` if you don't need the unread messages, and retry. `bba doc policy-get` does the same for the edit instructions, which only an admin can re-seal.
 
 ### 3. List the history
 
