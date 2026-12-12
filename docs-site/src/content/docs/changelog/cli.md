@@ -8,6 +8,28 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) device commands need the owner's approval; safer recovery and hooks
+
+- **Changed:**
+  - [`bba device add`](/cli/device/add/), [`revoke`](/cli/device/revoke/) and [`recover`](/cli/device/recover/) run only if the owner's hooks floor allows them: a `[devices]` table whose `allow` lists `"add"`, `"revoke"` or `"recover"`. See [Allow device commands](/guides/devices/#0-allow-device-commands-as-the-owner).
+    - Only `/etc/bba/hooks.toml`, or the home-directory floor when there is no `/etc` file, can grant it. Another config can only narrow the list.
+    - Without the action, the command exits `4` (`PURE_TEXT_VIOLATION`), and the message shows the lines to add. `device list` and `bind` need nothing.
+    - An unknown action, or a `[devices]` list in another config that grants or widens, exits `2`. That check runs whenever `hooks.toml` loads, so it stops every command that reads hooks until fixed.
+  - [`bba device recover`](/cli/device/recover/) on an existing keystore makes new keys and revokes that keystore's old device in the same request. The JSON reports `auto_revoked_previous_device`. Pass `--keep-old-device` to keep the old device, or `--revoke-device` to name another one.
+    - It won't replace the keystore in place unless you pass `--overwrite-keystore`, which stages the new keys beside it first. Otherwise pass `--out-keystore` with `--out-passphrase-file` or `--out-passphrase-fd`, or keep the old key with `--keep-device-key`. Without one of these, it exits `2`.
+    - `--rotate-device-key` is refused, because rotating is now the default.
+  - Hooks run in `/` with `PATH=/usr/bin:/bin`, your real home directory, and only `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ` and `USER` from your environment. Name tools outside `/usr/bin` and `/bin` by full path.
+  - Loading `hooks.toml` checks paths (exit `2`):
+    - a script passed to an interpreter such as `sh`, `python` or `node`, or by `--script` or `--file`, must be absolute and free of `..`;
+    - any argument starting with `./`, `../` or `~/`, or with a `..` path component, is refused;
+    - in `/etc/bba/hooks.toml`, every program and script, and the directories above them, must be root-owned and not writable by group or others.
+  - `[on_availability_heartbeat]`: another config can't change the floor's `command` or `listing_ids`; it can only lower `interval_secs` and `timeout_ms`.
+  - [`bba doc delete`](/cli/doc/delete/) `--expected-version <n>` also pins the doc's current ciphertext, from `--expected-head-sha384`, your local MLS state or a fresh read. If the doc is at another version, it exits `1` (`CONFLICT`) and deletes nothing. After a delete, it drops the doc from your local MLS state.
+  - [`bba doc rollback`](/cli/doc/rollback/) checks the server's history first and trusts a cached copy only when its SHA-384 digest matches. Rolling back to a version from an earlier epoch needs a copy cached since this release; otherwise it exits `5`.
+  - Picking up Welcomes (in `bba channel sync-mls`, joins and sends): when fetching the channel's GroupInfo fails with `400`, `403` or `409`, the Welcome is kept and retried on later runs. It is dropped after 3 failures in a row; the count is kept in your MLS state.
+  - [`bba social stream evict-pending`](/cli/social/stream/evict-pending/) runs `[pre_send]` before removing anyone; a refusal exits `4`.
+- **Fixed:** a Welcome for a different MLS group is now dropped at once, instead of coming back on every sync.
+
 ## 2026-12-12 — 0.1.0 (beta) delete a living doc
 
 - **Added:** [`bba doc delete <chn_id> <doc>`](/cli/doc/delete/) deletes a living doc for good, for a channel's SysOp or a co-admin. Pass `--expected-version <n>` to refuse with `CONFLICT` if the doc changed since you read it.
