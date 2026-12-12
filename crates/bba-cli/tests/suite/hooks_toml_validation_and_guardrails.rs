@@ -2631,7 +2631,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let fake_empty_hooks = dir.join("fake-empty-hooks.toml");
     write_mode(&fake_empty_hooks, b"# comment only\n", 0o600)?;
     let err_kc_substitute = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path,
+        kc_ks_path.clone(),
         Some(fake_empty_hooks),
         FloorPaths {
             system_floor: None,
@@ -2643,6 +2643,164 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     )
     .expect_err("unrelated comment-only hooks file must NEVER satisfy a different latched hooks file");
     assert_eq!(err_kc_substitute.exit_code(), 2);
+
+    // Planting an empty user-writable Layer 2 passwd-home `~/.config/bba/hooks.toml` MUST NOT
+    // satisfy or overwrite a latch set by a different ambient file; only Layer 1 (`system_floor`)
+    // may satisfy and upgrade another file's latch!
+    let planted_passwd_home = dir.join("planted-passwd-home");
+    let planted_passwd_hooks = planted_passwd_home
+        .join(".config")
+        .join("bba")
+        .join("hooks.toml");
+    fs::create_dir_all(planted_passwd_hooks.parent().expect("planted parent"))?;
+    write_mode(&planted_passwd_hooks, b"# agent-planted empty file\n", 0o600)?;
+    let err_passwd_plant = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(planted_passwd_home)),
+            env_home: Some(None),
+        },
+        &kc_backend,
+    )
+    .expect_err("user-writable Layer 2 passwd-home file must NEVER satisfy another file's latch");
+    assert_eq!(err_passwd_plant.exit_code(), 2);
+    let kc_after_plant = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
+    assert_eq!(
+        kc_after_plant.hooks_floor_source(),
+        Some(expected_canon.to_string_lossy().as_ref()),
+        "failed passwd-home plant must leave original latch provenance intact"
+    );
+
+    // Wrong passphrase during latch verification MUST fail closed (exit 3), never silently skip!
+    let wrong_kc_backend = StaticKeychainBackend {
+        secret: "wrong-keychain-passphrase".to_string(),
+    };
+    let err_wrong_pass = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(None),
+        },
+        &wrong_kc_backend,
+    )
+    .expect_err("wrong passphrase during latch check must fail closed instead of skipping");
+    assert_eq!(err_wrong_pass.exit_code(), 3);
+
+    // Layer 1 (`system_floor`) DOES satisfy an ambient latch and upgrades provenance to `system_floor`.
+    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: Some(container_sys_floor),
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(None),
+        },
+        &kc_backend,
+    )?
+    .expect("Layer 1 system floor must load and satisfy ambient latch");
+    let kc_upgraded = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
+    assert_eq!(
+        kc_upgraded.hooks_floor_source(),
+        Some(bba_cli::keystore::HOOKS_LATCH_SYSTEM_FLOOR)
+    );
+
+    // Legacy latched keystore (`hooks_floor_observed: true`, `hooks_floor_source: None`) fails
+    // closed when no ambient/floor file loads, and adopts the active ambient source once loaded.
+    let legacy_latch_ks_path = dir.join("legacy-latch-ks.json");
+    let mut legacy_ks_val = serde_json::to_value(&kc_ks)?;
+    legacy_ks_val
+        .as_object_mut()
+        .expect("keystore object")
+        .insert("hooks_floor_observed".into(), serde_json::Value::Bool(true));
+    let legacy_ks: bba_cli::keystore::LocalKeystoreState = serde_json::from_value(legacy_ks_val)?;
+    assert!(legacy_ks.hooks_floor_observed() && legacy_ks.hooks_floor_source().is_none());
+    bba_cli::keystore::save_keystore(&legacy_latch_ks_path, kc_pass.as_bytes(), &legacy_ks)?;
+    let err_legacy_missing = bba_cli::check_hooks_latch_with_keychain_for_test(
+        legacy_latch_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(None),
+        },
+        &kc_backend,
+    )
+    .expect_err("legacy None-source latch must fail closed when no hooks load");
+    assert_eq!(err_legacy_missing.exit_code(), 2);
+    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
+        legacy_latch_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(Some(kc_ambient_home)),
+        },
+        &kc_backend,
+    )?
+    .expect("legacy None-source latch must adopt active ambient hooks file");
+    let migrated_legacy_ks =
+        bba_cli::keystore::load_keystore(&legacy_latch_ks_path, kc_pass.as_bytes())?;
+    assert_eq!(
+        migrated_legacy_ks.hooks_floor_source(),
+        Some(expected_canon.to_string_lossy().as_ref())
+    );
+
+    // Holding `.bba-keystore.lock` past `KEYSTORE_LOCK_TIMEOUT` MUST fail closed (`Conflict`, exit 1)
+    // rather than silently skipping the latch check!
+    {
+        let lock_dir = dir.join("ks-lock-timeout");
+        fs::create_dir_all(&lock_dir)?;
+        let locked_ks_path = lock_dir.join("keystore.json");
+        bba_cli::keystore::save_keystore(&locked_ks_path, kc_pass.as_bytes(), &kc_upgraded)?;
+        let lock_path = lock_dir.join(".bba-keystore.lock");
+        let lock_file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))?;
+        }
+        lock_file.try_lock()?;
+        let err_lock_timeout = bba_cli::check_hooks_latch_with_keychain_for_test(
+            locked_ks_path,
+            None,
+            FloorPaths {
+                system_floor: None,
+                require_system_root_owned: false,
+                passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+                env_home: Some(None),
+            },
+            &kc_backend,
+        )
+        .expect_err("held .bba-keystore.lock must fail closed on latch check");
+        assert_eq!(err_lock_timeout.body.code, bba_proto::ErrorCode::Conflict);
+        assert_eq!(err_lock_timeout.exit_code(), 1);
+        assert!(
+            err_lock_timeout
+                .body
+                .message
+                .contains("cannot verify hooks.toml floor latch")
+                && err_lock_timeout
+                    .body
+                    .message
+                    .contains("waiting for keystore lock"),
+            "unexpected keystore lock timeout error: {}",
+            err_lock_timeout.body.message
+        );
+    }
 
     // 2. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
     //    no Layer 1 / Layer 2 floor file exists!

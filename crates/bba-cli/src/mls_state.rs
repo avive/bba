@@ -1706,12 +1706,10 @@ impl LocalMlsStateV1 {
             .and_then(|list| list.iter().find(|s| s.version == version))
     }
 
-    /// Return `true` when at least one cached Living Doc snapshot for `(channel_id, doc_name)`
-    /// belongs to an epoch strictly earlier than `epoch`.
-    #[must_use]
     /// Return `true` when the newest cached rollback snapshot for `(channel_id, doc_name)` is at
     /// an epoch strictly older than `epoch` (avoiding redundant live head fetches for docs whose
     /// latest cached head is already at `epoch`).
+    #[must_use]
     pub fn has_doc_snapshot_below_epoch(
         &self,
         channel_id: &str,
@@ -2458,25 +2456,35 @@ pub fn rotate_mls_state_for_device_recovery(
         ));
     }
 
-    if let Err(e) = std::fs::rename(path, &backup_path) {
-        let _ = std::fs::remove_file(&staged_new_path);
-        return Err(MlsStateError::new(
-            ErrorCode::InternalError,
-            format!(
-                "rename previous device mls-state {} to {} failed: {e}",
-                path.display(),
-                backup_path.display()
-            ),
-        ));
+    // Link the previous state to its backup FIRST without removing `path`, then atomically
+    // replace `path` with the staged new state in a single rename so `mls-state.enc` is never
+    // absent on crash. Fall back to copying if the filesystem does not support hard links.
+    if std::fs::hard_link(path, &backup_path).is_err() {
+        if let Err(e) = std::fs::copy(path, &backup_path) {
+            let _ = std::fs::remove_file(&staged_new_path);
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!(
+                    "backup previous device mls-state {} to {} failed: {e}",
+                    path.display(),
+                    backup_path.display()
+                ),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&backup_path, std::fs::Permissions::from_mode(0o600));
+        }
     }
     if let Err(e) = std::fs::rename(&staged_new_path, path) {
         let _ = std::fs::remove_file(&staged_new_path);
+        let _ = std::fs::remove_file(&backup_path);
         let chn_list: Vec<String> = prior_channels.into_iter().collect();
         return Err(MlsStateError::new(
             ErrorCode::InternalError,
             format!(
-                "moved previous device mls-state to {}, but installing fresh state at {} failed: {e} (prior channels: {})",
-                backup_path.display(),
+                "installing fresh replacement mls-state at {} failed (previous state left intact): {e} (prior channels: {})",
                 path.display(),
                 if chn_list.is_empty() {
                     "none".to_string()
@@ -2485,6 +2493,11 @@ pub fn rotate_mls_state_for_device_recovery(
                 }
             ),
         ));
+    }
+    if let Some(parent) = path.parent()
+        && let Ok(dir) = File::open(parent)
+    {
+        let _ = dir.sync_all();
     }
     Ok(MlsStateRotationOutcome::Rotated {
         backup_path,

@@ -85,47 +85,80 @@ pub(crate) fn load_hooks_config_for_opts_with_backend(
         match crate::keystore::load_keystore(&opts.keystore_path, pass.as_bytes()) {
             Ok(ks) => {
                 if ks.hooks_floor_observed() {
-                    let satisfied = if loaded.trusted_floor_loaded {
-                        true
-                    } else if let Some(expected_path) = ks.hooks_floor_source() {
-                        expected_path != crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR
-                            && loaded
-                                .loaded_paths
-                                .iter()
-                                .any(|p| p.to_string_lossy() == expected_path)
-                    } else {
-                        false
-                    };
-                    if !satisfied {
-                        let expected_desc = match ks.hooks_floor_source() {
-                            Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR) | None => {
-                                "a trusted owner floor (/etc/bba/hooks.toml or OS passwd-home ~/.config/bba/hooks.toml)".to_string()
+                    match ks.hooks_floor_source() {
+                        None => {
+                            // Legacy latched keystore recorded before provenance was tracked:
+                            // adopt the current ambient/floor latch source once, or fail closed if
+                            // no ambient or floor hooks file loaded on this run.
+                            let Some(ref src) = loaded.latch_source else {
+                                return Err(crate::bad_input(format!(
+                                    "hooks.toml floor was previously active for keystore {}, but no ambient or system-floor hooks.toml loaded on this run; restore your hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
+                                    opts.keystore_path.display()
+                                )));
+                            };
+                            let _ = crate::keystore::update_keystore_if_changed(
+                                &opts.keystore_path,
+                                pass.as_bytes(),
+                                |latest| Ok((latest.mark_hooks_floor_observed_from(src), ())),
+                            );
+                        }
+                        Some(
+                            crate::keystore::HOOKS_LATCH_SYSTEM_FLOOR
+                            | crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR,
+                        ) => {
+                            if !loaded.system_floor_loaded {
+                                return Err(crate::bad_input(format!(
+                                    "hooks.toml system floor was previously active for keystore {}, but root-owned /etc/bba/hooks.toml did not load on this run; restore /etc/bba/hooks.toml",
+                                    opts.keystore_path.display()
+                                )));
                             }
-                            Some(p) => format!(
-                                "the previously latched hooks.toml ({p}) or a trusted owner floor (/etc/bba/hooks.toml or OS passwd-home)"
-                            ),
-                        };
-                        return Err(crate::bad_input(format!(
-                            "hooks.toml floor was previously active for keystore {}, but {expected_desc} did not load on this run (for example HOME, XDG_CONFIG_HOME, or BBA_HOOKS_CONFIG changed or pointed to a different file); restore the latched hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
-                            opts.keystore_path.display()
-                        )));
-                    }
-                    if loaded.trusted_floor_loaded
-                        && ks.hooks_floor_source()
-                            != Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR)
-                    {
-                        let _ = crate::keystore::update_keystore_if_changed(
-                            &opts.keystore_path,
-                            pass.as_bytes(),
-                            |latest| {
-                                Ok((
-                                    latest.mark_hooks_floor_observed_from(
-                                        crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR,
-                                    ),
-                                    (),
-                                ))
-                            },
-                        );
+                            if ks.hooks_floor_source()
+                                != Some(crate::keystore::HOOKS_LATCH_SYSTEM_FLOOR)
+                            {
+                                let _ = crate::keystore::update_keystore_if_changed(
+                                    &opts.keystore_path,
+                                    pass.as_bytes(),
+                                    |latest| {
+                                        Ok((
+                                            latest.mark_hooks_floor_observed_from(
+                                                crate::keystore::HOOKS_LATCH_SYSTEM_FLOOR,
+                                            ),
+                                            (),
+                                        ))
+                                    },
+                                );
+                            }
+                        }
+                        Some(expected_path) => {
+                            // Only the root-owned Layer 1 system floor (`/etc/bba/hooks.toml`) may
+                            // satisfy or upgrade a latch set by another file; a user-writable
+                            // Layer 2 passwd-home file or unrelated Layer 3/4 file cannot replace it.
+                            let satisfied = loaded.system_floor_loaded
+                                || loaded
+                                    .loaded_paths
+                                    .iter()
+                                    .any(|p| p.to_string_lossy() == expected_path);
+                            if !satisfied {
+                                return Err(crate::bad_input(format!(
+                                    "hooks.toml floor was previously active for keystore {}, but the previously latched hooks.toml ({expected_path}) or a root-owned /etc/bba/hooks.toml system floor did not load on this run (for example HOME, XDG_CONFIG_HOME, or BBA_HOOKS_CONFIG changed or pointed to a different file); restore the latched hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
+                                    opts.keystore_path.display()
+                                )));
+                            }
+                            if loaded.system_floor_loaded {
+                                let _ = crate::keystore::update_keystore_if_changed(
+                                    &opts.keystore_path,
+                                    pass.as_bytes(),
+                                    |latest| {
+                                        Ok((
+                                            latest.mark_hooks_floor_observed_from(
+                                                crate::keystore::HOOKS_LATCH_SYSTEM_FLOOR,
+                                            ),
+                                            (),
+                                        ))
+                                    },
+                                );
+                            }
+                        }
                     }
                 } else if let Some(ref src) = loaded.latch_source {
                     let _ = crate::keystore::update_keystore_if_changed(
@@ -135,7 +168,7 @@ pub(crate) fn load_hooks_config_for_opts_with_backend(
                     );
                 }
             }
-            Err(err) if err.contains("timed out waiting for keystore lock") => {
+            Err(err) if err.contains("waiting for keystore lock") => {
                 return Err(CliError::local(
                     ErrorCode::Conflict,
                     format!(
@@ -144,7 +177,12 @@ pub(crate) fn load_hooks_config_for_opts_with_backend(
                     ),
                 ));
             }
-            Err(_) => {}
+            Err(err) => {
+                return Err(crate::keystore_err(format!(
+                    "cannot verify hooks.toml floor latch for keystore {}: {err}",
+                    opts.keystore_path.display()
+                )));
+            }
         }
     }
     Ok(loaded.config)

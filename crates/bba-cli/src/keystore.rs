@@ -131,7 +131,10 @@ impl std::fmt::Debug for EphemeralRfqKey {
 }
 
 /// Sentinel latch provenance recorded in `LocalKeystoreState::hooks_floor_source` when a
-/// trusted Layer 1 (`/etc/bba/hooks.toml`) or Layer 2 (OS passwd-home) owner floor was observed.
+/// root-owned Layer 1 system floor (`/etc/bba/hooks.toml`) was observed.
+pub const HOOKS_LATCH_SYSTEM_FLOOR: &str = "system_floor";
+/// Legacy sentinel latch provenance retained for backward compatibility with keystores latched
+/// before Layer 1 and Layer 2 provenance were separated; requires Layer 1 `system_floor` to load.
 pub const HOOKS_LATCH_TRUSTED_FLOOR: &str = "trusted_floor";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -270,18 +273,23 @@ impl LocalKeystoreState {
     }
 
     /// Seal or upgrade the `hooks_floor_observed` latch provenance on this keystore, returning
-    /// `true` when state changed. Never lets a different ambient file overwrite an existing latch;
-    /// only upgrades an ambient latch to [`HOOKS_LATCH_TRUSTED_FLOOR`].
+    /// `true` when state changed. Adopts `source` once when migrating a legacy `None`-source latch,
+    /// and otherwise upgrades ONLY to [`HOOKS_LATCH_SYSTEM_FLOOR`] (never letting an ambient or
+    /// user-writable passwd-home file overwrite an existing latch).
     pub fn mark_hooks_floor_observed_from(&mut self, source: &str) -> bool {
         if !self.hooks_floor_observed {
             self.hooks_floor_observed = true;
             self.hooks_floor_source = Some(source.to_string());
             return true;
         }
-        if source == HOOKS_LATCH_TRUSTED_FLOOR
-            && self.hooks_floor_source.as_deref() != Some(HOOKS_LATCH_TRUSTED_FLOOR)
+        if self.hooks_floor_source.is_none() {
+            self.hooks_floor_source = Some(source.to_string());
+            return true;
+        }
+        if source == HOOKS_LATCH_SYSTEM_FLOOR
+            && self.hooks_floor_source.as_deref() != Some(HOOKS_LATCH_SYSTEM_FLOOR)
         {
-            self.hooks_floor_source = Some(HOOKS_LATCH_TRUSTED_FLOOR.to_string());
+            self.hooks_floor_source = Some(HOOKS_LATCH_SYSTEM_FLOOR.to_string());
             return true;
         }
         false

@@ -290,13 +290,16 @@ impl FloorPaths {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedHooks {
     pub config: Option<HooksConfig>,
-    /// `true` when Layer 1 (`/etc/bba/hooks.toml`) or Layer 2 (OS passwd-home) loaded.
-    pub trusted_floor_loaded: bool,
-    /// Canonicalized paths of every `hooks.toml` file loaded on this run.
+    /// `true` strictly when the root-owned Layer 1 system floor (`/etc/bba/hooks.toml`) loaded.
+    /// Layer 2 (user-writable OS passwd-home) is tracked by its own canonical file path so an
+    /// agent cannot plant an empty `~/.config/bba/hooks.toml` to satisfy or overwrite a latch set
+    /// by an unwritable `BBA_HOOKS_CONFIG` file.
+    pub system_floor_loaded: bool,
+    /// TOCTOU-verified canonical paths of every `hooks.toml` file loaded on this run.
     pub loaded_paths: Vec<PathBuf>,
-    /// Latch provenance to seal onto the keystore when an ambient or owner-floor layer loaded:
-    /// `"trusted_floor"` if Layer 1/2 loaded, or the canonical path of the first ambient file
-    /// (`$HOME`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME`). `None` when no hooks loaded or only
+    /// Latch provenance to seal onto the keystore when an ambient or floor layer loaded:
+    /// `"system_floor"` if Layer 1 loaded, or the TOCTOU-verified canonical path of the first
+    /// loaded Layer 2 / Layer 3 / ambient Layer 4 file. `None` when no hooks loaded or only
     /// explicit `--hooks-config` loaded.
     pub latch_source: Option<String>,
 }
@@ -497,10 +500,6 @@ fn default_bba_state_path_for_home(home_base: Option<&Path>, file_name: &str) ->
     PathBuf::from(".bba").join(file_name)
 }
 
-fn canonical_hooks_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 /// Resolve a configured or default state-file path (`spend_ledger_path`, `dead_letter_path`,
 /// `cursor_path`), failing closed unless it resolves to an absolute path so deployments without a
 /// home directory (for example container UIDs running under `/etc/bba/hooks.toml` with no passwd
@@ -630,6 +629,7 @@ fn resolve_hooks_config_path_with_env_home(
 #[derive(Debug, Clone)]
 struct LoadedFileIdentity {
     path: PathBuf,
+    canonical_path: PathBuf,
     #[cfg(unix)]
     dev_ino: (u64, u64),
 }
@@ -697,6 +697,28 @@ fn load_single_hooks_file(
         }
         (fmeta.dev(), fmeta.ino())
     };
+    let canonical_path = std::fs::canonicalize(path).map_err(|e| {
+        bad_input(format!(
+            "cannot canonicalize hooks config {}: {e}",
+            path.display()
+        ))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let cmeta = std::fs::metadata(&canonical_path).map_err(|e| {
+            bad_input(format!(
+                "cannot stat canonical hooks config {}: {e}",
+                canonical_path.display()
+            ))
+        })?;
+        if (cmeta.dev(), cmeta.ino()) != dev_ino {
+            return Err(bad_input(format!(
+                "hooks config {} changed identity during canonicalization",
+                path.display()
+            )));
+        }
+    }
 
     let mut raw = Vec::new();
     file.take(MAX_HOOKS_CONFIG_BYTES as u64 + 1)
@@ -724,6 +746,7 @@ fn load_single_hooks_file(
         parsed,
         LoadedFileIdentity {
             path: path.to_path_buf(),
+            canonical_path,
             #[cfg(unix)]
             dev_ino,
         },
@@ -1105,7 +1128,7 @@ fn load_hooks_layers(
 ) -> Result<LoadedHooks, CliError> {
     let passwd_home_opt = passwd_home_res.as_ref().ok().map(PathBuf::as_path);
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
-    let mut trusted_floor_loaded = false;
+    let mut system_floor_loaded = false;
     let mut first_ambient_path: Option<PathBuf> = None;
 
     // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
@@ -1119,7 +1142,7 @@ fn load_hooks_layers(
             passwd_home_opt,
         )?;
         if sys_loaded.is_some() {
-            trusted_floor_loaded = true;
+            system_floor_loaded = true;
         }
         apply_hooks_layer(&mut active_floor, sys_loaded, true)?;
     }
@@ -1133,8 +1156,10 @@ fn load_hooks_layers(
             let p = passwd_home.join(".config").join("bba").join("hooks.toml");
             let passwd_loaded =
                 load_single_hooks_file(&p, false, false, Some(passwd_home.as_path()))?;
-            if passwd_loaded.is_some() {
-                trusted_floor_loaded = true;
+            if let Some((_, ref id)) = passwd_loaded
+                && first_ambient_path.is_none()
+            {
+                first_ambient_path = Some(id.canonical_path.clone());
             }
             apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
             Some(p)
@@ -1165,8 +1190,10 @@ fn load_hooks_layers(
                 false,
                 effective_override_home,
             )?;
-            if env_loaded.is_some() && first_ambient_path.is_none() {
-                first_ambient_path = Some(canonical_hooks_path(&env_floor_path));
+            if let Some((_, ref id)) = env_loaded
+                && first_ambient_path.is_none()
+            {
+                first_ambient_path = Some(id.canonical_path.clone());
             }
             apply_hooks_layer(&mut active_floor, env_loaded, false)?;
             if !had_trusted_floor
@@ -1194,9 +1221,11 @@ fn load_hooks_layers(
                 false,
                 effective_override_home,
             )?;
-            let loaded_now = selected_loaded.is_some();
+            let selected_canon = selected_loaded
+                .as_ref()
+                .map(|(_, id)| id.canonical_path.clone());
             apply_hooks_layer(&mut active_floor, selected_loaded, false)?;
-            if loaded_now {
+            if let Some(canon) = selected_canon {
                 if matches!(
                     source,
                     Layer4Source::EnvHooksConfig
@@ -1204,7 +1233,7 @@ fn load_hooks_layers(
                         | Layer4Source::EnvHome
                 ) && first_ambient_path.is_none()
                 {
-                    first_ambient_path = Some(canonical_hooks_path(&selected_path));
+                    first_ambient_path = Some(canon);
                 }
                 if !had_trusted_floor && !had_any_before_layer4 {
                     warn_override_only_once(&selected_path, source);
@@ -1216,18 +1245,18 @@ fn load_hooks_layers(
     let (config, loaded_paths) = match active_floor {
         Some((cfg, ids)) => (
             Some(cfg),
-            ids.iter().map(|id| canonical_hooks_path(&id.path)).collect(),
+            ids.iter().map(|id| id.canonical_path.clone()).collect(),
         ),
         None => (None, Vec::new()),
     };
-    let latch_source = if trusted_floor_loaded {
-        Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR.to_string())
+    let latch_source = if system_floor_loaded {
+        Some(crate::keystore::HOOKS_LATCH_SYSTEM_FLOOR.to_string())
     } else {
         first_ambient_path.map(|p| p.to_string_lossy().into_owned())
     };
     Ok(LoadedHooks {
         config,
-        trusted_floor_loaded,
+        system_floor_loaded,
         loaded_paths,
         latch_source,
     })

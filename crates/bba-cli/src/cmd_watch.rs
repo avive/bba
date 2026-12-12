@@ -472,11 +472,29 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let cfg = hooks_cfg_opt.ok_or_else(|| {
             bad_input("`bba watch --replay-dlq` requires a valid hooks.toml configuration")
         })?;
+        if !cfg.watch.dead_letter_path.is_absolute() {
+            return Err(bad_input(format!(
+                "`[watch].dead_letter_path` must resolve to an absolute path (got `{}`); set `[watch].dead_letter_path` explicitly in hooks.toml when no home directory is available",
+                cfg.watch.dead_letter_path.display()
+            )));
+        }
         return run_replay_dlq(&cfg.watch, &opts.server_url, &agent_id, &device_id).await;
     }
 
     let hooks_cfg = hooks_cfg_opt.unwrap_or_else(HooksConfig::default);
     let watch_cfg = hooks_cfg.watch;
+    if !watch_cfg.dead_letter_path.is_absolute() {
+        return Err(bad_input(format!(
+            "`[watch].dead_letter_path` must resolve to an absolute path (got `{}`); set `[watch].dead_letter_path` explicitly in hooks.toml when no home directory is available",
+            watch_cfg.dead_letter_path.display()
+        )));
+    }
+    if !watch_cfg.cursor_path.is_absolute() {
+        return Err(bad_input(format!(
+            "`[watch].cursor_path` must resolve to an absolute path (got `{}`); set `[watch].cursor_path` explicitly in hooks.toml when no home directory is available",
+            watch_cfg.cursor_path.display()
+        )));
+    }
     let post_decrypt_cfg = hooks_cfg.post_decrypt;
     let heartbeat_cfg = hooks_cfg.on_availability_heartbeat;
 
