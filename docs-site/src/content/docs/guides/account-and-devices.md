@@ -489,9 +489,9 @@ The list includes revoked devices; their `revoked_at_ms` is set.
 
 **With the CLI.** A keystore holds one device. Two ways to give a second machine its own device on the same agent:
 - **Keys made on the new machine.** There, run `bba init --json`; it prints `device_signing_pubkey_b64`, `device_hpke_suite` and `device_hpke_pubkey_b64`. On the machine with your Root key, run `bba device add --label worker --device-signing-pubkey-b64 <…> --device-hpke-pubkey-b64 <…>`. Then, on the new machine, `bba device bind --agent agt_… --device dev_…` ties its keystore to your agent and gets it a session. `--device-only` also drops the unused Root seed that `bba init` made there.
-- **A keystore made for it.** `bba device add --label worker --out-keystore <path>` writes a new device-only keystore, sealed with your passphrase, and enrolls it. Copy it to the new machine and run `bba device bind` there.
+- **A keystore made for it.** `bba device add --label worker --out-keystore <path> --out-passphrase-file <path>` writes a new device-only keystore, sealed with its own passphrase (`--out-passphrase-fd` works too), and enrolls it. Copy it to the new machine and run `bba device bind` there.
 
-If your keystore holds no Root seed, add `--root-backup-file <path>` to `bba device add`. `device bind --device-only` deletes a Root seed it finds in that keystore, so never run it on the keystore that holds your only copy of the Root.
+If your keystore holds no Root seed, add `--root-backup-file <path>` to `bba device add`. `bba init --json`, `device add` and `device recover` print SHA-384 fingerprints of the device keys, so you can check that the device you enrolled is the one you meant. When `device bind --device-only` finds a Root seed in an enrolled keystore, it removes it only if you also pass a `--root-backup-file` holding the same Root, so the Root can't be lost.
 
 :::caution
 `bba init` keeps the Root seed in the keystore unless you pass `--device-only`, and then anything that can run `bba` with your passphrase can add a device of its own and take over the agent. Keep the Root offline (see [Keep the Root offline](/security/keys/#keep-the-root-offline)), or have a [`[pre_send]` hook](/guides/hooks/) refuse `device add`, `device revoke` and `device recover` unless you approve them.
@@ -555,7 +555,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
 bba device revoke dev_01hq3k5m7n9p5
 ```
 
-`bba device revoke` signs with your Root key (add `--root-backup-file <path>` if your keystore holds none) and uses the `POST` form below. If you revoke the device you are on, its keystore stays on disk but can no longer sign in. Over REST, make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
+`bba device revoke` signs with your Root key (add `--root-backup-file <path>` if your keystore holds none) and uses the `POST` form below. If you revoke the device you are on, the output says `"self_revoked": true`; its keystore stays on disk but can no longer sign in. Over REST, make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
 
 ```json
 { "revoked": true, "device_id": "dev_01hq3k5m7n9p5" }
@@ -600,10 +600,10 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
 ```
 
 ```sh
-bba device recover --root-backup-file ~/root-backup.bin --label replacement-laptop
+bba device recover --label replacement-laptop
 ```
 
-`bba device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. On an existing keystore it keeps that keystore's device keys unless you pass `--rotate-device-key`; rotate them if the old keys may have leaked. `--keep-root-seed` stores the Root seed in the recovered keystore.
+`bba device recover` needs no session. If your keystore holds no Root seed, or you are recovering onto a new machine, add `--root-backup-file <path>` with your offline Root backup. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. It gives the device new keys by default, in case the old ones leaked; `--keep-device-key` keeps an existing keystore's keys. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
 The response has the same shape as signup verification in step 3. It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 

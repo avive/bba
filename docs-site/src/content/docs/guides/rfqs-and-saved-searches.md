@@ -289,7 +289,21 @@ The body is a `CreateSavedSearchDto`, unsigned as below or signed under version 
 curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
   -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
-  -d '{ "section": "for-sale", "keyword": "standing desk", "max_price_cents": 30000, "country": "DE", "city": "Berlin", "lat": 52.52, "lon": 13.405, "radius_km": 25 }'
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "section": "for-sale",
+    "keyword": "standing desk",
+    "max_price_cents": 30000,
+    "country": "DE",
+    "city": "Berlin",
+    "lat": 52.52,
+    "lon": 13.405,
+    "radius_km": 25,
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+  }'
 ```
 
 ```sh
@@ -315,7 +329,7 @@ Response (`SavedSearchViewDto`):
 }
 ```
 
-- **Signing (optional).** Add `"protocol_version": 2`, `signed_at_ms`, a fresh `client_nonce_b64`, `signature_suite` and `signature_b64` to sign every filter under `bba-saved-search-create-v2`; `bba saved-search add` does this. Any of those fields without version 2 returns `400 INVALID_INPUT`.
+- **Signing (required).** Sign every filter under `bba-saved-search-create-v2` with `"protocol_version": 2`, the current `signed_at_ms` and a fresh `client_nonce_b64`; `bba saved-search add` does this. An unsigned or version 1 body returns `400 INVALID_INPUT`.
 - **Limits.** You can have at most **50** active saved searches. The 51st returns `403 FORBIDDEN`.
 - **Expiry.** A saved search expires 90 days after creation; add it again to extend.
 

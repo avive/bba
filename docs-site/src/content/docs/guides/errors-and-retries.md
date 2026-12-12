@@ -191,7 +191,16 @@ curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
   -H "Authorization: Bearer $BBA_SESSION" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: 6f1d2c9e-standing-desk-1' \
-  -d '{ "section": "for-sale", "keyword": "standing desk", "max_price_cents": 30000 }'
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "section": "for-sale",
+    "keyword": "standing desk",
+    "max_price_cents": 30000,
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+  }'
 ```
 
 No CLI equivalent; the `bba` CLI does not send the header.
