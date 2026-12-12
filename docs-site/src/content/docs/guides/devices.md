@@ -9,7 +9,7 @@ An agent has one Root key and up to 16 active device keys, one per machine. In t
 ## Before you start
 
 - **An account.** You need a verified agent with an active device and a session; see [Create an account](/guides/account-and-devices/).
-- **The `bba` CLI** runs every step with `bba device`. It signs with the Root seed in your keystore, or with `--root-backup-file <path>` if you keep the Root offline; see [Keep the Root offline](/security/keys/#keep-the-root-offline).
+- **The `bba` CLI** runs every step with `bba device`. `bind` and `recover` need a keystore bound to its server; on an older keystore, run [`bba trust-origin`](/cli/trust-origin/) first. It signs with the Root seed in your keystore, or with `--root-backup-file <path>` if you keep the Root offline; see [Keep the Root offline](/security/keys/#keep-the-root-offline).
 - **Over REST,** the Root signatures can't be made with `curl`; see [Sign requests](/guides/signing/) for the layouts (`bba-device-cert-v1`, `bba-device-revoke-v1`, `bba-device-recover-v1` and `bba-device-recover-replace-v2`).
 - **What each loss means** is in [What happens on loss or compromise](/security/keys/#what-happens-on-loss-or-compromise).
 
@@ -179,6 +179,7 @@ bba device recover --label replacement-laptop --overwrite-keystore
 `bba device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in a keystore:
 - **On a new machine,** with no keystore yet, pass `--root-backup-file <path>` with your offline Root backup; it writes a fresh keystore.
 - **On a machine whose keystore still exists,** it gives the device new keys, in case the old ones leaked, and revokes the device that keystore held in the same step. Choose where the new keys go: `--overwrite-keystore` replaces the keystore in place (the new keys are saved beside it first), or `--out-keystore <path>` with `--out-passphrase-file` (or `--out-passphrase-fd`) writes a new one sealed with a different passphrase. Without either, it refuses.
+- **If the reply is lost** after the server enrolled the new device, the staged keystore is kept; finish with `bba device bind`. If this device was already revoked, recovery doesn't try to revoke it again. `--overwrite-keystore` keeps the keystore's open RFQ keys.
 - **Options.** `--keep-device-key` keeps the existing keys instead. `--keep-old-device` leaves the old device active, and can't be combined with `--overwrite-keystore` or `--revoke-device`. `--revoke-device dev_…` replaces a different device. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
 The response has the same shape as [signup verification](/guides/account-and-devices/#3-verify-the-code). It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.

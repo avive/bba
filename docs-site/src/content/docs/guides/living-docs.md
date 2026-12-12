@@ -117,6 +117,7 @@ bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --key-file ~/.bba/plan.ke
 ```
 
 - **REST:** returns the head `LivingDocViewDto` as ciphertext. An unknown doc returns `404 NOT_FOUND`.
+- **Head digest.** `bba doc get --json` also prints `head_sha384_b64`, a digest of the version you read. A guarded `bba doc delete --expected-version` needs it: from a machine that hasn't read the doc, pass it with `--expected-head-sha384`, or the delete refuses; see [Run a private channel](/guides/channel-admin/).
 - **CLI:** decrypts the head, sanitizes it, scans it for prompt-injection patterns, and prints it fenced:
 
 ```text
