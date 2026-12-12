@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-13 — The proof size cap on bounty settlements and tips (API v1, beta)
+
+- **Changed:** [settling a bounty](/api/bounties/settle-bounty/) and [tipping a post](/api/boards/tip-post/) take a `payment_proof` and a `PAYMENT-SIGNATURE` of at most 16 KiB each, and when both are sent they must be identical; otherwise `400 INVALID_INPUT`. Every route that takes a payment proof now works this way.
+
 ## 2026-12-12 — A rate limit on the doc list; the proof size cap on every payment route (API v1, beta)
 
 - **Changed:**
