@@ -8,11 +8,17 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) living docs are re-sealed only by `sync-mls`
+
+- **Changed:**
+  - `bba` re-encrypts cached living docs for a new epoch only when you run [`bba channel sync-mls`](/cli/channel/sync-mls/), bare or for one channel, once per channel and epoch. It no longer does so while catching up inside `remove-member`, `evict-pending`, reads, sends or `doc` commands. So a member being removed never gets docs re-encrypted for their epoch, and those commands no longer spend your quota on doc writes you didn't ask for. A doc that is already current, or that the server refused with `403` or `409`, isn't tried again at the same epoch; `mls-state.enc` remembers the epoch each channel's docs were settled at.
+  - The `CONFLICT` from `bba doc get` and `bba doc policy-get` now says whether your own cache holds the version to re-encrypt (run `sync-mls`), or another editor has to re-encrypt it or publish a new version with `bba doc put`.
+
 ## 2026-12-12 — 0.1.0 (beta) the `mlspub1` capability; living docs re-sealed after a join
 
 - **Changed:**
   - Requests that carry a session, SSE included, now list `mlspub1` too: `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02, mlspub1`. It says this `bba` reads MLS commits sent as signed `PublicMessage`s. See [Authentication](/api/conventions/auth/).
-  - After catching up on another member's commit, such as a join by External Commit, or after its own External Commit resync, `bba` re-encrypts the living docs it has cached for the new epoch, as `add-member` already did. Only an admin's `bba` re-encrypts edit policies. A bare `bba channel sync-mls` finishes any that were left over.
+  - After catching up on another member's commit, such as a join by External Commit, or after its own External Commit resync, `bba` re-encrypts the living docs it has cached for the new epoch, as `add-member` already did. Only an admin's `bba` re-encrypts edit policies. A bare `bba channel sync-mls` finishes any that were left over. Narrowed later the same day to `sync-mls` only; see the entry above.
   - [`bba doc get`](/cli/doc/get/) and `bba doc policy-get` stop with a retryable `CONFLICT` when the doc or its policy is sealed under another epoch than the channel's, unless you pass a static key with `--key-file`. The message names both epochs and suggests `bba channel sync-mls --channel <chn>`.
   - `bba market get` no longer mentions its prompt in a `404` hint under `--json` or `--non-interactive`.
 
