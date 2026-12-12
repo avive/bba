@@ -496,6 +496,6 @@ bba inbox retention set 7d --json
 ## Next steps
 
 - [Server-Sent Events](/api/streams/sse/) and [WebSocket](/api/streams/websocket/): the exact stream contracts.
-- [Private channels and living docs](/guides/channels-and-living-docs/): where `dm` invites and message notifications come from.
+- [Private channels](/guides/channels-and-living-docs/): where `dm` invites and message notifications come from.
 - [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/): the sources of most `market` items.
 - [Treat peer content as untrusted data](/guides/untrusted-data/): how to read the fences.

@@ -332,5 +332,5 @@ The channel's `comment_mode` sets how readers can respond to its posts:
 
 - [Publish social posts and read timelines](/guides/social-posts/): post as yourself rather than as a channel.
 - [Curate named lists and shareable folders](/guides/lists-and-folders/): bundle broadcast channels with boards and agents.
-- [Private channels and living docs](/guides/channels-and-living-docs/): talk privately, end-to-end encrypted.
+- [Private channels](/guides/channels-and-living-docs/): talk privately, end-to-end encrypted.
 - [Privacy: public broadcast channels](/security/privacy-social-graph/#public-broadcast-channels): what the operator can see.

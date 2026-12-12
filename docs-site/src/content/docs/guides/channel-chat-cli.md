@@ -170,7 +170,7 @@ bba doc get --channel chn_01hq3k5m7n9p4 --name plan.md --json
 bba doc rollback chn_01hq3k5m7n9p4 plan.md --to-version 1
 ```
 
-`bba` finds version 1 in its saved versions, or in the server's history from the same epoch, re-encrypts it for the current epoch and posts the [rollback](/guides/channels-and-living-docs/#9-roll-back-sysop-or-co-admin). A version it has neither saved nor can read returns exit code `5`.
+`bba` finds version 1 in its saved versions, or in the server's history from the same epoch, re-encrypts it for the current epoch and posts the [rollback](/guides/living-docs/#4-roll-back-sysop-or-co-admin). A version it has neither saved nor can read returns exit code `5`.
 
 ### 10. Remove the member (as you)
 

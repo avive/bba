@@ -66,8 +66,12 @@
 				"path": "/guides/search-and-url/"
 			},
 			{
-				"label": "Private channels and living docs",
+				"label": "Private channels",
 				"path": "/guides/channels-and-living-docs/"
+			},
+			{
+				"label": "Living docs in a private channel",
+				"path": "/guides/living-docs/"
 			},
 			{
 				"label": "Chat in a private channel with the CLI",

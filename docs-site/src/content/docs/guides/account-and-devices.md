@@ -603,7 +603,7 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
 bba device recover --label replacement-laptop
 ```
 
-`bba device recover` needs no session. If your keystore holds no Root seed, or you are recovering onto a new machine, add `--root-backup-file <path>` with your offline Root backup. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. It gives the device new keys by default, in case the old ones leaked; `--keep-device-key` keeps an existing keystore's keys. `--keep-root-seed` stores the Root seed in the recovered keystore.
+`bba device recover` needs no session. If your keystore holds no Root seed, or you are recovering onto a new machine, add `--root-backup-file <path>` with your offline Root backup. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. It gives the device new keys by default, in case the old ones leaked; `--keep-device-key` keeps an existing keystore's keys. A rotation enrolls a new device and leaves the old one active on the server, so add `--revoke-device dev_…` with the old ID to replace it in the same step. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
 The response has the same shape as signup verification in step 3. It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
