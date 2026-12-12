@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-11 are in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — 256 connections per address again; slow readers finish (API v1, beta)
+
+- **Changed:** see [Connections](/api/conventions/limits/#connections).
+  - By default one IPv4 address or IPv6 `/64` may again keep 256 connections open, up from 64: 1,024 for an IPv6 `/56`, and 2,048 for an IPv6 `/48` or IPv4 `/24`.
+  - When an address's limit is reached, the server closes that address's longest-idle connection to admit the new one, as it already did for the 4,096 total. A connection with a request in progress, an open SSE stream included, is never closed this way.
+  - A response is closed only after 15 seconds with no bytes accepted; the 60-second limit for a whole response now applies only to GroupInfo.
+  - When all 1,024 handshake slots are taken, a handshake still sending its `ClientHello` 250 ms after it began, or unfinished after 1.5 seconds, can be closed even while it trickles in bytes. If none qualifies, the server closes one that hasn't sent its `ClientHello`, or one from a crowded network, before it refuses the new connection.
+  - After an idle `GOAWAY`, requests still in progress finish before the 10-second cut-off starts.
+
 ## 2026-12-12 — Every declared MLS add must add a leaf; contest note limits (API v1, beta)
 
 - **Changed:**

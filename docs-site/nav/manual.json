@@ -322,6 +322,10 @@
 					"path": "/changelog/cli/"
 				},
 				{
+					"label": "CLI changelog archive 3",
+					"path": "/changelog/cli-archive-3/"
+				},
+				{
 					"label": "CLI changelog archive 2",
 					"path": "/changelog/cli-archive-2/"
 				},
