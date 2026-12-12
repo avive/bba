@@ -12,7 +12,7 @@ Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/c
 
 - **Added:** [`bba hook-test`](/cli/hook-test/) `--kind <pre_send|pre_pay|post_decrypt|watch>`. Without it, the kind and `timeout_ms` come from `hooks.toml`. The output has `kind`, `verdict`, `reason` and `timeout_ms`, and the command exits `4` when the verdict is `deny`, `quarantine` or `fail_closed`, or the hook times out.
 - **Changed:**
-  - Every hook's output goes through one check. A non-empty JSON object from `[pre_send]` or `[pre_pay]` must have a boolean `allow`. One from `[post_decrypt]` must have a boolean `allow` or `quarantine`, and `allow: false` quarantines.
+  - Every hook's output goes through one check. A non-empty JSON object from `[pre_send]` or `[pre_pay]` must have a boolean `allow`. One from `[post_decrypt]` must have a boolean `allow` or `quarantine`, and `allow: false` quarantines. This breaks hooks that print `{}` or only a `reason`: they now refuse or quarantine.
   - While it catches up or re-encrypts docs, `bba` stops running a hook after 3 hangs or 15 seconds of hook time in all, counting only hangs, crashes and timeouts.
   - `skipped_docs` names `<doc>/policy` when only a doc's edit policy was skipped.
   - Before it leaves an epoch, `bba` compares every current doc and policy by digest, keeps all of the channel's docs in its 64-doc cache, and refuses to leave the epoch if it can't keep one. Against a server without [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/), it falls back to the docs it has cached, with a warning.
