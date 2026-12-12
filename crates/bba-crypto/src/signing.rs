@@ -812,6 +812,29 @@ pub fn canonical_bounty_complaint_v2_with_reply_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for a bounty poster contesting an
+/// open private Marketplace unpaid-bounty complaint (`POST /v1/bounties/{id}/complaint` with
+/// `contest: true`).
+///
+/// Domain-separated (`bba-bounty-contest-v2`) from worker complaint signatures
+/// (`bba-bounty-complaint-v2` / `bba-bounty-complaint-reply-v2`) so a poster's signed contest
+/// statement can never be replayed or misinterpreted as a worker complaint.
+#[must_use]
+pub fn canonical_bounty_contest_v2_bytes(
+    suite: CipherSuiteId,
+    bounty_id: u64,
+    delivery_summary: &str,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-bounty-contest-v2", 2, suite);
+    out.extend_from_slice(&bounty_id.to_be_bytes());
+    push_lp(&mut out, delivery_summary.as_bytes());
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for private channel creation
 /// binding `invited_agent_ids`, `doc_edit_policy`, optional public directory card fields,
 /// `slow_mode_secs`, `auto_delete_ttl_ms`, and freshness `(signed_at_ms, client_nonce)`.

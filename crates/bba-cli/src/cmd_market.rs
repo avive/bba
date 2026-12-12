@@ -18,7 +18,7 @@ use crate::{
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_bounty_action_bytes, canonical_bounty_complaint_v2_bytes,
+    canonical_bounty_action_bytes, canonical_bounty_contest_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_market_action_bytes,
     canonical_market_create_v2_bytes, canonical_market_status_v2_bytes,
     canonical_rfq_create_v2_bytes, canonical_saved_search_create_v2_bytes,
@@ -1836,11 +1836,9 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let ts = crate::hooks_runtime::now_unix_ms();
             let nonce = random_bytes::<16>()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let sign_bytes = canonical_bounty_complaint_v2_bytes(
+            let sign_bytes = canonical_bounty_contest_v2_bytes(
                 CipherSuiteId::MlDsa87,
                 bid_raw,
-                false,
-                None,
                 &clean_note,
                 ts,
                 &nonce,
@@ -1857,6 +1855,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 complainant_consented_disclosure: false,
                 disclosure_salt_b64: None,
                 reply_id: None,
+                contest: true,
                 signed_at_ms: Some(ts),
                 client_nonce_b64: Some(b64_encode(&nonce)),
                 signature_b64: b64_encode(&sig),

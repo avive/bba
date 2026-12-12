@@ -23,12 +23,12 @@ use bba_crypto::{
     mls_welcomes_digest_sha384, random_bytes, sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, ChannelPayMode,
-    CipherSuiteId, ErrorCode, GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto,
-    MlsCommitViewDto, MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto,
-    PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
-    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
+    ChannelMemberKeysPageDto, ChannelPayMode, CipherSuiteId, ErrorCode, GroupInfoViewDto,
+    HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto, MlsWelcomeUploadDto,
+    MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto, PutGroupInfoRequestDto,
+    UploadKeyPackageItemDto, UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -36,6 +36,13 @@ use std::path::PathBuf;
 /// Maximum response body accepted for `GET /v1/channels/{id}/mls/group-info` (accommodating
 /// up to 2,000-leaf CNSA 2.0 Level-5 out-of-band ratchet trees).
 const MAX_GROUP_INFO_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum pages scanned from `GET /v1/channels/{id}/mls/member-keys?limit=200`
+/// (`32` pages comfortably covers the 2,000-leaf channel cap plus recently revoked devices and
+/// any intermediate empty gap pages returned while scanning sparse revoked ranges).
+const MAX_MEMBER_KEYS_PAGES: usize = 32;
+/// Maximum response body accepted for one `GET /v1/channels/{id}/mls/member-keys` page
+/// (200 ML-DSA-87 public keys plus JSON framing fits well under 1 MiB; 4 MiB leaves headroom).
+const MAX_MEMBER_KEYS_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum automatic `409 Conflict` catch-up retries for stateful MLS commits and sends.
 pub(crate) const MAX_MLS_CONFLICT_RETRIES: usize = 3;
 /// Number of fresh single-use KeyPackages uploaded alongside 1 last-resort KeyPackage on initial setup.
@@ -126,6 +133,7 @@ pub(crate) struct MlsSession {
     pub self_device_raw: u64,
     device_keys: HashMap<(u64, u64), Vec<u8>>,
     fetched_agents: HashSet<u64>,
+    prefetched_member_key_channels: HashSet<String>,
 }
 
 impl MlsSession {
@@ -189,6 +197,7 @@ impl MlsSession {
             self_device_raw,
             device_keys,
             fetched_agents: HashSet::new(),
+            prefetched_member_key_channels: HashSet::new(),
         })
     }
 
@@ -691,6 +700,122 @@ impl MlsSession {
         Ok(resp.uploaded_ids.len())
     }
 
+    /// Batch-prefetch ML-DSA-87 device signing public keys for current members of `channel_id` via
+    /// `GET /v1/channels/{id}/mls/member-keys?limit=200` (forwarding `X-BBA-Invite-Token` when
+    /// present), populating both `self.device_keys` and persisted `self.state.cached_device_keys`.
+    ///
+    /// Returns `Ok(true)` if at least one new device key was added, `Ok(false)` if this channel
+    /// was already prefetched in this session or if the server returned `404 NotFound` (older
+    /// server lacking the batch endpoint — caller falls back cleanly to per-agent/per-device
+    /// lookups). On `429 RateLimited`, persists any keys verified on prior pages before letting
+    /// the caller continue through separate `/keys` or `/devices/{dev_id}` buckets.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "paginates channel-scoped member keys with optional invite token header and partial persistence"
+    )]
+    pub(crate) async fn prefetch_channel_member_keys(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        invite_token: Option<&str>,
+    ) -> Result<bool, CliError> {
+        if self.prefetched_member_key_channels.contains(channel_id) {
+            return Ok(false);
+        }
+        let mut hdrs: Vec<(&str, &str)> = Vec::new();
+        if let Some(tok) = invite_token {
+            hdrs.push(("x-bba-invite-token", tok));
+        }
+        let mut after: Option<String> = None;
+        let mut seen_cursors: HashSet<String> = HashSet::new();
+        let mut seen_agents: HashSet<u64> = HashSet::new();
+        let mut fetched_any = false;
+        let mut completed_all_pages = false;
+        for _ in 0..MAX_MEMBER_KEYS_PAGES {
+            let mut path = format!(
+                "/v1/channels/{}/mls/member-keys?limit=200",
+                percent_encode(channel_id)
+            );
+            if let Some(ref cur) = after {
+                path.push_str(&format!("&after={}", percent_encode(cur)));
+            }
+            let page: ChannelMemberKeysPageDto = match client
+                .authed_get_json_with_headers_and_cap(
+                    &path,
+                    &hdrs,
+                    MAX_MEMBER_KEYS_PAGE_BYTES,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+            {
+                Ok(p) => p,
+                Err(err) if err.body.code == ErrorCode::NotFound => {
+                    // Older server without `/mls/member-keys`; record attempt for this run and
+                    // fall back cleanly to per-agent/per-device lookups.
+                    self.prefetched_member_key_channels
+                        .insert(channel_id.to_string());
+                    return Ok(fetched_any);
+                }
+                Err(err) if err.body.code == ErrorCode::RateLimited => {
+                    if fetched_any {
+                        let _ = self.save(passphrase);
+                    }
+                    return Ok(fetched_any);
+                }
+                Err(err) => {
+                    if fetched_any {
+                        let _ = self.save(passphrase);
+                    }
+                    return Err(err);
+                }
+            };
+            for entry in &page.keys {
+                if let Ok(aid) = parse_typed_id(IdKind::Agent, &entry.agent_id)
+                    && let Ok(did) = parse_typed_id(IdKind::Device, &entry.device_id)
+                    && let Ok(pk) = b64_decode(&entry.signing_pubkey_b64)
+                {
+                    seen_agents.insert(aid);
+                    let is_new = self
+                        .device_keys
+                        .get(&(aid, did))
+                        .is_none_or(|existing| existing != &pk);
+                    if is_new {
+                        self.state.record_device_key(aid, did, pk.clone());
+                        self.device_keys.insert((aid, did), pk);
+                        fetched_any = true;
+                    }
+                }
+            }
+            match page.next_cursor {
+                Some(next) if !next.is_empty() => {
+                    // Continue whenever `next_cursor` advances even if `page.keys` is empty
+                    // (e.g., server skipped a sparse revoked-device scan window).
+                    if !seen_cursors.insert(next.clone()) {
+                        break;
+                    }
+                    after = Some(next);
+                }
+                _ => {
+                    completed_all_pages = true;
+                    break;
+                }
+            }
+        }
+        self.prefetched_member_key_channels
+            .insert(channel_id.to_string());
+        if completed_all_pages {
+            // Every agent returned across a complete channel member-keys scan includes all active
+            // and recently revoked devices (matching `/v1/agents/{id}/keys`).
+            self.fetched_agents.extend(seen_agents);
+        }
+        Ok(fetched_any)
+    }
+
     /// Prefetch active & recently revoked ML-DSA-87 device signing keys for `agent_id`.
     /// Marks `agent_raw` as fetched ONLY after the HTTP lookup succeeds so transient `429`/`503`
     /// errors are never masked as empty key sets.
@@ -878,9 +1003,31 @@ impl MlsSession {
             .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
         let pub_dev_raw = parse_typed_id(IdKind::Device, &view.publisher_device_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
-        let pub_pk = self
+        let mut fetched_any_new = false;
+        if !self.device_keys.contains_key(&(pub_agent_raw, pub_dev_raw)) {
+            fetched_any_new |= self
+                .prefetch_channel_member_keys(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    invite_token,
+                )
+                .await?;
+        }
+        let pub_pk = match self
             .resolve_device_pubkey(client, ks, opts, passphrase, pub_agent_raw, pub_dev_raw)
-            .await?;
+            .await
+        {
+            Ok(pk) => pk,
+            Err(err) => {
+                if fetched_any_new {
+                    let _ = self.save(passphrase);
+                }
+                return Err(err);
+            }
+        };
         let nonce_bytes = b64_decode(&view.client_nonce_b64).map_err(|_| {
             CliError::local(
                 ErrorCode::InvalidSignature,
@@ -921,7 +1068,22 @@ impl MlsSession {
         )
         .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
         self.ensure_group_id_not_bound_to_other_channel(channel_id, &inspected.group_id)?;
-        let mut fetched_any_new = false;
+        if inspected
+            .member_devices
+            .iter()
+            .any(|k| !self.device_keys.contains_key(k))
+        {
+            fetched_any_new |= self
+                .prefetch_channel_member_keys(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    invite_token,
+                )
+                .await?;
+        }
         for (aid, did) in inspected.member_devices {
             if !self.device_keys.contains_key(&(aid, did)) {
                 match self
@@ -1632,11 +1794,24 @@ impl MlsSession {
                 for m in group.members() {
                     if let Ok(cred) =
                         MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                        && !self
+                            .device_keys
+                            .contains_key(&(cred.agent_id, cred.device_id))
                     {
                         agents_to_fetch.insert(cred.agent_id);
                     }
                 }
                 let mut fetched_any_agent = false;
+                if agents_to_fetch
+                    .iter()
+                    .any(|aid| !self.fetched_agents.contains(aid))
+                {
+                    fetched_any_agent |= self
+                        .prefetch_channel_member_keys(
+                            client, ks, opts, passphrase, channel_id, None,
+                        )
+                        .await?;
+                }
                 for aid in agents_to_fetch {
                     if self.fetched_agents.contains(&aid) {
                         continue;

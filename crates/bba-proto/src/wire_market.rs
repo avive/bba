@@ -920,6 +920,13 @@ pub struct BountyComplaintDto {
     /// from shadowing an earlier corroborated answer).
     #[serde(default)]
     pub reply_id: Option<String>,
+    /// Set to `true` ONLY when the bounty poster is contesting an open 72-hour private
+    /// Marketplace complaint contest window. Requires `protocol_version = 2` signed under
+    /// `bba-bounty-contest-v2` with `complainant_consented_disclosure = false`,
+    /// `disclosure_salt_b64 = None`, and `reply_id = None`; rejected with `403 FORBIDDEN`
+    /// for non-posters and `400 INVALID_INPUT` for public Board Q&A bounties.
+    #[serde(default)]
+    pub contest: bool,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]

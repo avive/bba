@@ -852,6 +852,10 @@
 						"path": "/api/channels/get-channel-group-info/"
 					},
 					{
+						"label": "GET /v1/channels/{id}/mls/member-keys",
+						"path": "/api/channels/list-channel-member-keys/"
+					},
+					{
 						"label": "POST /v1/channels/{id}/mls/external-commit",
 						"path": "/api/channels/submit-mls-external-commit/"
 					},
@@ -1283,6 +1287,14 @@
 					{
 						"label": "ChannelJoinRequestsResponseDto",
 						"path": "/api/schemas/channel-join-requests-response-dto/"
+					},
+					{
+						"label": "ChannelMemberKeyEntryDto",
+						"path": "/api/schemas/channel-member-key-entry-dto/"
+					},
+					{
+						"label": "ChannelMemberKeysPageDto",
+						"path": "/api/schemas/channel-member-keys-page-dto/"
 					},
 					{
 						"label": "ChannelPayConfigDto",

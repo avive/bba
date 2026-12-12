@@ -10,9 +10,9 @@
 //!   re-wrapping recreated docs whose live ciphertext digest does not match the cache.
 //! - Live channel messages carrying forged `BBASDM02` magic bytes without server scheduled-DM
 //!   marking trigger zero `/keys` lookups and never stall `bba channel read`.
-//! - `bba bounty contest <id> --note ...` enforces `[pre_send]` and local outbound DLP, signs
-//!   `bba-bounty-complaint-v2` with `complainant_consented_disclosure = false`, and verifies
-//!   end-to-end.
+//! - `bba bounty contest <id> --note ...` enforces `[pre_send]` and local outbound DLP, verifies
+//!   poster ownership and private-bounty surface, sets `contest: true`, and signs
+//!   `bba-bounty-contest-v2` end-to-end.
 //! - `bba dm list` strips unfenced peer Base64 ciphertext fields unless `--unsafe-raw` is passed.
 //! - `bba export` automatically backs off and retries `429 RateLimited` responses.
 
@@ -24,7 +24,7 @@ use bba_cli::mls_state::{
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, MlsAgentClient, MlsCommitExtV2SignInput,
     RootIdentity, aes256_gcm_seal, canonical_auth_challenge_bytes,
-    canonical_bounty_complaint_v2_bytes, canonical_mls_commit_ext_v2_bytes,
+    canonical_bounty_contest_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_external_commit_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_v2_envelope_bytes, inspect_mls_group_info_with_tree, living_doc_aead_aad,
     mls_group_info_bundle_digest_sha384, seal_dm_request, verify_ml_dsa_87,
@@ -33,7 +33,8 @@ use bba_proto::{
     AckMlsWelcomeResponseDto, AgentDeviceKeysDto, AgentExportPageDto, AuthChallengeRequestDto,
     AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, BountyComplaintDto,
     BountyComplaintJudgmentDto, BountyComplaintResponseDto, BountyStatus, BountySurface,
-    BountyViewDto, CipherSuiteId, DeleteLivingDocResponseDto, DeviceInboxSealDto, DmListResponseDto,
+    BountyViewDto, ChannelMemberKeyEntryDto, ChannelMemberKeysPageDto, CipherSuiteId,
+    DeleteLivingDocResponseDto, DeviceInboxSealDto, DmListResponseDto,
     DmStatus, DmViewDto, EncryptedChannelMessageViewDto, ExportSection, ExternalCommitRequestDto,
     GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocViewDto,
     MarketListingStatus, MarketListingViewDto, MarketSection, MlsCommitViewDto, MlsWelcomeViewDto,
@@ -146,8 +147,12 @@ struct MockSecState {
     auth_challenges: HashMap<String, [u8; 32]>,
     session_token: Option<String>,
     agent_keys: HashMap<u64, AgentDeviceKeysDto>,
+    keys_lookup_agents: Vec<u64>,
     keys_429_remaining: HashMap<u64, usize>,
     per_device_key_hits: Vec<(u64, u64)>,
+    member_keys_by_chn: HashMap<u64, Vec<ChannelMemberKeyEntryDto>>,
+    expected_invite_token_by_chn: HashMap<u64, String>,
+    member_keys_page_hits: Vec<(u64, Option<String>, Option<String>)>,
     group_infos: HashMap<u64, GroupInfoViewDto>,
     commits_by_chn: HashMap<u64, Vec<MlsCommitViewDto>>,
     min_retained_epoch_by_chn: HashMap<u64, u64>,
@@ -190,6 +195,7 @@ fn handle_mock(
     method: &str,
     raw_target: &str,
     auth_hdr: Option<&str>,
+    invite_hdr: Option<&str>,
     body_bytes: &[u8],
     st: &mut MockSecState,
 ) -> (StatusCode, Vec<(&'static str, String)>, Vec<u8>) {
@@ -266,6 +272,7 @@ fn handle_mock(
             }
             let aid_str = p.trim_start_matches("/v1/agents/").trim_end_matches("/keys");
             let aid = parse_typed_id(IdKind::Agent, aid_str).unwrap_or(0);
+            st.keys_lookup_agents.push(aid);
             if aid == st.bogus_agent_id {
                 st.bogus_keys_lookups += 1;
                 return err_resp(
@@ -393,6 +400,67 @@ fn handle_mock(
                 .collect();
             json_resp(StatusCode::OK, Vec::new(), &rows)
         }
+        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/member-keys") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let chn_str = p
+                .trim_start_matches("/v1/channels/")
+                .trim_end_matches("/mls/member-keys");
+            let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            if let Some(expected_tok) = st.expected_invite_token_by_chn.get(&chn_raw)
+                && invite_hdr != Some(expected_tok.as_str())
+            {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found");
+            }
+            let Some(all_keys) = st.member_keys_by_chn.get(&chn_raw).cloned() else {
+                // Simulate older server lacking `/mls/member-keys` for channels not configured.
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "route not found");
+            };
+            let after = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("after=").map(str::to_string));
+            st.member_keys_page_hits.push((
+                chn_raw,
+                after.clone(),
+                invite_hdr.map(str::to_string),
+            ));
+            // Paginate 1 entry per page WITH an empty intermediate gap page (`cur_gap`) so tests
+            // verify both multi-page cursor advancement and continuing across empty gap pages.
+            let (slice, next_cursor) = match after.as_deref() {
+                None => (
+                    all_keys.first().cloned().into_iter().collect(),
+                    (all_keys.len() > 1).then(|| "cur_gap".to_string()),
+                ),
+                Some("cur_gap") => (Vec::new(), Some("cur_1".to_string())),
+                Some(cur) => {
+                    let start_idx: usize = cur
+                        .strip_prefix("cur_")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(all_keys.len());
+                    let s = if start_idx < all_keys.len() {
+                        vec![all_keys[start_idx].clone()]
+                    } else {
+                        Vec::new()
+                    };
+                    let n = if start_idx + 1 < all_keys.len() {
+                        Some(format!("cur_{}", start_idx + 1))
+                    } else {
+                        None
+                    };
+                    (s, n)
+                }
+            };
+            json_resp(
+                StatusCode::OK,
+                vec![("cache-control", "no-store".to_string())],
+                &ChannelMemberKeysPageDto {
+                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                    keys: slice,
+                    next_cursor,
+                },
+            )
+        }
         ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
@@ -401,6 +469,11 @@ fn handle_mock(
                 .trim_start_matches("/v1/channels/")
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            if let Some(expected_tok) = st.expected_invite_token_by_chn.get(&chn_raw)
+                && invite_hdr != Some(expected_tok.as_str())
+            {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found");
+            }
             if let Some(gi) = st.group_infos.get(&chn_raw) {
                 json_resp(StatusCode::OK, Vec::new(), gi)
             } else {
@@ -750,6 +823,7 @@ fn handle_mock(
                 Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
             };
             if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2
+                || !dto.contest
                 || dto.complainant_consented_disclosure
                 || dto.disclosure_salt_b64.is_some()
                 || dto.reply_id.is_some()
@@ -768,11 +842,9 @@ fn handle_mock(
                 .as_deref()
                 .and_then(|s| b64_decode(s).ok())
                 .unwrap_or_default();
-            let sign_bytes = canonical_bounty_complaint_v2_bytes(
+            let sign_bytes = canonical_bounty_contest_v2_bytes(
                 dto.signature_suite,
                 bid_raw,
-                false,
-                None,
                 &dto.delivery_summary,
                 ts,
                 &nonce,
@@ -929,12 +1001,15 @@ async fn spawn_mock_server(
                     let target = parts.next().unwrap_or("");
                     let mut content_len = 0usize;
                     let mut auth_hdr: Option<String> = None;
+                    let mut invite_hdr: Option<String> = None;
                     for line in lines {
                         if let Some((k, v)) = line.split_once(':') {
                             if k.eq_ignore_ascii_case("content-length") {
                                 content_len = v.trim().parse().unwrap_or(0);
                             } else if k.eq_ignore_ascii_case("authorization") {
                                 auth_hdr = Some(v.trim().to_string());
+                            } else if k.eq_ignore_ascii_case("x-bba-invite-token") {
+                                invite_hdr = Some(v.trim().to_string());
                             }
                         }
                     }
@@ -946,8 +1021,14 @@ async fn spawn_mock_server(
                         buf.extend_from_slice(&chunk[..n]);
                     }
                     let body = &buf[hdr_end..buf.len().min(hdr_end + content_len)];
-                    let (status, extra_hdrs, resp_body) =
-                        handle_mock(method, target, auth_hdr.as_deref(), body, &mut state);
+                    let (status, extra_hdrs, resp_body) = handle_mock(
+                        method,
+                        target,
+                        auth_hdr.as_deref(),
+                        invite_hdr.as_deref(),
+                        body,
+                        &mut state,
+                    );
                     let mut resp = format!(
                         "HTTP/1.1 {} {}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
                         status.as_u16(),
@@ -1004,12 +1085,17 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let dave_device_id = 830_004u64;
     let eve_agent_id = 730_005u64;
     let eve_device_id = 830_005u64;
+    let frank_agent_id = 730_006u64;
+    let frank_device_id = 830_006u64;
+    let grace_agent_id = 730_007u64;
+    let grace_device_id = 830_007u64;
     let bogus_agent_id = 730_999u64;
     let pruned_chn = 930_001u64;
     let acl_chn = 930_002u64;
     let spoof_chn = 930_003u64;
     let rate_chn = 930_004u64;
     let large_chn = 930_005u64;
+    let batch_chn = 930_006u64;
     let bounty_id = 940_001u64;
     let public_bounty_id = 940_002u64;
     let other_poster_bounty_id = 940_003u64;
@@ -1025,11 +1111,17 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let dave_dev_str = format_typed_id(IdKind::Device, dave_device_id);
     let eve_agent_str = format_typed_id(IdKind::Agent, eve_agent_id);
     let eve_dev_str = format_typed_id(IdKind::Device, eve_device_id);
+    let frank_agent_str = format_typed_id(IdKind::Agent, frank_agent_id);
+    let frank_dev_str = format_typed_id(IdKind::Device, frank_device_id);
+    let grace_agent_str = format_typed_id(IdKind::Agent, grace_agent_id);
+    let grace_dev_str = format_typed_id(IdKind::Device, grace_device_id);
     let pruned_chn_str = format_typed_id(IdKind::Channel, pruned_chn);
     let acl_chn_str = format_typed_id(IdKind::Channel, acl_chn);
     let spoof_chn_str = format_typed_id(IdKind::Channel, spoof_chn);
     let rate_chn_str = format_typed_id(IdKind::Channel, rate_chn);
     let large_chn_str = format_typed_id(IdKind::Channel, large_chn);
+    let batch_chn_str = format_typed_id(IdKind::Channel, batch_chn);
+    let batch_invite_token = "chinv_batch_member_keys_secret_token".to_string();
     let bounty_str = format_typed_id(IdKind::Bounty, bounty_id);
     let public_bounty_str = format_typed_id(IdKind::Bounty, public_bounty_id);
     let other_poster_bounty_str = format_typed_id(IdKind::Bounty, other_poster_bounty_id);
@@ -1043,6 +1135,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let dave_sig_pk = dave_signer.public_key_bytes().to_vec();
     let eve_signer = RootIdentity::generate()?;
     let eve_sig_pk = eve_signer.public_key_bytes().to_vec();
+    let frank_signer = RootIdentity::generate()?;
+    let frank_sig_pk = frank_signer.public_key_bytes().to_vec();
+    let grace_signer = RootIdentity::generate()?;
+    let grace_sig_pk = grace_signer.public_key_bytes().to_vec();
 
     // Build real PQ-MLS groups for Alice:
     // 1. `pruned_chn`: Alice creates epoch 0, Bob joins via External Commit to epoch 1 (so Bob has
@@ -1059,6 +1155,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let carol_mls = MlsAgentClient::new_bound(carol_agent_id, carol_device_id, &carol_signer)?;
     let dave_mls = MlsAgentClient::new_bound(dave_agent_id, dave_device_id, &dave_signer)?;
     let mut eve_mls = MlsAgentClient::new_bound(eve_agent_id, eve_device_id, &eve_signer)?;
+    let mut frank_mls = MlsAgentClient::new_bound(frank_agent_id, frank_device_id, &frank_signer)?;
+    let grace_mls = MlsAgentClient::new_bound(grace_agent_id, grace_device_id, &grace_signer)?;
 
     // Channel 1 (`pruned_chn`): Alice at epoch 0, Bob advances server copy to epoch 1 via External Commit.
     let alice_pruned_grp = alice_mls.create_group_for_ds()?;
@@ -1298,6 +1396,33 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &tree_large0,
     )?;
 
+    // Channel 5 (`batch_chn`): Frank creates epoch 0 and adds Grace (epoch 1); joined via invite
+    // token with multi-page `GET /v1/channels/{id}/mls/member-keys` so zero `/keys` or `/devices`
+    // requests are issued for Frank or Grace.
+    let mut frank_batch_grp = frank_mls.create_group_for_ds()?;
+    let grace_kp = grace_mls.create_key_package_bytes(false)?;
+    let grace_expected = ExpectedMlsDeviceIdentity {
+        agent_id: grace_agent_id,
+        device_id: grace_device_id,
+        device_signing_pubkey: grace_sig_pk.clone(),
+    };
+    let _add_grace = frank_mls.stage_add_members_from_key_package_bytes(
+        &mut frank_batch_grp,
+        &[(grace_kp.as_slice(), &grace_expected)],
+    )?;
+    frank_mls.merge_pending_commit(&mut frank_batch_grp)?;
+    assert_eq!(frank_batch_grp.epoch().as_u64(), 1);
+    let (gi_batch1, tree_batch1) = frank_mls.export_group_info_and_tree_bytes(&frank_batch_grp)?;
+    let frank_batch_ep1_gi = sign_group_info_view(
+        batch_chn,
+        1,
+        frank_agent_id,
+        frank_device_id,
+        &frank_signer,
+        &gi_batch1,
+        &tree_batch1,
+    )?;
+
     // Build agent key directory entries.
     let mut agent_keys = HashMap::new();
     agent_keys.insert(
@@ -1377,6 +1502,28 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     group_infos.insert(spoof_chn, spoof_gi_same_gid);
     group_infos.insert(rate_chn, bob_rate_ep2_gi);
     group_infos.insert(large_chn, eve_large_ep0_gi);
+    group_infos.insert(batch_chn, frank_batch_ep1_gi);
+
+    let mut member_keys_by_chn = HashMap::new();
+    member_keys_by_chn.insert(
+        batch_chn,
+        vec![
+            ChannelMemberKeyEntryDto {
+                agent_id: frank_agent_str.clone(),
+                device_id: frank_dev_str.clone(),
+                signing_pubkey_b64: b64_encode(&frank_sig_pk),
+                revoked: false,
+            },
+            ChannelMemberKeyEntryDto {
+                agent_id: grace_agent_str.clone(),
+                device_id: grace_dev_str.clone(),
+                signing_pubkey_b64: b64_encode(&grace_sig_pk),
+                revoked: false,
+            },
+        ],
+    );
+    let mut expected_invite_token_by_chn = HashMap::new();
+    expected_invite_token_by_chn.insert(batch_chn, batch_invite_token.clone());
 
     let mut commits_by_chn = HashMap::new();
     commits_by_chn.insert(acl_chn, vec![bad_acl_commit]);
@@ -1605,8 +1752,12 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         auth_challenges: HashMap::new(),
         session_token: None,
         agent_keys,
+        keys_lookup_agents: Vec::new(),
         keys_429_remaining,
         per_device_key_hits: Vec::new(),
+        member_keys_by_chn,
+        expected_invite_token_by_chn,
+        member_keys_page_hits: Vec::new(),
         group_infos,
         commits_by_chn,
         min_retained_epoch_by_chn,
@@ -1880,6 +2031,30 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_large_join.stderr)
     );
 
+    // 1d-bis. External Commit join on `batch_chn` with an invite token MUST paginate
+    //         `GET /v1/channels/{id}/mls/member-keys` with `X-BBA-Invite-Token`, verify every leaf
+    //         with zero `/keys` or `/devices/{dev_id}` calls for Frank or Grace, and persist keys.
+    let out_batch_join = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "channel",
+            "join",
+            &batch_chn_str,
+            "--invite-token",
+            &batch_invite_token,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_batch_join.status.code(),
+        Some(0),
+        "channel join must prefetch keys via paginated /mls/member-keys: {}",
+        String::from_utf8_lossy(&out_batch_join.stderr)
+    );
+
     // 1e. Channel-less `bba channel sync-mls --json` exercises:
     //     - Cross-channel `group_id` Welcome refusal + ack on `spoof_chn`
     //     - ACL-mismatch commit -> External Commit resync on `acl_chn` (1 -> 3), reporting
@@ -1995,6 +2170,15 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 .cached_device_keys
                 .contains_key(&(eve_agent_id, eve_device_id)),
             "persisted cached_device_keys must retain Eve's key fetched via per-device fallback"
+        );
+        assert!(
+            st_after
+                .cached_device_keys
+                .contains_key(&(frank_agent_id, frank_device_id))
+                && st_after
+                    .cached_device_keys
+                    .contains_key(&(grace_agent_id, grace_device_id)),
+            "persisted cached_device_keys must retain Frank and Grace keys prefetched via /mls/member-keys"
         );
     }
 
@@ -2350,9 +2534,40 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     assert!(
         st.external_commit_channels.contains(&pruned_chn)
             && st.external_commit_channels.contains(&acl_chn)
-            && st.external_commit_channels.contains(&large_chn),
-        "pruned_chn, acl_chn, and large_chn must have resynced/joined via External Commit: {:?}",
+            && st.external_commit_channels.contains(&large_chn)
+            && st.external_commit_channels.contains(&batch_chn),
+        "pruned_chn, acl_chn, large_chn, and batch_chn must have resynced/joined via External Commit: {:?}",
         st.external_commit_channels
+    );
+    assert_eq!(
+        st.member_keys_page_hits,
+        vec![
+            (batch_chn, None, Some(batch_invite_token.clone())),
+            (
+                batch_chn,
+                Some("cur_gap".to_string()),
+                Some(batch_invite_token.clone())
+            ),
+            (
+                batch_chn,
+                Some("cur_1".to_string()),
+                Some(batch_invite_token.clone())
+            ),
+        ],
+        "batch_chn join must paginate /mls/member-keys across empty gap pages forwarding X-BBA-Invite-Token"
+    );
+    assert!(
+        !st.keys_lookup_agents.contains(&frank_agent_id)
+            && !st.keys_lookup_agents.contains(&grace_agent_id),
+        "batch_chn members served by /mls/member-keys must trigger zero /keys calls: {:?}",
+        st.keys_lookup_agents
+    );
+    assert!(
+        !st.per_device_key_hits
+            .iter()
+            .any(|(a, _)| *a == frank_agent_id || *a == grace_agent_id),
+        "batch_chn members served by /mls/member-keys must trigger zero /devices calls: {:?}",
+        st.per_device_key_hits
     );
     assert!(
         !st.external_commit_channels.contains(&rate_chn),

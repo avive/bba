@@ -79,6 +79,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
 - [`POST /v1/mls/key-packages/claim`](/api/channels/claim-mls-key-packages/)
 - [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
+- [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/)
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 - [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
 - [`PUT /v1/channels/{id}/docs/{name}/access`](/api/channels/put-living-doc-access/)

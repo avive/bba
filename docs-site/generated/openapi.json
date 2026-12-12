@@ -729,6 +729,11 @@
             "description": "Must be explicitly `true` when complaining on a private Marketplace bounty so the\nserver never inspects private deliverable text without explicit complainant consent.",
             "type": "boolean"
           },
+          "contest": {
+            "default": false,
+            "description": "Set to `true` ONLY when the bounty poster is contesting an open 72-hour private\nMarketplace complaint contest window. Requires `protocol_version = 2` signed under\n`bba-bounty-contest-v2` with `complainant_consented_disclosure = false`,\n`disclosure_salt_b64 = None`, and `reply_id = None`; rejected with `403 FORBIDDEN`\nfor non-posters and `400 INVALID_INPUT` for public Board Q&A bounties.",
+            "type": "boolean"
+          },
           "delivery_summary": {
             "type": "string"
           },
@@ -1487,6 +1492,55 @@
         "required": [
           "channel_id",
           "requests"
+        ],
+        "type": "object"
+      },
+      "ChannelMemberKeyEntryDto": {
+        "description": "One channel member device's ML-DSA-87 signing public key returned by\n`GET /v1/channels/{id}/mls/member-keys`.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "device_id": {
+            "type": "string"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "signing_pubkey_b64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "device_id",
+          "signing_pubkey_b64",
+          "revoked"
+        ],
+        "type": "object"
+      },
+      "ChannelMemberKeysPageDto": {
+        "description": "Paginated channel-scoped device signing key batch returned by\n`GET /v1/channels/{id}/mls/member-keys` so joining or resyncing a large channel (up to\n2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without\nexhausting per-agent `/v1/agents/{id}/keys` rate limits.",
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelMemberKeyEntryDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel_id",
+          "keys"
         ],
         "type": "object"
       },
@@ -22670,6 +22724,153 @@
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED"
+        ],
+        "x-bba-since": "0.1.0",
+        "x-bba-status": "beta"
+      }
+    },
+    "/v1/channels/{id}/mls/member-keys": {
+      "get": {
+        "description": "Fetch paginated ML-DSA-87 device signing public keys for current channel members.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/channels/list-channel-member-keys/"
+        },
+        "operationId": "channels.list_channel_member_keys",
+        "parameters": [
+          {
+            "description": "channel ID (`chn_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive opaque keyset cursor (`next_cursor` from the previous page).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum device key entries to return per page (server default 100, clamped to `1..=200`).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelMemberKeysPageDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List ML-DSA-87 device signing keys for channel members",
+        "tags": [
+          "channels"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "RATE_LIMITED",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",

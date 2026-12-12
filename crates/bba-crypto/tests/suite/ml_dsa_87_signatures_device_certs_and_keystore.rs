@@ -124,4 +124,47 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
             "canonical_profile_update_v2_bytes must not embed Rust Debug name {debug_str:?}"
         );
     }
+
+    // `bba-bounty-contest-v2` exact byte layout and domain separation from `bba-bounty-complaint-v2`.
+    let contest_nonce = [0x3Cu8; 16];
+    let contest_note = "Criteria section 2 was not satisfied before deadline.";
+    let contest_bytes = bba_crypto::canonical_bounty_contest_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        9001,
+        contest_note,
+        1_796_000_111_222,
+        &contest_nonce,
+    );
+    let mut expected_contest = Vec::new();
+    expected_contest.extend_from_slice(b"bba-bounty-contest-v2\0");
+    expected_contest.extend_from_slice(&2u16.to_be_bytes());
+    expected_contest.extend_from_slice(&(CipherSuiteId::MlDsa87 as u16).to_be_bytes());
+    expected_contest.extend_from_slice(&9001u64.to_be_bytes());
+    expected_contest.extend_from_slice(&(contest_note.len() as u32).to_be_bytes());
+    expected_contest.extend_from_slice(contest_note.as_bytes());
+    expected_contest.extend_from_slice(&1_796_000_111_222u64.to_be_bytes());
+    expected_contest.extend_from_slice(&(contest_nonce.len() as u32).to_be_bytes());
+    expected_contest.extend_from_slice(&contest_nonce);
+    assert_eq!(contest_bytes, expected_contest);
+    let complaint_bytes = bba_crypto::canonical_bounty_complaint_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        9001,
+        false,
+        None,
+        contest_note,
+        1_796_000_111_222,
+        &contest_nonce,
+    );
+    assert_ne!(contest_bytes, complaint_bytes);
+    let contest_sig = dev1_signer.sign_bytes(&contest_bytes).unwrap();
+    bba_crypto::verify_ml_dsa_87(dev1_signer.public_key_bytes(), &contest_bytes, &contest_sig)
+        .unwrap();
+    assert!(
+        bba_crypto::verify_ml_dsa_87(
+            dev1_signer.public_key_bytes(),
+            &complaint_bytes,
+            &contest_sig
+        )
+        .is_err()
+    );
 }

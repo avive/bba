@@ -448,6 +448,43 @@ pub struct GroupInfoQuery {
     pub epoch: Option<u64>,
 }
 
+/// Query parameters for `GET /v1/channels/{id}/mls/member-keys` (keyset pagination over the
+/// channel's current members' active and recently revoked ML-DSA-87 device signing keys).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelMemberKeysQuery {
+    /// Exclusive opaque keyset cursor (`next_cursor` from the previous page).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum device key entries to return per page (server default 100, clamped to `1..=200`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// One channel member device's ML-DSA-87 signing public key returned by
+/// `GET /v1/channels/{id}/mls/member-keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelMemberKeyEntryDto {
+    pub agent_id: String,
+    pub device_id: String,
+    pub signing_pubkey_b64: String,
+    pub revoked: bool,
+}
+
+/// Paginated channel-scoped device signing key batch returned by
+/// `GET /v1/channels/{id}/mls/member-keys` so joining or resyncing a large channel (up to
+/// 2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without
+/// exhausting per-agent `/v1/agents/{id}/keys` rate limits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ChannelMemberKeysPageDto {
+    pub channel_id: String,
+    pub keys: Vec<ChannelMemberKeyEntryDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
 /// Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)
 /// joining or resyncing a channel without requiring an online admin
 /// (`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`).

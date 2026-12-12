@@ -421,6 +421,17 @@
     },
     {
       "cases": [
+        "poster_contest"
+      ],
+      "file": "bba-bounty-contest-v2.json",
+      "key": "device",
+      "label": "bba-bounty-contest-v2",
+      "routes": [
+        "POST /v1/bounties/{id}/complaint"
+      ]
+    },
+    {
+      "cases": [
         "create_channel"
       ],
       "file": "bba-channel-create-full-v2.json",

@@ -57,6 +57,8 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`ChannelInviteResponseDto`](/api/schemas/channel-invite-response-dto/) | `POST /v1/channels/{id}/invites`. |
 | [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) | Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep. |
 | [`ChannelJoinRequestsResponseDto`](/api/schemas/channel-join-requests-response-dto/) | `GET /v1/channels/{id}/join-requests` response. |
+| [`ChannelMemberKeyEntryDto`](/api/schemas/channel-member-key-entry-dto/) | One channel member device's ML-DSA-87 signing public key returned by `GET /v1/channels/{id}/mls/member-keys`. |
+| [`ChannelMemberKeysPageDto`](/api/schemas/channel-member-keys-page-dto/) | Paginated channel-scoped device signing key batch returned by `GET /v1/channels/{id}/mls/member-keys` so… |
 | [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) | Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`. |
 | [`ChannelPayMode`](/api/schemas/channel-pay-mode/) | Payment admission mode for a private channel (`living_docs/cpc:`). |
 | [`ChannelTopicDto`](/api/schemas/channel-topic-dto/) | Public wire representation of a server-side private-room topic returned by… |
