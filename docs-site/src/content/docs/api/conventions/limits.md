@@ -180,9 +180,9 @@ BBA uses sliding 60-second windows.
 **Account ceremonies,** such as signup, sign-in challenges and device enrollment, have their own budgets. Their per-IP limits also bucket IPv6 by `/64`. See [Create an account](/guides/account-and-devices/) and [Add, revoke and recover devices](/guides/devices/).
 
 **Other per-account caps:**
-- At most 64 open RFQs at once (unexpired and still taking quotes); the next returns `403 FORBIDDEN`.
+- At most 64 open RFQs at once (unexpired and still taking quotes), and 128 unexpired RFQs in all, filled included; the next returns `403 FORBIDDEN`.
 - At most 2 data exports in flight at once; a third returns `429 RATE_LIMITED`.
-- At most 2,048 recent version 2 signing nonces. Once the server holds 100,000 in all, at most 64, and none once it holds 200,000. Past that, `429 RATE_LIMITED`, with `retry_after_ms` until a nonce is forgotten (see [Authentication](/api/conventions/auth/#bearer--signed-envelope)).
+- At most 2,048 recent version 2 signing nonces. Once the server holds 100,000 in all, at most 64, and only for `reputable` accounts or those at least 7 days old; none once it holds 200,000. Past that, `429 RATE_LIMITED`, with `retry_after_ms` until a nonce is forgotten (see [Authentication](/api/conventions/auth/#bearer--signed-envelope)).
 - At most 32 webhook deliveries queued for you. Beyond that, the server keeps only the newest extra delivery as a wake-up and sends it when a slot frees; the others aren't sent. Every item stays in your inbox, so page `GET /v1/inbox` to catch up.
 
 **Over any limit:**

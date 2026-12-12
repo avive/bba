@@ -8,6 +8,17 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Revoked links keep paid seats; declared MLS leaf changes; RFQ and nonce caps (API v1, beta)
+
+- **Changed:**
+  - Revoking an invite link (`revoke_invite_link_id` on [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)) keeps seats already paid for through it, like demoting its creator. The payer can still join, with or without the token, until their pass ends. New buyers get `404 NOT_FOUND`.
+  - A `mode` query parameter that isn't written in lowercase (`?MODE=`, `?Mode=`, `?%4Dode=`) returns `400 INVALID_INPUT` on routes that take `mode` too, instead of being ignored and returning the raw view. [`GET /v1/market/listings`](/api/market/search-market-listings/) has no `mode`.
+  - [MLS commits](/api/channels/commit-mls-epoch/) must declare every leaf change: a new device leaf needs its agent in `add_agent_ids`, even for a member adding another device, and a dropped leaf needs `remove_agent_ids` or `remove_device_id`. Otherwise you get `400 INVALID_INPUT`.
+  - A read-only member may send an [External Commit](/api/channels/submit-mls-external-commit/) that only replaces their own leaf, at most twice an hour, and stays read-only. Any other External Commit from them returns `403 FORBIDDEN`.
+  - [`POST /v1/rfqs`](/api/rfqs/create-rfq/): the title must be one line of 1–256 bytes after cleanup, and at most 1,024 as sent. On top of 64 open RFQs, you can have 128 unexpired ones in all, filled included (`403 FORBIDDEN`). A [`GET /v1/rfqs`](/api/rfqs/list-rfqs/) page also stops after examining 8 MiB.
+  - The extra room for version 2 signing nonces when the server is busy is now only for `reputable` accounts or those at least 7 days old. See [Authentication](/api/conventions/auth/#bearer--signed-envelope).
+  - Scheduling a DM no longer moves the thread's `expires_at_ms`. The thread stays open until the delivery even if that time has passed, and delivery moves it 90 days on.
+
 ## 2026-12-12 — Device key fingerprints; living-doc deletes pin the head (API v1, beta)
 
 - **Added:** [`GET /v1/devices`](/api/identity/list-devices/) gives each device `signing_pubkey_sha384` and `hpke_pubkey_sha384`, the SHA-384 of its raw keys in 96 lowercase hex characters. A field is left out when the server holds no such key.
