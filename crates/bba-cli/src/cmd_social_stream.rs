@@ -715,7 +715,7 @@ async fn cmd_stream_evict_pending(
             false,
         )
         .await?;
-    let (dto, _rewrapped, _rewrap_err) = session
+    let (dto, rewrapped_docs, rewrap_error) = session
         .commit_remove_agents(
             &client,
             &mut ks,
@@ -728,15 +728,22 @@ async fn cmd_stream_evict_pending(
         )
         .await?;
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "channel_id": dto.channel_id,
-            "mls_epoch": dto.mls_epoch,
-            "active_device_leaves": dto.active_device_leaves,
-            "evicted_agents": remove_strs,
-        }))
-        .unwrap_or_default()
-    );
+    let mut out = json!({
+        "channel_id": dto.channel_id,
+        "mls_epoch": dto.mls_epoch,
+        "active_device_leaves": dto.active_device_leaves,
+        "evicted_agents": remove_strs,
+    });
+    if !rewrapped_docs.is_empty()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
+    }
+    if let Some(err) = rewrap_error
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("rewrap_error".into(), json!(err.body));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }

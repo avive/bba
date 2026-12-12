@@ -288,7 +288,8 @@ impl MlsSession {
                     "post_decrypt hook failed closed (runtime error/timeout) on live policy `{doc_name}` pv{}; refusing to skip or advance without screening",
                     pol.policy_version
                 ),
-            ));
+            )
+            .with_hook_runtime_failure());
         }
         if pol_pd.quarantined {
             return Err(CliError::local(
@@ -431,7 +432,8 @@ impl MlsSession {
                     "post_decrypt hook failed closed (runtime error/timeout) on live doc `{doc_name}` v{}; refusing to skip or advance without screening",
                     doc.version
                 ),
-            ));
+            )
+            .with_hook_runtime_failure());
         }
         if doc_pd.quarantined {
             return Err(CliError::local(
@@ -449,14 +451,16 @@ impl MlsSession {
     /// PRE-COMMIT epoch `E` BEFORE advancing to `E+1`. Never substitutes stale cached text for a
     /// newer live revision.
     ///
-    /// When `best_effort_for_remove` is `true` (used during `bba channel remove-member`), a live
-    /// doc head or `edit_instructions` policy that fails content/signature/quarantine/DLP/hook
-    /// policy screening (or returns structured `403`/`404`) is skipped with a stderr notice
-    /// instead of aborting the removal commit, so a vandal or rogue co-admin can never block
-    /// their own removal while legitimate unread edits are still captured, cached, and re-sealed
-    /// into `E+1`. Transient hook timeouts/crashes and `429`/`5xx`/transport failures still fail
-    /// closed before advancing the epoch so legitimate unread edits are not lost to transient
-    /// blips.
+    /// When `removing_agents` is `Some(targets)` (used during `bba channel remove-member` /
+    /// `bba stream evict-pending`), a live or cached doc head or `edit_instructions` policy that
+    /// fails content/signature/quarantine/DLP/hook policy screening (or returns structured
+    /// `403`/`404`) is skipped with a stderr notice instead of aborting the removal commit, so a
+    /// vandal or rogue co-admin can never block their own removal while legitimate unread edits are
+    /// still captured, cached, and re-sealed into `E+1`. If a `[post_decrypt]` or `[pre_send]`
+    /// hook suffers a runtime failure (timeout/signal/spawn error), entries authored by an agent
+    /// in `targets` are also skipped so crafted content cannot DoS the author's own removal, while
+    /// runtime failures on remaining members' entries still fail closed with an actionable recovery
+    /// hint before advancing the epoch so legitimate unread edits are not lost to transient blips.
     #[allow(
         clippy::too_many_arguments,
         reason = "authenticates and decrypts live Living Doc heads and policies under current epoch E prior to epoch advance"
@@ -469,7 +473,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         group: &MlsGroup,
-        best_effort_for_remove: bool,
+        removing_agents: Option<&[String]>,
     ) -> Result<Vec<VerifiedDocRewrap>, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -487,6 +491,7 @@ impl MlsSession {
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
             let mut planned_pol: Option<(u64, String)> = None;
+            let mut planned_pol_author: Option<String> = None;
             let mut live_pol_ver = 0u64;
             match client
                 .authed_get_json::<LivingDocPolicyViewDto>(
@@ -531,10 +536,16 @@ impl MlsSession {
                                 );
                                 cache_updated = true;
                                 planned_pol = Some((pol.policy_version, clean));
+                                planned_pol_author = Some(pol.admin_agent_id.clone());
                             }
                             Err(err)
-                                if best_effort_for_remove
-                                    && is_doc_content_or_policy_refusal(&err) =>
+                                if removing_agents.is_some_and(|targets| {
+                                    can_skip_during_remove(
+                                        &err,
+                                        Some(pol.admin_agent_id.as_str()),
+                                        targets,
+                                    )
+                                }) =>
                             {
                                 eprintln!(
                                     "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
@@ -547,6 +558,16 @@ impl MlsSession {
                                 if cache_updated {
                                     let _ = self.save(passphrase);
                                 }
+                                let err = if removing_agents.is_some() {
+                                    annotate_remove_hook_runtime_failure(
+                                        err,
+                                        "live policy",
+                                        &doc_name,
+                                        Some(pol.admin_agent_id.as_str()),
+                                    )
+                                } else {
+                                    err
+                                };
                                 return Err(err);
                             }
                         }
@@ -580,10 +601,16 @@ impl MlsSession {
                                     Ok(()) => {
                                         planned_pol =
                                             Some((pol.policy_version, cached.body_markdown.clone()));
+                                        planned_pol_author = Some(pol.admin_agent_id.clone());
                                     }
                                     Err(err)
-                                        if best_effort_for_remove
-                                            && is_doc_content_or_policy_refusal(&err) =>
+                                        if removing_agents.is_some_and(|targets| {
+                                            can_skip_during_remove(
+                                                &err,
+                                                Some(pol.admin_agent_id.as_str()),
+                                                targets,
+                                            )
+                                        }) =>
                                     {
                                         eprintln!(
                                             "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
@@ -596,6 +623,16 @@ impl MlsSession {
                                         if cache_updated {
                                             let _ = self.save(passphrase);
                                         }
+                                        let err = if removing_agents.is_some() {
+                                            annotate_remove_hook_runtime_failure(
+                                                err,
+                                                "cached policy",
+                                                &doc_name,
+                                                Some(pol.admin_agent_id.as_str()),
+                                            )
+                                        } else {
+                                            err
+                                        };
                                         return Err(err);
                                     }
                                 }
@@ -614,7 +651,7 @@ impl MlsSession {
                     }
                 }
                 Err(err)
-                    if best_effort_for_remove
+                    if removing_agents.is_some()
                         && err.parsed_from_api_error
                         && err.body.code == ErrorCode::Forbidden =>
                 {
@@ -633,6 +670,7 @@ impl MlsSession {
             }
 
             let mut planned_doc: Option<(u64, u64, String)> = None;
+            let mut planned_doc_author: Option<String> = None;
             match client
                 .authed_get_json::<LivingDocViewDto>(
                     &format!(
@@ -680,10 +718,16 @@ impl MlsSession {
                                 );
                                 cache_updated = true;
                                 planned_doc = Some((doc.version, doc_pol_ver, clean));
+                                planned_doc_author = Some(doc.author_agent_id.clone());
                             }
                             Err(err)
-                                if best_effort_for_remove
-                                    && is_doc_content_or_policy_refusal(&err) =>
+                                if removing_agents.is_some_and(|targets| {
+                                    can_skip_during_remove(
+                                        &err,
+                                        Some(doc.author_agent_id.as_str()),
+                                        targets,
+                                    )
+                                }) =>
                             {
                                 eprintln!(
                                     "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
@@ -696,6 +740,16 @@ impl MlsSession {
                                 if cache_updated {
                                     let _ = self.save(passphrase);
                                 }
+                                let err = if removing_agents.is_some() {
+                                    annotate_remove_hook_runtime_failure(
+                                        err,
+                                        "live doc",
+                                        &doc_name,
+                                        Some(doc.author_agent_id.as_str()),
+                                    )
+                                } else {
+                                    err
+                                };
                                 return Err(err);
                             }
                         }
@@ -733,10 +787,16 @@ impl MlsSession {
                                             doc_pol_ver,
                                             cached.body_markdown.clone(),
                                         ));
+                                        planned_doc_author = Some(doc.author_agent_id.clone());
                                     }
                                     Err(err)
-                                        if best_effort_for_remove
-                                            && is_doc_content_or_policy_refusal(&err) =>
+                                        if removing_agents.is_some_and(|targets| {
+                                            can_skip_during_remove(
+                                                &err,
+                                                Some(doc.author_agent_id.as_str()),
+                                                targets,
+                                            )
+                                        }) =>
                                     {
                                         eprintln!(
                                             "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
@@ -749,6 +809,16 @@ impl MlsSession {
                                         if cache_updated {
                                             let _ = self.save(passphrase);
                                         }
+                                        let err = if removing_agents.is_some() {
+                                            annotate_remove_hook_runtime_failure(
+                                                err,
+                                                "cached doc",
+                                                &doc_name,
+                                                Some(doc.author_agent_id.as_str()),
+                                            )
+                                        } else {
+                                            err
+                                        };
                                         return Err(err);
                                     }
                                 }
@@ -765,7 +835,7 @@ impl MlsSession {
                     cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                 }
                 Err(err)
-                    if best_effort_for_remove
+                    if removing_agents.is_some()
                         && err.parsed_from_api_error
                         && err.body.code == ErrorCode::Forbidden =>
                 {
@@ -788,7 +858,9 @@ impl MlsSession {
                     screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
                         .await
             {
-                if best_effort_for_remove && is_doc_content_or_policy_refusal(&err) {
+                if removing_agents.is_some_and(|targets| {
+                    can_skip_during_remove(&err, planned_pol_author.as_deref(), targets)
+                }) {
                     eprintln!(
                         "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
                         err.body.code.wire_name(),
@@ -799,6 +871,16 @@ impl MlsSession {
                     if cache_updated {
                         let _ = self.save(passphrase);
                     }
+                    let err = if removing_agents.is_some() {
+                        annotate_remove_hook_runtime_failure(
+                            err,
+                            "policy",
+                            &doc_name,
+                            planned_pol_author.as_deref(),
+                        )
+                    } else {
+                        err
+                    };
                     return Err(err);
                 }
             }
@@ -806,7 +888,9 @@ impl MlsSession {
                 && let Err(err) =
                     screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
             {
-                if best_effort_for_remove && is_doc_content_or_policy_refusal(&err) {
+                if removing_agents.is_some_and(|targets| {
+                    can_skip_during_remove(&err, planned_doc_author.as_deref(), targets)
+                }) {
                     eprintln!(
                         "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
                         err.body.code.wire_name(),
@@ -817,6 +901,16 @@ impl MlsSession {
                     if cache_updated {
                         let _ = self.save(passphrase);
                     }
+                    let err = if removing_agents.is_some() {
+                        annotate_remove_hook_runtime_failure(
+                            err,
+                            "doc",
+                            &doc_name,
+                            planned_doc_author.as_deref(),
+                        )
+                    } else {
+                        err
+                    };
                     return Err(err);
                 }
             }
@@ -1082,10 +1176,12 @@ impl MlsSession {
                 rewrapped.push(item.doc_name.clone());
             }
         }
-        if !rewrapped.is_empty() || settled_updated {
-            self.save(passphrase)?;
-        }
-        Ok((rewrapped, first_err.or(first_benign_err)))
+        let save_err = if !rewrapped.is_empty() || settled_updated {
+            self.save(passphrase).err()
+        } else {
+            None
+        };
+        Ok((rewrapped, first_err.or(save_err).or(first_benign_err)))
     }
 
     /// Retry any verified Living Doc head/policy re-wraps whose live server `(version, mls_epoch)`
@@ -1177,7 +1273,15 @@ impl MlsSession {
                             && matches!(
                                 err.body.code,
                                 ErrorCode::Forbidden | ErrorCode::Conflict
-                            ) => {}
+                            )
+                            && !err.body.message.contains("client_upgrade_required=") =>
+                    {
+                        eprintln!(
+                            "bba doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {})",
+                            err.body.code.wire_name(),
+                            err.body.message
+                        );
+                    }
                     Err(err) => {
                         if first_get_err.is_none() {
                             first_get_err = Some(err);
@@ -1278,7 +1382,15 @@ impl MlsSession {
                             && matches!(
                                 err.body.code,
                                 ErrorCode::Forbidden | ErrorCode::Conflict
-                            ) => {}
+                            )
+                            && !err.body.message.contains("client_upgrade_required=") =>
+                    {
+                        eprintln!(
+                            "bba doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {})",
+                            err.body.code.wire_name(),
+                            err.body.message
+                        );
+                    }
                     Err(err) => {
                         if first_get_err.is_none() {
                             first_get_err = Some(err);
@@ -1433,17 +1545,10 @@ impl MlsSession {
 
 /// Returns `true` when an error during live doc-head or policy verification/screening reflects a
 /// per-document content/signature/quarantine/DLP/hook-policy refusal (or vanished author key `404`)
-/// rather than a transient network, rate-limit, server, or hook runtime (timeout/crash) failure.
-/// Used during member removal so a vandalized or poisoned doc head or policy can never block an
-/// admin from removing the vandal or rogue co-admin, while transient hook timeouts/crashes still
-/// fail closed before advancing the epoch so legitimate unread edits are not lost.
+/// rather than a transient network, rate-limit, server, or hook runtime (timeout/signal/spawn)
+/// failure.
 fn is_doc_content_or_policy_refusal(err: &CliError) -> bool {
-    if err.body.message.starts_with("pre_send hook failed closed:")
-        || err
-            .body
-            .message
-            .starts_with("post_decrypt hook failed closed (runtime error/timeout)")
-    {
+    if err.hook_runtime_failure {
         return false;
     }
     err.server_http_status == Some(404)
@@ -1454,6 +1559,40 @@ fn is_doc_content_or_policy_refusal(err: &CliError) -> bool {
                     | ErrorCode::PureTextViolation
                     | ErrorCode::PayloadTooLarge
             ))
+}
+
+/// Returns `true` when an error on a live or cached doc head or policy may be safely skipped
+/// during member removal: either it is a content/policy refusal, or it is a hook runtime failure
+/// on an entry authored by one of the agents being removed (so crafted payloads can never DoS
+/// the author's own removal).
+fn can_skip_during_remove(
+    err: &CliError,
+    author_agent_id: Option<&str>,
+    removing_agents: &[String],
+) -> bool {
+    is_doc_content_or_policy_refusal(err)
+        || (err.hook_runtime_failure
+            && author_agent_id.is_some_and(|author| removing_agents.iter().any(|t| t == author)))
+}
+
+/// Appends actionable recovery guidance when a hook runtime failure aborts member removal on an
+/// entry authored by a remaining member.
+fn annotate_remove_hook_runtime_failure(
+    mut err: CliError,
+    kind: &str,
+    doc_name: &str,
+    author_agent_id: Option<&str>,
+) -> CliError {
+    if err.hook_runtime_failure {
+        let author_note = author_agent_id
+            .map(|a| format!(" (authored by {a}; remove {a} first if malicious)"))
+            .unwrap_or_default();
+        err.body.message = format!(
+            "{}; check your [post_decrypt]/[pre_send] hook health or timeout_ms for {kind} `{doc_name}`{author_note} before retrying member removal",
+            err.body.message
+        );
+    }
+    err
 }
 
 /// Returns `true` if `body` is a pure-text quarantine placeholder string so pre-upgrade caches
@@ -1521,7 +1660,8 @@ pub(crate) async fn screen_living_doc_post_decrypt(
             format!(
                 "post_decrypt hook failed closed (runtime error/timeout) on {label}; refusing to {refusal_action}"
             ),
-        ));
+        )
+        .with_hook_runtime_failure());
     }
     if pd.quarantined {
         return Err(CliError::local(

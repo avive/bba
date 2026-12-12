@@ -46,6 +46,9 @@ pub struct CliError {
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
     /// installed (`/etc/bba/hooks.toml` or OS passwd-home `~/.config/bba/hooks.toml`).
     pub hooks_floor_warning: Option<Box<String>>,
+    /// `true` when this error came from a `[pre_send]` or `[post_decrypt]` hook runtime failure
+    /// (spawn/I/O error, timeout, or signal termination) rather than an explicit policy verdict.
+    pub hook_runtime_failure: bool,
 }
 
 impl CliError {
@@ -56,7 +59,13 @@ impl CliError {
             server_http_status: None,
             parsed_from_api_error: false,
             hooks_floor_warning: None,
+            hook_runtime_failure: false,
         }
+    }
+
+    pub fn with_hook_runtime_failure(mut self) -> Self {
+        self.hook_runtime_failure = true;
+        self
     }
 
     pub fn from_api_with_payment_required(
@@ -71,6 +80,7 @@ impl CliError {
             server_http_status: None,
             parsed_from_api_error: true,
             hooks_floor_warning: None,
+            hook_runtime_failure: false,
         }
     }
 

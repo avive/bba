@@ -143,12 +143,27 @@ pub async fn enforce_pre_send_hook(
                         ErrorCode::PureTextViolation,
                         format!("pre_send hook failed closed: {e}"),
                     )
+                    .with_hook_runtime_failure()
                 })?;
-        if exit_code != Some(0) {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!("pre_send hook blocked outbound `{command}` (exit_code={exit_code:?})"),
-            ));
+        match exit_code {
+            Some(0) => {}
+            None => {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_send hook failed closed (terminated by signal) on outbound `{command}`"
+                    ),
+                )
+                .with_hook_runtime_failure());
+            }
+            Some(code) => {
+                return Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_send hook blocked outbound `{command}` (exit_code=Some({code}))"
+                    ),
+                ));
+            }
         }
         let trimmed = stdout.trim();
         if !trimmed.is_empty()

@@ -497,14 +497,14 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until empty) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
                             view.version, view.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if view.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until empty) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc get`",
+                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc get`",
                         view.mls_epoch
                     )
                 } else if has_own_retryable_cache {
@@ -1033,14 +1033,14 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until empty) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
                             pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if pol.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until empty) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc policy-get`",
+                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc policy-get`",
                         pol.mls_epoch
                     )
                 } else if has_own_retryable_cache {

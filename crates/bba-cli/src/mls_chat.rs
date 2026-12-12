@@ -1099,32 +1099,47 @@ pub(crate) async fn run_mls_read(
         .map(|g| g.epoch().as_u64())
         .unwrap_or(local_epoch_before_sync);
 
-    // When an unfiltered non-empty page stayed at `<= local_epoch_before_sync` (so epoch advance
-    // was deferred in case more same-epoch messages wait on later pages), probe `/mls/commits`
+    // When an unfiltered non-empty page did NOT advance unboundedly to tip (either stayed at
+    // `<= local_epoch_before_sync` or capped at `max_wire_epoch` below tip), probe `/mls/commits`
     // read-only (limit=1) to tell the caller if newer commits are waiting and provide the exact
-    // `--since <next_since>` cursor to page until empty and advance to tip (important after a
-    // member removal or External Commit when nobody has posted at E+1 yet).
+    // `--since <next_since>` cursor to page until no `next_since` is returned (important after a
+    // member removal or External Commit when nobody has posted at E+1 yet, or when a page crosses
+    // from epoch 1 to 2 while epoch 3+ commits are still waiting).
     let mut pagination_epoch_advance_deferred = false;
-    if base_sync_epoch_cap.is_none()
+    if !matches!(base_sync_epoch_cap, Some(None))
         && !topic_filtered
         && !server_page_empty
         && sync_error.is_none()
-        && let Ok(
-            crate::mls_sync::JoinCommitProbeOutcome::DeferredForUnread { .. }
-            | crate::mls_sync::JoinCommitProbeOutcome::NeedsExternalResync(_),
-        ) = session
+    {
+        let (read_cmd, target_arg) = match target {
+            MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
+            MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
+        };
+        match session
             .probe_channel_commits_for_join(&client, &mut ks, opts, pass, channel_id)
             .await
-    {
-        pagination_epoch_advance_deferred = true;
-        if let Some(ref last_id) = server_page_last_msg_id {
-            let (read_cmd, target_arg) = match target {
-                MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
-                MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
-            };
-            eprintln!(
-                "bba mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until empty (or `bba channel sync-mls {channel_id} --skip-unread`)"
-            );
+        {
+            Ok(
+                crate::mls_sync::JoinCommitProbeOutcome::DeferredForUnread { .. }
+                | crate::mls_sync::JoinCommitProbeOutcome::NeedsExternalResync(_),
+            ) => {
+                pagination_epoch_advance_deferred = true;
+                if let Some(ref last_id) = server_page_last_msg_id {
+                    eprintln!(
+                        "bba mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `bba channel sync-mls {channel_id} --skip-unread`)"
+                    );
+                }
+            }
+            Ok(crate::mls_sync::JoinCommitProbeOutcome::UpToDate { .. }) => {}
+            Err(probe_err) => {
+                if let Some(ref last_id) = server_page_last_msg_id {
+                    eprintln!(
+                        "bba mls: warning: could not check for newer MLS commits past local epoch {group_epoch_after} on {channel_id} ({}: {}); continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned",
+                        probe_err.body.code.wire_name(),
+                        probe_err.body.message
+                    );
+                }
+            }
         }
     }
 
@@ -1584,7 +1599,13 @@ pub(crate) async fn run_mls_read(
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if output_items.is_empty() {
         if sync_error.is_none() && first_key_lookup_error.is_none() && save_error.is_none() {
-            println!("(no messages)");
+            if !server_page_empty
+                && let Some(ref last_id) = server_page_last_msg_id
+            {
+                println!("(no visible messages on this page; continue with `--since {last_id}`)");
+            } else {
+                println!("(no messages)");
+            }
         }
     } else {
         for item in &output_items {

@@ -2118,7 +2118,7 @@ impl MlsSession {
             "bba channel read"
         };
         eprintln!(
-            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
+            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
             c.epoch
         );
         Ok(CatchUpOutcome {
@@ -2333,7 +2333,7 @@ impl MlsSession {
                 return Err(CliError::local(
                     ErrorCode::ServiceUnavailable,
                     format!(
-                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel read {channel_id}` (or `bba channel sync-mls {channel_id} --skip-unread`) to continue"
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run the same command (or `bba channel sync-mls {channel_id} --skip-unread`) to continue"
                     ),
                 ));
             }

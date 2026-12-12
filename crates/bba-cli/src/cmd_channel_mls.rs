@@ -393,7 +393,7 @@ pub(crate) async fn cmd_channel_join(
             } => {
                 pending_commits_deferred = true;
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -442,7 +442,7 @@ pub(crate) async fn cmd_channel_join(
             }) => {
                 pending_commits_deferred = true;
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
