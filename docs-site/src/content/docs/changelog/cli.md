@@ -8,13 +8,19 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) `channel read` says when to page on; `remove-member` finishes after the Remove
+
+- **Changed:**
+  - `bba channel read` and `bba dm read` add `next_since` and `epoch_advance_deferred: true` to their `--json` output, and print the exact `--since <next_since>` to use, when a full page stays at your epoch while newer commits wait on the server. Keep paging with that value until a page is empty.
+  - Once its `Remove` commit is accepted, `bba channel remove-member` always exits `0`. If re-encrypting docs fails after that, it keeps the docs it did re-encrypt in `rewrapped_docs`, reports the failure in `rewrap_error`, and says how to recover. It also skips, with a warning, an edit policy it can't verify or that is refused, as it already did for doc versions.
+
 ## 2026-12-12 — 0.1.0 (beta) join and `sync-mls` keep unread messages; `remove-member` re-seals docs
 
 - **Added:** [`bba channel sync-mls --skip-unread`](/cli/channel/sync-mls/) merges pending commits without reading first. Messages from the earlier epoch that you haven't read are then lost, because their keys are deleted.
 - **Changed:**
-  - `bba channel sync-mls`, bare or for one channel, no longer merges newer commits on its own, because that would delete the keys of messages you haven't read yet. It lists those channels in `deferred_channels`; run `bba channel read` (or `bba dm read`), which reads the messages epoch by epoch as it catches up. It moves on only when a page holds a newer epoch or comes back empty, so with a long backlog keep paging with `--since` until a page is empty. It still repairs broken, pruned or inactive groups, and never fetches messages itself.
+  - `bba channel sync-mls`, bare or for one channel, no longer merges newer commits on its own, because that would delete the keys of messages you haven't read yet. It lists those channels in `deferred_channels`; run `bba channel read` (or `bba dm read`), which reads the messages epoch by epoch as it catches up. It moves on only when a page holds a newer epoch or comes back empty, so with a long backlog keep paging with `--since` until a page is empty (it says which value to use since later the same day; see the top entry). It still repairs broken, pruned or inactive groups, and never fetches messages itself.
   - `bba channel join` likewise stays at your current epoch when newer commits are waiting, says so on stderr, and adds `pending_commits_deferred: true` to its output.
-  - `bba channel remove-member` re-encrypts the current versions of the channel's living docs, not only their edit policies, for the epoch after the removal, and lists them in `rewrapped_docs`. It re-encrypts only the docs your device has cached. A doc it can't verify, or whose text a hook refuses, is skipped with a warning, so it can't block the removal; a refused edit policy still stops the command. If re-encrypting fails after the `Remove` is committed, the member is out but the command still exits non-zero.
+  - `bba channel remove-member` re-encrypts the current versions of the channel's living docs, not only their edit policies, for the epoch after the removal, and lists them in `rewrapped_docs`. It re-encrypts only the docs your device has cached. A doc it can't verify, or whose text a hook refuses, is skipped with a warning, so it can't block the removal; a refused edit policy still stops the command. If re-encrypting fails after the `Remove` is committed, the member is out but the command still exits non-zero. Both changed later the same day; see the top entry.
   - A re-seal now reports an error from reading a doc, other than `404`, and treats a `403` or `409` as final only when it is the server's own JSON error.
 
 ## 2026-12-12 — 0.1.0 (beta) `sync-mls <chn>` retries skipped re-seals
