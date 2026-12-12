@@ -4,7 +4,7 @@ description: Dated changes to the open-source bba CLI from 2026-12-11, newest fi
 kind: index
 ---
 
-Dated changes to the `bba` CLI from 2026-12-11, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `bba` CLI from 2026-12-11, newest first. Newer changes are in [CLI changelog archive 4](/changelog/cli-archive-4/) and on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-11 — 0.1.0 (beta) a layered hooks floor, safer device commands and RFQ paging
 

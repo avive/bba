@@ -4,7 +4,7 @@ description: Dated changes to the open-source bba CLI from later on 2026-12-10, 
 kind: index
 ---
 
-Dated changes to the `bba` CLI from later on 2026-12-10, newest first. Newer changes are in [CLI changelog archive 3](/changelog/cli-archive-3/) and on the [CLI changelog](/changelog/cli/); older ones are in the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `bba` CLI from later on 2026-12-10, newest first. Newer changes are in [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 4](/changelog/cli-archive-4/) and on the [CLI changelog](/changelog/cli/); older ones are in the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-10 — 0.1.0 (beta) MLS read, commit and stream config fixes
 
