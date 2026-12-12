@@ -22748,7 +22748,7 @@
             }
           },
           {
-            "description": "Exclusive opaque keyset cursor (`next_cursor` from the previous page).",
+            "description": "Exclusive `dev_...` keyset cursor (`next_cursor` from the previous page).",
             "in": "query",
             "name": "after",
             "required": false,
@@ -22817,7 +22817,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN"
           },
           "404": {
             "content": {
@@ -22868,7 +22868,6 @@
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
-          "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
           "PAYMENT_REQUIRED"

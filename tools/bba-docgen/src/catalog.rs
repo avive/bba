@@ -2708,7 +2708,6 @@ pub const ROUTES: &[RouteDoc] = &[
         query: Some("ChannelMemberKeysQuery"),
         response: Some("ChannelMemberKeysPageDto"),
         errors: &[
-            ErrorCode::AccountSuspended,
             ErrorCode::Forbidden,
             ErrorCode::InvalidIdPrefix,
             ErrorCode::InvalidInput,

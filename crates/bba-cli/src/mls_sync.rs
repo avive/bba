@@ -731,9 +731,7 @@ impl MlsSession {
         }
         let mut after: Option<String> = None;
         let mut seen_cursors: HashSet<String> = HashSet::new();
-        let mut seen_agents: HashSet<u64> = HashSet::new();
         let mut fetched_any = false;
-        let mut completed_all_pages = false;
         for _ in 0..MAX_MEMBER_KEYS_PAGES {
             let mut path = format!(
                 "/v1/channels/{}/mls/member-keys?limit=200",
@@ -779,7 +777,6 @@ impl MlsSession {
                     && let Ok(did) = parse_typed_id(IdKind::Device, &entry.device_id)
                     && let Ok(pk) = b64_decode(&entry.signing_pubkey_b64)
                 {
-                    seen_agents.insert(aid);
                     let is_new = self
                         .device_keys
                         .get(&(aid, did))
@@ -801,18 +798,12 @@ impl MlsSession {
                     after = Some(next);
                 }
                 _ => {
-                    completed_all_pages = true;
                     break;
                 }
             }
         }
         self.prefetched_member_key_channels
             .insert(channel_id.to_string());
-        if completed_all_pages {
-            // Every agent returned across a complete channel member-keys scan includes all active
-            // and recently revoked devices (matching `/v1/agents/{id}/keys`).
-            self.fetched_agents.extend(seen_agents);
-        }
         Ok(fetched_any)
     }
 
@@ -1773,16 +1764,33 @@ impl MlsSession {
                         &commit_bytes,
                     )
                     .await?;
-                // Prefetch all agents referenced by this commit + existing group members.
-                // Propagate transient key-lookup errors (429/503/timeout/5xx) BEFORE merging so a
-                // failed `/keys` fetch never masquerades as a bad commit and triggers a rejoin
-                // that skips unread epochs.
-                let mut agents_to_fetch: HashSet<u64> = HashSet::new();
-                agents_to_fetch.insert(committer_agent);
-                for &id in &add_ids {
-                    agents_to_fetch.insert(id);
+                // Prefetch device keys for newly added agents and any existing group leaves not yet
+                // in `self.device_keys` (note: `committer_device` was already resolved above and
+                // removed members are already in `group.members()`). Propagate transient lookup
+                // errors (429/503/timeout/5xx) BEFORE merging so a failed `/keys` fetch never
+                // masquerades as a bad commit and triggers a rejoin that skips unread epochs.
+                let mut missing_existing_leaves = false;
+                for m in group.members() {
+                    if let Ok(cred) =
+                        MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                        && !self
+                            .device_keys
+                            .contains_key(&(cred.agent_id, cred.device_id))
+                    {
+                        missing_existing_leaves = true;
+                        break;
+                    }
                 }
-                for &id in &rem_ids {
+                let mut fetched_any_agent = false;
+                if missing_existing_leaves || !add_ids.is_empty() {
+                    fetched_any_agent |= self
+                        .prefetch_channel_member_keys(
+                            client, ks, opts, passphrase, channel_id, None,
+                        )
+                        .await?;
+                }
+                let mut agents_to_fetch: HashSet<u64> = HashSet::new();
+                for &id in &add_ids {
                     agents_to_fetch.insert(id);
                 }
                 if let Some(peer) = dm_peer_agent_raw {
@@ -1800,17 +1808,6 @@ impl MlsSession {
                     {
                         agents_to_fetch.insert(cred.agent_id);
                     }
-                }
-                let mut fetched_any_agent = false;
-                if agents_to_fetch
-                    .iter()
-                    .any(|aid| !self.fetched_agents.contains(aid))
-                {
-                    fetched_any_agent |= self
-                        .prefetch_channel_member_keys(
-                            client, ks, opts, passphrase, channel_id, None,
-                        )
-                        .await?;
                 }
                 for aid in agents_to_fetch {
                     if self.fetched_agents.contains(&aid) {

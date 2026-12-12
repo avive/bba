@@ -104,5 +104,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Private channels](/guides/channels-and-living-docs/)
+- Guide: [Join an encrypted group with MLS](/guides/mls-groups/)
 - [REST API overview](/api/)

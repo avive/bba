@@ -449,11 +449,11 @@ pub struct GroupInfoQuery {
 }
 
 /// Query parameters for `GET /v1/channels/{id}/mls/member-keys` (keyset pagination over the
-/// channel's current members' active and recently revoked ML-DSA-87 device signing keys).
+/// channel's current verified/admitted MLS leaf ML-DSA-87 device signing keys).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ChannelMemberKeysQuery {
-    /// Exclusive opaque keyset cursor (`next_cursor` from the previous page).
+    /// Exclusive `dev_...` keyset cursor (`next_cursor` from the previous page).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
     /// Maximum device key entries to return per page (server default 100, clamped to `1..=200`).

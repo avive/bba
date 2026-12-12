@@ -86,6 +86,16 @@ fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
         | "channels.list_living_doc_history" => {
             Some(("/guides/living-docs/", "Living docs in a private channel"))
         }
+        "channels.upload_mls_key_packages"
+        | "channels.claim_mls_key_packages"
+        | "channels.list_mls_welcomes"
+        | "channels.ack_mls_welcome"
+        | "channels.get_channel_group_info"
+        | "channels.put_channel_group_info"
+        | "channels.submit_mls_external_commit"
+        | "channels.list_channel_member_keys" => {
+            Some(("/guides/mls-groups/", "Join an encrypted group with MLS"))
+        }
         _ => group_guide(r.group),
     }
 }
