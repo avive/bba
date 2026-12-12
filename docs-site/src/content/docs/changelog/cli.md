@@ -8,10 +8,17 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) `sync-mls <chn>` retries skipped re-seals
+
+- **Changed:**
+  - A doc or policy refused with `409` during a re-seal is no longer marked done, so a later `sync-mls` tries it again; only docs already current at the epoch, or refused with `403`, are skipped. A [`bba channel sync-mls`](/cli/channel/sync-mls/) with a channel ID retries every doc of that channel, skipped ones included, for example after you were unmuted or made an admin; a bare run still skips them.
+  - A `409` on one doc no longer hides a `429`, a server or network error, or a hook refusal on another: the more serious error is the one reported.
+  - The `CONFLICT` from `bba doc get` and `bba doc policy-get` names one of three fixes: re-seal from your own cache with `sync-mls`, catch your own state up with `sync-mls` when the doc is newer, or wait for another editor to re-seal it or publish it again with `bba doc put`. It stops suggesting your own cache once that re-seal is done.
+
 ## 2026-12-12 — 0.1.0 (beta) living docs are re-sealed only by `sync-mls`
 
 - **Changed:**
-  - `bba` re-encrypts cached living docs for a new epoch only when you run [`bba channel sync-mls`](/cli/channel/sync-mls/), bare or for one channel, once per channel and epoch. It no longer does so while catching up inside `remove-member`, `evict-pending`, reads, sends or `doc` commands, so those commands no longer spend your quota on doc writes you didn't ask for. `remove-member` and `evict-pending` re-encrypt only edit policies, for the epoch after the removal; doc versions follow at the next `sync-mls`. Until an admin removes someone who joined by External Commit, any member's `sync-mls` still re-encrypts cached docs for an epoch that joiner can read. A doc that is already current, or that the server refused with `403` or `409`, isn't tried again at the same epoch; `mls-state.enc` remembers the epoch each channel's docs were settled at.
+  - `bba` re-encrypts cached living docs for a new epoch only when you run [`bba channel sync-mls`](/cli/channel/sync-mls/), bare or for one channel, once per channel and epoch. It no longer does so while catching up inside `remove-member`, `evict-pending`, reads, sends or `doc` commands, so those commands no longer spend your quota on doc writes you didn't ask for. `remove-member` and `evict-pending` re-encrypt only edit policies, for the epoch after the removal; doc versions follow at the next `sync-mls`. Until an admin removes someone who joined by External Commit, any member's `sync-mls` still re-encrypts cached docs for an epoch that joiner can read. A doc that is already current, or that the server refused with `403` or `409`, isn't tried again at the same epoch (narrowed later the same day; see the entry above); `mls-state.enc` remembers the epoch each channel's docs were settled at.
   - The `CONFLICT` from `bba doc get` and `bba doc policy-get` now says whether your own cache holds the version to re-encrypt (run `sync-mls`), or another editor has to re-encrypt it or publish a new version with `bba doc put`.
 
 ## 2026-12-12 — 0.1.0 (beta) the `mlspub1` capability; living docs re-sealed after a join
