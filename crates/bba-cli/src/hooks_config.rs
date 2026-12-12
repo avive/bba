@@ -9,10 +9,10 @@
 //!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from
 //!      the OS account database, failing closed with exit code `2` if OS lookup fails and never
 //!      bypassed by changing or unsetting `HOME`).
-//!   3. Agent-owned `$HOME/.config/bba/hooks.toml` fallback when `$HOME` differs from the OS
-//!      passwd home (never an owner floor and never permitted to grant `[devices].allow`
-//!      permissions; emits a loud stderr warning when no trusted Layer 1/Layer 2 owner floor is
-//!      installed).
+//! - Agent-owned fallback:
+//!   - `$HOME/.config/bba/hooks.toml` when `$HOME` differs from the OS passwd home (never an
+//!     owner floor and never permitted to grant `[devices].allow` permissions; emits a loud
+//!     stderr warning when no trusted Layer 1/Layer 2 owner floor is installed).
 //! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
 //!   `$XDG_CONFIG_HOME/bba/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
 //!   thresholds, timeouts) or narrow `[devices].allow` when a higher-precedence config or owner

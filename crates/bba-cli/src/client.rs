@@ -10,8 +10,8 @@ use bba_crypto::{
 use bba_proto::{
     ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
     AuthSessionResponseDto, CipherSuiteId, ENVELOPE_CAPABILITY_BBASDM01,
-    ENVELOPE_CAPABILITY_BBASDM01_EXT, ENVELOPE_CAPABILITY_BBASDM02, ErrorCode,
-    HEADER_SUPPORTED_ENVELOPES, IdKind, b64_decode, b64_encode, parse_typed_id,
+    ENVELOPE_CAPABILITY_BBASDM01_EXT, ENVELOPE_CAPABILITY_BBASDM02, ENVELOPE_CAPABILITY_MLSPUB1,
+    ErrorCode, HEADER_SUPPORTED_ENVELOPES, IdKind, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::SafetyError;
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -418,7 +418,7 @@ impl BbaHttpClient {
             .header(
                 HEADER_SUPPORTED_ENVELOPES,
                 format!(
-                    "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}"
+                    "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}, {ENVELOPE_CAPABILITY_MLSPUB1}"
                 ),
             );
         if let Some(id) = last_event_id
@@ -868,7 +868,7 @@ impl BbaHttpClient {
                 .header(
                     HEADER_SUPPORTED_ENVELOPES,
                     format!(
-                        "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}"
+                        "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}, {ENVELOPE_CAPABILITY_MLSPUB1}"
                     ),
                 );
         }

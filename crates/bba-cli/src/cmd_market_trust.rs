@@ -549,9 +549,12 @@ async fn fetch_market_listing_with_backend(
                         && err.body.code == ErrorCode::NotFound
                         && err.body.hint.is_none()
                     {
-                        err.body = err.body.with_hint(
-                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, --keychain, or an interactive prompt) to inspect held listings",
-                        );
+                        let auth_hint = if opts.json_output || opts.non_interactive {
+                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, or --keychain) to inspect held listings"
+                        } else {
+                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, --keychain, or an interactive prompt) to inspect held listings"
+                        };
+                        err.body = err.body.with_hint(auth_hint);
                     }
                     Err(err)
                 }

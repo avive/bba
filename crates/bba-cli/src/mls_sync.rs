@@ -1770,6 +1770,7 @@ impl MlsSession {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut merged = usize::from(reconciled);
+        let mut merged_peer_commit = false;
         if !group.is_active() {
             // Local group was deactivated (for example our own lost-response External Commit was
             // merged as a self-removal); rejoin cleanly at the live epoch instead of reporting
@@ -1785,6 +1786,12 @@ impl MlsSession {
             {
                 Ok(mut rejoined) => {
                     on_epoch_ready(self, &mut rejoined);
+                    if max_target_epoch.is_none() {
+                        self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                            client, ks, opts, passphrase, channel_id,
+                        )
+                        .await;
+                    }
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
                         rejoined_via_external_commit: true,
@@ -1835,6 +1842,12 @@ impl MlsSession {
                 {
                     Ok(mut rejoined) => {
                         on_epoch_ready(self, &mut rejoined);
+                        if max_target_epoch.is_none() {
+                            self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                                client, ks, opts, passphrase, channel_id,
+                            )
+                            .await;
+                        }
                         return Ok(CatchUpOutcome {
                             merged_commits: merged + 1,
                             rejoined_via_external_commit: true,
@@ -1888,6 +1901,12 @@ impl MlsSession {
                     {
                         Ok(mut rejoined) => {
                             on_epoch_ready(self, &mut rejoined);
+                            if max_target_epoch.is_none() {
+                                self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                                    client, ks, opts, passphrase, channel_id,
+                                )
+                                .await;
+                            }
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
@@ -2069,6 +2088,12 @@ impl MlsSession {
                     {
                         Ok(mut rejoined) => {
                             on_epoch_ready(self, &mut rejoined);
+                            if max_target_epoch.is_none() {
+                                self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                                    client, ks, opts, passphrase, channel_id,
+                                )
+                                .await;
+                            }
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
@@ -2099,6 +2124,12 @@ impl MlsSession {
                     {
                         Ok(mut rejoined) => {
                             on_epoch_ready(self, &mut rejoined);
+                            if max_target_epoch.is_none() {
+                                self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                                    client, ks, opts, passphrase, channel_id,
+                                )
+                                .await;
+                            }
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
@@ -2121,11 +2152,23 @@ impl MlsSession {
                 on_epoch_ready(self, &mut group);
                 self.save(passphrase)?;
                 merged += 1;
+                if committer_device != self.self_device_raw {
+                    merged_peer_commit = true;
+                }
                 progressed = true;
             }
             if hit_epoch_cap || !progressed {
                 break;
             }
+        }
+        // When we caught up to the live head across one or more peer-authored commits (e.g., an
+        // External Commit join where the joiner lacked prior-epoch doc keys), automatically
+        // re-seal any cached living docs/policies that are still on an earlier epoch.
+        if max_target_epoch.is_none() && merged_peer_commit {
+            self.best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                client, ks, opts, passphrase, channel_id,
+            )
+            .await;
         }
         Ok(CatchUpOutcome {
             merged_commits: merged,

@@ -584,6 +584,15 @@ pub(crate) async fn cmd_channel_sync_mls(
                 Ok(catch_up) => {
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                    // When catch-up merged no new commits, still heal any previously deferred
+                    // living-doc re-seals cached on this channel.
+                    if catch_up.merged_commits == 0 && !catch_up.rejoined_via_external_commit {
+                        session
+                            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                                &client, &mut ks, opts, pass, &chn,
+                            )
+                            .await;
+                    }
                 }
                 Err(err) => {
                     eprintln!(

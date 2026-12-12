@@ -467,6 +467,30 @@ pub(crate) async fn cmd_doc(
                 }
                 Err(err) => return Err(err),
             };
+            if resolved.session.is_some() && view.mls_epoch != resolved.mls_epoch {
+                let mut err = if view.mls_epoch < resolved.mls_epoch {
+                    CliError::local(
+                        ErrorCode::Conflict,
+                        format!(
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}), waiting for an existing member to re-seal it; an existing member can run `bba channel sync-mls --channel {channel}`",
+                            view.version, view.mls_epoch, resolved.mls_epoch
+                        ),
+                    )
+                } else {
+                    CliError::local(
+                        ErrorCode::Conflict,
+                        format!(
+                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel sync-mls --channel {channel}` and retry",
+                            view.version, view.mls_epoch, resolved.mls_epoch
+                        ),
+                    )
+                };
+                err.body = err.body.with_hint(format!(
+                    "run `bba channel sync-mls --channel {channel}` (from an editor with a cached epoch-{} snapshot if the doc predates an External Commit join) and retry `bba doc get`",
+                    view.mls_epoch
+                ));
+                return Err(err);
+            }
             let nonce_vec = b64_decode(&view.nonce_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let nonce: [u8; 12] = nonce_vec
@@ -950,6 +974,30 @@ pub(crate) async fn cmd_doc(
                 }
                 Err(err) => return Err(err),
             };
+            if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
+                let mut err = if pol.mls_epoch < resolved.mls_epoch {
+                    CliError::local(
+                        ErrorCode::Conflict,
+                        format!(
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}), waiting for a channel admin to re-seal it; an admin can run `bba channel sync-mls --channel {channel}`",
+                            pol.policy_version, pol.mls_epoch, resolved.mls_epoch
+                        ),
+                    )
+                } else {
+                    CliError::local(
+                        ErrorCode::Conflict,
+                        format!(
+                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel sync-mls --channel {channel}` and retry",
+                            pol.policy_version, pol.mls_epoch, resolved.mls_epoch
+                        ),
+                    )
+                };
+                err.body = err.body.with_hint(format!(
+                    "run `bba channel sync-mls --channel {channel}` (from an admin with a cached epoch-{} snapshot if the policy predates an External Commit join) and retry `bba doc policy-get`",
+                    pol.mls_epoch
+                ));
+                return Err(err);
+            }
             let (text, pi_warnings, signer_device_revoked, policy_pure_text_valid) =
                 match verify_and_decrypt_policy_envelope(
                     &client,

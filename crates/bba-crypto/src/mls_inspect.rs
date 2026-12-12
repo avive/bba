@@ -848,14 +848,19 @@ pub struct MlsExternalCommitVerified {
     pub removed_self_leaf: bool,
 }
 
+/// Upper size cap on a serialized member `PublicMessage(Commit)` accepted by
+/// [`inspect_and_verify_member_commit`], matching the server's 2 MiB MLS commit wire limit so
+/// standalone callers fail closed before TLS deserialization allocates.
+pub const MAX_MLS_MEMBER_COMMIT_BYTES: usize = 2 * 1024 * 1024;
+
 /// Result of server-side signature-authenticated and structural verification of a member RFC 9420
 /// `PublicMessage(Commit)` against the channel's current `GroupInfo` + `RatchetTree`, the HTTP
 /// caller's registered device identity, and the paired successor `GroupInfo'` + `RatchetTree'`.
 ///
 /// Because the server holds zero MLS epoch secrets, this verifies signatures, tree transitions,
-/// proposal structure, and consistency between the commit and `GroupInfo'`; `membership_tag` and
-/// `ConfirmationTag` MAC values, HPKE path-secret ciphertexts, and `new_group_info.external_pub`
-/// are not checked by the server and are verified by honest members on merge.
+/// proposal structure, and consistency between the commit and `GroupInfo'`. `membership_tag` and
+/// `ConfirmationTag` MAC values and HPKE path-secret ciphertexts are verified by honest members on
+/// merge, while `new_group_info.external_pub` is exercised on subsequent External Commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MlsMemberCommitVerified {
     pub group_id: Vec<u8>,
@@ -1750,10 +1755,11 @@ pub fn inspect_and_verify_external_commit(
 ///
 /// Zero-knowledge DS boundary: because the server holds no epoch secrets, `PublicGroup` processing
 /// checks that `membership_tag` and `ConfirmationTag` are present and consistent, NOT their MAC
-/// values, and does NOT validate HPKE `UpdatePath` path-secret ciphertexts or `new_group_info`'s
-/// `external_pub` (all verified by honest group members with epoch secrets when merging; a
-/// malicious member uploading malformed MACs or path secrets causes honest members to reject at
-/// merge and resync via External Commit).
+/// values, and does NOT validate HPKE `UpdatePath` path-secret ciphertexts or whether
+/// `new_group_info.external_pub` matches the committer's secret epoch derivation. Honest group
+/// members verify MACs and path secrets on merge (rejecting malformed commits and resyncing via
+/// External Commit), while `new_group_info.external_pub` is exercised on subsequent External
+/// Commits (and structurally validated as a valid HPKE public key by `inspect_mls_group_info_with_tree`).
 pub fn inspect_and_verify_member_commit(
     current_gi_raw: &[u8],
     current_tree_raw: Option<&[u8]>,
@@ -1762,6 +1768,12 @@ pub fn inspect_and_verify_member_commit(
     new_tree_raw: Option<&[u8]>,
     expected_committer: &ExpectedMlsDeviceIdentity,
 ) -> Result<MlsMemberCommitVerified, CryptoError> {
+    if commit_raw.len() > MAX_MLS_MEMBER_COMMIT_BYTES {
+        return Err(CryptoError::Mls(format!(
+            "member Commit exceeds maximum size ({} > {MAX_MLS_MEMBER_COMMIT_BYTES} bytes)",
+            commit_raw.len()
+        )));
+    }
     let provider = LibcruxMlsProvider::new()
         .map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
     let (current_pg, current_gi, _) =

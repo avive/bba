@@ -809,9 +809,15 @@ impl MlsSession {
                     }
                     Err(err) => {
                         if first_err.is_none() {
-                            first_err = Some(err);
+                            first_err = Some(err.clone());
                         }
-                        continue;
+                        // A non-admin member may have cached a policy while reading a doc on an
+                        // `AllMembers` channel; `403 Forbidden` on policy re-seal leaves the
+                        // server's `policy_version` unchanged (`active_policy_version` still
+                        // matches), so continue re-sealing the doc head instead of skipping it.
+                        if err.body.code != ErrorCode::Forbidden {
+                            continue;
+                        }
                     }
                 }
             }
@@ -1126,6 +1132,44 @@ impl MlsSession {
             return Err(err);
         }
         Ok(rewrapped)
+    }
+
+    /// Best-effort automatic re-seal of locally cached Living Docs and policies after advancing
+    /// past a peer commit (such as an External Commit join) or self-resyncing to a newer epoch.
+    ///
+    /// Performs zero HTTP requests when this device has no cached docs/policies on `channel_id`,
+    /// silently ignores `FORBIDDEN` (caller is not an editor/admin) and `CONFLICT` (another member
+    /// already re-sealed concurrently), and logs any other deferred error to stderr without
+    /// breaking commit catch-up.
+    pub(crate) async fn best_effort_rewrap_cached_living_docs_after_epoch_advance(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) {
+        if self
+            .state
+            .cached_doc_names_for_channel(channel_id)
+            .is_empty()
+        {
+            return;
+        }
+        match self
+            .retry_pending_living_doc_rewraps(client, ks, opts, passphrase, channel_id)
+            .await
+        {
+            Ok(_) => {}
+            Err(err) if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
+            Err(err) => {
+                eprintln!(
+                    "bba doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `bba channel sync-mls --channel {channel_id}`",
+                    err.body.code.wire_name(),
+                    err.body.message
+                );
+            }
+        }
     }
 }
 

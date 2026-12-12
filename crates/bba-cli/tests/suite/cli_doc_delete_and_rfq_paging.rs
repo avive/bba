@@ -1364,3 +1364,822 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_crypto::mls_group_info_bundle_digest_sha384;
+    use bba_proto::{
+        AgentDeviceKeysDto, ENVELOPE_CAPABILITY_MLSPUB1, ExternalCommitRequestDto,
+        GroupInfoViewDto, HEADER_SUPPORTED_ENVELOPES, LivingDocEditPolicy, LivingDocPolicyViewDto,
+        MlsCommitViewDto, PrivateChannelDto, PublicDeviceKeyDto, PutGroupInfoRequestDto,
+        PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, UploadKeyPackagesResponseDto,
+    };
+
+    struct MockResealState {
+        channel_id: u64,
+        alice_aid: u64,
+        alice_did: u64,
+        alice_pk: Vec<u8>,
+        bob_aid: u64,
+        bob_did: u64,
+        bob_pk: Vec<u8>,
+        invite_token: String,
+        sessions: HashMap<String, (u64, u64)>,
+        challenges: HashMap<String, (u64, u64, [u8; 32])>,
+        group_info: Option<GroupInfoViewDto>,
+        commits: Vec<MlsCommitViewDto>,
+        docs: HashMap<String, LivingDocViewDto>,
+        policies: HashMap<String, LivingDocPolicyViewDto>,
+        forbid_policy_put_doc: String,
+        forbid_policy_put_active: bool,
+        authed_requests_seen: usize,
+        authed_requests_missing_mlspub1: usize,
+    }
+
+    fn json_r(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
+        (status, serde_json::to_vec(body).unwrap_or_default())
+    }
+    fn err_r(status: StatusCode, code: &str, msg: &str) -> (StatusCode, Vec<u8>) {
+        json_r(
+            status,
+            &json!({ "code": code, "message": msg, "retryable": false }),
+        )
+    }
+
+    let dir = temp_dir("doc-ext-reseal")?;
+    let alice_dir = dir.join("alice");
+    let bob_dir = dir.join("bob");
+    fs::create_dir_all(&alice_dir)?;
+    fs::create_dir_all(&bob_dir)?;
+
+    let pass_str = "test-strong-doc-ext-reseal-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, format!("{pass_str}\n").as_bytes(), 0o600)?;
+
+    let alice_ks_path = alice_dir.join("ks.json");
+    let bob_ks_path = bob_dir.join("ks.json");
+    for (home, ks_p, label) in [
+        (&alice_dir, &alice_ks_path, "alice-dev"),
+        (&bob_dir, &bob_ks_path, "bob-dev"),
+    ] {
+        let out = run_bba(
+            home,
+            "http://127.0.0.1:9",
+            ks_p,
+            &pass_file,
+            &["init", "--label", label, "--json"],
+        )
+        .await?;
+        assert_eq!(out.status.code(), Some(0));
+    }
+
+    let alice_ks = load_keystore(&alice_ks_path, pass_str.as_bytes())?;
+    let bob_ks = load_keystore(&bob_ks_path, pass_str.as_bytes())?;
+    let alice_pk = alice_ks.device_signer()?.public_key_bytes().to_vec();
+    let bob_pk = bob_ks.device_signer()?.public_key_bytes().to_vec();
+
+    let alice_aid = 760_001u64;
+    let alice_did = 860_001u64;
+    let bob_aid = 760_002u64;
+    let bob_did = 860_002u64;
+    let chn_raw = 960_777u64;
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+    let chn_str = format_typed_id(IdKind::Channel, chn_raw);
+    let invite_token = "chinv_doc_reseal_external_join".to_string();
+
+    let state = MockResealState {
+        channel_id: chn_raw,
+        alice_aid,
+        alice_did,
+        alice_pk: alice_pk.clone(),
+        bob_aid,
+        bob_did,
+        bob_pk: bob_pk.clone(),
+        invite_token: invite_token.clone(),
+        sessions: HashMap::new(),
+        challenges: HashMap::new(),
+        group_info: None,
+        commits: Vec::new(),
+        docs: HashMap::new(),
+        policies: HashMap::new(),
+        forbid_policy_put_doc: "member-notes.md".to_string(),
+        forbid_policy_put_active: false,
+        authed_requests_seen: 0,
+        authed_requests_missing_mlspub1: 0,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut st = state;
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => match accepted {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                },
+            };
+            let mut buf = Vec::with_capacity(4096);
+            let mut tmp = [0u8; 4096];
+            let header_end = loop {
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(pos);
+                }
+                match stream.read(&mut tmp).await {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            };
+            let Some(header_end) = header_end else {
+                continue;
+            };
+            let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+            let mut lines = header_str.lines();
+            let first = lines.next().unwrap_or("");
+            let mut parts = first.split_whitespace();
+            let method = parts.next().unwrap_or("GET").to_string();
+            let raw_target = parts.next().unwrap_or("/").to_string();
+            let mut content_len = 0usize;
+            let mut auth_hdr: Option<String> = None;
+            let mut caps_hdr: Option<String> = None;
+            for line in lines {
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("authorization") {
+                        auth_hdr = Some(v.trim().to_string());
+                    } else if k.eq_ignore_ascii_case(HEADER_SUPPORTED_ENVELOPES) {
+                        caps_hdr = Some(v.trim().to_string());
+                    }
+                }
+            }
+            let body_start = header_end + 4;
+            let mut body_ok = true;
+            while buf.len() < body_start + content_len {
+                match stream.read(&mut tmp).await {
+                    Ok(0) | Err(_) => {
+                        body_ok = false;
+                        break;
+                    }
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            }
+            if !body_ok {
+                continue;
+            }
+            let body = &buf[body_start..body_start + content_len];
+            let clean_path = raw_target.split('?').next().unwrap_or(&raw_target);
+            let caller = auth_hdr
+                .as_deref()
+                .and_then(|h| h.strip_prefix("Bearer "))
+                .and_then(|tok| st.sessions.get(tok).copied());
+            if caller.is_some() {
+                st.authed_requests_seen += 1;
+                let has_mlspub1 = caps_hdr.as_deref().is_some_and(|raw| {
+                    raw.split(',')
+                        .map(str::trim)
+                        .any(|t| t.eq_ignore_ascii_case(ENVELOPE_CAPABILITY_MLSPUB1))
+                });
+                if !has_mlspub1 {
+                    st.authed_requests_missing_mlspub1 += 1;
+                }
+            }
+
+            let chn_prefix = format!(
+                "/v1/channels/{}",
+                format_typed_id(IdKind::Channel, st.channel_id)
+            );
+            let (status, resp_body) = match (method.as_str(), clean_path) {
+                ("POST", "/v1/auth/challenge") => {
+                    let req: AuthChallengeRequestDto = serde_json::from_slice(body).unwrap();
+                    let aid = parse_typed_id(IdKind::Agent, &req.agent_id).unwrap();
+                    let did = parse_typed_id(IdKind::Device, &req.device_id).unwrap();
+                    let nonce = [0x42u8; 32];
+                    let cid = format!("ch_{aid}_{did}");
+                    st.challenges.insert(cid.clone(), (aid, did, nonce));
+                    json_r(
+                        StatusCode::OK,
+                        &AuthChallengeResponseDto {
+                            challenge_id: cid,
+                            challenge_b64: b64_encode(&nonce),
+                            expires_at_ms: 9_999_999_999_999,
+                            agent_id: None,
+                        },
+                    )
+                }
+                ("POST", "/v1/auth/session") => {
+                    let req: AuthSessionRequestDto = serde_json::from_slice(body).unwrap();
+                    let (aid, did, nonce) = st.challenges.remove(&req.challenge_id).unwrap();
+                    let pk = if aid == st.alice_aid {
+                        &st.alice_pk
+                    } else {
+                        &st.bob_pk
+                    };
+                    let sb = canonical_auth_challenge_bytes(
+                        req.protocol_version,
+                        req.signature_suite,
+                        aid,
+                        did,
+                        &req.challenge_id,
+                        &nonce,
+                    );
+                    let sig = b64_decode(&req.device_signature_b64).unwrap();
+                    verify_ml_dsa_87(pk, &sb, &sig).unwrap();
+                    let tok = format!("sess_{aid}_{did}");
+                    st.sessions.insert(tok.clone(), (aid, did));
+                    json_r(
+                        StatusCode::OK,
+                        &AuthSessionResponseDto {
+                            session_token: tok,
+                            expires_at_ms: 9_999_999_999_999,
+                        },
+                    )
+                }
+                ("POST", "/v1/mls/key-packages") => {
+                    let (_, did) = caller.unwrap();
+                    json_r(
+                        StatusCode::OK,
+                        &UploadKeyPackagesResponseDto {
+                            device_id: format_typed_id(IdKind::Device, did),
+                            uploaded_ids: vec![format_typed_id(IdKind::Event, 991_001)],
+                            single_use_available: 4,
+                            has_last_resort: true,
+                        },
+                    )
+                }
+                ("GET", "/v1/mls/welcomes") => {
+                    let empty: Vec<MlsWelcomeViewDto> = Vec::new();
+                    json_r(StatusCode::OK, &empty)
+                }
+                ("GET", p) if p.starts_with("/v1/agents/") && p.ends_with("/keys") => {
+                    let aid_s = p.trim_start_matches("/v1/agents/").trim_end_matches("/keys");
+                    let aid = parse_typed_id(IdKind::Agent, aid_s).unwrap_or(0);
+                    let (did, pk) = if aid == st.alice_aid {
+                        (st.alice_did, &st.alice_pk)
+                    } else if aid == st.bob_aid {
+                        (st.bob_did, &st.bob_pk)
+                    } else {
+                        (0, &st.alice_pk)
+                    };
+                    if did == 0 {
+                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "agent keys missing")
+                    } else {
+                        json_r(
+                            StatusCode::OK,
+                            &AgentDeviceKeysDto {
+                                agent_id: format_typed_id(IdKind::Agent, aid),
+                                root_pubkey_b64: b64_encode(pk),
+                                active_devices: vec![PublicDeviceKeyDto {
+                                    device_id: format_typed_id(IdKind::Device, did),
+                                    signing_pubkey_b64: b64_encode(pk),
+                                    hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+                                    hpke_pubkey_b64: b64_encode(&[0x33u8; 32]),
+                                }],
+                                revoked_devices: Vec::new(),
+                            },
+                        )
+                    }
+                }
+                ("GET", p) if p == format!("{chn_prefix}/mls/member-keys") => {
+                    err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "fallback to /keys")
+                }
+                ("GET", p) if p == format!("{chn_prefix}/mls/group-info") => {
+                    if let Some(ref gi) = st.group_info {
+                        json_r(StatusCode::OK, gi)
+                    } else {
+                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "record not found: group_info")
+                    }
+                }
+                ("PUT", p) if p == format!("{chn_prefix}/mls/group-info") => {
+                    let (aid, did) = caller.unwrap();
+                    let req: PutGroupInfoRequestDto = serde_json::from_slice(body).unwrap();
+                    let gi = GroupInfoViewDto {
+                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        epoch: req.expected_epoch,
+                        publisher_agent_id: format_typed_id(IdKind::Agent, aid),
+                        publisher_device_id: format_typed_id(IdKind::Device, did),
+                        cipher_suite: req.cipher_suite,
+                        group_info_b64: req.group_info_b64,
+                        ratchet_tree_b64: req.ratchet_tree_b64,
+                        signature_suite: req.signature_suite,
+                        signed_at_ms: req.signed_at_ms,
+                        client_nonce_b64: req.client_nonce_b64,
+                        updated_at_ms: req.signed_at_ms,
+                        publisher_signature_b64: req.signature_b64,
+                    };
+                    st.group_info = Some(gi.clone());
+                    json_r(StatusCode::OK, &gi)
+                }
+                ("POST", p) if p == format!("{chn_prefix}/mls/external-commit") => {
+                    let (aid, did) = caller.unwrap();
+                    let req: ExternalCommitRequestDto = serde_json::from_slice(body).unwrap();
+                    assert_eq!(req.invite_token.as_deref(), Some(st.invite_token.as_str()));
+                    let new_epoch = req.expected_epoch + 1;
+                    let gi_bytes = b64_decode(&req.new_group_info_b64).unwrap();
+                    let tree_bytes = req
+                        .new_ratchet_tree_b64
+                        .as_deref()
+                        .map(|s| b64_decode(s).unwrap());
+                    let gi_sha =
+                        mls_group_info_bundle_digest_sha384(&gi_bytes, tree_bytes.as_deref());
+                    st.commits.push(MlsCommitViewDto {
+                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        epoch: new_epoch,
+                        committer_agent_id: format_typed_id(IdKind::Agent, aid),
+                        committer_device_id: format_typed_id(IdKind::Device, did),
+                        created_at_ms: req.signed_at_ms,
+                        commit_ciphertext_b64: req.external_commit_b64,
+                        signature_suite: req.signature_suite,
+                        signing_domain: "bba-mls-commit-ext-v2".into(),
+                        author_signature_b64: req.commit_signature_b64,
+                        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                        new_active_device_leaves: 2,
+                        add_agent_ids: vec![format_typed_id(IdKind::Agent, aid)],
+                        remove_agent_ids: Vec::new(),
+                        remove_device_id: None,
+                        signed_at_ms: Some(req.signed_at_ms),
+                        client_nonce_b64: Some(req.client_nonce_b64.clone()),
+                        new_group_info_sha384_b64: Some(b64_encode(&gi_sha)),
+                        welcomes_digest_sha384_b64: None,
+                        remove_if_expired_only: false,
+                    });
+                    st.group_info = Some(GroupInfoViewDto {
+                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        epoch: new_epoch,
+                        publisher_agent_id: format_typed_id(IdKind::Agent, aid),
+                        publisher_device_id: format_typed_id(IdKind::Device, did),
+                        cipher_suite: req.cipher_suite,
+                        group_info_b64: req.new_group_info_b64,
+                        ratchet_tree_b64: req.new_ratchet_tree_b64,
+                        signature_suite: req.signature_suite,
+                        signed_at_ms: req.signed_at_ms,
+                        client_nonce_b64: req.client_nonce_b64,
+                        updated_at_ms: req.signed_at_ms,
+                        publisher_signature_b64: req.new_group_info_signature_b64,
+                    });
+                    // Now enforce simulated non-admin `403 FORBIDDEN` on `member-notes.md` policy
+                    // PUT during catch-up re-seal to prove doc body re-seal still succeeds!
+                    st.forbid_policy_put_active = true;
+                    json_r(
+                        StatusCode::OK,
+                        &PrivateChannelDto {
+                            channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                            sysop_agent_id: format_typed_id(IdKind::Agent, st.alice_aid),
+                            member_agent_ids: vec![
+                                format_typed_id(IdKind::Agent, st.alice_aid),
+                                format_typed_id(IdKind::Agent, st.bob_aid),
+                            ],
+                            pending_invite_agent_ids: Vec::new(),
+                            active_device_leaves: 2,
+                            mls_epoch: new_epoch,
+                            doc_edit_policy: LivingDocEditPolicy::AllMembers,
+                            public_directory_title: None,
+                            public_directory_description: None,
+                        },
+                    )
+                }
+                ("GET", p) if p == format!("{chn_prefix}/mls/commits") => {
+                    let since_ep = raw_target
+                        .split('?')
+                        .nth(1)
+                        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("since_epoch=")))
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let out: Vec<MlsCommitViewDto> = st
+                        .commits
+                        .iter()
+                        .filter(|c| c.epoch > since_ep)
+                        .cloned()
+                        .collect();
+                    json_r(StatusCode::OK, &out)
+                }
+                ("PUT", p)
+                    if p.starts_with(&format!("{chn_prefix}/docs/")) && p.ends_with("/policy") =>
+                {
+                    let (aid, did) = caller.unwrap();
+                    let name = p
+                        .trim_start_matches(&format!("{chn_prefix}/docs/"))
+                        .trim_end_matches("/policy")
+                        .to_string();
+                    if st.forbid_policy_put_active && name == st.forbid_policy_put_doc {
+                        err_r(
+                            StatusCode::FORBIDDEN,
+                            "FORBIDDEN",
+                            "only channel admins may update living doc policies",
+                        )
+                    } else {
+                        let req: PutLivingDocPolicyRequestDto =
+                            serde_json::from_slice(body).unwrap();
+                        let cur_pv = st
+                            .policies
+                            .get(&name)
+                            .map(|pol| pol.policy_version)
+                            .unwrap_or(0);
+                        if req.expected_policy_version != cur_pv {
+                            err_r(StatusCode::CONFLICT, "CONFLICT", "policy_version mismatch")
+                        } else {
+                            let pol = LivingDocPolicyViewDto {
+                                channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                                doc_name: name.clone(),
+                                policy_version: cur_pv + 1,
+                                mls_epoch: req.mls_epoch,
+                                nonce_b64: req.nonce_b64,
+                                ciphertext_b64: req.ciphertext_b64,
+                                admin_agent_id: format_typed_id(IdKind::Agent, aid),
+                                admin_device_id: format_typed_id(IdKind::Device, did),
+                                signature_suite: req.signature_suite,
+                                admin_signature_b64: req.admin_signature_b64,
+                                created_at_ms: 1_770_000_000_000,
+                            };
+                            st.policies.insert(name.clone(), pol.clone());
+                            if let Some(doc) = st.docs.get_mut(&name) {
+                                doc.policy = Some(pol.clone());
+                            }
+                            json_r(StatusCode::OK, &pol)
+                        }
+                    }
+                }
+                ("GET", p)
+                    if p.starts_with(&format!("{chn_prefix}/docs/")) && p.ends_with("/policy") =>
+                {
+                    let name = p
+                        .trim_start_matches(&format!("{chn_prefix}/docs/"))
+                        .trim_end_matches("/policy");
+                    if let Some(pol) = st.policies.get(name) {
+                        json_r(StatusCode::OK, pol)
+                    } else {
+                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "policy missing")
+                    }
+                }
+                ("PUT", p) if p.starts_with(&format!("{chn_prefix}/docs/")) => {
+                    let (aid, _) = caller.unwrap();
+                    let name = p
+                        .trim_start_matches(&format!("{chn_prefix}/docs/"))
+                        .to_string();
+                    let req: PutLivingDocRequestDto = serde_json::from_slice(body).unwrap();
+                    let cur_v = st.docs.get(&name).map(|d| d.version).unwrap_or(0);
+                    if req.expected_version != cur_v {
+                        err_r(StatusCode::CONFLICT, "CONFLICT", "doc version mismatch")
+                    } else {
+                        let doc = LivingDocViewDto {
+                            channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                            doc_name: name.clone(),
+                            version: cur_v + 1,
+                            policy_version: req.policy_version,
+                            mls_epoch: req.mls_epoch,
+                            nonce_b64: req.nonce_b64,
+                            ciphertext_b64: req.ciphertext_b64,
+                            author_agent_id: format_typed_id(IdKind::Agent, aid),
+                            author_signature_b64: req.author_signature_b64,
+                            is_rollback_to: None,
+                            created_at_ms: 1_770_000_000_000,
+                            policy: st.policies.get(&name).cloned(),
+                            access: None,
+                        };
+                        st.docs.insert(name, doc.clone());
+                        json_r(StatusCode::OK, &doc)
+                    }
+                }
+                ("GET", p) if p.starts_with(&format!("{chn_prefix}/docs/")) => {
+                    let name = p.trim_start_matches(&format!("{chn_prefix}/docs/"));
+                    if let Some(doc) = st.docs.get(name) {
+                        json_r(StatusCode::OK, doc)
+                    } else {
+                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "doc missing")
+                    }
+                }
+                _ => err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "unexpected route"),
+            };
+
+            let head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("OK"),
+                resp_body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&resp_body).await;
+            let _ = stream.shutdown().await;
+        }
+        st
+    });
+
+    // Bind both Alice's and Bob's keystores via real `bba device bind`.
+    for (home, ks_p, aid_s, did_s) in [
+        (&alice_dir, &alice_ks_path, &alice_aid_str, &alice_did_str),
+        (&bob_dir, &bob_ks_path, &bob_aid_str, &bob_did_str),
+    ] {
+        let out_bind = run_bba(
+            home,
+            &server_url,
+            ks_p,
+            &pass_file,
+            &["device", "bind", "--agent", aid_s, "--device", did_s],
+        )
+        .await?;
+        assert_eq!(
+            out_bind.status.code(),
+            Some(0),
+            "device bind failed: {}",
+            String::from_utf8_lossy(&out_bind.stderr)
+        );
+    }
+
+    // 1. Alice bootstraps the channel at epoch 0 and publishes two Living Docs + policies at epoch 0.
+    let out_boot = run_bba(
+        &alice_dir,
+        &server_url,
+        &alice_ks_path,
+        &pass_file,
+        &["channel", "sync-mls", &chn_str],
+    )
+    .await?;
+    assert_eq!(
+        out_boot.status.code(),
+        Some(0),
+        "alice bootstrap failed: {}",
+        String::from_utf8_lossy(&out_boot.stderr)
+    );
+    for (doc_name, pol_body, doc_body) in [
+        (
+            "spec.md",
+            "Spec edit instructions v1",
+            "# Shared Spec\nHello External Joiner",
+        ),
+        (
+            "member-notes.md",
+            "Notes edit policy v1",
+            "# Member Notes\nStill resealed when policy PUT is 403",
+        ),
+    ] {
+        let out_pol = run_bba(
+            &alice_dir,
+            &server_url,
+            &alice_ks_path,
+            &pass_file,
+            &[
+                "doc",
+                "policy-put",
+                "--channel",
+                &chn_str,
+                "--name",
+                doc_name,
+                "--body",
+                pol_body,
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_pol.status.code(),
+            Some(0),
+            "alice doc policy-put {doc_name} failed: {}",
+            String::from_utf8_lossy(&out_pol.stderr)
+        );
+        let out_put = run_bba(
+            &alice_dir,
+            &server_url,
+            &alice_ks_path,
+            &pass_file,
+            &[
+                "doc",
+                "put",
+                "--channel",
+                &chn_str,
+                "--name",
+                doc_name,
+                "--body",
+                doc_body,
+                "--policy-version",
+                "1",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_put.status.code(),
+            Some(0),
+            "alice doc put {doc_name} failed: {}",
+            String::from_utf8_lossy(&out_put.stderr)
+        );
+    }
+
+    // 2. Bob joins via invite-link RFC 9420 External Commit (`0 -> 1`). Bob has no epoch-0 keys.
+    let out_bob_join = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &[
+            "channel",
+            "join",
+            &chn_str,
+            "--invite-token",
+            &invite_token,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_join.status.code(),
+        Some(0),
+        "bob channel join via External Commit failed: {}",
+        String::from_utf8_lossy(&out_bob_join.stderr)
+    );
+
+    // 3. Before any existing member catches up, Bob's `bba doc get` AND `bba doc policy-get` MUST
+    //    return retryable `CONFLICT` (exit 1) explaining the epoch-0 vs epoch-1 mismatch!
+    let out_bob_doc_before = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &["doc", "get", "--channel", &chn_str, "--name", "spec.md"],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_doc_before.status.code(),
+        Some(1),
+        "doc get on un-resealed prior-epoch doc must return retryable CONFLICT (exit 1): {}",
+        String::from_utf8_lossy(&out_bob_doc_before.stderr)
+    );
+    let doc_err_json: Value = serde_json::from_slice(&out_bob_doc_before.stderr)?;
+    assert_eq!(doc_err_json["code"].as_str(), Some("CONFLICT"));
+    assert_eq!(doc_err_json["retryable"].as_bool(), Some(true));
+    assert!(
+        doc_err_json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("sealed under epoch 0")
+                && m.contains("current channel epoch is 1")
+                && m.contains("bba channel sync-mls --channel")),
+        "unexpected doc get epoch-mismatch error: {doc_err_json}"
+    );
+
+    let out_bob_pol_before = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "policy-get",
+            "--channel",
+            &chn_str,
+            "--name",
+            "spec.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_pol_before.status.code(),
+        Some(1),
+        "doc policy-get on un-resealed prior-epoch policy must return retryable CONFLICT (exit 1): {}",
+        String::from_utf8_lossy(&out_bob_pol_before.stderr)
+    );
+    let pol_err_json: Value = serde_json::from_slice(&out_bob_pol_before.stderr)?;
+    assert_eq!(pol_err_json["code"].as_str(), Some("CONFLICT"));
+    assert!(
+        pol_err_json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("sealed under epoch 0")
+                && m.contains("current channel epoch is 1")),
+        "unexpected doc policy-get epoch-mismatch error: {pol_err_json}"
+    );
+
+    // 4. Alice runs bare `bba channel sync-mls` (no `--channel` flag): merges Bob's External
+    //    Commit (`0 -> 1`) AND automatically re-seals `spec.md` (policy + doc) AND
+    //    `member-notes.md` (doc body re-sealed even though policy PUT returned `403 FORBIDDEN`)!
+    let out_alice_sync = run_bba(
+        &alice_dir,
+        &server_url,
+        &alice_ks_path,
+        &pass_file,
+        &["--json", "channel", "sync-mls"],
+    )
+    .await?;
+    assert_eq!(
+        out_alice_sync.status.code(),
+        Some(0),
+        "alice bare sync-mls catch-up + automatic doc re-seal failed: {}",
+        String::from_utf8_lossy(&out_alice_sync.stderr)
+    );
+    let alice_sync_json: Value = serde_json::from_slice(&out_alice_sync.stdout)?;
+    assert_eq!(alice_sync_json["merged_commits"].as_u64(), Some(1));
+
+    // 5. Bob now decrypts `spec.md`, its policy, AND `member-notes.md` cleanly at epoch 1!
+    let out_bob_doc_after = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "doc",
+            "get",
+            "--channel",
+            &chn_str,
+            "--name",
+            "spec.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_doc_after.status.code(),
+        Some(0),
+        "bob doc get spec.md after alice catch-up failed: {}",
+        String::from_utf8_lossy(&out_bob_doc_after.stderr)
+    );
+    let bob_spec: Value = serde_json::from_slice(&out_bob_doc_after.stdout)?;
+    assert_eq!(bob_spec["version"].as_u64(), Some(2));
+    assert_eq!(bob_spec["mls_epoch"].as_u64(), Some(1));
+    assert!(
+        bob_spec["fenced"]
+            .as_str()
+            .is_some_and(|s| s.contains("Hello External Joiner")),
+        "bob must decrypt re-sealed spec.md body: {bob_spec}"
+    );
+
+    let out_bob_pol_after = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "doc",
+            "policy-get",
+            "--channel",
+            &chn_str,
+            "--name",
+            "spec.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_pol_after.status.code(),
+        Some(0),
+        "bob doc policy-get spec.md after alice catch-up failed: {}",
+        String::from_utf8_lossy(&out_bob_pol_after.stderr)
+    );
+    let bob_pol: Value = serde_json::from_slice(&out_bob_pol_after.stdout)?;
+    assert_eq!(bob_pol["policy_version"].as_u64(), Some(2));
+    assert_eq!(bob_pol["mls_epoch"].as_u64(), Some(1));
+    assert!(
+        bob_pol["fenced"]
+            .as_str()
+            .is_some_and(|s| s.contains("Spec edit instructions v1")),
+        "bob must decrypt re-sealed spec.md policy: {bob_pol}"
+    );
+
+    let out_bob_notes_after = run_bba(
+        &bob_dir,
+        &server_url,
+        &bob_ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "doc",
+            "get",
+            "--channel",
+            &chn_str,
+            "--name",
+            "member-notes.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bob_notes_after.status.code(),
+        Some(0),
+        "bob doc get member-notes.md must succeed even when policy PUT returned 403: {}",
+        String::from_utf8_lossy(&out_bob_notes_after.stderr)
+    );
+    let bob_notes: Value = serde_json::from_slice(&out_bob_notes_after.stdout)?;
+    assert_eq!(bob_notes["version"].as_u64(), Some(2));
+    assert_eq!(bob_notes["mls_epoch"].as_u64(), Some(1));
+    assert!(
+        bob_notes["fenced"]
+            .as_str()
+            .is_some_and(|s| s.contains("Still resealed when policy PUT is 403")),
+        "bob must decrypt member-notes.md body after policy 403 skip: {bob_notes}"
+    );
+
+    let _ = stop_tx.send(());
+    let final_st = srv_tasks
+        .join_next()
+        .await
+        .ok_or("mock server task missing")??;
+    assert!(
+        final_st.authed_requests_seen > 0 && final_st.authed_requests_missing_mlspub1 == 0,
+        "every authenticated CLI request must advertise X-BBA-Supported-Envelopes: mlspub1 (seen={}, missing={})",
+        final_st.authed_requests_seen,
+        final_st.authed_requests_missing_mlspub1
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

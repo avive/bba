@@ -10,12 +10,12 @@
 //!   and `PublicMessage::NewMemberCommit` External Commit).
 
 use bba_crypto::{
-    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
-    inspect_and_verify_external_commit, inspect_and_verify_member_commit,
-    inspect_mls_commit_message, inspect_mls_external_commit, inspect_mls_group_info,
-    inspect_mls_group_info_context_sha384, inspect_mls_group_info_state_sha384,
-    inspect_mls_group_info_with_tree, inspect_mls_key_package, inspect_mls_key_packages_batch,
-    mls_group_info_state_sha384, verify_mls_tree_leaves_credentials,
+    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MAX_MLS_MEMBER_COMMIT_BYTES,
+    MlsAgentClient, RootIdentity, inspect_and_verify_external_commit,
+    inspect_and_verify_member_commit, inspect_mls_commit_message, inspect_mls_external_commit,
+    inspect_mls_group_info, inspect_mls_group_info_context_sha384,
+    inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree, inspect_mls_key_package,
+    inspect_mls_key_packages_batch, mls_group_info_state_sha384, verify_mls_tree_leaves_credentials,
 };
 use openmls::prelude::RatchetTreeIn;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
@@ -3571,4 +3571,130 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
     )
     .unwrap();
     assert_eq!(bob_grp.epoch().as_u64(), 4);
+
+    // 7. Old-policy (`PURE_CIPHERTEXT`) receiver vs. restored-and-upgraded legacy snapshot:
+    //    (a) A pre-upgrade OpenMLS receiver still configured with `PURE_CIPHERTEXT` rejects a
+    //        member `PublicMessage(Commit)` with `IncompatibleWireFormat` (confirming why the
+    //        `mlspub1` capability gate on `GET /mls/commits` prevents message-losing resyncs);
+    //    (b) Restoring that exact pre-upgrade `PURE_CIPHERTEXT` snapshot through `MlsAgentClient`
+    //        auto-upgrades to `MIXED_PLAINTEXT`, merges the `PublicMessage(Commit)` cleanly, and
+    //        decrypts the next epoch's encrypted application message!
+    //    (c) `inspect_and_verify_member_commit` fails closed when `commit_raw` exceeds
+    //        `MAX_MLS_MEMBER_COMMIT_BYTES` before TLS deserialization allocates.
+    {
+        let (gi4, tree4) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+        let bob_snap_ep4 = bob.export_snapshot().unwrap();
+        let bob_grp_snap = bob_snap_ep4
+            .groups
+            .iter()
+            .find(|g| g.group_id == gid)
+            .unwrap();
+        let leg_bob_prov = BbaMlsProvider::from_entries(bob_grp_snap.entries.clone()).unwrap();
+        let mut leg_bob_grp =
+            MlsGroup::load(leg_bob_prov.storage(), &GroupId::from_slice(&gid))
+                .unwrap()
+                .unwrap();
+        let legacy_cfg = MlsGroupJoinConfig::builder()
+            .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+            .use_ratchet_tree_extension(false)
+            .max_past_epochs(0)
+            .build();
+        leg_bob_grp
+            .set_configuration(leg_bob_prov.storage(), &legacy_cfg)
+            .unwrap();
+        let mut legacy_bob_client_snap = bob_snap_ep4.clone();
+        for g in &mut legacy_bob_client_snap.groups {
+            if g.group_id == gid {
+                g.entries = leg_bob_prov.storage().export_entries().unwrap();
+            }
+        }
+
+        // Alice commits epoch 4 -> 5 as `PublicMessage(Commit)` and sends an epoch-5 message.
+        let pub_commit_ep5 = alice
+            .stage_remove_device_leaves_bytes(&mut alice_grp, &[])
+            .unwrap();
+        let v5 = inspect_and_verify_member_commit(
+            &gi4,
+            Some(&tree4),
+            &pub_commit_ep5.commit_bytes,
+            &pub_commit_ep5.group_info_bytes,
+            Some(&pub_commit_ep5.ratchet_tree_bytes),
+            &alice_expected,
+        )
+        .unwrap();
+        assert_eq!(v5.new_epoch, 5);
+        alice.merge_pending_commit(&mut alice_grp).unwrap();
+        let ep5_app_ct = alice
+            .encrypt_application_bytes(&mut alice_grp, b"epoch-5 message surviving upgrade")
+            .unwrap();
+
+        // (a) Un-upgraded `PURE_CIPHERTEXT` receiver rejects `PublicMessage(Commit)` with
+        //     `IncompatibleWireFormat`.
+        let proto_in: openmls::prelude::ProtocolMessage =
+            openmls::prelude::MlsMessageIn::tls_deserialize_exact(&pub_commit_ep5.commit_bytes)
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let old_err = format!(
+            "{:?}",
+            leg_bob_grp
+                .process_message(&leg_bob_prov, proto_in)
+                .unwrap_err()
+        );
+        assert!(
+            old_err.contains("IncompatibleWireFormat"),
+            "pre-upgrade PURE_CIPHERTEXT receiver must reject PublicMessage(Commit) with IncompatibleWireFormat: {old_err}"
+        );
+
+        // (b) Restoring Bob's exact pre-upgrade snapshot via upgraded `MlsAgentClient` auto-
+        //     upgrades the policy on `load_group`, merges epoch 4 -> 5, and decrypts epoch-5 mail!
+        let restored_bob = MlsAgentClient::from_bound_snapshot(
+            bob_aid,
+            bob_did,
+            &bob_signer,
+            &legacy_bob_client_snap,
+        )
+        .unwrap();
+        let mut upgraded_bob_grp = restored_bob.load_group(&gid).unwrap().unwrap();
+        assert_eq!(
+            upgraded_bob_grp.configuration().wire_format_policy(),
+            MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
+        );
+        restored_bob
+            .merge_verified_commit_bytes(
+                &mut upgraded_bob_grp,
+                &pub_commit_ep5.commit_bytes,
+                &ExpectedMlsCommitTransition {
+                    committer_agent_id: alice_aid,
+                    committer_device_id: alice_did,
+                    allowed_add_agents: Vec::new(),
+                    allowed_remove_agents: Vec::new(),
+                    allowed_remove_device: None,
+                },
+                resolve,
+            )
+            .unwrap();
+        assert_eq!(upgraded_bob_grp.epoch().as_u64(), 5);
+        let decrypted_ep5 = restored_bob
+            .decrypt_application_bytes(&mut upgraded_bob_grp, &ep5_app_ct)
+            .unwrap();
+        assert_eq!(decrypted_ep5, b"epoch-5 message surviving upgrade");
+
+        // (c) Oversized `commit_raw` (> 2 MiB) fails closed before TLS deserialization.
+        let oversized = vec![0u8; MAX_MLS_MEMBER_COMMIT_BYTES + 1];
+        let size_err = inspect_and_verify_member_commit(
+            &gi4,
+            Some(&tree4),
+            &oversized,
+            &pub_commit_ep5.group_info_bytes,
+            Some(&pub_commit_ep5.ratchet_tree_bytes),
+            &alice_expected,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            size_err.contains("exceeds maximum size"),
+            "oversized member commit must fail closed on size cap: {size_err}"
+        );
+    }
 }

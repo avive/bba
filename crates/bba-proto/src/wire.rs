@@ -30,6 +30,12 @@ pub const ENVELOPE_CAPABILITY_BBASDM01_EXT: &str = "bbasdm01-ext";
 /// `MLS-Exporter` scheduled DM envelopes (60-byte header + inner ML-DSA-87 device signature) and
 /// oldest 28-byte `BBASDM01` envelopes on authenticated DM history reads.
 pub const ENVELOPE_CAPABILITY_BBASDM02: &str = "bbasdm02";
+/// Capability token advertising support for merging and emitting RFC 9420 `PublicMessage` member
+/// MLS commits (`MIXED_PLAINTEXT_WIRE_FORMAT_POLICY`, while keeping all application messages
+/// encrypted as `PrivateMessage`). Pre-upgrade clients lacking `mlspub1` are gated cleanly on
+/// `GET /v1/channels/{id}/mls/commits` rather than triggering message-losing External Commit
+/// resyncs on `IncompatibleWireFormat`.
+pub const ENVELOPE_CAPABILITY_MLSPUB1: &str = "mlspub1";
 /// Machine-readable error hint returned with `409 CONFLICT` (or SSE `resync` / WS close `1008`)
 /// when a headerless client encounters a predecessor 60-byte `BBASDM01` scheduled DM.
 pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_HINT: &str = "client_upgrade_required=bbasdm01";
@@ -41,6 +47,10 @@ pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_EXT_HINT: &str = "client_upgrade_requ
 /// when a client without `bbasdm02` capability encounters a `BBASDM02` or oldest 28-byte
 /// `BBASDM01` scheduled DM.
 pub const CLIENT_UPGRADE_REQUIRED_BBASDM02_HINT: &str = "client_upgrade_required=bbasdm02";
+/// Machine-readable error hint returned with `409 CONFLICT` on `GET /v1/channels/{id}/mls/commits`
+/// (or `400 INVALID_INPUT` on legacy `PrivateMessage` commit upload) when a pre-upgrade client
+/// lacks `mlspub1` support for RFC 9420 `PublicMessage` member commits.
+pub const CLIENT_UPGRADE_REQUIRED_MLSPUB1_HINT: &str = "client_upgrade_required=mlspub1";
 
 fn is_false(v: &bool) -> bool {
     !*v
