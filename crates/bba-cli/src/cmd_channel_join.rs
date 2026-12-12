@@ -318,6 +318,7 @@ pub(crate) async fn cmd_channel_join_requests(
     let resp: ChannelJoinRequestsResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
     let mut rendered = Vec::with_capacity(resp.requests.len());
     for r in &resp.requests {
         let mut obj = serde_json::to_value(r).unwrap_or_else(|_| json!({}));
@@ -347,7 +348,6 @@ pub(crate) async fn cmd_channel_join_requests(
                         |_| "[quarantined: join note failed pure-text validation]".into(),
                     );
                     let pi_warnings = scan_local_prompt_injection(&text);
-                    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
                     let note_src = format!("{}:note", r.applicant_agent_id);
                     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
                         post_decrypt_cfg.as_ref(),

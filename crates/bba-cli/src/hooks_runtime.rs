@@ -56,9 +56,22 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
 }
 
 /// Load the active layered `hooks.toml` configuration and enforce the sealed keystore
-/// `hooks_floor_observed` latch so changing `HOME`, `XDG_CONFIG_HOME`, or `BBA_HOOKS_CONFIG`
-/// cannot silently disable a hooks floor that was previously active for this keystore.
+/// `hooks_floor_observed` latch provenance so changing `HOME`, `XDG_CONFIG_HOME`,
+/// `BBA_HOOKS_CONFIG`, or substituting an unrelated/empty hooks file cannot bypass a previously
+/// active floor (including when the passphrase comes from automatic OS keychain fallback).
 pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
+    if let Some(cached) = opts.cached_hooks_config.get() {
+        return Ok(cached.clone());
+    }
+    let cfg = load_hooks_config_for_opts_with_backend(opts, &crate::keychain::OsKeychainBackend)?;
+    let _ = opts.cached_hooks_config.set(cfg.clone());
+    Ok(cfg)
+}
+
+pub(crate) fn load_hooks_config_for_opts_with_backend(
+    opts: &GlobalOpts,
+    keychain_backend: &dyn crate::keychain::KeychainBackend,
+) -> Result<Option<HooksConfig>, CliError> {
     #[cfg(feature = "test-doubles")]
     let loaded =
         load_hooks_config_detailed_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths)?;
@@ -66,34 +79,116 @@ pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfi
     let loaded = load_hooks_config_detailed(opts.hooks_config.as_deref())?;
 
     let ks_exists = std::fs::symlink_metadata(&opts.keystore_path).is_ok_and(|m| m.is_file());
-    if ks_exists && let Some(pass) = crate::try_non_interactive_passphrase(opts) {
-        if loaded.ambient_or_floor_loaded {
-            let _ = crate::keystore::update_keystore_if_changed(
-                &opts.keystore_path,
-                pass.as_bytes(),
-                |ks| Ok((ks.mark_hooks_floor_observed(), ())),
-            );
-        } else if loaded.config.is_none()
-            && let Ok(ks) = crate::keystore::load_keystore(&opts.keystore_path, pass.as_bytes())
-            && ks.hooks_floor_observed()
-        {
-            return Err(crate::bad_input(format!(
-                "hooks.toml floor was previously active for keystore {}, but no hooks.toml was found on this run (for example HOME, XDG_CONFIG_HOME, or BBA_HOOKS_CONFIG changed); restore your hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
-                opts.keystore_path.display()
-            )));
+    if ks_exists
+        && let Some(pass) = crate::try_non_interactive_passphrase_with(opts, keychain_backend)
+    {
+        match crate::keystore::load_keystore(&opts.keystore_path, pass.as_bytes()) {
+            Ok(ks) => {
+                if ks.hooks_floor_observed() {
+                    let satisfied = if loaded.trusted_floor_loaded {
+                        true
+                    } else if let Some(expected_path) = ks.hooks_floor_source() {
+                        expected_path != crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR
+                            && loaded
+                                .loaded_paths
+                                .iter()
+                                .any(|p| p.to_string_lossy() == expected_path)
+                    } else {
+                        false
+                    };
+                    if !satisfied {
+                        let expected_desc = match ks.hooks_floor_source() {
+                            Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR) | None => {
+                                "a trusted owner floor (/etc/bba/hooks.toml or OS passwd-home ~/.config/bba/hooks.toml)".to_string()
+                            }
+                            Some(p) => format!(
+                                "the previously latched hooks.toml ({p}) or a trusted owner floor (/etc/bba/hooks.toml or OS passwd-home)"
+                            ),
+                        };
+                        return Err(crate::bad_input(format!(
+                            "hooks.toml floor was previously active for keystore {}, but {expected_desc} did not load on this run (for example HOME, XDG_CONFIG_HOME, or BBA_HOOKS_CONFIG changed or pointed to a different file); restore the latched hooks.toml or install a root-owned /etc/bba/hooks.toml system floor",
+                            opts.keystore_path.display()
+                        )));
+                    }
+                    if loaded.trusted_floor_loaded
+                        && ks.hooks_floor_source()
+                            != Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR)
+                    {
+                        let _ = crate::keystore::update_keystore_if_changed(
+                            &opts.keystore_path,
+                            pass.as_bytes(),
+                            |latest| {
+                                Ok((
+                                    latest.mark_hooks_floor_observed_from(
+                                        crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR,
+                                    ),
+                                    (),
+                                ))
+                            },
+                        );
+                    }
+                } else if let Some(ref src) = loaded.latch_source {
+                    let _ = crate::keystore::update_keystore_if_changed(
+                        &opts.keystore_path,
+                        pass.as_bytes(),
+                        |latest| Ok((latest.mark_hooks_floor_observed_from(src), ())),
+                    );
+                }
+            }
+            Err(err) if err.contains("timed out waiting for keystore lock") => {
+                return Err(CliError::local(
+                    ErrorCode::Conflict,
+                    format!(
+                        "cannot verify hooks.toml floor latch for keystore {}: {err}",
+                        opts.keystore_path.display()
+                    ),
+                ));
+            }
+            Err(_) => {}
         }
     }
     Ok(loaded.config)
 }
 
-/// Return `true` when an ambient or owner-floor `hooks.toml` is currently active for `opts`
-/// (best-effort, used when sealing newly created keystores with `hooks_floor_observed`).
-pub(crate) fn ambient_hooks_floor_is_active(opts: &GlobalOpts) -> bool {
+/// Test-only helper exercising `load_hooks_config_for_opts_with_backend` against an isolated
+/// [`FloorPaths`] and injected [`crate::keychain::KeychainBackend`] (for verifying automatic OS
+/// keychain fallback latch enforcement without touching the host login keychain).
+#[cfg(feature = "test-doubles")]
+pub fn check_hooks_latch_with_keychain_for_test(
+    keystore_path: std::path::PathBuf,
+    explicit_hooks_config: Option<std::path::PathBuf>,
+    floor_paths: crate::hooks_config::FloorPaths,
+    keychain_backend: &dyn crate::keychain::KeychainBackend,
+) -> Result<Option<HooksConfig>, CliError> {
+    let opts = GlobalOpts {
+        server_url: "http://127.0.0.1:9".to_string(),
+        keystore_path,
+        mls_state_path: None,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file_path: None,
+        env_passphrase: None,
+        use_keychain: false,
+        non_interactive: false,
+        resolved_passphrase: std::sync::OnceLock::new(),
+        cached_hooks_config: std::sync::OnceLock::new(),
+        hooks_config: explicit_hooks_config,
+        floor_paths,
+        json_output: false,
+        unsafe_raw: false,
+    };
+    load_hooks_config_for_opts_with_backend(&opts, keychain_backend)
+}
+
+/// Return the active hooks latch provenance (`"trusted_floor"` or canonical ambient file path)
+/// when an ambient or owner-floor `hooks.toml` is active for `opts` (best-effort, used when
+/// sealing newly created keystores in `init`, `device add --out-keystore`, and `device recover`).
+pub(crate) fn active_hooks_latch_source(opts: &GlobalOpts) -> Option<String> {
     #[cfg(feature = "test-doubles")]
     let res = load_hooks_config_detailed_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths);
     #[cfg(not(feature = "test-doubles"))]
     let res = load_hooks_config_detailed(opts.hooks_config.as_deref());
-    res.is_ok_and(|loaded| loaded.ambient_or_floor_loaded)
+    res.ok().and_then(|loaded| loaded.latch_source)
 }
 
 /// Fail-closed owner floor check gating privileged device lifecycle commands
@@ -125,7 +220,7 @@ pub fn enforce_device_lifecycle_floor(
     Err(CliError::local(
         ErrorCode::PureTextViolation,
         format!(
-            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
+            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
         ),
     ))
 }

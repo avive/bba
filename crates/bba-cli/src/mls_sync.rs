@@ -73,7 +73,14 @@ pub(crate) fn format_external_commit_resync_failure(rejoin_err: &CliError) -> St
         || msg_lower.contains("suspend")
         || msg_lower.contains("invite")
         || msg_lower.contains("not a member")
-        || msg_lower.contains("removed");
+        || msg_lower.contains("removed")
+        || msg_lower.contains("owner approval")
+        || msg_lower.contains("ban")
+        || msg_lower.contains("blocked")
+        || msg_lower.contains("policy")
+        || msg_lower.contains("not allowed")
+        || msg_lower.contains("permission")
+        || msg_lower.contains("admin");
     if rejoin_err.body.code == ErrorCode::Forbidden && !other_known_403 {
         format!(
             "{} (if you are currently muted on this channel, ask an admin to un-mute you before resyncing)",
@@ -767,16 +774,12 @@ impl MlsSession {
                 .await
             {
                 Ok(p) => p,
-                Err(err) if err.body.code == ErrorCode::NotFound => {
-                    // Older server without `/mls/member-keys`; record attempt for this run and
-                    // fall back cleanly to per-agent/per-device lookups.
-                    self.prefetched_member_key_channels
-                        .insert(channel_id.to_string());
-                    return Ok(fetched_any);
-                }
-                Err(err) if err.body.code == ErrorCode::RateLimited => {
-                    // Mark attempted for this run so subsequent commits do not repeatedly hit the
-                    // exhausted 60/min bucket from page 1; per-agent fallback still runs.
+                Err(err) if err.server_http_status.is_some() => {
+                    // `/mls/member-keys` is a batch prefetch optimization. Any server HTTP error
+                    // (e.g. 404 on older servers, 429 rate-limit, 403 policy divergence, 402
+                    // before inline payment, or 5xx) must not block join or catch-up: mark this
+                    // channel attempted for this run, persist any keys verified on prior pages,
+                    // and fall back cleanly to per-agent/per-device verification lookups.
                     self.prefetched_member_key_channels
                         .insert(channel_id.to_string());
                     if fetched_any {
@@ -879,6 +882,18 @@ impl MlsSession {
                 if agent_raw == self.self_agent_raw && did == self.self_device_raw {
                     continue;
                 }
+                if let Some(existing) = self.device_keys.get(&(agent_raw, did)) {
+                    if existing != &pk {
+                        return Err(CliError::local(
+                            ErrorCode::InvalidSignature,
+                            format!(
+                                "conflicting ML-DSA-87 signing key returned by /keys for agent {agent_id} device {}",
+                                dev.device_id
+                            ),
+                        ));
+                    }
+                    continue;
+                }
                 self.state.record_device_key(agent_raw, did, pk.clone());
                 self.device_keys.insert((agent_raw, did), pk);
             }
@@ -888,6 +903,18 @@ impl MlsSession {
                 && let Ok(pk) = b64_decode(&rev.signing_pubkey_b64)
             {
                 if agent_raw == self.self_agent_raw && did == self.self_device_raw {
+                    continue;
+                }
+                if let Some(existing) = self.device_keys.get(&(agent_raw, did)) {
+                    if existing != &pk {
+                        return Err(CliError::local(
+                            ErrorCode::InvalidSignature,
+                            format!(
+                                "conflicting ML-DSA-87 signing key returned by /keys for agent {agent_id} device {}",
+                                rev.device_id
+                            ),
+                        ));
+                    }
                     continue;
                 }
                 self.state.record_device_key(agent_raw, did, pk.clone());
@@ -914,16 +941,18 @@ impl MlsSession {
         if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
             return Ok(pk.clone());
         }
-        match self
-            .prefetch_agent_keys(client, ks, opts, passphrase, agent_raw)
-            .await
-        {
-            Ok(()) => {}
-            Err(err) if err.body.code == ErrorCode::RateLimited => {
-                // `/v1/agents/{id}/keys` bucket exhausted (e.g. >120-member channel); continue
-                // through the separate per-device lookup bucket instead of aborting immediately.
+        if !self.fetched_agents.contains(&agent_raw) {
+            match self
+                .prefetch_agent_keys(client, ks, opts, passphrase, agent_raw)
+                .await
+            {
+                Ok(()) => {}
+                Err(err) if err.body.code == ErrorCode::RateLimited => {
+                    // `/v1/agents/{id}/keys` bucket exhausted (e.g. >120-member channel); continue
+                    // through the separate per-device lookup bucket instead of aborting immediately.
+                }
+                Err(err) => return Err(err),
             }
-            Err(err) => return Err(err),
         }
         if let Some(pk) = self.device_keys.get(&(agent_raw, device_raw)) {
             return Ok(pk.clone());
@@ -948,6 +977,17 @@ impl MlsSession {
                 "malformed device signing_pubkey_b64",
             )
         })?;
+        if let Some(existing) = self.device_keys.get(&(agent_raw, device_raw)) {
+            if existing != &pk {
+                return Err(CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "conflicting ML-DSA-87 signing key returned by /devices for agent {agent_id} device {dev_id}"
+                    ),
+                ));
+            }
+            return Ok(existing.clone());
+        }
         self.state
             .record_device_key(agent_raw, device_raw, pk.clone());
         self.device_keys.insert((agent_raw, device_raw), pk.clone());
@@ -1843,68 +1883,53 @@ impl MlsSession {
                         &commit_bytes,
                     )
                     .await?;
-                // Prefetch device keys for newly added agents and any existing group leaves not yet
-                // in `self.device_keys` (note: `committer_device` was already resolved above and
-                // removed members are already in `group.members()`). Propagate transient lookup
-                // errors (429/503/timeout/5xx) BEFORE merging so a failed `/keys` fetch never
-                // masquerades as a bad commit and triggers a rejoin that skips unread epochs.
-                let mut missing_existing_leaves = false;
-                for m in group.members() {
-                    if let Ok(cred) =
-                        MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
-                        && !self
-                            .device_keys
-                            .contains_key(&(cred.agent_id, cred.device_id))
-                    {
-                        missing_existing_leaves = true;
-                        break;
-                    }
+                if let Some(peer) = dm_peer_agent_raw
+                    && add_ids.is_empty()
+                {
+                    add_ids.push(peer);
                 }
+                let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
+                // Inspect the commit on a non-mutating staging clone first so we fetch keys ONLY
+                // for `(agent_id, device_id)` leaves actually referenced by the commit's sender,
+                // update path, `Add`, or `Update` proposals (never stalling on bogus/oversized
+                // outer `add_agent_ids`, and falling back automatically to `/devices/{did}` on
+                // `/keys` 429 or devices revoked behind the 32-entry `/keys` cap). Propagate
+                // transient lookup errors (429/503/timeout/5xx) BEFORE merging so a failed key
+                // lookup never masquerades as a bad commit and triggers an epoch-skipping rejoin.
                 let mut fetched_any_agent = false;
-                if missing_existing_leaves || !add_ids.is_empty() {
-                    fetched_any_agent |= self
-                        .prefetch_channel_member_keys(
-                            client, ks, opts, passphrase, channel_id, None,
-                        )
-                        .await?;
-                }
-                let mut agents_to_fetch: HashSet<u64> = HashSet::new();
-                for &id in &add_ids {
-                    agents_to_fetch.insert(id);
-                }
-                if let Some(peer) = dm_peer_agent_raw {
-                    agents_to_fetch.insert(peer);
-                    if add_ids.is_empty() {
-                        add_ids.push(peer);
-                    }
-                }
-                for m in group.members() {
-                    if let Ok(cred) =
-                        MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
-                        && !self
-                            .device_keys
-                            .contains_key(&(cred.agent_id, cred.device_id))
-                    {
-                        agents_to_fetch.insert(cred.agent_id);
-                    }
-                }
-                for aid in agents_to_fetch {
-                    if self.fetched_agents.contains(&aid) {
-                        continue;
-                    }
-                    match self
-                        .prefetch_agent_keys(client, ks, opts, passphrase, aid)
-                        .await
-                    {
-                        Ok(()) => {
-                            fetched_any_agent = true;
-                        }
-                        Err(err) if err.body.code == ErrorCode::NotFound => {}
-                        Err(err) => {
-                            if fetched_any_agent {
-                                let _ = self.save(passphrase);
+                if let Ok(referenced_devices) = self.mls.inspect_commit_referenced_devices_at(
+                    &group,
+                    &commit_bytes,
+                    (accept_secs > 0).then_some(accept_secs),
+                ) {
+                    let missing_any = referenced_devices
+                        .iter()
+                        .any(|k| !self.device_keys.contains_key(k));
+                    if missing_any {
+                        fetched_any_agent |= self
+                            .prefetch_channel_member_keys(
+                                client, ks, opts, passphrase, channel_id, None,
+                            )
+                            .await?;
+                        for (aid, did) in referenced_devices {
+                            if self.device_keys.contains_key(&(aid, did)) {
+                                continue;
                             }
-                            return Err(err);
+                            match self
+                                .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
+                                .await
+                            {
+                                Ok(_) => {
+                                    fetched_any_agent = true;
+                                }
+                                Err(err) if err.server_http_status == Some(404) => {}
+                                Err(err) => {
+                                    if fetched_any_agent {
+                                        let _ = self.save(passphrase);
+                                    }
+                                    return Err(err);
+                                }
+                            }
                         }
                     }
                 }
@@ -1930,7 +1955,6 @@ impl MlsSession {
                     allowed_remove_agents: rem_ids,
                     allowed_remove_device,
                 };
-                let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
                 let keys_snapshot = self.device_keys.clone();
                 let merge_res = if accept_secs > 0 {
                     self.mls.merge_verified_commit_bytes_at(
@@ -2245,8 +2269,9 @@ impl MlsSession {
                     client, ks, opts, passphrase, channel_id, None, None, None,
                 )
                 .await
-                .map_err(|err| {
-                    CliError::local(err.body.code, format_external_commit_resync_failure(&err))
+                .map_err(|mut err| {
+                    err.body.message = format_external_commit_resync_failure(&err);
+                    err
                 })?
             }
             Err(err) if err.body.code == ErrorCode::NotFound && allow_bootstrap => {

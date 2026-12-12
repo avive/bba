@@ -165,7 +165,7 @@ impl MlsSession {
                         }
                     }
                     Err(err) if err.server_http_status == Some(404) => {
-                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
+                        cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
                     _ => {}
                 }
@@ -650,7 +650,7 @@ impl MlsSession {
                         }
                     }
                     Err(err) if err.server_http_status == Some(404) => {
-                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
+                        cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
                     Err(err) => {
                         if cache_updated {
@@ -894,6 +894,7 @@ impl MlsSession {
         let doc_names = self.state.cached_doc_names_for_channel(channel_id);
         let mut plan = Vec::new();
         let mut cache_updated = false;
+        let mut first_blocked_err: Option<CliError> = None;
         for doc_name in doc_names {
             let mut planned_pol = None;
             let mut live_pol_ver = 0u64;
@@ -997,33 +998,73 @@ impl MlsSession {
                         }
                     }
                     Err(err) if err.server_http_status == Some(404) => {
-                        cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
+                        cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
                     Err(_) => {}
                 }
             }
             if let Some((pol_ver, ref pol_plain)) = planned_pol {
                 let pol_src = living_doc_policy_post_decrypt_source(channel_id, &doc_name, pol_ver);
-                screen_cached_rewrap_post_decrypt(
+                if let Err(err) = screen_cached_rewrap_post_decrypt(
                     post_decrypt_cfg.as_ref(),
                     &pol_src,
                     pol_plain,
                     &format!("cached policy on `{doc_name}` pv{pol_ver}"),
                 )
-                .await?;
-                screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
-                    .await?;
+                .await
+                {
+                    eprintln!(
+                        "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                        err.body.message
+                    );
+                    if first_blocked_err.is_none() {
+                        first_blocked_err = Some(err);
+                    }
+                    planned_pol = None;
+                } else if let Err(err) =
+                    screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
+                        .await
+                {
+                    eprintln!(
+                        "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                        err.body.message
+                    );
+                    if first_blocked_err.is_none() {
+                        first_blocked_err = Some(err);
+                    }
+                    planned_pol = None;
+                }
             }
             if let Some((doc_ver, _, ref doc_plain)) = planned_doc {
                 let doc_src = living_doc_post_decrypt_source(channel_id, &doc_name, doc_ver);
-                screen_cached_rewrap_post_decrypt(
+                if let Err(err) = screen_cached_rewrap_post_decrypt(
                     post_decrypt_cfg.as_ref(),
                     &doc_src,
                     doc_plain,
                     &format!("cached doc `{doc_name}` v{doc_ver}"),
                 )
-                .await?;
-                screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await?;
+                .await
+                {
+                    eprintln!(
+                        "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                        err.body.message
+                    );
+                    if first_blocked_err.is_none() {
+                        first_blocked_err = Some(err);
+                    }
+                    planned_doc = None;
+                } else if let Err(err) =
+                    screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
+                {
+                    eprintln!(
+                        "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                        err.body.message
+                    );
+                    if first_blocked_err.is_none() {
+                        first_blocked_err = Some(err);
+                    }
+                    planned_doc = None;
+                }
             }
             if planned_pol.is_some() || planned_doc.is_some() {
                 plan.push(VerifiedDocRewrap {
@@ -1036,13 +1077,18 @@ impl MlsSession {
         if cache_updated {
             let _ = self.save(passphrase);
         }
-        if plan.is_empty() {
-            return Ok(Vec::new());
+        let rewrapped = if plan.is_empty() {
+            Vec::new()
+        } else {
+            self.apply_verified_living_doc_rewraps(
+                client, ks, opts, passphrase, channel_id, &group, &plan,
+            )
+            .await?
+        };
+        if let Some(err) = first_blocked_err {
+            return Err(err);
         }
-        self.apply_verified_living_doc_rewraps(
-            client, ks, opts, passphrase, channel_id, &group, &plan,
-        )
-        .await
+        Ok(rewrapped)
     }
 }
 

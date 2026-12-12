@@ -130,6 +130,10 @@ impl std::fmt::Debug for EphemeralRfqKey {
     }
 }
 
+/// Sentinel latch provenance recorded in `LocalKeystoreState::hooks_floor_source` when a
+/// trusted Layer 1 (`/etc/bba/hooks.toml`) or Layer 2 (OS passwd-home) owner floor was observed.
+pub const HOOKS_LATCH_TRUSTED_FLOOR: &str = "trusted_floor";
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
     /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security hosts may strip
@@ -163,9 +167,14 @@ pub struct LocalKeystoreState {
     rfq_ephemeral_keys: BTreeMap<String, EphemeralRfqKey>,
     /// Sealed latch recording that an ambient or owner-floor `hooks.toml` was active with this
     /// keystore so later runs fail closed (exit 2) if `HOME`/`XDG_CONFIG_HOME`/`BBA_HOOKS_CONFIG`
-    /// is changed to skip all hooks.
+    /// is changed to skip or substitute hooks.
     #[serde(default)]
     hooks_floor_observed: bool,
+    /// Provenance of the active hooks floor latch: [`HOOKS_LATCH_TRUSTED_FLOOR`] when latched by
+    /// a trusted Layer 1/2 owner floor, or the canonical path of the ambient `hooks.toml` file
+    /// that originally set the latch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hooks_floor_source: Option<String>,
 }
 
 impl Drop for LocalKeystoreState {
@@ -194,6 +203,7 @@ impl std::fmt::Debug for LocalKeystoreState {
             .field("trusted_origin", &self.trusted_origin)
             .field("rfq_ephemeral_key_count", &self.rfq_ephemeral_keys.len())
             .field("hooks_floor_observed", &self.hooks_floor_observed)
+            .field("hooks_floor_source", &self.hooks_floor_source)
             .finish()
     }
 }
@@ -242,25 +252,39 @@ impl LocalKeystoreState {
             trusted_origin: None,
             rfq_ephemeral_keys: BTreeMap::new(),
             hooks_floor_observed: false,
+            hooks_floor_source: None,
         }
     }
 
     /// Return `true` when an ambient or owner-floor `hooks.toml` was previously loaded with this
-    /// keystore so later runs fail closed if no hooks config loads at all.
+    /// keystore so later runs fail closed if the latched hooks config does not load.
     #[must_use]
     pub const fn hooks_floor_observed(&self) -> bool {
         self.hooks_floor_observed
     }
 
-    /// Seal the `hooks_floor_observed` latch on this keystore, returning `true` when it
-    /// transitioned from `false` to `true`.
-    pub fn mark_hooks_floor_observed(&mut self) -> bool {
-        if self.hooks_floor_observed {
-            false
-        } else {
+    /// Return the recorded latch provenance (`HOOKS_LATCH_TRUSTED_FLOOR` or canonical file path).
+    #[must_use]
+    pub fn hooks_floor_source(&self) -> Option<&str> {
+        self.hooks_floor_source.as_deref()
+    }
+
+    /// Seal or upgrade the `hooks_floor_observed` latch provenance on this keystore, returning
+    /// `true` when state changed. Never lets a different ambient file overwrite an existing latch;
+    /// only upgrades an ambient latch to [`HOOKS_LATCH_TRUSTED_FLOOR`].
+    pub fn mark_hooks_floor_observed_from(&mut self, source: &str) -> bool {
+        if !self.hooks_floor_observed {
             self.hooks_floor_observed = true;
-            true
+            self.hooks_floor_source = Some(source.to_string());
+            return true;
         }
+        if source == HOOKS_LATCH_TRUSTED_FLOOR
+            && self.hooks_floor_source.as_deref() != Some(HOOKS_LATCH_TRUSTED_FLOOR)
+        {
+            self.hooks_floor_source = Some(HOOKS_LATCH_TRUSTED_FLOOR.to_string());
+            return true;
+        }
+        false
     }
 
     /// Persist a newly generated ephemeral RFQ seed BEFORE submitting `POST /v1/rfqs`

@@ -486,6 +486,7 @@ pub(crate) async fn cmd_market_get(
     let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
     let client = BbaHttpClient::new(&opts.server_url);
 
+    let mut fallback_warning: Option<String> = None;
     let listing: MarketListingViewDto = if let Some(pass) = crate::optional_passphrase(opts)? {
         match std::fs::symlink_metadata(&opts.keystore_path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -494,9 +495,25 @@ pub(crate) async fn cmd_market_get(
             Ok(_) | Err(_) => {
                 let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
                 if ks.agent_id.is_some() && ks.device_id.is_some() {
-                    client
+                    match client
                         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-                        .await?
+                        .await
+                    {
+                        Ok(v) => v,
+                        Err(err)
+                            if matches!(
+                                err.body.code,
+                                ErrorCode::SessionExpired | ErrorCode::Unauthorized
+                            ) =>
+                        {
+                            fallback_warning = Some(format!(
+                                "Warning: device authentication for {} was rejected; falling back to anonymous public read (held listings require founding-seed authentication).",
+                                opts.server_url
+                            ));
+                            client.get_json(&path, None).await?
+                        }
+                        Err(err) => return Err(err),
+                    }
                 } else {
                     client.get_json(&path, None).await?
                 }
@@ -507,6 +524,9 @@ pub(crate) async fn cmd_market_get(
     };
 
     let framed = frame_listing_view(listing, opts.unsafe_raw)?;
+    if let Some(warning) = fallback_warning {
+        eprintln!("{warning}");
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&framed).unwrap_or_default()

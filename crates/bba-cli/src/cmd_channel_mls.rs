@@ -573,7 +573,11 @@ pub(crate) async fn cmd_channel_sync_mls(
                     joined_via_external_commit |= rep.joined_via_external_commit;
                     rejoined_channels.push(chn);
                 }
-                Err(err) if err.server_http_status == Some(404) => {
+                Err(err)
+                    if err.server_http_status == Some(404)
+                        || (err.server_http_status == Some(403)
+                            && is_permanent_channel_rejoin_denial(&err.body.message)) =>
+                {
                     session.state.pending_rejoin_channels.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
@@ -613,7 +617,45 @@ pub(crate) async fn cmd_channel_sync_mls(
         "{}",
         serde_json::to_string_pretty(&report).unwrap_or_default()
     );
+    if !report.failed_channels.is_empty() {
+        let worst = report
+            .failed_channels
+            .iter()
+            .max_by_key(|f| sync_failure_severity(f.code))
+            .unwrap_or(&report.failed_channels[0]);
+        return Err(CliError::local(
+            worst.code,
+            format!(
+                "{} channel(s) failed during `bba channel sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
+                report.failed_channels.len(),
+                worst.channel_id,
+                worst.message
+            ),
+        ));
+    }
     Ok(())
+}
+
+fn is_permanent_channel_rejoin_denial(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("not a member")
+        || lower.contains("removed")
+        || lower.contains("evict")
+        || lower.contains("banned")
+        || lower.contains("ban ")
+        || lower.contains("requires sysop")
+        || lower.contains("invite")
+}
+
+fn sync_failure_severity(code: ErrorCode) -> u8 {
+    match code {
+        ErrorCode::InvalidSignature => 5,
+        c if c.cli_exit_code() == 3 => 4,
+        c if c.cli_exit_code() == 4 => 3,
+        c if c.cli_exit_code() == 5 => 2,
+        c if c.cli_exit_code() == 2 => 1,
+        _ => 0,
+    }
 }
 
 pub(crate) async fn cmd_channel_add_member(

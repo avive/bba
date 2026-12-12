@@ -427,6 +427,16 @@ impl MlsSession {
                     "all claimed target devices are already members of this MLS group",
                 ));
             }
+            // Derive `add_agent_ids` strictly from the devices actually staged in this commit so
+            // partial claims or `409 Conflict` retries never list an agent gaining zero new leaves.
+            let mut commit_add_raws: Vec<u64> =
+                pending_targets.iter().map(|t| t.agent_raw).collect();
+            commit_add_raws.sort_unstable();
+            commit_add_raws.dedup();
+            let commit_add_strs: Vec<String> = commit_add_raws
+                .iter()
+                .map(|&id| format_typed_id(IdKind::Agent, id))
+                .collect();
             let expected_epoch = group.epoch().as_u64();
             let verified_rewraps = if dm_peer_mode {
                 Vec::new()
@@ -461,7 +471,7 @@ impl MlsSession {
                 channel_id.to_string(),
                 PendingCommitReplayPayload {
                     new_active_device_leaves: new_leaves,
-                    add_agent_ids: target_strs.clone(),
+                    add_agent_ids: commit_add_strs.clone(),
                     remove_agent_ids: Vec::new(),
                     remove_device_id: None,
                     remove_if_expired_only: false,
@@ -508,7 +518,7 @@ impl MlsSession {
                 suite: CipherSuiteId::MlDsa87,
                 channel_id: chn_raw,
                 expected_epoch,
-                add_agent_ids: &target_raws,
+                add_agent_ids: &commit_add_raws,
                 remove_agent_ids: &[],
                 remove_device_id: None,
                 commit_ciphertext: &staged.commit_bytes,
@@ -526,7 +536,7 @@ impl MlsSession {
                 signature_suite: CipherSuiteId::MlDsa87,
                 expected_epoch,
                 new_active_device_leaves: new_leaves,
-                add_agent_ids: target_strs.clone(),
+                add_agent_ids: commit_add_strs,
                 remove_agent_ids: Vec::new(),
                 remove_device_id: None,
                 remove_if_expired_only: false,

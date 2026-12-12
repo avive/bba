@@ -67,6 +67,7 @@ pub(crate) struct GlobalOpts {
     pub(crate) use_keychain: bool,
     pub(crate) non_interactive: bool,
     pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
+    pub(crate) cached_hooks_config: std::sync::OnceLock<Option<crate::hooks_config::HooksConfig>>,
     pub(crate) hooks_config: Option<PathBuf>,
     #[cfg(feature = "test-doubles")]
     pub(crate) floor_paths: FloorPaths,
@@ -184,6 +185,7 @@ pub async fn run_with_args_and_floor_paths(
         use_keychain: false,
         non_interactive: true,
         resolved_passphrase: std::sync::OnceLock::new(),
+        cached_hooks_config: std::sync::OnceLock::new(),
         hooks_config: None,
         floor_paths,
         json_output: false,
@@ -481,6 +483,7 @@ async fn run() -> Result<(), CliError> {
         use_keychain,
         non_interactive: false,
         resolved_passphrase: std::sync::OnceLock::new(),
+        cached_hooks_config: std::sync::OnceLock::new(),
         hooks_config: None,
         #[cfg(feature = "test-doubles")]
         floor_paths: FloorPaths::production(),
@@ -614,21 +617,21 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
     }
 }
 
-/// Resolve a keystore passphrase strictly without interactive TTY prompting (returning `None`
-/// when no cached, CLI, env, or non-interactive keychain credential is available). Used for
-/// best-effort sealed keystore `hooks_floor_observed` enforcement before network traffic.
-pub(crate) fn try_non_interactive_passphrase(opts: &GlobalOpts) -> Option<Zeroizing<String>> {
+/// Resolve a keystore passphrase strictly without interactive TTY prompting (including automatic
+/// OS keychain fallback when no explicit CLI or env passphrase was provided). Used for sealed
+/// keystore `hooks_floor_observed` latch enforcement before network traffic.
+pub(crate) fn try_non_interactive_passphrase_with(
+    opts: &GlobalOpts,
+    backend: &dyn crate::keychain::KeychainBackend,
+) -> Option<Zeroizing<String>> {
     if let Some(cached) = opts.resolved_passphrase.get() {
         return Some(cached.clone());
     }
-    if !opts.has_explicit_passphrase_or_keychain() {
-        return None;
-    }
     let mut input = opts.resolve_passphrase_input().ok()?;
     input.non_interactive = true;
-    resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
-        .ok()
-        .map(|(secret, _)| secret)
+    let (secret, _) = resolve_passphrase_with(&input, backend, &StdioTtyPrompt).ok()?;
+    let cached = opts.resolved_passphrase.get_or_init(|| secret);
+    Some(cached.clone())
 }
 
 #[derive(Clone, Copy)]
@@ -774,8 +777,8 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     }
     let mut state = LocalKeystoreState::generate(&clean_label)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
-    if hooks_runtime::ambient_hooks_floor_is_active(opts) {
-        let _ = state.mark_hooks_floor_observed();
+    if let Some(latch_src) = hooks_runtime::active_hooks_latch_source(opts) {
+        let _ = state.mark_hooks_floor_observed_from(&latch_src);
     }
     let root = state
         .root_identity()

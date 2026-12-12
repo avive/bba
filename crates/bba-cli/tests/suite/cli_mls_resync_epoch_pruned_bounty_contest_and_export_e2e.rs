@@ -151,8 +151,10 @@ struct MockSecState {
     agent_keys: HashMap<u64, AgentDeviceKeysDto>,
     keys_lookup_agents: Vec<u64>,
     keys_429_remaining: HashMap<u64, usize>,
+    per_device_429_remaining: HashMap<(u64, u64), usize>,
     per_device_key_hits: Vec<(u64, u64)>,
     member_keys_by_chn: HashMap<u64, Vec<ChannelMemberKeyEntryDto>>,
+    member_keys_403_chn: u64,
     expected_invite_token_by_chn: HashMap<u64, String>,
     member_keys_page_hits: Vec<(u64, Option<String>, Option<String>)>,
     group_infos: HashMap<u64, GroupInfoViewDto>,
@@ -315,6 +317,21 @@ fn handle_mock(
             let aid = parse_typed_id(IdKind::Agent, aid_str).unwrap_or(0);
             let did = parse_typed_id(IdKind::Device, did_str).unwrap_or(0);
             st.per_device_key_hits.push((aid, did));
+            if let Some(rem) = st.per_device_429_remaining.get_mut(&(aid, did))
+                && *rem > 0
+            {
+                *rem -= 1;
+                return json_resp(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Vec::new(),
+                    &json!({
+                        "code": "RATE_LIMITED",
+                        "message": "device key lookup rate limit reached",
+                        "retryable": true,
+                        "retry_after_ms": 50
+                    }),
+                );
+            }
             if let Some(keys) = st.agent_keys.get(&aid)
                 && let Some(dev) = keys
                     .active_devices
@@ -421,6 +438,13 @@ fn handle_mock(
                 && invite_hdr != Some(expected_tok.as_str())
             {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found");
+            }
+            if chn_raw == st.member_keys_403_chn {
+                return err_resp(
+                    StatusCode::FORBIDDEN,
+                    "FORBIDDEN",
+                    "banned caller requires SysOp re-invite",
+                );
             }
             let Some(all_keys) = st.member_keys_by_chn.get(&chn_raw).cloned() else {
                 // Simulate older server lacking `/mls/member-keys` for channels not configured.
@@ -1369,11 +1393,20 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     )?;
     let gi_rate2_sha = mls_group_info_bundle_digest_sha384(&gi_rate2, Some(&tree_rate2));
     let rate_commit_nonce = [0x7Cu8; 16];
+    // Include 130 extra non-added `add_agent_ids` (including `bogus_agent_id`) in the outer signed
+    // metadata while the MLS commit itself adds only Dave: catch-up MUST inspect referenced leaves
+    // and trigger ZERO `/keys` lookups for those 130 non-added agents!
+    let mut rate_add_raws = vec![dave_agent_id, bogus_agent_id];
+    rate_add_raws.extend(740_001u64..=740_129u64);
+    let rate_add_strs: Vec<String> = rate_add_raws
+        .iter()
+        .map(|&id| format_typed_id(IdKind::Agent, id))
+        .collect();
     let rate_commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
         suite: CipherSuiteId::MlDsa87,
         channel_id: rate_chn,
         expected_epoch: 1,
-        add_agent_ids: &[dave_agent_id],
+        add_agent_ids: &rate_add_raws,
         remove_agent_ids: &[],
         remove_device_id: None,
         commit_ciphertext: &add_dave.commit_bytes,
@@ -1395,7 +1428,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         author_signature_b64: b64_encode(&rate_commit_sig),
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         new_active_device_leaves: 3,
-        add_agent_ids: vec![dave_agent_str.clone()],
+        add_agent_ids: rate_add_strs,
         remove_agent_ids: Vec::new(),
         remove_device_id: None,
         signed_at_ms: Some(commit_ts),
@@ -1405,11 +1438,16 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         remove_if_expired_only: false,
     };
 
-    // Real encrypted `shadow.md` (v1, epoch 2) on `rate_chn` to prove recreated v1 evicts stale v21..=v30.
+    // Real encrypted `shadow.md` (v1, epoch 2) on `rate_chn` to prove recreated v1 evicts stale v21..=v30,
+    // plus an invalid-UTF-8 doc (`bad-utf8.md`) proving quarantined placeholders are NEVER cached.
     let shadow_key = bob_mls.derive_living_doc_key(&bob_rate_grp, rate_chn, "shadow.md")?;
     let shadow_aad = living_doc_aead_aad(rate_chn, "shadow.md", 1, 2);
     let (shadow_nonce, shadow_ct) =
         aes256_gcm_seal(&shadow_key, &shadow_aad, b"# Recreated Shadow Doc v1")?;
+    let bad_utf8_key = bob_mls.derive_living_doc_key(&bob_rate_grp, rate_chn, "bad-utf8.md")?;
+    let bad_utf8_aad = living_doc_aead_aad(rate_chn, "bad-utf8.md", 1, 2);
+    let (bad_utf8_nonce, bad_utf8_ct) =
+        aes256_gcm_seal(&bad_utf8_key, &bad_utf8_aad, &[0xFF, 0xFE, 0x00, 0x01])?;
 
     // Channel 4 (`large_chn`): Eve creates epoch 0 for External Commit join with `/keys` returning 429.
     let eve_large_grp = eve_mls.create_group_for_ds()?;
@@ -1584,8 +1622,11 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     min_retained_epoch_by_chn.insert(pruned_chn, 1);
 
     let mut keys_429_remaining = HashMap::new();
-    // First lookup for Dave returns 429 (proves sync does NOT rejoin on transient /keys 429).
+    // First lookup for Dave returns 429 on BOTH `/keys` and `/devices` (proves sync does NOT
+    // rejoin on transient 429); second run clears and merges cleanly.
     keys_429_remaining.insert(dave_agent_id, 1);
+    let mut per_device_429_remaining = HashMap::new();
+    per_device_429_remaining.insert((dave_agent_id, dave_device_id), 1);
     // Lookups on `/keys` for Eve return 429 (proves sync falls back to `/devices/{dev_id}`).
     keys_429_remaining.insert(eve_agent_id, 5);
 
@@ -1659,6 +1700,24 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         },
     );
 
+    docs.insert(
+        (rate_chn, "bad-utf8.md".to_string()),
+        LivingDocViewDto {
+            channel_id: rate_chn_str.clone(),
+            doc_name: "bad-utf8.md".into(),
+            version: 1,
+            policy_version: 0,
+            mls_epoch: 2,
+            nonce_b64: b64_encode(&bad_utf8_nonce),
+            ciphertext_b64: b64_encode(&bad_utf8_ct),
+            author_agent_id: bob_agent_str.clone(),
+            author_signature_b64: b64_encode(&[0u8; 16]),
+            is_rollback_to: None,
+            created_at_ms: 1_770_000_000_000,
+            policy: None,
+            access: None,
+        },
+    );
     let make_bounty = |id: u64, surface: BountySurface, poster: &str| BountyViewDto {
         bounty_id: format_typed_id(IdKind::Bounty, id),
         surface,
@@ -1813,8 +1872,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         agent_keys,
         keys_lookup_agents: Vec::new(),
         keys_429_remaining,
+        per_device_429_remaining,
         per_device_key_hits: Vec::new(),
         member_keys_by_chn,
+        member_keys_403_chn: large_chn,
         expected_invite_token_by_chn,
         member_keys_page_hits: Vec::new(),
         group_infos,
@@ -2065,6 +2126,51 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "guarded doc delete v1 after doc get on recreated shadow.md must succeed: {}",
         String::from_utf8_lossy(&out_shadow_del.stderr)
     );
+    let out_bad_utf8 = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "doc",
+            "get",
+            "--channel",
+            &rate_chn_str,
+            "--name",
+            "bad-utf8.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bad_utf8.status.code(),
+        Some(0),
+        "doc get on invalid-UTF-8 doc should quarantine cleanly: {}",
+        String::from_utf8_lossy(&out_bad_utf8.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_bad_utf8.stdout)
+            .contains("[quarantined: living doc failed pure-text validation]"),
+        "invalid-UTF-8 doc must render quarantine placeholder: {}",
+        String::from_utf8_lossy(&out_bad_utf8.stdout)
+    );
+    {
+        let (st_bad, _, _) = load_or_init_mls_state(
+            &mls_path,
+            pass_str.as_bytes(),
+            &alice_agent_str,
+            &alice_dev_str,
+            &server_url,
+            &alice_dev_signer,
+            1_770_000_000_000,
+        )?;
+        assert!(
+            st_bad
+                .get_doc_snapshot(&rate_chn_str, "bad-utf8.md", 1)
+                .is_none(),
+            "quarantined invalid-UTF-8 placeholder must NEVER be cached into mls-state.enc"
+        );
+    }
     let out_missing_get = run_bba(
         &dir,
         &server_url,
@@ -2139,8 +2245,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     .await?;
     assert_eq!(
         out_sync.status.code(),
-        Some(0),
-        "channel sync-mls failed: {}",
+        Some(3),
+        "channel-less sync-mls with a FORBIDDEN channel failure must still print the full report for synced channels and exit 3: {}",
         String::from_utf8_lossy(&out_sync.stderr)
     );
     let sync_stderr = String::from_utf8_lossy(&out_sync.stderr);
@@ -2711,9 +2817,14 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         st.doc_put_count, 0,
         "deleted/mismatched cached docs must never trigger PUT rewrap"
     );
+    assert!(
+        !st.keys_lookup_agents.iter().any(|&aid| (740_001..=740_129).contains(&aid)),
+        "non-added outer add_agent_ids must trigger zero /keys lookups: {:?}",
+        st.keys_lookup_agents
+    );
     assert_eq!(
         st.bogus_keys_lookups, 0,
-        "forged BBASDM02 message without server marking must trigger zero /keys lookups"
+        "forged BBASDM02 message and non-added outer add_agent_ids must trigger zero /keys lookups"
     );
     assert_eq!(
         st.verified_bounty_contests,

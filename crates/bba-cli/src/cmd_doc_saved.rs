@@ -445,8 +445,9 @@ pub(crate) async fn cmd_doc(
             {
                 Ok(v) => v,
                 Err(err) if err.server_http_status == Some(404) => {
+                    // Evict only doc head snapshots (preserving any policy-only doc cache entry).
                     if let Some(ref mut session) = resolved.session
-                        && session.state.evict_doc_cache(&channel, &name)
+                        && session.state.evict_doc_snapshots_only(&channel, &name)
                     {
                         let _ = session.save(pass);
                     }
@@ -472,9 +473,19 @@ pub(crate) async fn cmd_doc(
                     ),
                 )
             })?;
-            let raw_text = String::from_utf8_lossy(&plain).into_owned();
-            let text = sanitize_pure_text(&raw_text)
-                .unwrap_or_else(|_| "[quarantined: living doc failed pure-text validation]".into());
+            let (text, doc_pure_text_valid) = match std::str::from_utf8(&plain) {
+                Ok(utf8_text) => match sanitize_pure_text(utf8_text) {
+                    Ok(clean) => (clean, true),
+                    Err(_) => (
+                        "[quarantined: living doc failed pure-text validation]".into(),
+                        false,
+                    ),
+                },
+                Err(_) => (
+                    "[quarantined: living doc failed pure-text validation]".into(),
+                    false,
+                ),
+            };
             let pi_warnings = scan_local_prompt_injection(&text);
             let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
             let doc_src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(
@@ -582,7 +593,7 @@ pub(crate) async fn cmd_doc(
 
             if let Some(ref mut session) = resolved.session {
                 let ts_now = now_unix_ms();
-                if !doc_quarantined {
+                if !doc_quarantined && doc_pure_text_valid {
                     session.state.record_doc_snapshot(
                         &channel,
                         &name,

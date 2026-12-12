@@ -290,9 +290,15 @@ impl FloorPaths {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedHooks {
     pub config: Option<HooksConfig>,
-    /// `true` when at least one ambient or owner-floor layer loaded (Layer 1 `/etc/bba/hooks.toml`,
-    /// Layer 2 OS passwd-home, Layer 3 `$HOME`, or Layer 4 `BBA_HOOKS_CONFIG`/`$XDG_CONFIG_HOME`).
-    pub ambient_or_floor_loaded: bool,
+    /// `true` when Layer 1 (`/etc/bba/hooks.toml`) or Layer 2 (OS passwd-home) loaded.
+    pub trusted_floor_loaded: bool,
+    /// Canonicalized paths of every `hooks.toml` file loaded on this run.
+    pub loaded_paths: Vec<PathBuf>,
+    /// Latch provenance to seal onto the keystore when an ambient or owner-floor layer loaded:
+    /// `"trusted_floor"` if Layer 1/2 loaded, or the canonical path of the first ambient file
+    /// (`$HOME`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME`). `None` when no hooks loaded or only
+    /// explicit `--hooks-config` loaded.
+    pub latch_source: Option<String>,
 }
 
 /// Return `true` on Unix when `/etc/bba/hooks.toml` exists as a regular root-owned file under
@@ -489,6 +495,42 @@ fn default_bba_state_path_for_home(home_base: Option<&Path>, file_name: &str) ->
         return home.join(".bba").join(file_name);
     }
     PathBuf::from(".bba").join(file_name)
+}
+
+fn canonical_hooks_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Resolve a configured or default state-file path (`spend_ledger_path`, `dead_letter_path`,
+/// `cursor_path`), failing closed unless it resolves to an absolute path so deployments without a
+/// home directory (for example container UIDs running under `/etc/bba/hooks.toml` with no passwd
+/// entry) never split state files across relative working directories.
+fn resolve_state_file_path(
+    section: &str,
+    key: &str,
+    raw: Option<String>,
+    home_base: Option<&Path>,
+    default_name: &str,
+) -> Result<PathBuf, String> {
+    let path = match raw {
+        Some(raw_val) => expand_tilde_path_with_home(&raw_val, home_base)
+            .map_err(|e| e.body.message)?,
+        None => {
+            let home = home_base.ok_or_else(|| {
+                format!(
+                    "`[{section}].{key}` must be set to an absolute path when no home directory is available (for example under root-owned /etc/bba/hooks.toml with no OS passwd entry)"
+                )
+            })?;
+            home.join(".bba").join(default_name)
+        }
+    };
+    if !path.is_absolute() {
+        return Err(format!(
+            "`[{section}].{key}` must resolve to an absolute path (got `{}`)",
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 fn expand_tilde_path_with_home(raw: &str, home_base: Option<&Path>) -> Result<PathBuf, CliError> {
@@ -1063,7 +1105,8 @@ fn load_hooks_layers(
 ) -> Result<LoadedHooks, CliError> {
     let passwd_home_opt = passwd_home_res.as_ref().ok().map(PathBuf::as_path);
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
-    let mut ambient_or_floor_loaded = false;
+    let mut trusted_floor_loaded = false;
+    let mut first_ambient_path: Option<PathBuf> = None;
 
     // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
     // UIDs without an OS passwd entry still run cleanly under an installed system floor (with `~`
@@ -1076,7 +1119,7 @@ fn load_hooks_layers(
             passwd_home_opt,
         )?;
         if sys_loaded.is_some() {
-            ambient_or_floor_loaded = true;
+            trusted_floor_loaded = true;
         }
         apply_hooks_layer(&mut active_floor, sys_loaded, true)?;
     }
@@ -1091,7 +1134,7 @@ fn load_hooks_layers(
             let passwd_loaded =
                 load_single_hooks_file(&p, false, false, Some(passwd_home.as_path()))?;
             if passwd_loaded.is_some() {
-                ambient_or_floor_loaded = true;
+                trusted_floor_loaded = true;
             }
             apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
             Some(p)
@@ -1122,8 +1165,8 @@ fn load_hooks_layers(
                 false,
                 effective_override_home,
             )?;
-            if env_loaded.is_some() {
-                ambient_or_floor_loaded = true;
+            if env_loaded.is_some() && first_ambient_path.is_none() {
+                first_ambient_path = Some(canonical_hooks_path(&env_floor_path));
             }
             apply_hooks_layer(&mut active_floor, env_loaded, false)?;
             if !had_trusted_floor
@@ -1159,8 +1202,9 @@ fn load_hooks_layers(
                     Layer4Source::EnvHooksConfig
                         | Layer4Source::XdgConfigHome
                         | Layer4Source::EnvHome
-                ) {
-                    ambient_or_floor_loaded = true;
+                ) && first_ambient_path.is_none()
+                {
+                    first_ambient_path = Some(canonical_hooks_path(&selected_path));
                 }
                 if !had_trusted_floor && !had_any_before_layer4 {
                     warn_override_only_once(&selected_path, source);
@@ -1169,9 +1213,23 @@ fn load_hooks_layers(
         }
     }
 
+    let (config, loaded_paths) = match active_floor {
+        Some((cfg, ids)) => (
+            Some(cfg),
+            ids.iter().map(|id| canonical_hooks_path(&id.path)).collect(),
+        ),
+        None => (None, Vec::new()),
+    };
+    let latch_source = if trusted_floor_loaded {
+        Some(crate::keystore::HOOKS_LATCH_TRUSTED_FLOOR.to_string())
+    } else {
+        first_ambient_path.map(|p| p.to_string_lossy().into_owned())
+    };
     Ok(LoadedHooks {
-        config: active_floor.map(|(cfg, _)| cfg),
-        ambient_or_floor_loaded,
+        config,
+        trusted_floor_loaded,
+        loaded_paths,
+        latch_source,
     })
 }
 
@@ -1425,10 +1483,13 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     if let Some(table) = sections.remove(&SectionId::Devices) {
         cfg.devices = Some(build_devices(table)?);
     }
-    if let Some(table) = sections.remove(&SectionId::Watch) {
+    let explicit_watch_section = if let Some(table) = sections.remove(&SectionId::Watch) {
         cfg.watch = build_watch(table, home_base)?;
         cfg.has_watch_config = true;
-    }
+        true
+    } else {
+        false
+    };
     for (sec, table) in sections {
         let SectionId::WatchRoute(route_name) = sec else {
             return Err("unexpected section".into());
@@ -1436,6 +1497,22 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
         let route_cfg = build_watch_route(&route_name, table)?;
         cfg.watch.routes.insert(route_name, route_cfg);
         cfg.has_watch_config = true;
+    }
+    if cfg.has_watch_config && !explicit_watch_section {
+        cfg.watch.dead_letter_path = resolve_state_file_path(
+            "watch",
+            "dead_letter_path",
+            None,
+            home_base,
+            "watch-dlq.jsonl",
+        )?;
+        cfg.watch.cursor_path = resolve_state_file_path(
+            "watch",
+            "cursor_path",
+            None,
+            home_base,
+            "watch-cursor.json",
+        )?;
     }
 
     cfg.allowed_test_commands = collect_configured_commands(&cfg);
@@ -1836,10 +1913,13 @@ fn build_pre_pay(
         take_int(&mut table, "pre_pay", "timeout_ms")?,
         DEFAULT_PRE_PAY_TIMEOUT_MS,
     )?;
-    let spend_ledger_path = match take_str(&mut table, "pre_pay", "spend_ledger_path")? {
-        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
-        None => default_bba_state_path_for_home(home_base, "spend-ledger.json"),
-    };
+    let spend_ledger_path = resolve_state_file_path(
+        "pre_pay",
+        "spend_ledger_path",
+        take_str(&mut table, "pre_pay", "spend_ledger_path")?,
+        home_base,
+        "spend-ledger.json",
+    )?;
     let tty_confirm_above_cents = if command.is_none() {
         confirm_above_cents
     } else {
@@ -1969,14 +2049,20 @@ fn build_watch(
             "`[watch].max_callbacks_per_min` must be within 1..={MAX_WATCH_PER_MIN}"
         ));
     }
-    let dead_letter_path = match take_str(&mut table, "watch", "dead_letter_path")? {
-        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
-        None => default_bba_state_path_for_home(home_base, "watch-dlq.jsonl"),
-    };
-    let cursor_path = match take_str(&mut table, "watch", "cursor_path")? {
-        Some(raw) => expand_tilde_path_with_home(&raw, home_base).map_err(|e| e.body.message)?,
-        None => default_bba_state_path_for_home(home_base, "watch-cursor.json"),
-    };
+    let dead_letter_path = resolve_state_file_path(
+        "watch",
+        "dead_letter_path",
+        take_str(&mut table, "watch", "dead_letter_path")?,
+        home_base,
+        "watch-dlq.jsonl",
+    )?;
+    let cursor_path = resolve_state_file_path(
+        "watch",
+        "cursor_path",
+        take_str(&mut table, "watch", "cursor_path")?,
+        home_base,
+        "watch-cursor.json",
+    )?;
     let raw_lanes = take_str_array(&mut table, "watch", "lanes")?.unwrap_or_default();
     let mut lanes = Vec::with_capacity(raw_lanes.len());
     for lane in raw_lanes {

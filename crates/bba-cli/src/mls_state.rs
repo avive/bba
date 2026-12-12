@@ -1603,6 +1603,19 @@ impl LocalMlsStateV1 {
         removed
     }
 
+    /// Evict only cached living-doc head/rollback snapshots for `(channel_id, doc_name)` while
+    /// keeping any admin policy cache entry intact (for example when `GET /docs/{name}` returns
+    /// `404` on a policy-only doc that has no head yet), returning `true` if removed.
+    pub fn evict_doc_snapshots_only(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut removed = self.living_doc_snapshots.remove(&key).is_some();
+        if raw_key != key {
+            removed |= self.living_doc_snapshots.remove(&raw_key).is_some();
+        }
+        removed
+    }
+
     /// Evict only the cached admin policy snapshot for `(channel_id, doc_name)` (for example when
     /// `GET /docs/{name}/policy` returns `404 NotFound`), returning `true` if removed.
     pub fn evict_doc_policy_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
@@ -1696,6 +1709,9 @@ impl LocalMlsStateV1 {
     /// Return `true` when at least one cached Living Doc snapshot for `(channel_id, doc_name)`
     /// belongs to an epoch strictly earlier than `epoch`.
     #[must_use]
+    /// Return `true` when the newest cached rollback snapshot for `(channel_id, doc_name)` is at
+    /// an epoch strictly older than `epoch` (avoiding redundant live head fetches for docs whose
+    /// latest cached head is already at `epoch`).
     pub fn has_doc_snapshot_below_epoch(
         &self,
         channel_id: &str,
@@ -1707,7 +1723,11 @@ impl LocalMlsStateV1 {
         self.living_doc_snapshots
             .get(&key)
             .or_else(|| self.living_doc_snapshots.get(&raw_key))
-            .is_some_and(|list| list.iter().any(|s| s.mls_epoch < epoch))
+            .is_some_and(|list| {
+                list.iter()
+                    .max_by_key(|s| s.version)
+                    .is_some_and(|newest| newest.mls_epoch < epoch)
+            })
     }
 
     /// Return `(doc_name, doc_needs_digest, policy_needs_digest)` for every cached doc/policy on
@@ -2406,17 +2426,6 @@ pub fn rotate_mls_state_for_device_recovery(
             .unwrap_or("mls-state.enc"),
     );
     let backup_path = path.with_file_name(backup_name);
-    std::fs::rename(path, &backup_path).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!(
-                "rename previous device mls-state {} to {} failed: {e}",
-                path.display(),
-                backup_path.display()
-            ),
-        )
-    })?;
-
     let (mut fresh, _client) = LocalMlsStateV1::init_fresh(
         new_agent_id,
         new_device_id,
@@ -2425,15 +2434,50 @@ pub fn rotate_mls_state_for_device_recovery(
     )?;
     fresh.cached_device_keys = old_state.cached_device_keys.clone();
     fresh.pending_rejoin_channels = prior_channels.clone();
-    if let Err(save_err) = save_mls_state_locked(path, new_passphrase, &mut fresh, &lock) {
-        let chn_list: Vec<String> = prior_channels.into_iter().collect();
+
+    // Stage the fresh replacement state on disk FIRST so a write/encryption/disk-full failure
+    // leaves the previous `mls-state.enc` completely untouched and narrows any crash window to
+    // the two local atomic renames below.
+    let staged_new_name = format!(
+        ".{}.recover-new-{now_ms}-{rand_tag}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("mls-state.enc"),
+    );
+    let staged_new_path = path.with_file_name(staged_new_name);
+    if let Err(save_err) = save_mls_state_locked(&staged_new_path, new_passphrase, &mut fresh, &lock)
+    {
+        let _ = std::fs::remove_file(&staged_new_path);
         return Err(MlsStateError::new(
             save_err.code,
             format!(
-                "moved previous device mls-state to {}, but initializing fresh state at {} failed: {} (prior channels: {})",
+                "failed to stage fresh replacement mls-state before rotating {}: {}",
+                path.display(),
+                save_err.message
+            ),
+        ));
+    }
+
+    if let Err(e) = std::fs::rename(path, &backup_path) {
+        let _ = std::fs::remove_file(&staged_new_path);
+        return Err(MlsStateError::new(
+            ErrorCode::InternalError,
+            format!(
+                "rename previous device mls-state {} to {} failed: {e}",
+                path.display(),
+                backup_path.display()
+            ),
+        ));
+    }
+    if let Err(e) = std::fs::rename(&staged_new_path, path) {
+        let _ = std::fs::remove_file(&staged_new_path);
+        let chn_list: Vec<String> = prior_channels.into_iter().collect();
+        return Err(MlsStateError::new(
+            ErrorCode::InternalError,
+            format!(
+                "moved previous device mls-state to {}, but installing fresh state at {} failed: {e} (prior channels: {})",
                 backup_path.display(),
                 path.display(),
-                save_err.message,
                 if chn_list.is_empty() {
                     "none".to_string()
                 } else {

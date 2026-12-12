@@ -1432,6 +1432,89 @@ impl MlsAgentClient {
         }
     }
 
+    /// Non-mutating pre-verification probe of a TLS-serialized RFC 9420 commit (regular or
+    /// External Commit) against a disposable clone of `group`'s isolated provider storage,
+    /// returning the exact deduplicated `(agent_id, device_id)` pairs whose device signing public
+    /// keys are required to verify the commit's sender, update path, `Add`, and `Update` leaves.
+    ///
+    /// Never mutates live group or provider ratchet state, so a subsequent transient key-lookup
+    /// failure (`429`/`503`/timeout) leaves the group completely untouched for clean retry, and
+    /// oversized or bogus outer `add_agent_ids` entries that add no leaf trigger zero lookups.
+    pub fn inspect_commit_referenced_devices_at(
+        &self,
+        group: &MlsGroup,
+        commit_bytes: &[u8],
+        accept_secs: Option<u64>,
+    ) -> Result<Vec<(u64, u64)>, CryptoError> {
+        let prov = self.provider_for_group(group)?;
+        validate_private_message_outer_envelope_for_group(
+            group,
+            commit_bytes,
+            3,
+            MAX_MLS_COMMIT_WIRE_BYTES,
+        )?;
+        crate::mls_inspect::validate_commit_message_wire_bounds(commit_bytes, false)?;
+        let staging_prov = BbaMlsProvider::from_entries(prov.storage().export_entries()?)?;
+        let mut staging_group = MlsGroup::load(staging_prov.storage(), group.group_id())
+            .map_err(|e| CryptoError::Mls(format!("load staging group failed: {e:?}")))?
+            .ok_or_else(|| CryptoError::Mls("staging group missing from cloned provider".into()))?;
+        let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
+            .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
+        let proto = msg_in
+            .try_into_protocol_message()
+            .map_err(|e| CryptoError::Mls(format!("commit into protocol message failed: {e:?}")))?;
+        let lifetime_policy = match accept_secs {
+            Some(ts) => openmls::group::LeafNodeLifetimePolicy::VerifyAt(ts),
+            None => openmls::group::LeafNodeLifetimePolicy::Verify,
+        };
+        let processed = staging_group
+            .process_message_with_lifetime_policy(&staging_prov, proto, lifetime_policy)
+            .map_err(|e| CryptoError::Mls(format!("process commit failed: {e:?}")))?;
+        let sender = processed.sender().clone();
+        let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+            return Err(CryptoError::Mls(
+                "expected StagedCommitMessage while inspecting commit".into(),
+            ));
+        };
+        validate_allowed_commit_proposals(&sender, &staged)?;
+        let mut seen = HashSet::new();
+        let mut devices = Vec::new();
+        let mut record_cred = |cred_bytes: &[u8]| {
+            if let Ok(cred) = MlsDeviceBindingCredential::from_bytes(cred_bytes) {
+                let pair = (cred.agent_id, cred.device_id);
+                if seen.insert(pair) {
+                    devices.push(pair);
+                }
+            }
+        };
+        if let Sender::Member(leaf_idx) = &sender
+            && let Some(sender_leaf) = staging_group.public_group().leaf(*leaf_idx)
+        {
+            record_cred(sender_leaf.credential().serialized_content());
+        }
+        if let Some(leaf) = staged.update_path_leaf_node() {
+            record_cred(leaf.credential().serialized_content());
+        }
+        for add in staged.add_proposals() {
+            record_cred(
+                add.add_proposal()
+                    .key_package()
+                    .leaf_node()
+                    .credential()
+                    .serialized_content(),
+            );
+        }
+        for upd in staged.update_proposals() {
+            record_cred(
+                upd.update_proposal()
+                    .leaf_node()
+                    .credential()
+                    .serialized_content(),
+            );
+        }
+        Ok(devices)
+    }
+
     /// Process and merge a TLS-serialized RFC 9420 commit (regular or External Commit),
     /// verifying EVERY added or updated leaf's BBA [`MlsDeviceBindingCredential`] via
     /// `resolve_device_pk` BEFORE calling `merge_staged_commit`. When catching up from a BBA

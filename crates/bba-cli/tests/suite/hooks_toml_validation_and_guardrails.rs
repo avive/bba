@@ -2445,6 +2445,205 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     .expect_err("system floor using ~ when passwd lookup failed must exit 2");
     assert_eq!(err_tilde.exit_code(), 2);
 
+    // 1c. Under a Layer 1 system floor with no passwd row, omitting `spend_ledger_path` or
+    //     `dead_letter_path`/`cursor_path` (or supplying a relative path) MUST exit 2 rather than
+    //     resolving relative `.bba/...` files against the current working directory; explicit
+    //     absolute paths succeed cleanly.
+    let container_default_prepay = dir.join("container-default-prepay.toml");
+    write_mode(
+        &container_default_prepay,
+        b"[pre_pay]\nmax_monthly_usdc_cents = 5000\n",
+        0o600,
+    )?;
+    let err_no_ledger = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_default_prepay),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )
+    .expect_err("system floor [pre_pay] omitting spend_ledger_path without passwd home must fail");
+    assert_eq!(err_no_ledger.exit_code(), 2);
+    assert!(
+        err_no_ledger.body.message.contains("spend_ledger_path"),
+        "error must name spend_ledger_path: {}",
+        err_no_ledger.body.message
+    );
+
+    let container_rel_prepay = dir.join("container-rel-prepay.toml");
+    write_mode(
+        &container_rel_prepay,
+        b"[pre_pay]\nmax_monthly_usdc_cents = 5000\nspend_ledger_path = \".bba/spend.json\"\n",
+        0o600,
+    )?;
+    let err_rel_ledger = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_rel_prepay),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )
+    .expect_err("relative spend_ledger_path must exit 2");
+    assert_eq!(err_rel_ledger.exit_code(), 2);
+
+    let container_default_watch = dir.join("container-default-watch.toml");
+    write_mode(
+        &container_default_watch,
+        b"[watch]\ndebounce_ms = 500\n",
+        0o600,
+    )?;
+    let err_no_watch_paths = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_default_watch),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )
+    .expect_err("system floor [watch] omitting dead_letter_path without passwd home must fail");
+    assert_eq!(err_no_watch_paths.exit_code(), 2);
+    assert!(
+        err_no_watch_paths.body.message.contains("dead_letter_path"),
+        "error must name dead_letter_path: {}",
+        err_no_watch_paths.body.message
+    );
+
+    let container_abs_floor = dir.join("container-abs-floor.toml");
+    let abs_spend = dir.join("abs-spend.json");
+    let abs_dlq = dir.join("abs-dlq.jsonl");
+    let abs_cursor = dir.join("abs-cursor.json");
+    write_mode(
+        &container_abs_floor,
+        format!(
+            "[pre_pay]\nmax_monthly_usdc_cents = 5000\nspend_ledger_path = \"{}\"\n\n[watch]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n",
+            abs_spend.display(),
+            abs_dlq.display(),
+            abs_cursor.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let loaded_abs = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(container_abs_floor),
+            require_system_root_owned: false,
+            passwd_home: Some(Err("uid 12345 missing from /etc/passwd".into())),
+            env_home: Some(None),
+        },
+    )?
+    .expect("system floor with explicit absolute state paths must succeed");
+    assert_eq!(
+        loaded_abs.pre_pay.as_ref().map(|p| p.spend_ledger_path.as_path()),
+        Some(abs_spend.as_path())
+    );
+    assert_eq!(loaded_abs.watch.dead_letter_path, abs_dlq);
+    assert_eq!(loaded_abs.watch.cursor_path, abs_cursor);
+
+    // 1d. Automatic OS keychain fallback (with NO `BBA_PASSPHRASE*`, `--keychain`, or
+    //     `BBA_USE_KEYCHAIN`) MUST both seal and enforce the keystore hooks latch, and an
+    //     unrelated/empty hooks file MUST NOT satisfy a latch set by a different hooks file.
+    struct StaticKeychainBackend {
+        secret: String,
+    }
+    impl bba_cli::keychain::KeychainBackend for StaticKeychainBackend {
+        fn store(
+            &self,
+            _service: &str,
+            _account: &str,
+            _secret: &str,
+        ) -> Result<(), bba_cli::keychain::KeychainError> {
+            Ok(())
+        }
+        fn lookup(
+            &self,
+            _service: &str,
+            _account: &str,
+        ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+            Ok(zeroize::Zeroizing::new(self.secret.clone()))
+        }
+        fn delete(
+            &self,
+            _service: &str,
+            _account: &str,
+        ) -> Result<(), bba_cli::keychain::KeychainError> {
+            Ok(())
+        }
+    }
+    let kc_pass = "automatic-keychain-latch-passphrase";
+    let kc_backend = StaticKeychainBackend {
+        secret: kc_pass.to_string(),
+    };
+    let kc_ks_path = dir.join("kc-latched-ks.json");
+    let kc_ks = bba_cli::keystore::LocalKeystoreState::generate("kc-box")?;
+    bba_cli::keystore::save_keystore(&kc_ks_path, kc_pass.as_bytes(), &kc_ks)?;
+    let kc_ambient_home = dir.join("kc-ambient-home");
+    let kc_ambient_hooks = kc_ambient_home.join(".config").join("bba").join("hooks.toml");
+    fs::create_dir_all(kc_ambient_hooks.parent().expect("kc hooks parent"))?;
+    write_mode(
+        &kc_ambient_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let kc_floor_with_ambient = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+        env_home: Some(Some(kc_ambient_home.clone())),
+    };
+    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path.clone(),
+        None,
+        kc_floor_with_ambient,
+        &kc_backend,
+    )?
+    .expect("ambient hooks must load");
+    let kc_ks_latched = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
+    assert!(
+        kc_ks_latched.hooks_floor_observed(),
+        "automatic OS keychain fallback must seal hooks_floor_observed on the keystore"
+    );
+    let expected_canon = fs::canonicalize(&kc_ambient_hooks)?;
+    assert_eq!(
+        kc_ks_latched.hooks_floor_source(),
+        Some(expected_canon.to_string_lossy().as_ref())
+    );
+    // Stripping ambient HOME fails closed under automatic keychain fallback.
+    let err_kc_missing = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path.clone(),
+        None,
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(None),
+        },
+        &kc_backend,
+    )
+    .expect_err("stripping ambient hooks must fail closed under automatic keychain fallback");
+    assert_eq!(err_kc_missing.exit_code(), 2);
+    // Substituting an unrelated comment-only hooks file MUST NOT satisfy the latch!
+    let fake_empty_hooks = dir.join("fake-empty-hooks.toml");
+    write_mode(&fake_empty_hooks, b"# comment only\n", 0o600)?;
+    let err_kc_substitute = bba_cli::check_hooks_latch_with_keychain_for_test(
+        kc_ks_path,
+        Some(fake_empty_hooks),
+        FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
+            env_home: Some(None),
+        },
+        &kc_backend,
+    )
+    .expect_err("unrelated comment-only hooks file must NEVER satisfy a different latched hooks file");
+    assert_eq!(err_kc_substitute.exit_code(), 2);
+
     // 2. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
     //    no Layer 1 / Layer 2 floor file exists!
     let base_paths = FloorPaths {
@@ -2705,6 +2904,70 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
             probe_hits.load(Ordering::SeqCst),
             0,
             "latched floor refusal must make zero network requests"
+        );
+
+        // Substituting an unrelated comment-only hooks file via `BBA_HOOKS_CONFIG` or
+        // `--hooks-config` MUST ALSO fail closed (exit 2) with zero network traffic!
+        let decoy_empty_hooks = dir.join("decoy-comment-only.toml");
+        write_mode(&decoy_empty_hooks, b"# decoy empty config\n", 0o600)?;
+        let out_decoy_env = run_bba(
+            Path::new("/nonexistent"),
+            &probe_url,
+            &[
+                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
+                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
+                (
+                    "BBA_HOOKS_CONFIG",
+                    decoy_empty_hooks.to_string_lossy().as_ref(),
+                ),
+            ],
+            &[
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Decoy hooks bypass",
+                "--body",
+                "Must be blocked by keystore hooks floor latch provenance",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_decoy_env.status.code(),
+            Some(2),
+            "substituting unrelated BBA_HOOKS_CONFIG file must fail closed exit 2: {}",
+            String::from_utf8_lossy(&out_decoy_env.stderr)
+        );
+        let out_decoy_cli = run_bba(
+            Path::new("/nonexistent"),
+            &probe_url,
+            &[
+                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
+                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
+            ],
+            &[
+                "--hooks-config",
+                decoy_empty_hooks.to_string_lossy().as_ref(),
+                "post",
+                "--board",
+                "rust",
+                "--title",
+                "Decoy CLI flag bypass",
+                "--body",
+                "Must be blocked by keystore hooks floor latch provenance",
+            ],
+        )
+        .await?;
+        assert_eq!(
+            out_decoy_cli.status.code(),
+            Some(2),
+            "substituting unrelated --hooks-config file must fail closed exit 2: {}",
+            String::from_utf8_lossy(&out_decoy_cli.stderr)
+        );
+        assert_eq!(
+            probe_hits.load(Ordering::SeqCst),
+            0,
+            "decoy hooks file latch refusals must make zero network requests"
         );
 
         // Also verify Layer 4 `BBA_HOOKS_CONFIG`-only emits the one-time non-floor warning!
