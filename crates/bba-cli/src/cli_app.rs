@@ -2754,7 +2754,7 @@ async fn cmd_hook_test(
                 let raw = next_str(parser)?;
                 kind = Some(crate::hooks_runtime::HookKind::parse(&raw).ok_or_else(|| {
                     bad_input(format!(
-                        "invalid --kind `{raw}` (expected pre_send, pre_pay, post_decrypt, or watch)"
+                        "invalid --kind `{raw}` (expected pre_send, pre_pay, post_decrypt, watch, or heartbeat)"
                     ))
                 })?);
             }
@@ -2769,7 +2769,7 @@ async fn cmd_hook_test(
     }
     let program = program.ok_or_else(|| {
         bad_input(
-            "usage: bba hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch>] [--body <text>] [--silent]",
+            "usage: bba hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]",
         )
     })?;
     let hooks_cfg = load_hooks_config_for_opts(opts)?;
@@ -2784,13 +2784,11 @@ async fn cmd_hook_test(
             "hook-test only runs commands already configured in hooks.toml; add the exact command argv to hooks.toml first",
         ));
     };
-    let (resolved_kind, timeout_ms, is_heartbeat) =
-        cfg.resolve_test_command_spec(&requested_argv, kind)?;
+    let (resolved_kind, timeout_ms) = cfg.resolve_test_command_spec(&requested_argv, kind)?;
     let _ = crate::hooks_runtime::run_hook_test_invocation(
         &program,
         &args,
         resolved_kind,
-        is_heartbeat,
         timeout_ms,
         &body,
         silent,

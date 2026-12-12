@@ -6611,7 +6611,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             )),
             flag(
                 "--kind",
-                Some("<pre_send|pre_pay|post_decrypt|watch>"),
+                Some("<pre_send|pre_pay|post_decrypt|watch|heartbeat>"),
                 false,
                 Some("watch"),
                 "Hook kind to emulate and classify; defaults to the matching hooks.toml section.",

@@ -327,10 +327,10 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     assert!(state.living_doc_snapshots.len() <= MAX_LOCAL_DOC_DOCS);
     assert!(state.get_doc_snapshot(&chn, "doc-069", 1).is_some());
 
-    // 3. Total aggregate byte cap (`MAX_LOCAL_DOC_TOTAL_BYTES = 32 MiB`): inserting 36 x 1 MiB
-    //    snapshots trims oldest entries to stay strictly <= 32 MiB while preserving the newest.
+    // 3. Total aggregate byte cap (`MAX_LOCAL_DOC_TOTAL_BYTES = 14 MiB`): inserting 18 x 1 MiB
+    //    snapshots trims oldest entries to stay strictly <= 14 MiB while preserving the newest.
     let one_mib = "x".repeat(1024 * 1024);
-    for i in 0..36u64 {
+    for i in 0..18u64 {
         let digest = living_doc_envelope_sha384(&[i as u8; 12], b"big");
         state.record_doc_snapshot(
             &chn,
@@ -350,15 +350,15 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         .sum();
     assert!(
         total_bytes <= MAX_LOCAL_DOC_TOTAL_BYTES,
-        "doc cache exceeded 32 MiB bound: {total_bytes}"
+        "doc cache exceeded 14 MiB bound: {total_bytes}"
     );
-    assert!(state.get_doc_snapshot(&chn, "big-35", 1).is_some());
+    assert!(state.get_doc_snapshot(&chn, "big-17", 1).is_some());
 
     // 3b. Persistent `pending_doc_rewrap_keys` protects an older captured doc across subsequent
-    //     unpinned inserts until cleared, and `record_doc_snapshot_pinned` rolls back cleanly
-    //     (returning `false`) instead of leaving the cache over-cap when a single channel's
-    //     pinned docs alone exceed `MAX_LOCAL_DOC_TOTAL_BYTES`.
+    //     unpinned inserts until cleared, and `record_doc_snapshot_pinned` rejects single-channel
+    //     pinned overflow BEFORE mutating or evicting any other channel's cached docs.
     let chn_pin = format_typed_id(IdKind::Channel, 42_002);
+    let chn_other = format_typed_id(IdKind::Channel, 42_003);
     let protected_dig = living_doc_envelope_sha384(&[0xAAu8; 12], b"protected");
     state.record_doc_snapshot(
         &chn_pin,
@@ -390,13 +390,15 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     );
     state.clear_doc_pending_rewrap(&chn_pin, "awaiting-rewrap.md", false);
 
+    // Fill `chn_pin` up to 13 x 1 MiB pinned docs, place a 512 KiB doc in `chn_other`, then try
+    // pinning a 14th 2 MiB doc in `chn_pin` (13 + 2 = 15 MiB > 14 MiB): MUST return `false`
+    // WITHOUT evicting `chn_other`'s cached doc!
     let mut pinned = std::collections::BTreeSet::new();
-    let mut rolled_back = false;
-    for i in 0..34u64 {
+    for i in 0..13u64 {
         let doc_name = format!("pin-big-{i:02}");
         pinned.insert(doc_name.clone());
         let dig = living_doc_envelope_sha384(&[i as u8; 12], b"pin-big");
-        let fit = state.record_doc_snapshot_pinned(
+        assert!(state.record_doc_snapshot_pinned(
             &chn_pin,
             &doc_name,
             1,
@@ -405,15 +407,38 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             8_000 + i,
             Some(dig),
             &pinned,
-        );
-        if !fit {
-            rolled_back = true;
-            break;
-        }
+        ));
     }
+    let other_dig = living_doc_envelope_sha384(&[0xBBu8; 12], b"other-chn");
+    state.record_doc_snapshot(
+        &chn_other,
+        "bystander.md",
+        1,
+        1,
+        "y".repeat(512 * 1024),
+        8_500,
+        Some(other_dig),
+    );
+    state.mark_doc_pending_rewrap(&chn_other, "bystander.md", false);
+    pinned.insert("pin-overflow.md".to_string());
+    let overflow_dig = living_doc_envelope_sha384(&[0xCCu8; 12], b"overflow");
+    let fit = state.record_doc_snapshot_pinned(
+        &chn_pin,
+        "pin-overflow.md",
+        1,
+        1,
+        "z".repeat(2 * 1024 * 1024),
+        9_000,
+        Some(overflow_dig),
+        &pinned,
+    );
     assert!(
-        rolled_back,
-        "pinning > 32 MiB within one channel must fail cleanly via rollback"
+        !fit,
+        "pinning > 14 MiB within one channel must fail cleanly via non-destructive pre-check"
+    );
+    assert!(
+        state.get_doc_snapshot(&chn_other, "bystander.md", 1).is_some(),
+        "refused single-channel pinned overflow must NOT evict other channels' cached docs"
     );
     let total_bytes_after_pin: usize = state
         .living_doc_snapshots
@@ -423,8 +448,141 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         .sum();
     assert!(
         total_bytes_after_pin <= MAX_LOCAL_DOC_TOTAL_BYTES,
-        "rolled-back pinned insert must never leave doc cache over 32 MiB: {total_bytes_after_pin}"
+        "refused pinned insert must never leave doc cache over 14 MiB: {total_bytes_after_pin}"
     );
+
+    // 3c. Simultaneous saturation across ALL byte-capped caches (14 MiB docs + 21 MiB irreplaceable
+    //     pending undecrypted across 3 channels + 4 MiB cached messages + 4 MiB topic receive
+    //     snapshots + 500 cached device keys + unfiltered watermarks) MUST save strictly <= 64 MiB
+    //     and reload cleanly preserving every irreplaceable pending message!
+    {
+        let sat_dir = TestDir::new("mls-state-all-caps-saturated");
+        let sat_path = sat_dir.path().join("mls-state.enc");
+        let sat_lock = acquire_mls_state_lock(&sat_path).expect("sat lock");
+        let (mut sat_state, _, _) = load_or_init_mls_state(
+            &sat_path,
+            b"strong-pass",
+            &agent,
+            &dev,
+            "https://bbs.example",
+            &signer,
+            100_000,
+        )
+        .expect("init sat state");
+        // 14 MiB docs
+        for i in 0..14u64 {
+            let dig = living_doc_envelope_sha384(&[i as u8; 12], b"sat-doc");
+            sat_state.record_doc_snapshot(
+                &chn,
+                &format!("sat-doc-{i:02}"),
+                1,
+                1,
+                one_mib.clone(),
+                100_000 + i,
+                Some(dig),
+            );
+        }
+        // 21 MiB irreplaceable burn-on-read pending undecrypted across 3 channels (3 x 7 MiB)
+        let big_ct_b64 = "A".repeat(250 * 1024);
+        let mut expected_irreplaceable = 0usize;
+        for c_idx in 0..3u64 {
+            let chn_sat = format_typed_id(IdKind::Channel, 43_000 + c_idx);
+            sat_state.record_unfiltered_read_watermark(&chn_sat, 2, 70_000 + c_idx * 100 + 27);
+            for m_idx in 0..27u64 {
+                let dto = EncryptedChannelMessageViewDto {
+                    msg_id: format_typed_id(IdKind::Event, 70_000 + c_idx * 100 + m_idx),
+                    mls_epoch: 2,
+                    sender_agent_id: agent.clone(),
+                    silent: false,
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    ciphertext_b64: big_ct_b64.clone(),
+                    author_signature_b64: "c2ln".into(),
+                    created_at_ms: 100_000 + m_idx,
+                    expires_at_ms: 90_000,
+                    expires_in_ms: Some(3_600_000),
+                    delete_after_read_ms: Some(0),
+                    protocol_version: Some(2),
+                    signed_at_ms: Some(100_000),
+                    client_nonce_b64: Some("AAAAAAAAAAAAAAAAAAAAAA==".into()),
+                    topic: None,
+                    signing_domain: None,
+                    scheduled_id: None,
+                    deliver_at_ms: None,
+                };
+                sat_state.record_pending_undecrypted_message(&chn_sat, &dto, 100_000);
+                expected_irreplaceable += 1;
+            }
+        }
+        // 4 MiB cached messages
+        for i in 0..16u64 {
+            sat_state.record_cached_message(
+                CachedMlsMessage {
+                    channel_id: chn.clone(),
+                    event_id: format_typed_id(IdKind::Event, 80_000 + i),
+                    sender_agent_id: agent.clone(),
+                    sender_device_id: Some(dev.clone()),
+                    mls_epoch: 1,
+                    created_at_ms: 100_000 + i,
+                    expires_at_ms: None,
+                    raw_payload_bytes: vec![0x5Au8; 256 * 1024],
+                },
+                100_000 + i,
+            );
+        }
+        // 4 MiB topic receive snapshots
+        for i in 0..4u64 {
+            sat_state.put_topic_receive_state(
+                &chn,
+                &format!("sat-topic-{i}"),
+                1,
+                PersistedMlsGroupState {
+                    group_id: vec![2u8; 16],
+                    entries: vec![(vec![0u8; 8], vec![0xCDu8; 900 * 1024])],
+                },
+                100_000 + i,
+            );
+        }
+        // 500 cached ML-DSA-87 device public keys (~1.3 MiB)
+        for i in 0..500u64 {
+            sat_state.record_device_key(90_000 + i, 91_000 + i, vec![0x77u8; 2592]);
+        }
+        save_mls_state_locked(&sat_path, b"strong-pass", &mut sat_state, &sat_lock)
+            .expect("fully saturated state across all caps must save <= 64 MiB");
+        let file_len = std::fs::metadata(&sat_path).expect("metadata").len();
+        assert!(
+            file_len <= bba_cli::mls_state::MAX_MLS_STATE_FILE_BYTES,
+            "saturated mls-state.enc exceeded 64 MiB ceiling: {file_len}"
+        );
+        let (reloaded_sat, _, existed_sat) = load_or_init_mls_state(
+            &sat_path,
+            b"strong-pass",
+            &agent,
+            &dev,
+            "https://bbs.example",
+            &signer,
+            101_000,
+        )
+        .expect("reload saturated state");
+        assert!(existed_sat);
+        let kept_irreplaceable: usize = (0..3u64)
+            .map(|c_idx| {
+                let chn_sat = format_typed_id(IdKind::Channel, 43_000 + c_idx);
+                assert_eq!(
+                    reloaded_sat
+                        .unfiltered_read_watermark(&chn_sat)
+                        .map(|w| (w.max_epoch, w.max_event_id)),
+                    Some((2, 70_000 + c_idx * 100 + 27))
+                );
+                reloaded_sat
+                    .pending_undecrypted_for_channel(&chn_sat, 101_000)
+                    .len()
+            })
+            .sum();
+        assert_eq!(
+            kept_irreplaceable, expected_irreplaceable,
+            "all irreplaceable burn-on-read pending rows must survive full-cap saturation save"
+        );
+    }
 
     // 4. Cached decrypted application message expiry & count bounds (`<= 512`).
     for i in 0..(MAX_CACHED_MLS_MESSAGES as u64 + 25) {

@@ -2492,7 +2492,7 @@ impl MlsSession {
     where
         F: FnMut(&mut Self, &mut MlsGroup),
     {
-        let mut fallback_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
+        let mut fallback_breaker = crate::mls_doc_rewrap::HookPassBreaker::unbounded();
         let active_breaker: &mut crate::mls_doc_rewrap::HookPassBreaker = match breaker {
             Some(b) => b,
             None => &mut fallback_breaker,

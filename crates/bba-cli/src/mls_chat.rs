@@ -598,7 +598,28 @@ pub(crate) async fn run_mls_read(
     let local_pending_pre = session
         .state
         .pending_undecrypted_for_channel(channel_id, now_pre);
-    let has_local_pending_for_channel = !local_pending_pre.is_empty();
+    let unfiltered_wm_pre = session.state.unfiltered_read_watermark(channel_id);
+    let local_epoch_pre = session
+        .load_channel_group(channel_id)?
+        .map(|g| g.epoch().as_u64())
+        .unwrap_or(0);
+    let has_drainable_local_pending = match unfiltered_wm_pre {
+        Some(wm) => {
+            let max_ep = wm.max_epoch.max(local_epoch_pre);
+            local_pending_pre.iter().any(|m| {
+                let is_sched = m.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
+                    && m.scheduled_id.is_some()
+                    && m.deliver_at_ms.is_some();
+                m.mls_epoch <= max_ep
+                    && (is_sched
+                        || m.mls_epoch < wm.max_epoch
+                        || parse_typed_id(IdKind::Event, &m.msg_id)
+                            .ok()
+                            .is_some_and(|raw| raw <= wm.max_event_id))
+            })
+        }
+        None => false,
+    };
     let drain_local_pending_only = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
     if drain_local_pending_only {
         if topic_filtered_pre {
@@ -609,7 +630,7 @@ pub(crate) async fn run_mls_read(
                 ),
             ));
         }
-        if !has_local_pending_for_channel {
+        if !has_drainable_local_pending {
             let holding = session.state.channels_with_irreplaceable_pending(now_pre);
             let hint_chns = if holding.is_empty() {
                 "other channels/DMs".to_string()
@@ -711,18 +732,48 @@ pub(crate) async fn run_mls_read(
     let server_page_empty = !drain_local_pending_only && wire_msgs.is_empty();
     let server_page_max_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
     let server_page_last_msg_id = wire_msgs.last().map(|m| m.msg_id.clone());
+    let server_page_last_raw = server_page_last_msg_id
+        .as_deref()
+        .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
 
     // Stepwise epoch drain: decrypt unread messages belonging to our CURRENT local epoch BEFORE
     // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
     // epoch keys retained on disk, while continuing members never lose unread current-epoch mail!).
     let now = now_unix_ms();
+    let mut state_mutated = false;
 
-    // Merge any locally retained transiently undecrypted encrypted wire DTOs for this channel so
-    // a retry immediately recovers burned (`delete_after_read_ms = 0`) messages after a transient
-    // sender-key or `/mls/commits` failure.
+    if !topic_filtered_pre
+        && !drain_local_pending_only
+        && !server_page_empty
+        && let Some(last_raw) = server_page_last_raw
+        && session.state.record_unfiltered_read_watermark(
+            channel_id,
+            server_page_max_epoch.unwrap_or(0),
+            last_raw,
+        )
+    {
+        state_mutated = true;
+    }
+    let unfiltered_wm = session.state.unfiltered_read_watermark(channel_id);
+    let local_epoch_for_merge = session
+        .load_channel_group(channel_id)?
+        .map(|g| g.epoch().as_u64())
+        .unwrap_or(0);
+
+    // Merge locally retained transiently undecrypted encrypted wire DTOs for this channel so a
+    // retry recovers burned (`delete_after_read_ms = 0`) messages after a transient sender-key or
+    // `/mls/commits` failure.
+    //
+    // CRITICAL ratchet safety invariant: on a non-empty paginated read (`server_page_last_raw` is
+    // `Some`) or in local drain-only mode (bounded by `unfiltered_wm`), NEVER merge retained rows
+    // whose `event_id` lies past the raw scan cursor (or whose epoch exceeds the unfiltered
+    // watermark in drain-only mode). Otherwise decrypting a later retained topic message on the
+    // shared receive ratchet advances OpenMLS's 5-generation `sender_ratchet` window and
+    // permanently destroys unseen earlier messages in the same epoch!
     let retained_pending = session
         .state
         .pending_undecrypted_for_channel(channel_id, now);
+    let mut skipped_beyond_cursor_pending = false;
     if !retained_pending.is_empty() {
         let mut merged_any = false;
         for pending_dto in retained_pending {
@@ -730,6 +781,43 @@ pub(crate) async fn run_mls_read(
                 && pending_dto.topic.as_deref() != Some(topic_filter.as_str())
             {
                 continue;
+            }
+            let pending_raw = parse_typed_id(IdKind::Event, &pending_dto.msg_id).ok();
+            let is_scheduled_dm = pending_dto.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
+                && pending_dto.scheduled_id.is_some()
+                && pending_dto.deliver_at_ms.is_some();
+            if drain_local_pending_only {
+                let eligible = unfiltered_wm.is_some_and(|wm| {
+                    let max_ep = wm.max_epoch.max(local_epoch_for_merge);
+                    pending_dto.mls_epoch <= max_ep
+                        && (is_scheduled_dm
+                            || pending_dto.mls_epoch < wm.max_epoch
+                            || pending_raw.is_some_and(|raw| raw <= wm.max_event_id))
+                });
+                if !eligible {
+                    skipped_beyond_cursor_pending = true;
+                    continue;
+                }
+            } else if let Some(last_raw) = server_page_last_raw {
+                // Always merge retained rows belonging to an epoch strictly below the page's max
+                // epoch (about to be retired under `max_past_epochs(0)`) and scheduled DMs at or
+                // below the active/page epoch (which use MLS-Exporter static keys, never advancing
+                // the OpenMLS sender ratchet, and can arrive with a later `deliver_at_ms` event ID).
+                let retiring_earlier_epoch = !topic_filtered_pre
+                    && server_page_max_epoch.is_some_and(|max_ep| pending_dto.mls_epoch < max_ep);
+                let same_or_older_scheduled = !topic_filtered_pre
+                    && is_scheduled_dm
+                    && pending_dto.mls_epoch
+                        <= server_page_max_epoch
+                            .unwrap_or(local_epoch_for_merge)
+                            .max(local_epoch_for_merge);
+                if !retiring_earlier_epoch
+                    && !same_or_older_scheduled
+                    && pending_raw.is_none_or(|raw| raw > last_raw)
+                {
+                    skipped_beyond_cursor_pending = true;
+                    continue;
+                }
             }
             if !wire_msgs.iter().any(|w| w.msg_id == pending_dto.msg_id) {
                 wire_msgs.push(pending_dto);
@@ -742,7 +830,6 @@ pub(crate) async fn run_mls_read(
     }
 
     let mut decrypted_by_idx: Vec<Option<(Vec<u8>, Option<String>)>> = vec![None; wire_msgs.len()];
-    let mut state_mutated = false;
 
     for (idx, msg) in wire_msgs.iter().enumerate() {
         if let Some(cached) = session.state.cached_messages.get(&msg.msg_id) {
@@ -1184,25 +1271,30 @@ pub(crate) async fn run_mls_read(
         (a, b) => a.or(b),
     };
     let retained_future_max_epoch: Option<u64> = if drain_local_pending_only && !topic_filtered {
-        // In unfiltered local-drain-only mode, `--topic` reads could never have exhausted the
-        // unfiltered reserve, so reaching capacity on `channel_id` means earlier unfiltered reads
-        // already crossed into future epochs. Once no retained undecrypted rows remain at
-        // `<= local_epoch_before_sync`, advance up to the highest retained epoch so buffered
-        // burn-on-read messages unlock immediately instead of expiring after 15 minutes.
+        // In unfiltered local-drain-only mode, cap epoch advancement strictly by the persisted
+        // unfiltered `GET /messages` watermark (`unfiltered_wm.max_epoch`) — NEVER by higher
+        // epochs observed solely via `--topic` reads — so an epoch whose unfiltered server pages
+        // have not finished is never retired prematurely.
         let has_current_or_older_undecrypted = wire_msgs.iter().enumerate().any(|(idx, m)| {
             decrypted_by_idx[idx].is_none() && m.mls_epoch <= local_epoch_before_sync
         });
         if has_current_or_older_undecrypted {
             None
         } else {
-            wire_msgs
-                .iter()
-                .enumerate()
-                .filter(|(idx, m)| {
-                    decrypted_by_idx[*idx].is_none() && m.mls_epoch > local_epoch_before_sync
+            unfiltered_wm
+                .filter(|wm| wm.max_epoch > local_epoch_before_sync)
+                .and_then(|wm| {
+                    wire_msgs
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, m)| {
+                            decrypted_by_idx[*idx].is_none()
+                                && m.mls_epoch > local_epoch_before_sync
+                                && m.mls_epoch <= wm.max_epoch
+                        })
+                        .map(|(_, m)| m.mls_epoch)
+                        .max()
                 })
-                .map(|(_, m)| m.mls_epoch)
-                .max()
         }
     } else {
         None
@@ -1261,6 +1353,38 @@ pub(crate) async fn run_mls_read(
         .map(|g| g.epoch().as_u64())
         .unwrap_or(local_epoch_before_sync);
 
+    if server_page_empty && !topic_filtered && sync_error.is_none() {
+        let max_merged_raw = wire_msgs
+            .iter()
+            .filter_map(|m| parse_typed_id(IdKind::Event, &m.msg_id).ok())
+            .max()
+            .unwrap_or(0);
+        if (group_epoch_after > 0 || max_merged_raw > 0)
+            && session.state.record_unfiltered_read_watermark(
+                channel_id,
+                group_epoch_after,
+                max_merged_raw,
+            )
+        {
+            state_mutated = true;
+        }
+    }
+
+    let effective_next_since: Option<String> = if server_page_last_msg_id.is_some() {
+        server_page_last_msg_id.clone()
+    } else if drain_local_pending_only {
+        wire_msgs
+            .last()
+            .map(|m| m.msg_id.clone())
+            .or_else(|| {
+                unfiltered_wm
+                    .filter(|wm| wm.max_event_id > 0)
+                    .map(|wm| format_typed_id(IdKind::Event, wm.max_event_id))
+            })
+    } else {
+        None
+    };
+
     if deferred_by_scheduled_dm {
         let resolved_dm = match scheduled_dm_id_hint {
             Some(dm) => Some(dm),
@@ -1277,23 +1401,23 @@ pub(crate) async fn run_mls_read(
         );
     }
 
-    // When an unfiltered non-empty page did NOT advance unboundedly to tip (either stayed at
-    // `<= local_epoch_before_sync` or capped at `max_wire_epoch` below tip), probe `/mls/commits`
-    // read-only (limit=1) to tell the caller if newer commits are waiting and provide the exact
-    // `--since <next_since>` cursor to page until no `next_since` is returned (important after a
-    // member removal or External Commit when nobody has posted at E+1 yet, or when a page crosses
-    // from epoch 1 to 2 while epoch 3+ commits are still waiting).
+    // When an unfiltered non-empty page (or local drain-only pass) did NOT advance unboundedly to
+    // tip (either stayed at `<= local_epoch_before_sync` or capped at `max_wire_epoch` below tip),
+    // probe `/mls/commits` read-only (limit=1) to tell the caller if newer commits are waiting and
+    // provide the exact `--since <next_since>` cursor to page until no `next_since` is returned
+    // (important after a member removal or External Commit when nobody has posted at E+1 yet, or
+    // when a page crosses from epoch 1 to 2 while epoch 3+ commits are still waiting).
     let mut pagination_epoch_advance_deferred = false;
+    let (read_cmd, target_arg) = match target {
+        MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
+        MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
+    };
     if !deferred_by_scheduled_dm
         && !matches!(base_sync_epoch_cap, Some(None))
         && !topic_filtered
         && !server_page_empty
         && sync_error.is_none()
     {
-        let (read_cmd, target_arg) = match target {
-            MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
-            MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
-        };
         match session
             .probe_channel_commits_for_join(&client, &mut ks, opts, pass, channel_id)
             .await
@@ -1303,7 +1427,7 @@ pub(crate) async fn run_mls_read(
                 | crate::mls_sync::JoinCommitProbeOutcome::NeedsExternalResync(_),
             ) => {
                 pagination_epoch_advance_deferred = true;
-                if let Some(ref last_id) = server_page_last_msg_id {
+                if let Some(ref last_id) = effective_next_since {
                     eprintln!(
                         "bba mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `bba channel sync-mls {channel_id} --skip-unread`)"
                     );
@@ -1311,7 +1435,7 @@ pub(crate) async fn run_mls_read(
             }
             Ok(crate::mls_sync::JoinCommitProbeOutcome::UpToDate { .. }) => {}
             Err(probe_err) => {
-                if let Some(ref last_id) = server_page_last_msg_id {
+                if let Some(ref last_id) = effective_next_since {
                     eprintln!(
                         "bba mls: warning: could not check for newer MLS commits past local epoch {group_epoch_after} on {channel_id} ({}: {}); continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned",
                         probe_err.body.code.wire_name(),
@@ -1320,6 +1444,16 @@ pub(crate) async fn run_mls_read(
                 }
             }
         }
+    }
+    if skipped_beyond_cursor_pending
+        && !topic_filtered
+        && sync_error.is_none()
+        && !pagination_epoch_advance_deferred
+        && let Some(ref last_id) = effective_next_since
+    {
+        eprintln!(
+            "bba mls: locally retained pending messages remain past {last_id} on {channel_id}; continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned"
+        );
     }
 
     session
@@ -1768,10 +1902,13 @@ pub(crate) async fn run_mls_read(
         {
             map.insert("save_error".into(), json!(err.body));
         }
-        if let Some(ref next_since) = server_page_last_msg_id
+        if let Some(ref next_since) = effective_next_since
             && let Some(map) = out.as_object_mut()
         {
             map.insert("next_since".into(), json!(next_since));
+        }
+        if drain_local_pending_only && let Some(map) = out.as_object_mut() {
+            map.insert("drained_local_only".into(), json!(true));
         }
         if (pagination_epoch_advance_deferred
             || topic_epoch_advance_deferred
@@ -1809,7 +1946,7 @@ pub(crate) async fn run_mls_read(
     } else if output_items.is_empty() {
         if sync_error.is_none() && first_key_lookup_error.is_none() && save_error.is_none() {
             if !server_page_empty
-                && let Some(ref last_id) = server_page_last_msg_id
+                && let Some(ref last_id) = effective_next_since
             {
                 println!("(no visible messages on this page; continue with `--since {last_id}`)");
             } else {

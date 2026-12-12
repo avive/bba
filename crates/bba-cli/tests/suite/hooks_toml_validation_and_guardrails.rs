@@ -803,12 +803,23 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         .as_bytes(),
         0o700,
     )?;
+    let hb_stdin_dump = dir.join("hb-stdin.json");
     let hb_stop_script = dir.join("hb-stop.sh");
-    write_mode(&hb_stop_script, b"#!/bin/sh\ncat >/dev/null\nexit 10\n", 0o700)?;
+    write_mode(
+        &hb_stop_script,
+        format!("#!/bin/sh\ncat > '{}'\nexit 10\n", hb_stdin_dump.display()).as_bytes(),
+        0o700,
+    )?;
     let pd_allow_only_script = dir.join("pd-allow-only.sh");
     write_mode(
         &pd_allow_only_script,
         b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\nexit 0\n",
+        0o700,
+    )?;
+    let pd_conflict_script = dir.join("pd-qfalse-afalse.sh");
+    write_mode(
+        &pd_conflict_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"quarantine\":false,\"allow\":false}'\nexit 0\n",
         0o700,
     )?;
     let dual_cfg = dir.join("hooks-dual.toml");
@@ -824,6 +835,12 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             hb_stop_script.display(),
         )
         .as_bytes(),
+        0o600,
+    )?;
+    let pd_conflict_cfg = dir.join("hooks-pd-conflict.toml");
+    write_mode(
+        &pd_conflict_cfg,
+        format!("[post_decrypt]\ncommand = [\"{}\"]\n", pd_conflict_script.display()).as_bytes(),
         0o600,
     )?;
     let dual_cfg_s = dual_cfg.to_string_lossy().to_string();
@@ -935,7 +952,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     );
     assert!(!dual_stdin_dump.exists(), "silent hook-test must not spawn hook");
 
-    // Heartbeat exit 10 emits `"verdict": "stop"` + exit 0!
+    // Heartbeat exit 10 emits `"kind": "heartbeat"`, `"verdict": "stop"`, exit 0, and sends
+    // the exact runtime heartbeat payload (`hook: on_availability_heartbeat`, `listing_id`, `test: true`)!
     let ht_hb = run_bba(
         &dir,
         &probe_url,
@@ -957,9 +975,88 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         String::from_utf8_lossy(&ht_hb.stderr)
     );
     let ht_hb_json: serde_json::Value = serde_json::from_slice(&ht_hb.stdout)?;
-    assert_eq!(ht_hb_json["kind"].as_str(), Some("watch"));
+    assert_eq!(ht_hb_json["kind"].as_str(), Some("heartbeat"));
     assert_eq!(ht_hb_json["verdict"].as_str(), Some("stop"));
     assert_eq!(ht_hb_json["exit_code"].as_i64(), Some(10));
+    let hb_in: serde_json::Value = serde_json::from_str(&fs::read_to_string(&hb_stdin_dump)?)?;
+    assert_eq!(hb_in["test"].as_bool(), Some(true));
+    assert_eq!(hb_in["hook"].as_str(), Some("on_availability_heartbeat"));
+    assert_eq!(hb_in["listing_id"].as_str(), Some("mkt_0000000000001"));
+
+    // An argv shared between `[watch.routes.*]` and `[on_availability_heartbeat]` MUST fail closed
+    // exit `2` without `--kind`, return `stop` with `--kind heartbeat`, and fail exit `4` (`deny`)
+    // with `--kind watch` (since exit `10` is a route failure, not a stop signal!).
+    let shared_wh_cfg = dir.join("hooks-shared-watch-hb.toml");
+    write_mode(
+        &shared_wh_cfg,
+        format!(
+            "[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n\n[on_availability_heartbeat]\ncommand = [\"{}\"]\ninterval_secs = 300\n",
+            hb_stop_script.display(),
+            hb_stop_script.display(),
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let shared_wh_s = shared_wh_cfg.to_string_lossy().to_string();
+    let ht_wh_ambig = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            &shared_wh_s,
+            "--program",
+            hb_stop_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_wh_ambig.status.code(),
+        Some(2),
+        "argv shared by watch route and heartbeat must fail closed exit 2 without --kind"
+    );
+    let ht_wh_as_watch = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "watch",
+            "--hooks-config",
+            &shared_wh_s,
+            "--program",
+            hb_stop_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_wh_as_watch.status.code(),
+        Some(4),
+        "watch route exiting 10 must fail with exit 4 (not heartbeat stop)"
+    );
+    let ht_wh_as_hb = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "heartbeat",
+            "--hooks-config",
+            &shared_wh_s,
+            "--program",
+            hb_stop_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_wh_as_hb.status.code(), Some(0));
+    let ht_wh_hb_json: serde_json::Value = serde_json::from_slice(&ht_wh_as_hb.stdout)?;
+    assert_eq!(ht_wh_hb_json["verdict"].as_str(), Some("stop"));
 
     // `--kind pre_send` runs outbound DLP before spawning AND sanitizes `--body` + sets `"test": true`.
     let ht_dlp = run_bba(
@@ -1011,7 +1108,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     assert_eq!(ps_in["test"].as_bool(), Some(true));
     assert_eq!(ps_in["fields"]["body"].as_str(), Some("cleantext"));
 
-    // `[post_decrypt]` returning `{"allow": true}` without boolean `quarantine` fails closed (exit 4).
+    // `[post_decrypt]` returning `{"allow": true}` without boolean `quarantine` fails closed (exit 4),
+    // and `{"quarantine": false, "allow": false}` quarantines cleanly (exit 4, verdict `quarantine`).
     let ht_pd_missing_q = run_bba(
         &dir,
         &probe_url,
@@ -1030,6 +1128,25 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     let ht_pd_mq_json: serde_json::Value = serde_json::from_slice(&ht_pd_missing_q.stdout)?;
     assert_eq!(ht_pd_mq_json["kind"].as_str(), Some("post_decrypt"));
     assert_eq!(ht_pd_mq_json["verdict"].as_str(), Some("fail_closed"));
+
+    let ht_pd_conflict = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            pd_conflict_cfg.to_string_lossy().as_ref(),
+            "--program",
+            pd_conflict_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_pd_conflict.status.code(), Some(4));
+    let ht_pd_cf_json: serde_json::Value = serde_json::from_slice(&ht_pd_conflict.stdout)?;
+    assert_eq!(ht_pd_cf_json["kind"].as_str(), Some("post_decrypt"));
+    assert_eq!(ht_pd_cf_json["verdict"].as_str(), Some("quarantine"));
 
     // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
     let grandchild_pid_file = dir.join("grandchild.pid");

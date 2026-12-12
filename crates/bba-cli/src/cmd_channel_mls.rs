@@ -464,6 +464,9 @@ pub(crate) async fn cmd_channel_join(
                 (g, "welcome")
             }
             Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
+                session
+                    .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
+                    .await?;
                 eprintln!(
                     "bba mls: {channel_id} requires External Commit resync ({reason}); rejoining at latest epoch"
                 );
@@ -494,9 +497,13 @@ pub(crate) async fn cmd_channel_join(
                     && !is_client_upgrade_required_error(&err) =>
             {
                 // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
-                // channel; rejoin cleanly at the latest epoch via External Commit. Never mask an
-                // explicit `client_upgrade_required=` gate with an External Commit resync! (Outer
-                // signature failures or unsupported signing_domain also remain fail-closed.)
+                // channel; capture any live docs at the outgoing epoch first, then rejoin cleanly
+                // at the latest epoch via External Commit. Never mask an explicit
+                // `client_upgrade_required=` gate with an External Commit resync! (Outer signature
+                // failures or unsupported signing_domain also remain fail-closed.)
+                session
+                    .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
+                    .await?;
                 let g = session
                     .join_via_external_commit(
                         &client,

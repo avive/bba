@@ -122,6 +122,7 @@ pub enum HookKind {
     PrePay,
     PostDecrypt,
     Watch,
+    Heartbeat,
 }
 
 impl HookKind {
@@ -132,6 +133,7 @@ impl HookKind {
             Self::PrePay => "pre_pay",
             Self::PostDecrypt => "post_decrypt",
             Self::Watch => "watch",
+            Self::Heartbeat => "heartbeat",
         }
     }
 
@@ -142,6 +144,7 @@ impl HookKind {
             "pre_pay" => Some(Self::PrePay),
             "post_decrypt" => Some(Self::PostDecrypt),
             "watch" => Some(Self::Watch),
+            "heartbeat" => Some(Self::Heartbeat),
             _ => None,
         }
     }
@@ -216,7 +219,7 @@ pub fn classify_hook_output(
             };
         }
     };
-    if kind == HookKind::Watch {
+    if matches!(kind, HookKind::Watch | HookKind::Heartbeat) {
         return match out.exit_code {
             Some(0) => HookVerdict::Allow,
             None => HookVerdict::FailClosed {
@@ -246,9 +249,10 @@ pub fn classify_hook_output(
             let reason = format!("exit_code=Some({code})");
             return match kind {
                 HookKind::PostDecrypt => HookVerdict::Quarantine { reason },
-                HookKind::PreSend | HookKind::PrePay | HookKind::Watch => {
-                    HookVerdict::Deny { reason }
-                }
+                HookKind::PreSend
+                | HookKind::PrePay
+                | HookKind::Watch
+                | HookKind::Heartbeat => HookVerdict::Deny { reason },
             };
         }
     }
@@ -340,22 +344,17 @@ pub fn classify_hook_output(
                 HookVerdict::Allow
             }
         }
-        HookKind::Watch => HookVerdict::Allow,
+        HookKind::Watch | HookKind::Heartbeat => HookVerdict::Allow,
     }
 }
 
 /// Run an allowlisted `bba hook-test` invocation using the real payload shape for `kind` (marked
 /// with `"test": true` so owner approval UIs can distinguish dry runs from real mutations), the
 /// configured `timeout_ms`, local Stage-0/DLP preprocessing, and [`classify_hook_output`].
-#[allow(
-    clippy::too_many_arguments,
-    reason = "runs allowlisted dry-run hook test with explicit kind, heartbeat flag, timeout, body, and silent mode"
-)]
 pub async fn run_hook_test_invocation(
     program: &str,
     args: &[String],
     kind: HookKind,
-    is_heartbeat: bool,
     timeout_ms: u64,
     body: &str,
     silent: bool,
@@ -439,6 +438,11 @@ pub async fn run_hook_test_invocation(
                 "prompt_injection_warnings": pi_warnings,
                 "fenced_body": fenced_body,
             }),
+            HookKind::Heartbeat => json!({
+                "test": true,
+                "hook": "on_availability_heartbeat",
+                "listing_id": "mkt_0000000000001",
+            }),
         };
         let timeout = Duration::from_millis(timeout_ms);
         (
@@ -455,7 +459,7 @@ pub async fn run_hook_test_invocation(
         ),
         Err(_) => (None, String::new(), false, false),
     };
-    if kind == HookKind::Watch && is_heartbeat && exit_code == Some(10) {
+    if kind == HookKind::Heartbeat && exit_code == Some(10) {
         let obj = json!({
             "kind": kind.as_str(),
             "timeout_ms": timeout_ms,

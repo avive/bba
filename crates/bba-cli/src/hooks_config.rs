@@ -238,23 +238,19 @@ impl HooksConfig {
             .any(|configured| configured.as_slice() == argv)
     }
 
-    /// Resolve the hook kind, configured `timeout_ms`, and whether the argv targets
-    /// `[on_availability_heartbeat]` for an allowlisted `bba hook-test` invocation.
+    /// Resolve the hook kind and configured `timeout_ms` for an allowlisted `bba hook-test`
+    /// invocation.
     ///
     /// When `requested_kind` is `None`, inspects guardrail sections (`pre_send`, `pre_pay`,
-    /// `post_decrypt`) before `watch` and fails closed with exit `2` if `argv` is configured in
-    /// more than one section so `hook-test` never silently applies a permissive `watch` verdict to
-    /// an owner guardrail command.
+    /// `post_decrypt`) before `watch` and `heartbeat` and fails closed with exit `2` if `argv` is
+    /// configured in more than one section so `hook-test` never silently applies the wrong payload
+    /// or verdict semantics to a shared command.
     pub fn resolve_test_command_spec(
         &self,
         argv: &[String],
         requested_kind: Option<crate::hooks_runtime::HookKind>,
-    ) -> Result<(crate::hooks_runtime::HookKind, u64, bool), CliError> {
+    ) -> Result<(crate::hooks_runtime::HookKind, u64), CliError> {
         use crate::hooks_runtime::HookKind;
-        let is_heartbeat = self
-            .on_availability_heartbeat
-            .as_ref()
-            .is_some_and(|hb| hb.command.as_deref() == Some(argv));
         let find_timeout = |k: HookKind| -> Option<u64> {
             match k {
                 HookKind::PreSend => self
@@ -274,21 +270,13 @@ impl HooksConfig {
                         .find(|h| h.command.as_slice() == argv)
                         .map(|h| h.timeout_ms)
                 }),
-                HookKind::Watch => self
-                    .watch
-                    .routes
-                    .values()
-                    .find_map(|r| match &r.target {
-                        WatchRouteTarget::Command(cmd) if cmd.as_slice() == argv => {
-                            Some(r.timeout_ms)
-                        }
-                        _ => None,
-                    })
-                    .or_else(|| {
-                        self.on_availability_heartbeat.as_ref().and_then(|hb| {
-                            (hb.command.as_deref() == Some(argv)).then_some(hb.timeout_ms)
-                        })
-                    }),
+                HookKind::Watch => self.watch.routes.values().find_map(|r| match &r.target {
+                    WatchRouteTarget::Command(cmd) if cmd.as_slice() == argv => Some(r.timeout_ms),
+                    _ => None,
+                }),
+                HookKind::Heartbeat => self.on_availability_heartbeat.as_ref().and_then(|hb| {
+                    (hb.command.as_deref() == Some(argv)).then_some(hb.timeout_ms)
+                }),
             }
         };
         let default_timeout = |kind: HookKind| match kind {
@@ -296,6 +284,7 @@ impl HooksConfig {
             HookKind::PrePay => DEFAULT_PRE_PAY_TIMEOUT_MS,
             HookKind::PostDecrypt => DEFAULT_POST_DECRYPT_TIMEOUT_MS,
             HookKind::Watch => DEFAULT_WATCH_ROUTE_TIMEOUT_MS,
+            HookKind::Heartbeat => DEFAULT_HEARTBEAT_TIMEOUT_MS,
         };
         if let Some(kind) = requested_kind {
             let timeout_ms = find_timeout(kind)
@@ -303,8 +292,9 @@ impl HooksConfig {
                 .or_else(|| find_timeout(HookKind::PrePay))
                 .or_else(|| find_timeout(HookKind::PostDecrypt))
                 .or_else(|| find_timeout(HookKind::Watch))
+                .or_else(|| find_timeout(HookKind::Heartbeat))
                 .unwrap_or_else(|| default_timeout(kind));
-            return Ok((kind, timeout_ms, kind == HookKind::Watch && is_heartbeat));
+            return Ok((kind, timeout_ms));
         }
         let mut matched: Vec<(HookKind, u64)> = Vec::new();
         for kind in [
@@ -312,6 +302,7 @@ impl HooksConfig {
             HookKind::PrePay,
             HookKind::PostDecrypt,
             HookKind::Watch,
+            HookKind::Heartbeat,
         ] {
             if let Some(timeout_ms) = find_timeout(kind) {
                 matched.push((kind, timeout_ms));
@@ -320,14 +311,14 @@ impl HooksConfig {
         if matched.len() > 1 {
             let sections: Vec<&'static str> = matched.iter().map(|(k, _)| k.as_str()).collect();
             return Err(bad_input(format!(
-                "hook-test command matches multiple hooks.toml sections ({}); pass `--kind <pre_send|pre_pay|post_decrypt|watch>` explicitly",
+                "hook-test command matches multiple hooks.toml sections ({}); pass `--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>` explicitly",
                 sections.join(", ")
             )));
         }
         if let Some((kind, timeout_ms)) = matched.into_iter().next() {
-            return Ok((kind, timeout_ms, kind == HookKind::Watch && is_heartbeat));
+            return Ok((kind, timeout_ms));
         }
-        Ok((HookKind::Watch, DEFAULT_WATCH_ROUTE_TIMEOUT_MS, false))
+        Ok((HookKind::Watch, DEFAULT_WATCH_ROUTE_TIMEOUT_MS))
     }
 
     /// Return `true` when the active owner floor explicitly grants `action` under `[devices].allow`.

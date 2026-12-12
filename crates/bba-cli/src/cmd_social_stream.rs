@@ -469,6 +469,15 @@ async fn cmd_stream_join(
                 (g, "welcome")
             }
             Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
+                session
+                    .capture_docs_before_external_commit(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &view.channel_id,
+                    )
+                    .await?;
                 eprintln!(
                     "bba mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
                     target, view.channel_id
@@ -493,6 +502,15 @@ async fn cmd_stream_join(
                     && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
                     && !is_client_upgrade_required_error(&err) =>
             {
+                session
+                    .capture_docs_before_external_commit(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &view.channel_id,
+                    )
+                    .await?;
                 let g = session
                     .join_via_external_commit(
                         &client,
