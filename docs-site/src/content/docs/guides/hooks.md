@@ -198,7 +198,7 @@ timeout_ms = 10000                         # default 10000
 - it would take this month's total above `max_monthly_usdc_cents`, counting UTC calendar months;
 - it is above `confirm_above_cents`, no `command` is set, and you don't type `yes` at the prompt. Without a terminal, or with `--non-interactive`, `bba` can't ask, so it refuses. The `--yes-confirm-pay` flag is gone;
 - `command` is set and refuses it, in the same way as `[pre_send]`. It gets `{"hook": "pre_pay", "command", "target", "amount_cents", "asset", "pay_to", "monthly_spent_cents"}`;
-- a limit or a `command` is set but `bba` can't verify the amount.
+- a limit or a `command` is set but `bba` can't verify the amount (`bounty settle` falls back to `--amount-cents`; see below).
 
 **The amount** comes from the amount the payer signed in the payment proof, not from the proof's unsigned fields. A proof whose amounts or recipients disagree, or an `--amount-cents` that differs from it, is refused. If the proof has no amount `bba` can read, `bounty settle` uses `--amount-cents`, while `channel pay`, `dm settle`, `dm refund`, `channel join` and `social stream join` refuse the payment whenever a limit is set.
 
