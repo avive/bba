@@ -617,12 +617,13 @@ pub(crate) async fn run_mls_read(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    // Capture untouched server-page epoch evidence BEFORE merging locally retained pending items
-    // so a future-epoch item retained from an earlier filtered read can NEVER trick an unfiltered
-    // paginated read (e.g. `--limit 1` returning only epoch E) into advancing past epoch E while
-    // unread epoch E messages remain on subsequent server pages.
+    // Capture untouched server-page epoch evidence and pagination cursor BEFORE merging locally
+    // retained pending items so a future-epoch item retained from an earlier filtered read can
+    // NEVER trick an unfiltered paginated read (e.g. `--limit 1` returning only epoch E) into
+    // advancing past epoch E while unread epoch E messages remain on subsequent server pages.
     let server_page_empty = wire_msgs.is_empty();
     let server_page_max_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
+    let server_page_last_msg_id = wire_msgs.last().map(|m| m.msg_id.clone());
 
     // Stepwise epoch drain: decrypt unread messages belonging to our CURRENT local epoch BEFORE
     // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
@@ -912,7 +913,7 @@ pub(crate) async fn run_mls_read(
                     let dev_signer = ks.device_signer().map_err(keystore_err)?;
                     let live_snap = session
                         .mls
-                        .export_snapshot()
+                        .export_single_group_snapshot(&gid)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     let had_persisted_topic = session
                         .state
@@ -1097,6 +1098,35 @@ pub(crate) async fn run_mls_read(
         .load_channel_group(channel_id)?
         .map(|g| g.epoch().as_u64())
         .unwrap_or(local_epoch_before_sync);
+
+    // When an unfiltered non-empty page stayed at `<= local_epoch_before_sync` (so epoch advance
+    // was deferred in case more same-epoch messages wait on later pages), probe `/mls/commits`
+    // read-only (limit=1) to tell the caller if newer commits are waiting and provide the exact
+    // `--since <next_since>` cursor to page until empty and advance to tip (important after a
+    // member removal or External Commit when nobody has posted at E+1 yet).
+    let mut pagination_epoch_advance_deferred = false;
+    if base_sync_epoch_cap.is_none()
+        && !topic_filtered
+        && !server_page_empty
+        && sync_error.is_none()
+        && let Ok(
+            crate::mls_sync::JoinCommitProbeOutcome::DeferredForUnread { .. }
+            | crate::mls_sync::JoinCommitProbeOutcome::NeedsExternalResync(_),
+        ) = session
+            .probe_channel_commits_for_join(&client, &mut ks, opts, pass, channel_id)
+            .await
+    {
+        pagination_epoch_advance_deferred = true;
+        if let Some(ref last_id) = server_page_last_msg_id {
+            let (read_cmd, target_arg) = match target {
+                MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
+                MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
+            };
+            eprintln!(
+                "bba mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until empty (or `bba channel sync-mls {channel_id} --skip-unread`)"
+            );
+        }
+    }
 
     session
         .state
@@ -1514,6 +1544,18 @@ pub(crate) async fn run_mls_read(
             && let Some(map) = out.as_object_mut()
         {
             map.insert("save_error".into(), json!(err.body));
+        }
+        if let Some(ref next_since) = server_page_last_msg_id
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("next_since".into(), json!(next_since));
+        }
+        if (pagination_epoch_advance_deferred
+            || topic_epoch_advance_deferred
+            || deferred_by_key_lookup)
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("epoch_advance_deferred".into(), json!(true));
         }
         if topic_epoch_advance_deferred && let Some(map) = out.as_object_mut() {
             map.insert(

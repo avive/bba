@@ -715,7 +715,7 @@ async fn cmd_stream_evict_pending(
             false,
         )
         .await?;
-    let (dto, _rewrapped) = session
+    let (dto, _rewrapped, _rewrap_err) = session
         .commit_remove_agents(
             &client,
             &mut ks,

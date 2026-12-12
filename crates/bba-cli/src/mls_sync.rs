@@ -15,13 +15,12 @@ use crate::mls_state::{
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, KeyPackageSignItem, MlsAgentClient,
-    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, PersistedMlsClientSnapshot,
-    WelcomeJoinOutcome, WelcomeSignItem, canonical_mls_commit_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_group_info_v2_bytes, canonical_mls_key_packages_v2_bytes,
-    canonical_mls_welcome_ack_v2_bytes, inspect_mls_group_info_with_tree,
-    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, random_bytes, sha384,
-    verify_ml_dsa_87,
+    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeJoinOutcome,
+    WelcomeSignItem, canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
+    inspect_mls_group_info_with_tree, mls_group_info_bundle_digest_sha384,
+    mls_welcomes_digest_sha384, random_bytes, sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
@@ -1913,7 +1912,7 @@ impl MlsSession {
         }
         let local_ep = group.epoch().as_u64();
         let path = format!(
-            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=100",
+            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
             percent_encode(channel_id)
         );
         let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
@@ -2046,22 +2045,10 @@ impl MlsSession {
             .cloned()
             .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing channel group_id"))?;
         let dev_signer = ks.device_signer().map_err(keystore_err)?;
-        let live_snap = self
+        let single_group_snap = self
             .mls
-            .export_snapshot()
+            .export_single_group_snapshot(&gid)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let single_group_snap = PersistedMlsClientSnapshot {
-            sig_keys_bytes: live_snap.sig_keys_bytes.clone(),
-            credential_identity_bytes: live_snap.credential_identity_bytes.clone(),
-            default_storage_entries: live_snap.default_storage_entries.clone(),
-            groups: live_snap
-                .groups
-                .iter()
-                .filter(|g| g.group_id == gid)
-                .cloned()
-                .collect(),
-            welcome_receipts: Vec::new(),
-        };
         let staging_mls = MlsAgentClient::from_bound_snapshot(
             self.self_agent_raw,
             self.self_device_raw,
@@ -2131,7 +2118,7 @@ impl MlsSession {
             "bba channel read"
         };
         eprintln!(
-            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
+            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
             c.epoch
         );
         Ok(CatchUpOutcome {
@@ -2346,7 +2333,7 @@ impl MlsSession {
                 return Err(CliError::local(
                     ErrorCode::ServiceUnavailable,
                     format!(
-                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel sync-mls {channel_id}` to continue"
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel read {channel_id}` (or `bba channel sync-mls {channel_id} --skip-unread`) to continue"
                     ),
                 ));
             }

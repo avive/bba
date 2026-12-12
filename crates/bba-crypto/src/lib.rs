@@ -1350,6 +1350,39 @@ impl MlsAgentClient {
         })
     }
 
+    /// Export a minimal snapshot containing ONLY the target `group_id`'s storage entries (plus
+    /// signing identity and default provider entries), avoiding cloning unrelated groups when
+    /// running isolated single-group staging checks or topic-scoped reads.
+    pub fn export_single_group_snapshot(
+        &self,
+        group_id: &[u8],
+    ) -> Result<PersistedMlsClientSnapshot, CryptoError> {
+        let sig_keys_bytes = self
+            .sig_keys
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let credential_identity_bytes = self
+            .credential_with_key
+            .credential
+            .serialized_content()
+            .to_vec();
+        let default_storage_entries = self.provider.storage().export_entries()?;
+        let mut groups = Vec::with_capacity(1);
+        if let Some(prov) = self.group_providers.get(group_id) {
+            groups.push(PersistedMlsGroupSnapshot {
+                group_id: group_id.to_vec(),
+                entries: prov.storage().export_entries()?,
+            });
+        }
+        Ok(PersistedMlsClientSnapshot {
+            sig_keys_bytes,
+            credential_identity_bytes,
+            default_storage_entries,
+            groups,
+            welcome_receipts: Vec::new(),
+        })
+    }
+
     /// Reconstruct a device-bound [`MlsAgentClient`] from a decrypted [`PersistedMlsClientSnapshot`],
     /// cryptographically verifying that the persisted MLS leaf credential is genuinely bound to
     /// `(agent_id, device_id, device_signer)` before restoring any group providers.

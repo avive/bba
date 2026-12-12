@@ -688,10 +688,70 @@ impl MlsSession {
         ))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "applies post-remove Living Doc re-wraps without failing an already-committed removal"
+    )]
+    async fn apply_post_remove_living_doc_rewraps(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &MlsGroup,
+        plan: &[crate::mls_doc_rewrap::VerifiedDocRewrap],
+    ) -> (Vec<String>, Option<CliError>) {
+        if plan.is_empty() {
+            return (Vec::new(), None);
+        }
+        match self
+            .apply_verified_living_doc_rewraps_detailed(
+                client, ks, opts, passphrase, channel_id, group, plan,
+            )
+            .await
+        {
+            Ok((docs, None)) => (docs, None),
+            Ok((docs, Some(err)))
+                if err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) =>
+            {
+                eprintln!(
+                    "bba doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `bba channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
+                    err.body.code.wire_name(),
+                    err.body.message
+                );
+                (docs, None)
+            }
+            Ok((docs, Some(err))) => {
+                eprintln!(
+                    "bba doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `bba channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
+                    group.epoch().as_u64(),
+                    err.body.code.wire_name(),
+                    err.body.message
+                );
+                (docs, Some(err))
+            }
+            Err(err) => {
+                eprintln!(
+                    "bba doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `bba channel sync-mls --channel {channel_id}`",
+                    group.epoch().as_u64(),
+                    err.body.code.wire_name(),
+                    err.body.message
+                );
+                (Vec::new(), Some(err))
+            }
+        }
+    }
+
     /// Stage and submit an admin MLS `Remove` commit removing every device leaf belonging to
     /// `remove_agents`, promoting ONLY after `200 OK` (with up to 3 `409 Conflict` catch-up
     /// retries), and automatically re-wrapping verified live Living Doc heads & `edit_instructions`
     /// policies into the successor epoch `E+1` with CAS pins.
+    ///
+    /// Once the `Remove` commit has been accepted by the server and merged locally, any post-commit
+    /// doc re-seal failure is returned in the optional third tuple element (never as `Err`) so the
+    /// CLI emits the committed removal JSON plus `rewrap_error` and exits `0`.
     #[allow(
         clippy::too_many_arguments,
         reason = "handles staged Remove commit, optional expiry-only domain, 409 catch-up retry, and automatic Living Doc epoch re-wrap"
@@ -706,7 +766,7 @@ impl MlsSession {
         remove_agents: &[u64],
         remove_strs: &[String],
         remove_if_expired_only: bool,
-    ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
+    ) -> Result<(PrivateChannelDto, Vec<String>, Option<CliError>), CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let _ = self
@@ -860,11 +920,11 @@ impl MlsSession {
                     // Re-seal verified live Living Doc heads and `edit_instructions` policies into
                     // the post-kick epoch with exact CAS pins so legitimate unread edits survive
                     // the epoch boundary while admins can still run cross-epoch `bba doc rollback`
-                    // to any earlier locally cached snapshot. Ignore benign `403`/`409` races
-                    // (concurrent edit by a remaining member or per-doc ACL) without failing the
-                    // already-committed removal.
-                    let rewrapped = match self
-                        .apply_verified_living_doc_rewraps(
+                    // to any earlier locally cached snapshot. Preserve partial `rewrapped_docs`
+                    // and surface any post-commit re-seal error without failing the already-merged
+                    // removal.
+                    let (rewrapped, rewrap_err) = self
+                        .apply_post_remove_living_doc_rewraps(
                             client,
                             ks,
                             opts,
@@ -873,26 +933,8 @@ impl MlsSession {
                             &group,
                             &verified_rewraps,
                         )
-                        .await
-                    {
-                        Ok(docs) => docs,
-                        Err(err)
-                            if err.parsed_from_api_error
-                                && matches!(
-                                    err.body.code,
-                                    ErrorCode::Forbidden | ErrorCode::Conflict
-                                ) =>
-                        {
-                            eprintln!(
-                                "bba doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `bba channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
-                                err.body.code.wire_name(),
-                                err.body.message
-                            );
-                            Vec::new()
-                        }
-                        Err(err) => return Err(err),
-                    };
-                    return Ok((dto, rewrapped));
+                        .await;
+                    return Ok((dto, rewrapped, rewrap_err));
                 }
                 Err(err)
                     if err.body.code == ErrorCode::Conflict
@@ -908,8 +950,8 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
-                        let rewrapped = match self
-                            .apply_verified_living_doc_rewraps(
+                        let (rewrapped, rewrap_err) = self
+                            .apply_post_remove_living_doc_rewraps(
                                 client,
                                 ks,
                                 opts,
@@ -918,25 +960,7 @@ impl MlsSession {
                                 &group,
                                 &verified_rewraps,
                             )
-                            .await
-                        {
-                            Ok(docs) => docs,
-                            Err(err)
-                                if err.parsed_from_api_error
-                                    && matches!(
-                                        err.body.code,
-                                        ErrorCode::Forbidden | ErrorCode::Conflict
-                                    ) =>
-                            {
-                                eprintln!(
-                                    "bba doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `bba channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
-                                    err.body.code.wire_name(),
-                                    err.body.message
-                                );
-                                Vec::new()
-                            }
-                            Err(err) => return Err(err),
-                        };
+                            .await;
                         return Ok((
                             reconciled_channel_dto(
                                 channel_id,
@@ -945,6 +969,7 @@ impl MlsSession {
                                 new_leaves,
                             ),
                             rewrapped,
+                            rewrap_err,
                         ));
                     }
                     let _ = self
@@ -976,8 +1001,8 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
-                        let rewrapped = match self
-                            .apply_verified_living_doc_rewraps(
+                        let (rewrapped, rewrap_err) = self
+                            .apply_post_remove_living_doc_rewraps(
                                 client,
                                 ks,
                                 opts,
@@ -986,25 +1011,7 @@ impl MlsSession {
                                 &group,
                                 &verified_rewraps,
                             )
-                            .await
-                        {
-                            Ok(docs) => docs,
-                            Err(err)
-                                if err.parsed_from_api_error
-                                    && matches!(
-                                        err.body.code,
-                                        ErrorCode::Forbidden | ErrorCode::Conflict
-                                    ) =>
-                            {
-                                eprintln!(
-                                    "bba doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `bba channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
-                                    err.body.code.wire_name(),
-                                    err.body.message
-                                );
-                                Vec::new()
-                            }
-                            Err(err) => return Err(err),
-                        };
+                            .await;
                         return Ok((
                             reconciled_channel_dto(
                                 channel_id,
@@ -1013,6 +1020,7 @@ impl MlsSession {
                                 new_leaves,
                             ),
                             rewrapped,
+                            rewrap_err,
                         ));
                     }
                     return Err(err);

@@ -393,7 +393,7 @@ pub(crate) async fn cmd_channel_join(
             } => {
                 pending_commits_deferred = true;
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -442,7 +442,7 @@ pub(crate) async fn cmd_channel_join(
             }) => {
                 pending_commits_deferred = true;
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `bba channel read {channel_id}` (paging with `--since <next_since>` until empty) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -939,7 +939,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
     let _ = session
         .ensure_channel_group(&client, &mut ks, opts, pass, channel_id, None, false, false)
         .await?;
-    let (dto, rewrapped_docs) = session
+    let (dto, rewrapped_docs, rewrap_error) = session
         .commit_remove_agents(
             &client,
             &mut ks,
@@ -957,6 +957,11 @@ pub(crate) async fn run_stateful_channel_remove_member(
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
+    }
+    if let Some(err) = rewrap_error
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("rewrap_error".into(), json!(err.body));
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())

@@ -281,6 +281,15 @@ impl MlsSession {
             &pol_pi,
         )
         .await?;
+        if pol_pd.hook_failed {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "post_decrypt hook failed closed (runtime error/timeout) on live policy `{doc_name}` pv{}; refusing to skip or advance without screening",
+                    pol.policy_version
+                ),
+            ));
+        }
         if pol_pd.quarantined {
             return Err(CliError::local(
                 ErrorCode::PureTextViolation,
@@ -415,6 +424,15 @@ impl MlsSession {
             &doc_pi,
         )
         .await?;
+        if doc_pd.hook_failed {
+            return Err(CliError::local(
+                ErrorCode::PureTextViolation,
+                format!(
+                    "post_decrypt hook failed closed (runtime error/timeout) on live doc `{doc_name}` v{}; refusing to skip or advance without screening",
+                    doc.version
+                ),
+            ));
+        }
         if doc_pd.quarantined {
             return Err(CliError::local(
                 ErrorCode::PureTextViolation,
@@ -431,11 +449,14 @@ impl MlsSession {
     /// PRE-COMMIT epoch `E` BEFORE advancing to `E+1`. Never substitutes stale cached text for a
     /// newer live revision.
     ///
-    /// When `best_effort_doc_heads` is `true` (used during `bba channel remove-member`), a live
-    /// doc head that fails local content/signature/quarantine/DLP/hook screening is skipped with a
-    /// stderr notice instead of aborting the removal commit, so a vandalized or poisoned doc head
-    /// can never block an admin from removing the vandal while legitimate unread edits are still
-    /// captured, cached, and re-sealed into `E+1`.
+    /// When `best_effort_for_remove` is `true` (used during `bba channel remove-member`), a live
+    /// doc head or `edit_instructions` policy that fails content/signature/quarantine/DLP/hook
+    /// policy screening (or returns structured `403`/`404`) is skipped with a stderr notice
+    /// instead of aborting the removal commit, so a vandal or rogue co-admin can never block
+    /// their own removal while legitimate unread edits are still captured, cached, and re-sealed
+    /// into `E+1`. Transient hook timeouts/crashes and `429`/`5xx`/transport failures still fail
+    /// closed before advancing the epoch so legitimate unread edits are not lost to transient
+    /// blips.
     #[allow(
         clippy::too_many_arguments,
         reason = "authenticates and decrypts live Living Doc heads and policies under current epoch E prior to epoch advance"
@@ -448,7 +469,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         group: &MlsGroup,
-        best_effort_doc_heads: bool,
+        best_effort_for_remove: bool,
     ) -> Result<Vec<VerifiedDocRewrap>, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -483,7 +504,7 @@ impl MlsSession {
                 Ok(pol) => {
                     live_pol_ver = pol.policy_version;
                     if pol.mls_epoch == cur_epoch {
-                        let (clean, digest) = match self
+                        match self
                             .verify_and_decrypt_live_policy(
                                 client,
                                 ks,
@@ -498,25 +519,37 @@ impl MlsSession {
                             )
                             .await
                         {
-                            Ok(v) => v,
+                            Ok((clean, digest)) => {
+                                self.state.record_doc_policy(
+                                    channel_id,
+                                    &doc_name,
+                                    pol.policy_version,
+                                    pol.mls_epoch,
+                                    clean.clone(),
+                                    now,
+                                    Some(digest),
+                                );
+                                cache_updated = true;
+                                planned_pol = Some((pol.policy_version, clean));
+                            }
+                            Err(err)
+                                if best_effort_for_remove
+                                    && is_doc_content_or_policy_refusal(&err) =>
+                            {
+                                eprintln!(
+                                    "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
+                                    pol.policy_version,
+                                    err.body.code.wire_name(),
+                                    err.body.message
+                                );
+                            }
                             Err(err) => {
                                 if cache_updated {
                                     let _ = self.save(passphrase);
                                 }
                                 return Err(err);
                             }
-                        };
-                        self.state.record_doc_policy(
-                            channel_id,
-                            &doc_name,
-                            pol.policy_version,
-                            pol.mls_epoch,
-                            clean.clone(),
-                            now,
-                            Some(digest),
-                        );
-                        cache_updated = true;
-                        planned_pol = Some((pol.policy_version, clean));
+                        }
                     } else if pol.mls_epoch < cur_epoch
                         && let Some(cached) = self.state.get_doc_policy(channel_id, &doc_name)
                         && cached.policy_version == pol.policy_version
@@ -536,7 +569,7 @@ impl MlsSession {
                                     &doc_name,
                                     pol.policy_version,
                                 );
-                                if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                match screen_cached_rewrap_post_decrypt(
                                     post_decrypt_cfg.as_ref(),
                                     &pol_src,
                                     &cached.body_markdown,
@@ -544,13 +577,28 @@ impl MlsSession {
                                 )
                                 .await
                                 {
-                                    if cache_updated {
-                                        let _ = self.save(passphrase);
+                                    Ok(()) => {
+                                        planned_pol =
+                                            Some((pol.policy_version, cached.body_markdown.clone()));
                                     }
-                                    return Err(err);
+                                    Err(err)
+                                        if best_effort_for_remove
+                                            && is_doc_content_or_policy_refusal(&err) =>
+                                    {
+                                        eprintln!(
+                                            "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
+                                            pol.policy_version,
+                                            err.body.code.wire_name(),
+                                            err.body.message
+                                        );
+                                    }
+                                    Err(err) => {
+                                        if cache_updated {
+                                            let _ = self.save(passphrase);
+                                        }
+                                        return Err(err);
+                                    }
                                 }
-                                planned_pol =
-                                    Some((pol.policy_version, cached.body_markdown.clone()));
                             }
                         } else if cached.ciphertext_sha384.is_none() {
                             eprintln!(
@@ -564,6 +612,17 @@ impl MlsSession {
                     if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
                         cache_updated = true;
                     }
+                }
+                Err(err)
+                    if best_effort_for_remove
+                        && err.parsed_from_api_error
+                        && err.body.code == ErrorCode::Forbidden =>
+                {
+                    eprintln!(
+                        "bba doc: skipping live policy fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
                 }
                 Err(err) => {
                     if cache_updated {
@@ -623,11 +682,11 @@ impl MlsSession {
                                 planned_doc = Some((doc.version, doc_pol_ver, clean));
                             }
                             Err(err)
-                                if best_effort_doc_heads
-                                    && is_doc_head_content_or_policy_refusal(&err) =>
+                                if best_effort_for_remove
+                                    && is_doc_content_or_policy_refusal(&err) =>
                             {
                                 eprintln!(
-                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
                                     doc.version,
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -676,11 +735,11 @@ impl MlsSession {
                                         ));
                                     }
                                     Err(err)
-                                        if best_effort_doc_heads
-                                            && is_doc_head_content_or_policy_refusal(&err) =>
+                                        if best_effort_for_remove
+                                            && is_doc_content_or_policy_refusal(&err) =>
                                     {
                                         eprintln!(
-                                            "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                                            "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
                                             doc.version,
                                             err.body.code.wire_name(),
                                             err.body.message
@@ -705,6 +764,17 @@ impl MlsSession {
                 Err(err) if err.server_http_status == Some(404) => {
                     cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                 }
+                Err(err)
+                    if best_effort_for_remove
+                        && err.parsed_from_api_error
+                        && err.body.code == ErrorCode::Forbidden =>
+                {
+                    eprintln!(
+                        "bba doc: skipping live doc fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                }
                 Err(err) => {
                     if cache_updated {
                         let _ = self.save(passphrase);
@@ -713,23 +783,32 @@ impl MlsSession {
                 }
             }
 
-            if let Some((_, ref pol_plain)) = planned_pol
+            if let Some((pol_ver, ref pol_plain)) = planned_pol
                 && let Err(err) =
                     screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
                         .await
             {
-                if cache_updated {
-                    let _ = self.save(passphrase);
+                if best_effort_for_remove && is_doc_content_or_policy_refusal(&err) {
+                    eprintln!(
+                        "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                    planned_pol = None;
+                } else {
+                    if cache_updated {
+                        let _ = self.save(passphrase);
+                    }
+                    return Err(err);
                 }
-                return Err(err);
             }
             if let Some((doc_ver, _, ref doc_plain)) = planned_doc
                 && let Err(err) =
                     screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
             {
-                if best_effort_doc_heads && is_doc_head_content_or_policy_refusal(&err) {
+                if best_effort_for_remove && is_doc_content_or_policy_refusal(&err) {
                     eprintln!(
-                        "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                        "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -773,6 +852,35 @@ impl MlsSession {
         group: &MlsGroup,
         plan: &[VerifiedDocRewrap],
     ) -> Result<Vec<String>, CliError> {
+        let (rewrapped, maybe_err) = self
+            .apply_verified_living_doc_rewraps_detailed(
+                client, ks, opts, passphrase, channel_id, group, plan,
+            )
+            .await?;
+        if let Some(err) = maybe_err {
+            return Err(err);
+        }
+        Ok(rewrapped)
+    }
+
+    /// Detailed variant of [`Self::apply_verified_living_doc_rewraps`] returning BOTH the list of
+    /// docs that were successfully re-sealed AND the highest-priority per-doc error (if any), so
+    /// post-commit removal paths can preserve `rewrapped_docs` and report `rewrap_error` without
+    /// discarding partial success or exiting non-zero after an already-committed removal.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "applies version-pinned Living Doc re-wraps under the new MLS-Exporter epoch and preserves partial progress"
+    )]
+    pub(crate) async fn apply_verified_living_doc_rewraps_detailed(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &MlsGroup,
+        plan: &[VerifiedDocRewrap],
+    ) -> Result<(Vec<String>, Option<CliError>), CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let new_epoch = group.epoch().as_u64();
@@ -977,10 +1085,7 @@ impl MlsSession {
         if !rewrapped.is_empty() || settled_updated {
             self.save(passphrase)?;
         }
-        if let Some(err) = first_err.or(first_benign_err) {
-            return Err(err);
-        }
-        Ok(rewrapped)
+        Ok((rewrapped, first_err.or(first_benign_err)))
     }
 
     /// Retry any verified Living Doc head/policy re-wraps whose live server `(version, mls_epoch)`
@@ -1067,6 +1172,12 @@ impl MlsSession {
                     Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
+                    Err(err)
+                        if err.parsed_from_api_error
+                            && matches!(
+                                err.body.code,
+                                ErrorCode::Forbidden | ErrorCode::Conflict
+                            ) => {}
                     Err(err) => {
                         if first_get_err.is_none() {
                             first_get_err = Some(err);
@@ -1162,6 +1273,12 @@ impl MlsSession {
                     Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
+                    Err(err)
+                        if err.parsed_from_api_error
+                            && matches!(
+                                err.body.code,
+                                ErrorCode::Forbidden | ErrorCode::Conflict
+                            ) => {}
                     Err(err) => {
                         if first_get_err.is_none() {
                             first_get_err = Some(err);
@@ -1305,7 +1422,7 @@ impl MlsSession {
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
             Err(err) => {
                 eprintln!(
-                    "bba doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `bba channel sync-mls --channel {channel_id}`",
+                    "bba doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `bba channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -1314,11 +1431,21 @@ impl MlsSession {
     }
 }
 
-/// Returns `true` when an error during live doc-head verification or screening reflects a
-/// per-document content/signature/quarantine/DLP/hook refusal (or vanished author key `404`)
-/// rather than a transient network, rate-limit, or server failure. Used during member removal so
-/// a vandalized or poisoned doc head can never block an admin from removing the vandal.
-fn is_doc_head_content_or_policy_refusal(err: &CliError) -> bool {
+/// Returns `true` when an error during live doc-head or policy verification/screening reflects a
+/// per-document content/signature/quarantine/DLP/hook-policy refusal (or vanished author key `404`)
+/// rather than a transient network, rate-limit, server, or hook runtime (timeout/crash) failure.
+/// Used during member removal so a vandalized or poisoned doc head or policy can never block an
+/// admin from removing the vandal or rogue co-admin, while transient hook timeouts/crashes still
+/// fail closed before advancing the epoch so legitimate unread edits are not lost.
+fn is_doc_content_or_policy_refusal(err: &CliError) -> bool {
+    if err.body.message.starts_with("pre_send hook failed closed:")
+        || err
+            .body
+            .message
+            .starts_with("post_decrypt hook failed closed (runtime error/timeout)")
+    {
+        return false;
+    }
     err.server_http_status == Some(404)
         || (err.server_http_status.is_none()
             && matches!(
@@ -1388,6 +1515,14 @@ pub(crate) async fn screen_living_doc_post_decrypt(
         &pi,
     )
     .await?;
+    if pd.hook_failed {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "post_decrypt hook failed closed (runtime error/timeout) on {label}; refusing to {refusal_action}"
+            ),
+        ));
+    }
     if pd.quarantined {
         return Err(CliError::local(
             ErrorCode::PureTextViolation,

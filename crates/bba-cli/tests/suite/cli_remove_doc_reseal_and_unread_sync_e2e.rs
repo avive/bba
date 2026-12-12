@@ -14,8 +14,8 @@ use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{load_or_init_mls_state, resolve_mls_state_path};
 use bba_crypto::{
     MlsAgentClient, RootIdentity, aes256_gcm_seal, canonical_auth_challenge_bytes,
-    canonical_living_doc_put_bytes, living_doc_aead_aad, mls_group_info_bundle_digest_sha384,
-    mls_welcomes_digest_sha384,
+    canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes, living_doc_aead_aad,
+    living_doc_policy_aead_aad, mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384,
 };
 use bba_proto::{
     AckMlsWelcomeResponseDto, AgentDeviceKeysDto, AuthChallengeRequestDto,
@@ -133,7 +133,9 @@ struct ChannelMockState {
     external_commit_hits: usize,
     force_commits_upgrade_conflict: bool,
     inject_doc_get_503_once: Option<String>,
+    inject_doc_get_403_once: Option<String>,
     inject_doc_put_html_403_once: Option<String>,
+    inject_doc_put_429_once: Option<String>,
 }
 
 impl ChannelMockState {
@@ -154,7 +156,9 @@ impl ChannelMockState {
             external_commit_hits: 0,
             force_commits_upgrade_conflict: false,
             inject_doc_get_503_once: None,
+            inject_doc_get_403_once: None,
             inject_doc_put_html_403_once: None,
+            inject_doc_put_429_once: None,
         }
     }
 }
@@ -722,12 +726,22 @@ fn handle_mock_http_inner(
                         .get_mut(&chn_raw)
                         .ok_or_else(|| "missing chn".to_string())?;
                     ch.messages_get_hits += 1;
+                    let since_raw = raw_target
+                        .split('?')
+                        .nth(1)
+                        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("since=")))
+                        .and_then(|s| parse_typed_id(IdKind::Event, s).ok())
+                        .unwrap_or(0);
                     // Model server burn-on-read (`delete_after_read_ms == Some(0)`): returned on
                     // the device's first GET and burned immediately so a premature GET would lose
                     // it forever.
                     let mut out = Vec::new();
                     let mut to_burn = Vec::new();
                     for m in &ch.messages {
+                        let m_raw = parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0);
+                        if m_raw <= since_raw {
+                            continue;
+                        }
                         if m.delete_after_read_ms == Some(0)
                             && ch.burned_msg_ids.contains(&(did, m.msg_id.clone()))
                         {
@@ -879,6 +893,15 @@ fn handle_mock_http_inner(
                             b"<html><body>403 proxy firewall block</body></html>".to_vec(),
                         ));
                     }
+                    if ch.inject_doc_put_429_once.as_deref() == Some(name.as_str()) {
+                        ch.inject_doc_put_429_once = None;
+                        return Ok(err_r(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "RATE_LIMITED",
+                            "daily living-doc ciphertext quota reached",
+                            None,
+                        ));
+                    }
                     let req: PutLivingDocRequestDto =
                         serde_json::from_slice(body).map_err(|e| e.to_string())?;
                     if req.mls_epoch != ch.epoch {
@@ -929,6 +952,15 @@ fn handle_mock_http_inner(
                             StatusCode::SERVICE_UNAVAILABLE,
                             "SERVICE_UNAVAILABLE",
                             "transient backend timeout on doc GET",
+                            None,
+                        ));
+                    }
+                    if ch.inject_doc_get_403_once.as_deref() == Some(name) {
+                        ch.inject_doc_get_403_once = None;
+                        return Ok(err_r(
+                            StatusCode::FORBIDDEN,
+                            "FORBIDDEN",
+                            "doc access restricted",
                             None,
                         ));
                     }
@@ -1219,11 +1251,13 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     let runbook_v1 = "# Runbook v1\nTrusted baseline.";
     let poison_v1 = "# Poison v1\nClean baseline before invalid UTF-8.";
     let dlp_v1 = "# DLP Doc v1\nClean baseline before secret leak.";
+    let quota_v1 = "# Quota Doc v1\nHits 429 during post-remove re-seal.";
     for (name, body, pv) in [
         ("notes.md", notes_v1, Some("1")),
         ("runbook.md", runbook_v1, None),
         ("poison.md", poison_v1, None),
         ("dlp-poison.md", dlp_v1, None),
+        ("quota-doc.md", quota_v1, None),
     ] {
         let mut args = vec!["--json", "doc", "put", "--channel", &chn_str, "--name", name, "--body", body];
         if let Some(p) = pv {
@@ -1347,11 +1381,42 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
             "dlp-poison.md",
             b"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----",
         )?;
+        // Also plant a rogue co-admin's poisoned (invalid UTF-8) signed `edit_instructions` policy
+        // on `poison.md` so we prove poisoned policies never block `remove-member` either!
+        let bad_pol_key = bob_mls.derive_living_doc_key(&grp, chn_raw, "poison.md")?;
+        let bad_pol_aad = living_doc_policy_aead_aad(chn_raw, "poison.md", 1, 1);
+        let (bad_pol_nonce, bad_pol_ct) =
+            aes256_gcm_seal(&bad_pol_key, &bad_pol_aad, b"\xff\xfe bad policy utf8")?;
+        let bad_pol_sign = canonical_living_doc_policy_bytes(
+            bba_crypto::PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            chn_raw,
+            "poison.md",
+            0,
+            1,
+            &bad_pol_nonce,
+            &bad_pol_ct,
+        );
+        let bad_pol_sig = bob_dev_signer.sign_bytes(&bad_pol_sign)?;
+        let bad_utf8_pol = LivingDocPolicyViewDto {
+            channel_id: chn_str.clone(),
+            doc_name: "poison.md".to_string(),
+            policy_version: 1,
+            mls_epoch: 1,
+            nonce_b64: b64_encode(&bad_pol_nonce),
+            ciphertext_b64: b64_encode(&bad_pol_ct),
+            admin_agent_id: bob.aid_str.clone(),
+            admin_device_id: format_typed_id(IdKind::Device, bob.did),
+            signature_suite: CipherSuiteId::MlDsa87,
+            admin_signature_b64: b64_encode(&bad_pol_sig),
+            created_at_ms: 1_770_000_000_000,
+        };
         let (dtx, drx) = oneshot::channel();
         cmd_tx
             .send(ServerCmd::Mutate {
                 f: Box::new(move |st| {
                     if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.policies.insert("poison.md".into(), bad_utf8_pol);
                         ch.docs.insert("poison.md".into(), bad_utf8_doc.clone());
                         ch.doc_histories
                             .entry("poison.md".into())
@@ -1362,6 +1427,10 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
                             .entry("dlp-poison.md".into())
                             .or_default()
                             .push(dlp_secret_doc);
+                        // Inject a post-commit `429 RATE_LIMITED` on `quota-doc.md` PUT so we
+                        // prove committed removal STILL exits 0, preserves succeeded docs in
+                        // `rewrapped_docs`, AND reports `rewrap_error`!
+                        ch.inject_doc_put_429_once = Some("quota-doc.md".into());
                     }
                 }),
                 done: dtx,
@@ -1370,9 +1439,10 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         drx.await?;
     }
 
-    // 4) Alice kicks Bob (`1 -> 2`): MUST succeed despite poisoned heads, capture & re-seal
-    //    Bob's unread legitimate `notes.md` v2 -> v3 at epoch 2 + `notes.md` policy pv2 +
-    //    `runbook.md` v2 -> v3 at epoch 2, while skipping `poison.md` & `dlp-poison.md`!
+    // 4) Alice kicks Bob (`1 -> 2`): MUST succeed (exit 0) despite poisoned policy/heads AND a
+    //    post-commit `429` on `quota-doc.md`, capturing & re-sealing Bob's unread legitimate
+    //    `notes.md` v2 -> v3 + policy pv2 + `runbook.md` v2 -> v3 at epoch 2, skipping `poison.md`
+    //    (policy + head) & `dlp-poison.md`, and surfacing `rewrap_error.code == "RATE_LIMITED"`!
     let kick = run_bba(
         &alice.dir,
         &server_url,
@@ -1384,14 +1454,22 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     let kick_stderr = String::from_utf8_lossy(&kick.stderr);
     assert!(
         kick.status.success(),
-        "remove-member must succeed even with poisoned doc heads: {kick_stderr}"
+        "remove-member must exit 0 once Remove commits even with poisoned policy/heads and post-commit 429 re-seal error: {kick_stderr}"
     );
     assert!(
-        kick_stderr.contains("poison.md") && kick_stderr.contains("dlp-poison.md"),
-        "remove-member must warn on skipped poisoned doc heads: {kick_stderr}"
+        kick_stderr.contains("skipping live policy re-wrap")
+            && kick_stderr.contains("poison.md")
+            && kick_stderr.contains("dlp-poison.md")
+            && kick_stderr.contains("RATE_LIMITED"),
+        "remove-member must warn on skipped poisoned policy/heads and post-commit 429: {kick_stderr}"
     );
     let kick_json: Value = serde_json::from_slice(&kick.stdout)?;
     assert_eq!(kick_json["mls_epoch"].as_u64(), Some(2));
+    assert_eq!(
+        kick_json["rewrap_error"]["code"].as_str(),
+        Some("RATE_LIMITED"),
+        "committed removal with partial re-seal failure must report rewrap_error in JSON: {kick_json}"
+    );
     let rewrapped_list: Vec<String> = kick_json["rewrapped_docs"]
         .as_array()
         .ok_or("missing rewrapped_docs array")?
@@ -1402,7 +1480,8 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         rewrapped_list.contains(&"notes.md".to_string())
             && rewrapped_list.contains(&"runbook.md".to_string())
             && !rewrapped_list.contains(&"poison.md".to_string())
-            && !rewrapped_list.contains(&"dlp-poison.md".to_string()),
+            && !rewrapped_list.contains(&"dlp-poison.md".to_string())
+            && !rewrapped_list.contains(&"quota-doc.md".to_string()),
         "unexpected rewrapped_docs after remove-member: {rewrapped_list:?}"
     );
 
@@ -1487,10 +1566,31 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         );
     }
 
-    // 7) Verify `retry_pending_living_doc_rewraps` surfaces non-404 GET `503` errors AND refuses
-    //    to settle on non-JSON proxy HTML `403` responses (retrying cleanly on the next run).
-    //    Use `dlp-poison.md` replaced with a clean cached v1 at epoch 1 on server -> test GET 503
-    //    and non-JSON proxy 403 on PUT!
+    // 7) Verify `retry_pending_living_doc_rewraps` error handling while BOTH `dlp-poison.md`
+    //    (restored to cached v1 at epoch 1) and `quota-doc.md` (still at epoch 1 after the
+    //    post-remove `429`) need epoch-2 re-sealing:
+    //    (a) a structured `403 FORBIDDEN` on live GET of `dlp-poison.md` NEVER masks a local
+    //        `[pre_send]` hook refusal on `quota-doc.md` during targeted `sync-mls` (exit 4);
+    //    (b) a non-404 live GET `503` surfaces retryably (exit 1);
+    //    (c) a non-JSON proxy HTML `403` on PUT fails non-zero without settling, so the next bare
+    //        `sync-mls` finishes re-sealing both docs cleanly to epoch 2.
+    let deny_script = tmp.join("deny_quota_doc.sh");
+    write_mode(
+        &deny_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"blocked quota-doc rewrap\"}'\n",
+        0o700,
+    )?;
+    let hooks_toml = tmp.join("hooks.toml");
+    write_mode(
+        &hooks_toml,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            deny_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let hooks_toml_str = hooks_toml.to_string_lossy().to_string();
     {
         let (dtx, drx) = oneshot::channel();
         cmd_tx
@@ -1499,6 +1599,42 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
                     if let Some(ch) = st.channels.get_mut(&chn_raw) {
                         let v1_doc = ch.doc_histories["dlp-poison.md"][0].clone();
                         ch.docs.insert("dlp-poison.md".into(), v1_doc);
+                        ch.inject_doc_get_403_once = Some("dlp-poison.md".into());
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    let sync_403_vs_hook = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &[
+            "--hooks-config",
+            &hooks_toml_str,
+            "--json",
+            "channel",
+            "sync-mls",
+            &chn_str,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        sync_403_vs_hook.status.code(),
+        Some(4),
+        "structured 403 on live doc GET must NEVER mask a local pre_send hook refusal (exit 4): {}",
+        String::from_utf8_lossy(&sync_403_vs_hook.stderr)
+    );
+
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
                         ch.inject_doc_get_503_once = Some("dlp-poison.md".into());
                     }
                 }),
@@ -1551,7 +1687,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     );
 
     // Next bare `sync-mls` (which checks settled state!) MUST still retry and re-seal
-    // `dlp-poison.md` to epoch 2 (proving the non-JSON 403 did NOT mark it settled!).
+    // `dlp-poison.md` to epoch 2, leaving both `dlp-poison.md` and `quota-doc.md` at epoch 2.
     let sync_recover = run_bba(
         &alice.dir,
         &server_url,
@@ -1570,16 +1706,25 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         .send(ServerCmd::Inspect {
             f: Box::new(move |st| {
                 let d = &st.channels[&chn_raw].docs["dlp-poison.md"];
-                json!({"version": d.version, "mls_epoch": d.mls_epoch})
+                let q = &st.channels[&chn_raw].docs["quota-doc.md"];
+                json!({
+                    "dlp_epoch": d.mls_epoch,
+                    "quota_epoch": q.mls_epoch,
+                })
             }),
             reply: itx,
         })
         .await?;
-    let dlp_after = irx.await?;
+    let docs_after = irx.await?;
     assert_eq!(
-        dlp_after["mls_epoch"].as_u64(),
+        docs_after["dlp_epoch"].as_u64(),
         Some(2),
-        "non-JSON proxy 403 must not have settled dlp-poison.md; bare sync-mls must re-seal it to epoch 2: {dlp_after}"
+        "non-JSON proxy 403 must not have settled dlp-poison.md; bare sync-mls must re-seal it to epoch 2: {docs_after}"
+    );
+    assert_eq!(
+        docs_after["quota_epoch"].as_u64(),
+        Some(2),
+        "post-remove 429 quota-doc.md must recover via bare sync-mls to epoch 2: {docs_after}"
     );
 
     let _ = stop_tx.send(());
@@ -1599,18 +1744,27 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     let chn_existing = 945_003u64;
     let chn_skip = 945_004u64;
     let chn_upgrade = 945_005u64;
+    let chn_quiet = 945_006u64;
     let chn_join_s = format_typed_id(IdKind::Channel, chn_join);
     let chn_bare_s = format_typed_id(IdKind::Channel, chn_bare_welcome);
     let chn_exist_s = format_typed_id(IdKind::Channel, chn_existing);
     let chn_skip_s = format_typed_id(IdKind::Channel, chn_skip);
     let chn_upg_s = format_typed_id(IdKind::Channel, chn_upgrade);
+    let chn_quiet_s = format_typed_id(IdKind::Channel, chn_quiet);
 
     let (alice_aid, alice_did) = (946_001u64, 947_001u64);
     let (bob_aid, bob_did) = (946_002u64, 947_002u64);
     let (carol_aid, carol_did) = (946_003u64, 947_003u64);
 
     let mut mock = MultiChannelMockState::new();
-    for c in [chn_join, chn_bare_welcome, chn_existing, chn_skip, chn_upgrade] {
+    for c in [
+        chn_join,
+        chn_bare_welcome,
+        chn_existing,
+        chn_skip,
+        chn_upgrade,
+        chn_quiet,
+    ] {
         mock.channels.insert(
             c,
             ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]),
@@ -1654,8 +1808,15 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         }
     }
 
-    // Bootstrap all 5 channels at epoch 0 and add Bob at epoch 1 on each.
-    for ch in [&chn_join_s, &chn_bare_s, &chn_exist_s, &chn_skip_s, &chn_upg_s] {
+    // Bootstrap all 6 channels at epoch 0 and add Bob at epoch 1 on each.
+    for ch in [
+        &chn_join_s,
+        &chn_bare_s,
+        &chn_exist_s,
+        &chn_skip_s,
+        &chn_upg_s,
+        &chn_quiet_s,
+    ] {
         let b = run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", ch]).await?;
         assert!(b.status.success(), "bootstrap {ch}: {}", String::from_utf8_lossy(&b.stderr));
         let a = run_bba(
@@ -1669,9 +1830,10 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         assert!(a.status.success(), "add bob on {ch}: {}", String::from_utf8_lossy(&a.stderr));
     }
 
-    // Bob joins `chn_existing`, `chn_skip`, and `chn_upgrade` at epoch 1 BEFORE epoch-1 messages
-    // and epoch-2 commits happen (leaving `chn_join` and `chn_bare_welcome` as pending Welcomes!).
-    for ch in [&chn_exist_s, &chn_skip_s, &chn_upg_s] {
+    // Bob joins `chn_existing`, `chn_skip`, `chn_upgrade`, and `chn_quiet` at epoch 1 BEFORE
+    // epoch-1 messages and epoch-2 commits happen (leaving `chn_join` and `chn_bare_welcome` as
+    // pending Welcomes!).
+    for ch in [&chn_exist_s, &chn_skip_s, &chn_upg_s, &chn_quiet_s] {
         let j = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", ch]).await?;
         assert!(j.status.success(), "bob pre-join {ch}: {}", String::from_utf8_lossy(&j.stderr));
     }
@@ -1735,7 +1897,8 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         .await?;
         assert!(s2.status.success(), "send m2 {ch}: {}", String::from_utf8_lossy(&s2.stderr));
     }
-    // Also advance `chn_skip` to epoch 2.
+    // Also advance `chn_skip` to epoch 2, and on `chn_quiet` post an epoch-1 message then advance
+    // `1 -> 2` with ZERO messages posted at epoch 2!
     let ac_skip = run_bba(
         &alice.dir,
         &server_url,
@@ -1745,6 +1908,24 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     )
     .await?;
     assert!(ac_skip.status.success());
+    let s_quiet = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "send", &chn_quiet_s, "--body", "quiet-ep1-only-message"],
+    )
+    .await?;
+    assert!(s_quiet.status.success());
+    let ac_quiet = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "add-member", &chn_quiet_s, "--agent", &carol.aid_str],
+    )
+    .await?;
+    assert!(ac_quiet.status.success());
 
     // 1) `bba channel join <chn_join>` BEFORE first read (and repeat `channel join`):
     //    MUST adopt Welcome at epoch 1, defer epoch 2, and make ZERO `GET /messages` calls!
@@ -1904,6 +2085,49 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     assert_eq!(skip_json["mls_epoch"].as_u64(), Some(2));
     assert_eq!(skip_json["merged_commits"].as_u64(), Some(1));
     assert!(skip_json.get("deferred_channels").is_none());
+
+    // 4b) Quiet-tip epoch advance (`chn_quiet`): epoch 2 has ZERO messages, only epoch-1 history.
+    //     First `bba channel read` decrypts epoch-1 history, surfaces `epoch_advance_deferred: true`
+    //     + `next_since` + stderr `--since <next_since>` guidance; paging with `--since <next_since>`
+    //     reaches an empty page and advances `1 -> 2` cleanly!
+    let quiet_rd1 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_quiet_s],
+    )
+    .await?;
+    assert!(quiet_rd1.status.success(), "quiet read 1: {}", String::from_utf8_lossy(&quiet_rd1.stderr));
+    let quiet_rd1_stderr = String::from_utf8_lossy(&quiet_rd1.stderr);
+    let quiet_rd1_json: Value = serde_json::from_slice(&quiet_rd1.stdout)?;
+    assert_eq!(quiet_rd1_json["mls_epoch"].as_u64(), Some(1));
+    assert_eq!(quiet_rd1_json["epoch_advance_deferred"].as_bool(), Some(true));
+    let quiet_next_since = quiet_rd1_json["next_since"]
+        .as_str()
+        .ok_or("missing next_since on deferred read")?
+        .to_string();
+    assert!(
+        quiet_rd1_json.to_string().contains("quiet-ep1-only-message")
+            && quiet_rd1_stderr.contains(&format!("--since {quiet_next_since}")),
+        "first read on quiet-tip channel must decrypt ep1 and guide --since {quiet_next_since}: {quiet_rd1_json}\nstderr: {quiet_rd1_stderr}"
+    );
+    let quiet_rd2 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_quiet_s, "--since", &quiet_next_since],
+    )
+    .await?;
+    assert!(quiet_rd2.status.success(), "quiet read 2: {}", String::from_utf8_lossy(&quiet_rd2.stderr));
+    let quiet_rd2_json: Value = serde_json::from_slice(&quiet_rd2.stdout)?;
+    assert_eq!(
+        quiet_rd2_json["mls_epoch"].as_u64(),
+        Some(2),
+        "empty --since page on quiet-tip channel must advance local epoch 1 -> 2: {quiet_rd2_json}"
+    );
+    assert!(quiet_rd2_json.get("epoch_advance_deferred").is_none());
 
     // 5) Belt-and-suspenders client guard: even if a server returns `409 CONFLICT` with a
     //    `client_upgrade_required=` hint on `GET /mls/commits`, `bba channel join` MUST fail

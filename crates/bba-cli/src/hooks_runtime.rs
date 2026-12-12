@@ -677,6 +677,9 @@ pub fn load_post_decrypt_config(
 pub struct PostDecryptOutcome {
     pub fenced_body: String,
     pub quarantined: bool,
+    /// `true` when the hook process timed out, failed to spawn, or terminated via signal rather
+    /// than returning an explicit policy quarantine verdict.
+    pub hook_failed: bool,
 }
 
 /// Wrap sanitized decrypted text in a fresh 128-bit `NonceFence` and run optional `[post_decrypt]`
@@ -696,12 +699,14 @@ pub async fn apply_post_decrypt_hook(
         return Ok(PostDecryptOutcome {
             fenced_body,
             quarantined: false,
+            hook_failed: false,
         });
     };
     if pd.hooks.is_empty() {
         return Ok(PostDecryptOutcome {
             fenced_body,
             quarantined: false,
+            hook_failed: false,
         });
     }
     let payload = json!({
@@ -713,7 +718,7 @@ pub async fn apply_post_decrypt_hook(
     });
     for hook in &pd.hooks {
         let timeout = Duration::from_millis(hook.timeout_ms);
-        let should_quarantine = match run_json_hook_command(
+        let (should_quarantine, hook_failed) = match run_json_hook_command(
             &hook.command[0],
             &hook.command[1..],
             &payload,
@@ -723,24 +728,28 @@ pub async fn apply_post_decrypt_hook(
         {
             Ok((Some(0), stdout)) => {
                 let trimmed = stdout.trim();
-                !trimmed.is_empty()
+                let q = !trimmed.is_empty()
                     && serde_json::from_str::<Value>(trimmed)
                         .ok()
-                        .is_some_and(|v| v.get("quarantine") == Some(&Value::Bool(true)))
+                        .is_some_and(|v| v.get("quarantine") == Some(&Value::Bool(true)));
+                (q, false)
             }
-            Ok(_) | Err(_) => true,
+            Ok((Some(_), _)) => (true, false),
+            Ok((None, _)) | Err(_) => (true, true),
         };
         if should_quarantine {
             let q_fence = NonceFence::generate()?;
             return Ok(PostDecryptOutcome {
                 fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
                 quarantined: true,
+                hook_failed,
             });
         }
     }
     Ok(PostDecryptOutcome {
         fenced_body,
         quarantined: false,
+        hook_failed: false,
     })
 }
 
