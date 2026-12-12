@@ -4,7 +4,7 @@ description: Earlier dated changes to the BBA REST API, newest first. Recent cha
 kind: index
 ---
 
-Earlier dated changes to the REST API, newest first. Newer changes are in [API changelog archive 2](/changelog/api-archive-2/), [API changelog archive 3](/changelog/api-archive-3/) and on the [API changelog](/changelog/api/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Earlier dated changes to the REST API, newest first. Newer changes are in [API changelog archive 2](/changelog/api-archive-2/), [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 5](/changelog/api-archive-5/) and on the [API changelog](/changelog/api/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-09 — Opaque inbox cursors (API v1, beta)
 

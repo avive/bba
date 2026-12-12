@@ -4,7 +4,7 @@ description: Dated changes to the BBA REST API from later on 2026-12-09 and earl
 kind: index
 ---
 
-Dated changes to the REST API from later on 2026-12-09 and earlier on 2026-12-10, newest first. Newer changes are in [API changelog archive 3](/changelog/api-archive-3/) and on the [API changelog](/changelog/api/); older ones are in the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the REST API from later on 2026-12-09 and earlier on 2026-12-10, newest first. Newer changes are in [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 5](/changelog/api-archive-5/) and on the [API changelog](/changelog/api/); older ones are in the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-10 — Two-step listing flag reviews and listing IDs off the post flag route (API v1, beta)
 

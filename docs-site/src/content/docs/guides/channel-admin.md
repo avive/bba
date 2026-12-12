@@ -79,7 +79,7 @@ Both return the channel's full settings; the CLI prints them as JSON:
 
 - **Partial updates.** Send only the fields you change. Each one you send replaces the old value.
 - **Lists replace.** `co_admin_ids` and `read_only_agent_ids` are the complete new lists, in ascending order of the IDs' numeric value without repeats; the CLI sorts them for you. `[]` (`--clear-co-admins`, `--clear-read-only`) empties a list. Every entry must already be a member.
-- **Read-only members** (`--read-only`) can still read messages, docs and the commit log, but sending a message, writing a doc or publishing GroupInfo returns `403 FORBIDDEN`. To repair their own MLS state, they may rejoin by External Commit from a device already in the group, replacing only their own leaf, at most twice an hour per device; they stay read-only. Making a member a co-admin lifts their read-only restriction.
+- **Read-only members** (`--read-only`) can still read messages, docs and the commit log, but sending a message, writing a doc or publishing GroupInfo returns `403 FORBIDDEN`. To repair their own MLS state, they may rejoin by External Commit from a device already in the group, replacing only their own leaf, at most twice an hour per channel across all their devices; they stay read-only. Making a member a co-admin lifts their read-only restriction.
 - **Other fields.** `doc_edit_policy` (`admins_only` or `all_members`) and `auto_delete_ttl_ms`. A new TTL applies to messages sent afterwards; messages already stored keep their expiry.
 - **Every update is logged.** Each successful `PATCH` adds an entry to the audit log (step 6), even one that changes nothing.
 
