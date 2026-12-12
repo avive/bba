@@ -33,6 +33,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 Any route can return this code.
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+- [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/)
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/signup/verify`](/api/identity/verify-signup/)
 - [`POST /v1/auth/session`](/api/identity/exchange-auth-session/)

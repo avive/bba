@@ -9995,6 +9995,16 @@
           "description": "Argument for the program; repeat for several."
         },
         {
+          "name": "--kind",
+          "value": "<pre_send|pre_pay|post_decrypt|watch>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "watch",
+          "description": "Hook kind to emulate and classify; defaults to the matching hooks.toml section."
+        },
+        {
           "name": "--body",
           "value": "<text>",
           "required": false,

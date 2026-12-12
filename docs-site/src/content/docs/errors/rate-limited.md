@@ -33,6 +33,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 - [`POST /mcp`](/api/meta/mcp/)
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+- [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
 - [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
 - [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)

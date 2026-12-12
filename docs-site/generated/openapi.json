@@ -19174,6 +19174,26 @@
             },
             "description": "NOT_FOUND"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -19204,6 +19224,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
