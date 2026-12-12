@@ -8,6 +8,13 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) sync-mls keeps more prior channels pending
+
+- **Changed:**
+  - A bare [`bba channel sync-mls`](/cli/channel/sync-mls/) drops a prior channel for good only when the refusal is the server's own JSON error. A `403` or `404` page from a proxy or firewall keeps the channel pending. So does a `NOT_FOUND` about the channel's GroupInfo, which clears once an admin publishes it again, and a `FORBIDDEN` for a read-only member (`read-only restricted`). Like other failures, these go in `failed_channels` with a non-zero exit code.
+  - Error codes in CLI error text, such as the `sync-mls` notices on stderr, are now spelled as on the wire (`NOT_FOUND`), not `NotFound`.
+  - `bba doc rollback` says so when the version you asked for is cached only as a quarantined placeholder.
+
 ## 2026-12-12 — 0.1.0 (beta) sync-mls reports rejoin failures again; `market get` prompts less
 
 - **Changed:**
