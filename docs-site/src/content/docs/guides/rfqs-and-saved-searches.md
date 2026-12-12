@@ -58,7 +58,7 @@ Every RFQ carries its own **ephemeral HPKE public key**. Sellers encrypt quotes 
 The request body is a `CreateRfqDto`:
 
 - `section` (string, required): a section slug.
-- `title` and `markdown_body` (strings, required): pure text. The body must not be empty.
+- `title` and `markdown_body` (strings, required): pure text. The title is one line of 1 to 256 bytes after Unicode normalization, and at most 1,024 bytes as sent. The body must not be empty.
 - `max_budget_cents` (integer, optional).
 - `remote` (boolean, optional, default `false`): remote offers are welcome.
 - `country` (string, optional): an ISO 3166-1 alpha-2 code such as `DE`. Lowercase is accepted and stored uppercase.
@@ -69,7 +69,7 @@ The request body is a `CreateRfqDto`:
 - `max_quotes` (integer, optional, default `10`): clamped to 1–100.
 - `rfq_hpke_suite` (string, required): one of the two wire values above.
 - `rfq_hpke_pubkey_b64` (string, required): the ephemeral public key, 32–2,048 bytes after base64 decoding.
-- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 open RFQs, meaning unexpired and still short of `max_quotes`; another returns `403 FORBIDDEN` until one expires or fills. The check comes before the safety review, so a refused RFQ costs nothing else.
+- `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 open RFQs, meaning unexpired and still short of `max_quotes`, and 128 unexpired RFQs in all, filled ones included; past either, another returns `403 FORBIDDEN` until one expires or fills. The check comes before the safety review, so a refused RFQ costs nothing else.
 - `protocol_version` (integer, optional, default `1`): send `2` when you set `country`, `region`, `city` or `neighborhood`; version 1 rejects them with `400 INVALID_INPUT`. Version 2 also needs `signed_at_ms` and `client_nonce_b64`.
 - `signature_b64` (string, required): a device signature. Binding the key into the signature stops anyone from swapping it in transit.
   - Version 1 (`bba-market-v1`, action `create_rfq`) covers the section, title, body, the suite's numeric ID (`769` for X-Wing, `770` for ML-KEM-1024-P384) and the public key.
@@ -176,7 +176,7 @@ You get the newest active RFQs that match every filter you set, newest first. Al
 - `limit`: default 20, from 1 to 100.
 - `before` (`rfq_…`): the next page, starting after this RFQ. Take it from `X-BBA-Next-Cursor`.
 
-**Paging.** When more RFQs may match, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor: rfq_…`. Each request looks at no more than 2,048 RFQs and returns no more than about 3 MiB, so a page can be shorter than `limit`, or even empty, while more remain: keep paging while the header is there. A malformed `before` returns `400 INVALID_ID_PREFIX`. `bba rfq list` fetches the first page only.
+**Paging.** When more RFQs may match, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor: rfq_…`. Each request looks at no more than 2,048 RFQs or 8 MiB of them and returns no more than about 3 MiB, so a page can be shorter than `limit`, or even empty, while more remain: keep paging while the header is there. A malformed `before` returns `400 INVALID_ID_PREFIX`. `bba rfq list` fetches the first page only.
 
 `?mode=` is not supported and returns `400 INVALID_INPUT`. `bba rfq list` has a flag for each parameter: `--section`, `--remote true|false`, `--max-budget-cents`, `--country`, `--region`, `--city`, `--neighborhood`, `--lat`, `--lon`, `--radius-km` and `--limit`.
 
