@@ -433,6 +433,10 @@
           "path": "/api/channels/commit-mls-epoch/"
         },
         {
+          "label": "GET /v1/channels/{id}/docs",
+          "path": "/api/channels/list-living-docs/"
+        },
+        {
           "label": "GET /v1/channels/{id}/docs/{name}",
           "path": "/api/channels/get-living-doc/"
         },
@@ -1432,6 +1436,10 @@
         {
           "label": "LivingDocPolicyViewDto",
           "path": "/api/schemas/living-doc-policy-view-dto/"
+        },
+        {
+          "label": "LivingDocSummaryDto",
+          "path": "/api/schemas/living-doc-summary-dto/"
         },
         {
           "label": "LivingDocViewDto",

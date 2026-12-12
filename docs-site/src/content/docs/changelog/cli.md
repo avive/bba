@@ -8,6 +8,16 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) more commands keep unread messages; docs are captured before an epoch ends
+
+- **Changed:**
+  - `bba doc get` and `bba doc policy-get` no longer merge newer commits on the way, so unread messages stay readable. `bba social stream join` likewise keeps your epoch when newer commits wait, adds `pending_commits_deferred: true` and points to `bba social stream read`.
+  - Before it merges a commit that ends an epoch, `bba` lists the channel's docs with the new [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) and keeps every current doc version and edit policy of that epoch, including ones other members wrote, so it can re-encrypt them. A retryable error at that step stops the merge with progress saved; a refused or unverifiable doc doesn't.
+  - In a DM's channel, deferred `sync-mls` and `channel join` point to `bba dm read <dm_id>`. `bba channel read` there stops before an epoch that holds a scheduled message, keeps it unread, and sets `scheduled_dm_requires_dm_read` and `epoch_advance_deferred: true`.
+  - A Welcome that fails for a retryable reason, such as a `503`, a proxy page or a verification failure within 3 tries, is retried later instead of falling back to an External Commit.
+  - `bba channel remove-member` and `bba social stream evict-pending` list the docs they skipped in `skipped_docs`, and after three hook timeouts or crashes in one pass they skip the rest without running the hook. `bba doc put` and `bba doc delete` errors carry recovery hints.
+  - [`bba hook-test`](/cli/hook-test/) `--json` reports `stdout_truncated` and `stdout_invalid_utf8`. Output over 64 KiB counts as cut off even when the hook then exits non-zero.
+
 ## 2026-12-12 — 0.1.0 (beta) malformed hook output fails closed; a failing hook no longer blocks a removal
 
 - **Changed:**

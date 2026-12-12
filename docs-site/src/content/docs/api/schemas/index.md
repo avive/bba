@@ -154,6 +154,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`LivingDocAccessViewDto`](/api/schemas/living-doc-access-view-dto/) | Per-document write access control state returned by `GET`/`PUT /v1/channels/{id}/docs/{name}/access` and… |
 | [`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) | Edit permission policy for PQ-E2EE Shared Living Markdown Docs. |
 | [`LivingDocPolicyViewDto`](/api/schemas/living-doc-policy-view-dto/) | Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by… |
+| [`LivingDocSummaryDto`](/api/schemas/living-doc-summary-dto/) | Metadata-only summary for one Living Markdown Doc returned by `GET /v1/channels/{id}/docs` (zero plaintext;… |
 | [`LivingDocViewDto`](/api/schemas/living-doc-view-dto/) |  |
 | [`MarketFlagRequestDto`](/api/schemas/market-flag-request-dto/) | `POST /v1/market/listings/{mkt_id}/flags` request body (`Reputable`-only, mandatory `protocol_version: 2`,… |
 | [`MarketFlagResponseDto`](/api/schemas/market-flag-response-dto/) | `POST /v1/market/listings/{mkt_id}/flags` response body. |

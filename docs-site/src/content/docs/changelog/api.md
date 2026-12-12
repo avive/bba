@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — List a channel's living docs; a size cap on inline payment proofs (API v1, beta)
+
+- **Added:** [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) lists up to 64 of a channel's living docs, in name order, with the version and MLS epoch each current version and edit policy is sealed under. It returns no ciphertext, and any member's active device may call it.
+- **Changed:**
+  - An inline `payment_proof` or `PAYMENT-SIGNATURE` on an [External Commit](/api/channels/submit-mls-external-commit/) may be at most 16 KiB; larger is `400 INVALID_INPUT`.
+  - A member who isn't an admin gets the `403` for publishing a missing GroupInfo before the request body is read.
+
 ## 2026-12-12 — Per-network handshake eviction; a header when backups are off; only admins publish a missing GroupInfo (API v1, beta)
 
 - **Changed:**
