@@ -766,6 +766,7 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
     let mut foreign_stack: Vec<u8> = Vec::new();
     let mut saw_foreign_open = false;
     let mut saw_raw_text_or_noscript = false;
+    let mut checked_foreign_raw_text = false;
     let mut missing_close_mask: u8 = 0;
     // High-water byte offsets already scanned as CSS (`<style>`) or JS (`<script>`) so repeated
     // nested/unclosed `<style>` or `<script>` tags inside foreign content stay strictly O(N).
@@ -878,9 +879,10 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
 
         // Foreign HTML5 namespaces (`<math>` / `<svg>`) combined with raw-text, RCDATA, or
         // `<noscript>` tags create browser-dependent integration-point / breakout parsing
-        // differentials (HTML5 §13.2.6.5). Reject any raw HTML mixing `<math>`/`<svg>` with
-        // raw-text or `<noscript>` elements fail-closed while allowing benign MathML/SVG markup
-        // and code-escaped examples (`&lt;math&gt;`).
+        // differentials (HTML5 §13.2.6.5). Whenever such mixed markup also contains any raw,
+        // whitespace-split, HTML-entity-encoded, CSS-escaped, or JS-escaped `data:` scheme,
+        // reject fail-closed while allowing benign `<svg><title>Chart</title></svg>` and
+        // `<math><title>Formula</title></math>` that carry no `data:` scheme at all.
         if let Some(kind) = match tag_name {
             b"math" => Some(b'm'),
             b"svg" => Some(b's'),
@@ -888,8 +890,11 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
         } {
             if !self_closing {
                 saw_foreign_open = true;
-                if saw_raw_text_or_noscript {
-                    return true;
+                if saw_raw_text_or_noscript && !checked_foreign_raw_text {
+                    checked_foreign_raw_text = true;
+                    if html_has_any_data_scheme_candidate(lower) {
+                        return true;
+                    }
                 }
                 if foreign_stack.len() < 64 {
                     foreign_stack.push(kind);
@@ -902,8 +907,11 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
         // `<noembed>`, `<xmp>`) plus dual-mode `<noscript>`.
         if let Some(bit) = raw_text_tag_bit(tag_name) {
             saw_raw_text_or_noscript = true;
-            if saw_foreign_open {
-                return true;
+            if saw_foreign_open && !checked_foreign_raw_text {
+                checked_foreign_raw_text = true;
+                if html_has_any_data_scheme_candidate(lower) {
+                    return true;
+                }
             }
             let body_start = i;
             let in_foreign = !foreign_stack.is_empty();
@@ -973,6 +981,41 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
         }
     }
 
+    false
+}
+
+/// Fast O(N) check for whether ASCII-lowercased HTML contains any raw, whitespace-split,
+/// HTML-entity-encoded (including double-encoded `srcdoc`), CSS-escaped, or JS-escaped `data:`
+/// scheme token. Used only when foreign `<math>`/`<svg>` markup is mixed with raw-text or
+/// `<noscript>` elements so benign accessible SVGs (`<svg><title>Chart</title></svg>`) never
+/// false-positive while every `<math>`/`<svg>` parsing-differential `data:` payload is blocked.
+fn html_has_any_data_scheme_candidate(lower: &str) -> bool {
+    let has_raw_or_split = |s: &str| s.contains("data:") || contains_split_data_scheme(s);
+    if has_raw_or_split(lower) {
+        return true;
+    }
+    if lower.contains('&') {
+        let (_, once) = decode_html_entities_ascii_lower(lower);
+        if has_raw_or_split(&once) {
+            return true;
+        }
+        if once.contains('&') {
+            let (_, twice) = decode_html_entities_ascii_lower(&once);
+            if has_raw_or_split(&twice) {
+                return true;
+            }
+        }
+    }
+    if lower.contains('\\') {
+        let css_dec = decode_css_escapes_ascii_lower(lower);
+        if has_raw_or_split(&css_dec) {
+            return true;
+        }
+        let js_dec = decode_js_string_escapes_ascii_lower(lower);
+        if has_raw_or_split(&js_dec) {
+            return true;
+        }
+    }
     false
 }
 

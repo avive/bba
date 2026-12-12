@@ -217,6 +217,8 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         r#"<span style="content:'data: text/plain'">x</span>"#,
         r#"<noscript>Please enable JavaScript. Response data: 42</noscript>"#,
         r#"<math><mi>x</mi><mo>+</mo><mn>1</mn></math>"#,
+        r#"<math><title>Formula &amp; Notes</title><mi>x</mi></math>"#,
+        r#"<math><style>.a{color:blue}</style><mi>x</mi></math>"#,
         r#"Code example: `<math><title>demo</title></math>`"#,
     ] {
         assert!(
@@ -240,16 +242,14 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         t1.elapsed() < std::time::Duration::from_millis(500),
         "unclosed raw-text/noscript scanning must stay linear O(N)"
     );
-    // Repeated unclosed `<style>` inside foreign `<math>` MUST reject fail-closed in O(N) time.
+    // Repeated unclosed `<style>` inside foreign `<math>` (with no `data:` scheme) MUST stay
+    // strictly O(N) (never quadratic) and accept cleanly.
     let mut math_style_noise = String::from("<div><math>");
     while math_style_noise.len() + "<style>".len() <= bba_safety::MAX_TEXT_BYTES {
         math_style_noise.push_str("<style>");
     }
     let t2 = std::time::Instant::now();
-    assert_eq!(
-        sanitize_pure_text(&math_style_noise),
-        Err(SafetyError::DataUriDisallowed)
-    );
+    assert!(sanitize_pure_text(&math_style_noise).is_ok());
     assert!(
         t2.elapsed() < std::time::Duration::from_millis(500),
         "repeated unclosed foreign <math><style> scanning must stay linear O(N)"
