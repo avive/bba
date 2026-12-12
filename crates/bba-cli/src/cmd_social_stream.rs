@@ -433,13 +433,18 @@ async fn cmd_stream_join(
     let (group, joined_via) = if adopted > 0
         || (view.is_member && session.channel_group_ids.contains_key(&view.channel_id))
     {
-        let _ = session
+        let catch_up = session
             .catch_up_commits(&client, &mut ks, opts, pass, &view.channel_id, None)
             .await?;
         let g = session
             .load_channel_group(&view.channel_id)?
             .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
-        (g, "welcome")
+        let via = if catch_up.rejoined_via_external_commit {
+            "external_commit"
+        } else {
+            "welcome"
+        };
+        (g, via)
     } else {
         let g = session
             .join_via_external_commit(

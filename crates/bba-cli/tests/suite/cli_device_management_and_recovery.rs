@@ -1482,7 +1482,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     );
 
     // 7h. Following self-revocation, explicit `--revoke-device <already_revoked>` MUST fail closed
-    //     with 409 Conflict (exit 5), while default `device recover --overwrite-keystore` (auto-
+    //     with 409 Conflict (exit 1), while default `device recover --overwrite-keystore` (auto-
     //     selecting the already-revoked previous device) MUST retry cleanly with a fresh challenge
     //     and `revoke_device_id: None` and succeed while still preserving RFQ keys!
     let err_explicit_already_rev = run_with_args_and_floor_paths(
@@ -1503,6 +1503,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .await
     .expect_err("explicit --revoke-device on an already-revoked device must still fail 409");
     assert_eq!(err_explicit_already_rev.body.code, ErrorCode::Conflict);
+    assert_eq!(err_explicit_already_rev.exit_code(), 1);
 
     run_with_args_and_floor_paths(
         &[

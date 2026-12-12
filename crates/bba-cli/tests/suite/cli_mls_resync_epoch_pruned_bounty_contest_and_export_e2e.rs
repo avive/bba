@@ -1082,17 +1082,44 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
 
-    // 1. `bba channel sync-mls` exercises simultaneously:
-    //    - Cross-channel `group_id` Welcome refusal + ack on `spoof_chn`
-    //    - `X-BBA-Epoch-Pruned: true` on empty `/mls/commits` -> External Commit resync on `pruned_chn` (0 -> 2)
-    //    - ACL-mismatch commit -> External Commit resync on `acl_chn` (1 -> 3)
-    //    - 404 eviction of `ghost.md` and digest-mismatch skip on `recreated.md` during rewrap retry!
+    // 1a. Targeted `bba channel sync-mls <pruned_chn> --json` exercises:
+    //     - `X-BBA-Epoch-Pruned: true` on empty `/mls/commits` -> External Commit resync on
+    //       `pruned_chn` (0 -> 2), reporting `joined_via_external_commit: true` and
+    //       `merged_commits: 1`
+    //     - 404 eviction of `ghost.md` and digest-mismatch skip on `recreated.md` during rewrap retry
+    let out_sync_chn = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "channel", "sync-mls", &pruned_chn_str],
+    )
+    .await?;
+    assert_eq!(
+        out_sync_chn.status.code(),
+        Some(0),
+        "targeted channel sync-mls failed: {}",
+        String::from_utf8_lossy(&out_sync_chn.stderr)
+    );
+    let sync_chn_json: Value = serde_json::from_slice(&out_sync_chn.stdout)?;
+    assert_eq!(sync_chn_json["mls_epoch"].as_u64(), Some(2));
+    assert_eq!(sync_chn_json["merged_commits"].as_u64(), Some(1));
+    assert_eq!(
+        sync_chn_json["joined_via_external_commit"].as_bool(),
+        Some(true),
+        "targeted sync-mls must report joined_via_external_commit=true after pruned-epoch rejoin: {sync_chn_json}"
+    );
+
+    // 1b. Channel-less `bba channel sync-mls --json` exercises:
+    //     - Cross-channel `group_id` Welcome refusal + ack on `spoof_chn`
+    //     - ACL-mismatch commit -> External Commit resync on `acl_chn` (1 -> 3), reporting
+    //       `joined_via_external_commit: true` and `merged_commits: 1`
     let out_sync = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "sync-mls"],
+        &["--json", "channel", "sync-mls"],
     )
     .await?;
     assert_eq!(
@@ -1106,21 +1133,36 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         sync_stderr.contains("rejected locally") && sync_stderr.contains("resyncing at latest epoch"),
         "expected ACL-mismatch local rejection + resync diagnostic on stderr, got: {sync_stderr}"
     );
-    // Run targeted `bba channel sync-mls <pruned_chn>` to trigger `retry_pending_living_doc_rewraps`
-    // (evicting `ghost.md` on 404 and skipping `recreated.md` on digest mismatch).
-    let out_sync_chn = run_bba(
+    let sync_json: Value = serde_json::from_slice(&out_sync.stdout)?;
+    assert_eq!(sync_json["merged_commits"].as_u64(), Some(1));
+    assert_eq!(
+        sync_json["joined_via_external_commit"].as_bool(),
+        Some(true),
+        "channel-less sync-mls must report joined_via_external_commit=true after ACL-mismatch rejoin: {sync_json}"
+    );
+
+    // 1c. Subsequent up-to-date `bba channel sync-mls <acl_chn> --json` reports false / 0.
+    let out_sync_noop = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "sync-mls", &pruned_chn_str],
+        &["--json", "channel", "sync-mls", &acl_chn_str],
     )
     .await?;
     assert_eq!(
-        out_sync_chn.status.code(),
+        out_sync_noop.status.code(),
         Some(0),
-        "targeted channel sync-mls failed: {}",
-        String::from_utf8_lossy(&out_sync_chn.stderr)
+        "no-op channel sync-mls failed: {}",
+        String::from_utf8_lossy(&out_sync_noop.stderr)
+    );
+    let sync_noop_json: Value = serde_json::from_slice(&out_sync_noop.stdout)?;
+    assert_eq!(sync_noop_json["mls_epoch"].as_u64(), Some(3));
+    assert_eq!(sync_noop_json["merged_commits"].as_u64(), Some(0));
+    assert_eq!(
+        sync_noop_json["joined_via_external_commit"].as_bool(),
+        Some(false),
+        "already-synced channel must report joined_via_external_commit=false: {sync_noop_json}"
     );
     {
         let (st_after, client_after, _) = load_or_init_mls_state(

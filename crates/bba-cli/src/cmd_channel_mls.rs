@@ -368,23 +368,33 @@ pub(crate) async fn cmd_channel_join(
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&channel_id))
         .await?;
     let (group, joined_via) = if adopted > 0 {
-        let _ = session
+        let catch_up = session
             .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, None)
             .await?;
         let g = session
             .load_channel_group(&channel_id)?
             .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing joined group"))?;
-        (g, "welcome")
+        let via = if catch_up.rejoined_via_external_commit {
+            "external_commit"
+        } else {
+            "welcome"
+        };
+        (g, via)
     } else if session.channel_group_ids.contains_key(&channel_id) {
         match session
             .catch_up_commits(&client, &mut ks, opts, pass, &channel_id, None)
             .await
         {
-            Ok(_) => {
+            Ok(catch_up) => {
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
                 })?;
-                (g, "welcome")
+                let via = if catch_up.rejoined_via_external_commit {
+                    "external_commit"
+                } else {
+                    "welcome"
+                };
+                (g, via)
             }
             Err(err)
                 if matches!(
@@ -505,10 +515,13 @@ pub(crate) async fn cmd_channel_sync_mls(
             .await?;
         let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
         let mut merged_commits = 0usize;
+        let mut joined_via_external_commit = false;
         for chn in known_channels {
-            merged_commits += session
+            let catch_up = session
                 .catch_up_commits(&client, &mut ks, opts, pass, &chn, None)
                 .await?;
+            merged_commits += catch_up.merged_commits;
+            joined_via_external_commit |= catch_up.rejoined_via_external_commit;
         }
         SyncMlsReport {
             channel_id: None,
@@ -517,7 +530,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             synced_welcomes,
             merged_commits,
             bootstrapped: false,
-            joined_via_external_commit: false,
+            joined_via_external_commit,
         }
     };
     println!(

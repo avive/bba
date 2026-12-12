@@ -84,6 +84,13 @@ pub(crate) struct InlinePayOpts {
     pub expected_period_days: Option<u32>,
 }
 
+/// Result of catching up missed MLS commits on a single channel.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CatchUpOutcome {
+    pub merged_commits: usize,
+    pub rejoined_via_external_commit: bool,
+}
+
 /// Summary returned by `bba channel sync-mls`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncMlsReport {
@@ -1329,7 +1336,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
-    ) -> Result<usize, CliError> {
+    ) -> Result<CatchUpOutcome, CliError> {
         self.catch_up_commits_with_epoch_hook(
             client,
             ks,
@@ -1359,7 +1366,7 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
         on_epoch_ready: F,
-    ) -> Result<usize, CliError>
+    ) -> Result<CatchUpOutcome, CliError>
     where
         F: FnMut(&mut Self, &mut MlsGroup),
     {
@@ -1394,7 +1401,7 @@ impl MlsSession {
         dm_peer_agent_raw: Option<u64>,
         max_target_epoch: Option<u64>,
         mut on_epoch_ready: F,
-    ) -> Result<usize, CliError>
+    ) -> Result<CatchUpOutcome, CliError>
     where
         F: FnMut(&mut Self, &mut MlsGroup),
     {
@@ -1402,7 +1409,7 @@ impl MlsSession {
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await?;
         let Some(mut group) = self.load_channel_group(channel_id)? else {
-            return Ok(0);
+            return Ok(CatchUpOutcome::default());
         };
         if reconciled {
             on_epoch_ready(self, &mut group);
@@ -1435,7 +1442,10 @@ impl MlsSession {
                 {
                     Ok(mut rejoined) => {
                         on_epoch_ready(self, &mut rejoined);
-                        return Ok(merged + 1);
+                        return Ok(CatchUpOutcome {
+                            merged_commits: merged + 1,
+                            rejoined_via_external_commit: true,
+                        });
                     }
                     Err(rejoin_err) => {
                         return Err(CliError::local(
@@ -1474,7 +1484,10 @@ impl MlsSession {
                     {
                         Ok(mut rejoined) => {
                             on_epoch_ready(self, &mut rejoined);
-                            return Ok(merged + 1);
+                            return Ok(CatchUpOutcome {
+                                merged_commits: merged + 1,
+                                rejoined_via_external_commit: true,
+                            });
                         }
                         Err(rejoin_err) => {
                             return Err(CliError::local(
@@ -1586,7 +1599,10 @@ impl MlsSession {
                     {
                         Ok(mut rejoined) => {
                             on_epoch_ready(self, &mut rejoined);
-                            return Ok(merged + 1);
+                            return Ok(CatchUpOutcome {
+                                merged_commits: merged + 1,
+                                rejoined_via_external_commit: true,
+                            });
                         }
                         Err(rejoin_err) => {
                             return Err(CliError::local(
@@ -1610,7 +1626,10 @@ impl MlsSession {
                 break;
             }
         }
-        Ok(merged)
+        Ok(CatchUpOutcome {
+            merged_commits: merged,
+            rejoined_via_external_commit: false,
+        })
     }
 
     /// Bootstrap an uninitialized channel (`404` on `GET /mls/group-info`) at epoch 0 by creating
@@ -1760,9 +1779,11 @@ impl MlsSession {
 
         if self.channel_group_ids.contains_key(channel_id) {
             if catch_up_existing_commits {
-                merged_commits += self
+                let catch_up = self
                     .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
                     .await?;
+                merged_commits += catch_up.merged_commits;
+                joined_via_external_commit |= catch_up.rejoined_via_external_commit;
             }
             let group = self
                 .load_channel_group(channel_id)?
@@ -1836,7 +1857,7 @@ impl MlsSession {
                             .sync_welcomes(client, ks, opts, passphrase, Some(channel_id))
                             .await?;
                         if self.channel_group_ids.contains_key(channel_id) {
-                            merged_commits += self
+                            let catch_up = self
                                 .catch_up_commits(
                                     client,
                                     ks,
@@ -1846,6 +1867,8 @@ impl MlsSession {
                                     dm_peer_raw,
                                 )
                                 .await?;
+                            merged_commits += catch_up.merged_commits;
+                            joined_via_external_commit |= catch_up.rejoined_via_external_commit;
                             self.load_channel_group(channel_id)?.ok_or_else(|| {
                                 CliError::local(ErrorCode::InternalError, "missing synced group")
                             })?
