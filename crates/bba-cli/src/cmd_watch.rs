@@ -42,6 +42,9 @@ use zeroize::Zeroizing;
 const MAX_WATCH_PENDING_QUEUE: usize = 256;
 const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const ONCE_IDLE_TIMEOUT: Duration = Duration::from_millis(350);
+/// Steady-state SSE read-idle timeout (server emits keepalive comments every ~25s) so half-open
+/// TCP sockets are detected and reconnected with `Last-Event-ID`.
+const STREAM_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MIN_RECONNECT_BACKOFF_MS: u64 = 1_000;
 const MAX_RECONNECT_BACKOFF_MS: u64 = 30_000;
 
@@ -687,6 +690,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let mut resync_immediate = false;
         let mut stdout_broken_reason: Option<String> = None;
         let mut pending_drain_frames: usize = 0;
+        let mut last_stream_activity = Instant::now();
 
         loop {
             reap_completed_callbacks(
@@ -747,6 +751,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     f = body.frame() => f,
                 }
             } else {
+                let idle_deadline = last_stream_activity + STREAM_READ_IDLE_TIMEOUT;
                 tokio::select! {
                     biased;
                     () = &mut shutdown_fut => {
@@ -768,6 +773,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         }
                         continue;
                     }
+                    () = tokio::time::sleep_until(idle_deadline) => {
+                        eprintln!(
+                            "bba watch: stream read idle timeout ({}s); reconnecting",
+                            STREAM_READ_IDLE_TIMEOUT.as_secs()
+                        );
+                        break;
+                    }
                     f = body.frame() => f,
                 }
             };
@@ -775,6 +787,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             let Some(frame_res) = next_frame else {
                 break;
             };
+            last_stream_activity = Instant::now();
             let frame = match frame_res {
                 Ok(f) => f,
                 Err(e) => {

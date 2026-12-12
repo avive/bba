@@ -15,6 +15,10 @@ pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 /// Request/response header advertising supported opaque MLS wire envelope extensions
 /// (comma-separated tokens, e.g. `bbasdm01, bbasdm01-ext, bbasdm02`).
 pub const HEADER_SUPPORTED_ENVELOPES: &str = "x-bba-supported-envelopes";
+/// Response header emitted by `GET /v1/channels/{id}/mls/commits` (`"true"`) whenever
+/// `since_epoch + 1` was pruned or expired while newer epochs exist on the channel, signaling
+/// clients to recover via RFC 9420 External Commit.
+pub const HEADER_EPOCH_PRUNED: &str = "x-bba-epoch-pruned";
 /// Capability token advertising support for decrypting `BBASDM01` `MLS-Exporter` scheduled DM
 /// envelopes (predecessor 60-byte self-contained `BBASDM01` when sent alone without `bbasdm02`).
 pub const ENVELOPE_CAPABILITY_BBASDM01: &str = "bbasdm01";

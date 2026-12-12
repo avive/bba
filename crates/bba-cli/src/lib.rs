@@ -51,6 +51,9 @@ mod watch;
 mod watch_stream;
 
 pub use cli_app::{run_from_env, run_with_args_and_floor_paths};
+pub use hooks_runtime::{
+    ResolvedPaymentDetails, resolve_authoritative_payment_details, resolve_watch_route_name,
+};
 pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,

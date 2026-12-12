@@ -18,20 +18,21 @@ use crate::{
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_bounty_action_bytes, canonical_inner_market_payload_bytes,
-    canonical_market_action_bytes, canonical_market_create_v2_bytes,
-    canonical_market_status_v2_bytes, canonical_rfq_create_v2_bytes,
-    canonical_saved_search_create_v2_bytes, canonical_saved_search_delete_v2_bytes, geo_deg_to_e6,
-    id_hash32, random_bytes, MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput,
-    SavedSearchCreateV2SignInput, PROTOCOL_VERSION,
+    canonical_bounty_action_bytes, canonical_bounty_complaint_v2_bytes,
+    canonical_inner_market_payload_bytes, canonical_market_action_bytes,
+    canonical_market_create_v2_bytes, canonical_market_status_v2_bytes,
+    canonical_rfq_create_v2_bytes, canonical_saved_search_create_v2_bytes,
+    canonical_saved_search_delete_v2_bytes, geo_deg_to_e6, id_hash32, random_bytes,
+    MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput, SavedSearchCreateV2SignInput,
+    PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, BountySurface, BountyViewDto,
-    CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto,
-    CreateSavedSearchDto, DeleteSavedSearchRequestDto, ErrorCode, IdKind, MarketListingStatus,
-    MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto,
-    SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
-    WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, BountyComplaintDto,
+    BountyComplaintResponseDto, BountySurface, BountyViewDto, CipherSuiteId, ClarifyBountyDto,
+    CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
+    DeleteSavedSearchRequestDto, ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto,
+    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
+    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{parse_attr_filters, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -1362,7 +1363,9 @@ pub async fn cmd_saved_search(
 
 pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba bounty <get|create|clarify|settle> ..."));
+        return Err(bad_input(
+            "usage: bba bounty <get|create|clarify|settle|contest> ...",
+        ));
     };
 
     match action.to_string_lossy().as_ref() {
@@ -1737,6 +1740,98 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 }
             }
             println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            Ok(())
+        }
+        "contest" => {
+            let mut bounty_id: Option<String> = None;
+            let mut note = String::new();
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+                if let Some(gf) = detect_global_flag(&arg) {
+                    drop(arg);
+                    apply_global_flag(opts, gf, parser)?;
+                    continue;
+                }
+                match arg {
+                    Long("id") => bounty_id = Some(next_str(parser)?),
+                    Long("note") => note = next_str(parser)?,
+                    Value(v) if bounty_id.is_none() => {
+                        bounty_id = Some(v.to_string_lossy().into_owned());
+                    }
+                    other => {
+                        return Err(bad_input(format!(
+                            "unexpected option to bounty contest: {other:?}"
+                        )));
+                    }
+                }
+            }
+            let raw_bid = bounty_id
+                .ok_or_else(|| bad_input("usage: bba bounty contest <bty_id> [--note <text>]"))?;
+            let bid_raw = parse_typed_id(IdKind::Bounty, &raw_bid)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let canonical_bid = format_typed_id(IdKind::Bounty, bid_raw);
+            let clean_note = if note.is_empty() {
+                String::new()
+            } else {
+                scan_outbound_dlp(&note)?;
+                let clean = sanitize_pure_text(&note)?;
+                if clean.len() > 4096 {
+                    return Err(bad_input(
+                        "--note must be at most 4096 bytes after normalization",
+                    ));
+                }
+                clean
+            };
+            crate::hooks_runtime::enforce_pre_send_hook(
+                opts,
+                "bounty contest",
+                &canonical_bid,
+                json!({ "bounty_id": canonical_bid, "note": clean_note }),
+            )
+            .await?;
+            let pass = require_passphrase(opts)?;
+            let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let ts = crate::hooks_runtime::now_unix_ms();
+            let nonce = random_bytes::<16>()
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let sign_bytes = canonical_bounty_complaint_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                bid_raw,
+                false,
+                None,
+                &clean_note,
+                ts,
+                &nonce,
+            );
+            let sig = ks
+                .device_signer()
+                .map_err(keystore_err)?
+                .sign_bytes(&sign_bytes)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let req = BountyComplaintDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                delivery_summary: clean_note,
+                complainant_consented_disclosure: false,
+                disclosure_salt_b64: None,
+                reply_id: None,
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                signature_b64: b64_encode(&sig),
+            };
+            let client = BbaHttpClient::new(&opts.server_url);
+            let resp: BountyComplaintResponseDto = client
+                .authed_post_json(
+                    &format!("/v1/bounties/{}/complaint", percent_encode(&canonical_bid)),
+                    &req,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
             Ok(())
         }
         other => Err(bad_input(format!("unknown bounty action `{other}`"))),

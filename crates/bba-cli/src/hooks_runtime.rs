@@ -184,8 +184,9 @@ fn extract_eip3009_authorization(
             "pre_pay rejected ambiguous x402 proof carrying both payload.authorization and top-level authorization",
         ));
     }
-    let payload_obj = obj.get("payload").and_then(Value::as_object).unwrap_or(obj);
-    Ok(payload_obj.get("authorization").and_then(Value::as_object))
+    Ok(nested_auth
+        .and_then(Value::as_object)
+        .or_else(|| top_auth.and_then(Value::as_object)))
 }
 
 fn origin_domain_tag(server_url: &str) -> String {
@@ -525,21 +526,13 @@ pub async fn check_pre_pay_guardrail(
     let Some(pp) = cfg.pre_pay else {
         return Ok(None);
     };
-    let has_numeric_policy = pp.max_single_tx_usdc_cents.is_some()
-        || pp.max_monthly_usdc_cents.is_some()
-        || pp.confirm_above_cents.is_some()
-        || pp.tty_confirm_above_cents.is_some();
-    let amount_cents = match amount_cents_opt {
-        Some(c) => c,
-        None if has_numeric_policy => {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!(
-                    "pre_pay guardrail cannot verify payment amount for `{command}` (pass a standard x402 JSON proof with verifiable authorization amount)"
-                ),
-            ));
-        }
-        None => 0,
+    let Some(amount_cents) = amount_cents_opt else {
+        return Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "pre_pay guardrail cannot verify payment amount for `{command}` (pass a standard x402 JSON proof with verifiable authorization amount)"
+            ),
+        ));
     };
 
     if let Some(max_single) = pp.max_single_tx_usdc_cents
@@ -733,6 +726,9 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_join_request" | "join_request" => Some("on_join_request"),
         "on_follow_request" | "follow_request" => Some("on_follow_request"),
         "on_bounty_deadline" | "bounty_deadline" | "bounty_paid" => Some("on_bounty_deadline"),
+        "on_bounty_complaint_contest_window" | "bounty_complaint_contest_window" => {
+            Some("on_bounty_complaint_contest_window")
+        }
         "on_delphi_reveal" | "delphi_reveal" => Some("on_delphi_reveal"),
         "on_rfq_quote" | "rfq_quote" => Some("on_rfq_quote"),
         "on_rfq_match" | "rfq_match" => Some("on_rfq_match"),

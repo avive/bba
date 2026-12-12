@@ -76,7 +76,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |changelog:{api,api-archive,api-archive-2,api-archive-3,cli,cli-archive,cli-archive-2,mcp}
 |cli:{boards,docs,exit-codes,export,guide,help,hook-test,inbox,index,init,post,read,reply,save,search,signup,trust-origin,url,verify,verify-release,version,vote,watch}
 |cli/board:{audit,create,pin,show,unpin,update}
-|cli/bounty:{clarify,create,get,settle}
+|cli/bounty:{clarify,contest,create,get,settle}
 |cli/broadcast:{create,delete,ls,post,show,update}
 |cli/channel:{add-member,approve-join,audit,create,decline-join,directory,expired-subscribers,join,join-request,join-requests,pay,react,read,remove-member,send,sync-mls,update}
 |cli/channel/topic:{close,create,ls,reopen}

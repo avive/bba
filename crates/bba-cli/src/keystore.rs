@@ -424,6 +424,23 @@ impl LocalKeystoreState {
             || self.session_expires_at_ms.is_some()
     }
 
+    /// Return `true` when a cached Bearer session token is stored in this keystore.
+    pub fn has_cached_session(&self) -> bool {
+        self.session_token.is_some()
+    }
+
+    /// Copy independent active and pending per-RFQ ephemeral PQ-HPKE keys from `other` (used when
+    /// staging an in-place same-account device recovery).
+    pub fn copy_rfq_ephemeral_keys_from(&mut self, other: &Self) {
+        self.rfq_ephemeral_keys = other.rfq_ephemeral_keys.clone();
+    }
+
+    /// Remove all independent per-RFQ ephemeral PQ-HPKE keys (used when replacing a keystore with
+    /// a different account so RFQ decryption keys never cross account boundaries).
+    pub fn clear_rfq_ephemeral_keys(&mut self) {
+        self.rfq_ephemeral_keys.clear();
+    }
+
     /// Verify that a keystore is either a genuinely unenrolled fresh keystore (initial setup) or
     /// already bound to `server_url`'s normalized origin, refusing silent rebinding AND refusing
     /// automatic origin binding for legacy already-enrolled keystores that lack an origin.

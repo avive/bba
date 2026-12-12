@@ -16,16 +16,16 @@ use bba_cli::mls_state::{
 };
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, LivingDocDeleteV2SignInput, MlsAgentClient, RootIdentity,
-    canonical_auth_challenge_bytes, canonical_living_doc_delete_v2_bytes,
-    living_doc_head_digest_sha384, verify_ml_dsa_87,
+    aes256_gcm_seal, canonical_auth_challenge_bytes, canonical_living_doc_delete_v2_bytes,
+    living_doc_aead_aad, living_doc_head_digest_sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
     AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId, DeleteLivingDocRequestDto,
     DeleteLivingDocResponseDto, IdKind, LivingDocViewDto, MarketSection, MlsWelcomeViewDto,
-    PendingStreamEvictionDto, RfqListQuery, RfqViewDto, ToFollowersAdmissionPolicy,
-    ToFollowersEvictionReason, ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
-    b64_encode, format_typed_id, parse_typed_id,
+    PendingStreamEvictionDto, RfqListQuery, RfqViewDto, RollbackLivingDocRequestDto,
+    ToFollowersAdmissionPolicy, ToFollowersEvictionReason, ToFollowersStreamDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -98,8 +98,11 @@ struct MockDocRfqState {
     auth_challenges: HashMap<String, [u8; 32]>,
     session_token: Option<String>,
     docs: HashMap<String, MockDocHead>,
+    doc_histories: HashMap<String, Vec<MockDocHead>>,
     verified_doc_deletes: Vec<(String, Option<u64>, Option<String>)>,
     rollback_post_count: usize,
+    paged_rollback_targets: Vec<u64>,
+    seen_history_queries: Vec<String>,
     mls_commit_post_count: usize,
     pending_welcomes: Vec<MlsWelcomeViewDto>,
     acked_welcome_ids: Vec<String>,
@@ -228,10 +231,25 @@ fn handle_mock_request(
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc history path");
             };
             let doc_name = tail.trim_end_matches("/history");
+            let author = format_typed_id(IdKind::Agent, st.agent_id);
+            if let Some(revs) = st.doc_histories.get(doc_name) {
+                st.seen_history_queries.push(query.to_string());
+                let before_ver: Option<u64> = query.split('&').find_map(|kv| {
+                    kv.strip_prefix("before_version=")
+                        .and_then(|v| v.parse::<u64>().ok())
+                });
+                // Simulate the server's 3 MiB per-page cap returning short pages (`page.len() == 2 < 51`)!
+                let page: Vec<LivingDocViewDto> = revs
+                    .iter()
+                    .filter(|r| before_ver.is_none_or(|bv| r.version < bv))
+                    .take(2)
+                    .map(|r| doc_view_from(chn_str, doc_name, &author, r))
+                    .collect();
+                return json_resp(StatusCode::OK, Vec::new(), &page);
+            }
             let Some(head) = st.docs.get(doc_name) else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc missing");
             };
-            let author = format_typed_id(IdKind::Agent, st.agent_id);
             let view = doc_view_from(chn_str, doc_name, &author, head);
             json_resp(StatusCode::OK, Vec::new(), &vec![view])
         }
@@ -251,6 +269,40 @@ fn handle_mock_request(
             json_resp(StatusCode::OK, Vec::new(), &view)
         }
         ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/rollback") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let rest = p.trim_start_matches("/v1/channels/");
+            let Some((chn_str, tail)) = rest.split_once("/docs/") else {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad rollback path");
+            };
+            let doc_name = tail.trim_end_matches("/rollback");
+            if doc_name == "paged.md" {
+                let dto: RollbackLivingDocRequestDto = match serde_json::from_slice(body_bytes) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                    }
+                };
+                st.paged_rollback_targets.push(dto.target_version);
+                let author = format_typed_id(IdKind::Agent, st.agent_id);
+                let view = LivingDocViewDto {
+                    channel_id: chn_str.to_string(),
+                    doc_name: doc_name.to_string(),
+                    version: dto.expected_version + 1,
+                    policy_version: dto.policy_version,
+                    mls_epoch: dto.mls_epoch,
+                    nonce_b64: dto.re_sealed_nonce_b64,
+                    ciphertext_b64: dto.re_sealed_ciphertext_b64,
+                    author_agent_id: author,
+                    author_signature_b64: dto.author_signature_b64,
+                    is_rollback_to: Some(dto.target_version),
+                    created_at_ms: 1_770_000_888_000,
+                    policy: None,
+                    access: None,
+                };
+                return json_resp(StatusCode::OK, Vec::new(), &view);
+            }
             st.rollback_post_count += 1;
             err_resp(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -648,9 +700,38 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let conflict_chn_str = format_typed_id(IdKind::Channel, conflict_chn_raw);
     let not_found_chn_str = format_typed_id(IdKind::Channel, not_found_chn_raw);
 
-    let notes_nonce = [0x11u8; 12];
-    let notes_ct = b"notes-v3-live-ciphertext".to_vec();
+    // Build epoch-1 MLS group beforehand so `notes.md` is encrypted under the real MLS doc key
+    // (for `bba doc get --json`) and `paged.md` v1 is seeded for short-page history pagination!
+    let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
+    let dev_signer = ks_loaded.device_signer()?;
+    let (notes_nonce, notes_ct, paged_v1_nonce, paged_v1_ct, epoch1_group_ready) = {
+        let mut tmp_client = MlsAgentClient::new_bound(agent_raw, dev_raw, &dev_signer)?;
+        let mut grp = tmp_client.create_group_for_ds()?;
+        let peer_signer = RootIdentity::generate()?;
+        let peer_client = MlsAgentClient::new_bound(agent_raw + 1, dev_raw + 1, &peer_signer)?;
+        let peer_kp = peer_client.create_key_package_bytes(false)?;
+        let peer_expected = ExpectedMlsDeviceIdentity {
+            agent_id: agent_raw + 1,
+            device_id: dev_raw + 1,
+            device_signing_pubkey: peer_signer.public_key_bytes().to_vec(),
+        };
+        let _staged = tmp_client.stage_add_members_from_key_package_bytes(
+            &mut grp,
+            &[(peer_kp.as_slice(), &peer_expected)],
+        )?;
+        tmp_client.merge_pending_commit(&mut grp)?;
+        assert_eq!(grp.epoch().as_u64(), 1);
+        let doc_key = tmp_client.derive_living_doc_key(&grp, chn_raw, "notes.md")?;
+        let notes_aad = living_doc_aead_aad(chn_raw, "notes.md", 3, 1);
+        let (n_nonce, n_ct) = aes256_gcm_seal(&doc_key, &notes_aad, b"# Notes v3\nVerified body")?;
+        let p_nonce = [0x41u8; 12];
+        let p_ct = b"paged-v1-epoch0-ciphertext".to_vec();
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_str.clone(), grp.group_id().as_slice().to_vec());
+        (n_nonce, n_ct, p_nonce, p_ct, (tmp_client, gmap))
+    };
     let notes_digest_b64 = b64_encode(&living_doc_head_digest_sha384(&notes_nonce, &notes_ct));
+    let paged_v1_digest = living_doc_envelope_sha384(&paged_v1_nonce, &paged_v1_ct);
 
     let recreated_nonce = [0x22u8; 12];
     let recreated_ct = b"recreated-v1-live-ciphertext".to_vec();
@@ -664,7 +745,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         "notes.md".to_string(),
         MockDocHead {
             version: 3,
-            mls_epoch: 0,
+            mls_epoch: 1,
             nonce: notes_nonce,
             ciphertext: notes_ct,
         },
@@ -677,6 +758,57 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             nonce: recreated_nonce,
             ciphertext: recreated_ct,
         },
+    );
+    docs.insert(
+        "paged.md".to_string(),
+        MockDocHead {
+            version: 6,
+            mls_epoch: 1,
+            nonce: [0x46u8; 12],
+            ciphertext: b"paged-v6-head".to_vec(),
+        },
+    );
+    let mut doc_histories = HashMap::new();
+    doc_histories.insert(
+        "paged.md".to_string(),
+        vec![
+            MockDocHead {
+                version: 6,
+                mls_epoch: 1,
+                nonce: [0x46u8; 12],
+                ciphertext: b"paged-v6".to_vec(),
+            },
+            MockDocHead {
+                version: 5,
+                mls_epoch: 1,
+                nonce: [0x45u8; 12],
+                ciphertext: b"paged-v5".to_vec(),
+            },
+            MockDocHead {
+                version: 4,
+                mls_epoch: 1,
+                nonce: [0x44u8; 12],
+                ciphertext: b"paged-v4".to_vec(),
+            },
+            MockDocHead {
+                version: 3,
+                mls_epoch: 1,
+                nonce: [0x43u8; 12],
+                ciphertext: b"paged-v3".to_vec(),
+            },
+            MockDocHead {
+                version: 2,
+                mls_epoch: 1,
+                nonce: [0x42u8; 12],
+                ciphertext: b"paged-v2".to_vec(),
+            },
+            MockDocHead {
+                version: 1,
+                mls_epoch: 0,
+                nonce: paged_v1_nonce,
+                ciphertext: paged_v1_ct,
+            },
+        ],
     );
 
     let conflict_wlc_id = format_typed_id(IdKind::Event, 920_001);
@@ -714,8 +846,11 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         auth_challenges: HashMap::new(),
         session_token: None,
         docs,
+        doc_histories,
         verified_doc_deletes: Vec::new(),
         rollback_post_count: 0,
+        paged_rollback_targets: Vec::new(),
+        seen_history_queries: Vec::new(),
         mls_commit_post_count: 0,
         pending_welcomes,
         acked_welcome_ids: Vec::new(),
@@ -735,14 +870,13 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(out_bind.status.code(), Some(0));
 
     // Seed local `mls-state.enc` with:
-    // - an MLS group for `chn_str` at epoch 1 (so `recreated.md` v1 at historical epoch 0 must
-    //   rely on digest-verified local cache during rollback!)
+    // - an MLS group for `chn_str` at epoch 1 (so historical epoch-0 docs rely on digest-verified
+    //   local cache during rollback!)
     // - a STALE cached v1 snapshot for `recreated.md` at epoch 0 with an OLD digest!
-    let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
-    let dev_signer = ks_loaded.device_signer()?;
+    // - a VALID digest-matched cached v1 snapshot for `paged.md` at epoch 0 (on page 3 of history)!
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
-        let (mut mls_state, mut client, _) = load_or_init_mls_state(
+        let (mut mls_state, _, _) = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &agent_str,
@@ -751,22 +885,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             &dev_signer,
             1_770_000_000_000,
         )?;
-        let mut grp = client.create_group_for_ds()?;
-        // Advance local group from epoch 0 -> epoch 1 by adding a peer leaf so epoch 0 is historical.
-        let peer_signer = RootIdentity::generate()?;
-        let peer_client = MlsAgentClient::new_bound(agent_raw + 1, dev_raw + 1, &peer_signer)?;
-        let peer_kp = peer_client.create_key_package_bytes(false)?;
-        let peer_expected = ExpectedMlsDeviceIdentity {
-            agent_id: agent_raw + 1,
-            device_id: dev_raw + 1,
-            device_signing_pubkey: peer_signer.public_key_bytes().to_vec(),
-        };
-        let _staged = client
-            .stage_add_members_from_key_package_bytes(&mut grp, &[(peer_kp.as_slice(), &peer_expected)])?;
-        client.merge_pending_commit(&mut grp)?;
-        assert_eq!(grp.epoch().as_u64(), 1);
-        let mut gmap = BTreeMap::new();
-        gmap.insert(chn_str.clone(), grp.group_id().as_slice().to_vec());
+        let (client, gmap) = epoch1_group_ready;
         mls_state.key_packages_uploaded = true;
         mls_state.sync_from_client(&client, &gmap)?;
         let stale_digest = living_doc_envelope_sha384(&[0x99u8; 12], b"old-deleted-v1-ciphertext");
@@ -778,6 +897,15 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             "STALE OLD SECRET BODY".to_string(),
             1_770_000_000_000,
             Some(stale_digest),
+        );
+        mls_state.record_doc_snapshot(
+            &chn_str,
+            "paged.md",
+            1,
+            0,
+            "# Paged v1\nAuthentic original revision".to_string(),
+            1_770_000_000_000,
+            Some(paged_v1_digest),
         );
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
@@ -802,8 +930,64 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(del1.doc_name, "roadmap.md");
     assert_eq!(del1.deleted_version, 5);
 
-    // 2. Guarded `bba doc delete --expected-version 3` (uncached) resolves live head digest via GET
-    //    and signs both `expected_version` and `expected_head_sha384_b64`.
+    // 2. Guarded `bba doc delete --expected-version 3` WITHOUT cached read or explicit
+    //    `--expected-head-sha384` MUST fail closed (exit 2) — NEVER silently fetching live GET!
+    let out_del2_uncached = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "delete",
+            "--channel",
+            &chn_str,
+            "--name",
+            "notes.md",
+            "--expected-version",
+            "3",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_del2_uncached.status.code(),
+        Some(2),
+        "guarded doc delete without cached digest or --expected-head-sha384 must fail closed exit 2: {}",
+        String::from_utf8_lossy(&out_del2_uncached.stderr)
+    );
+
+    // Reading via `bba doc get --json` exposes `head_sha384_b64` AND caches the verified digest in
+    // `mls-state.enc`, allowing subsequent guarded `bba doc delete --expected-version 3` to bind
+    // the exact incarnation observed at read time!
+    let out_get_notes = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "doc",
+            "get",
+            "--channel",
+            &chn_str,
+            "--name",
+            "notes.md",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_get_notes.status.code(),
+        Some(0),
+        "doc get --json failed: {}",
+        String::from_utf8_lossy(&out_get_notes.stderr)
+    );
+    let notes_json: Value = serde_json::from_slice(&out_get_notes.stdout)?;
+    assert_eq!(
+        notes_json["head_sha384_b64"].as_str(),
+        Some(notes_digest_b64.as_str()),
+        "doc get --json must expose head_sha384_b64: {notes_json}"
+    );
+
     let out_del2 = run_bba(
         &dir,
         &server_url,
@@ -824,11 +1008,38 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(
         out_del2.status.code(),
         Some(0),
-        "doc delete with --expected-version failed: {}",
+        "doc delete with --expected-version after cached doc get failed: {}",
         String::from_utf8_lossy(&out_del2.stderr)
     );
     let del2: DeleteLivingDocResponseDto = serde_json::from_slice(&out_del2.stdout)?;
     assert_eq!(del2.deleted_version, 3);
+
+    // 2a. Short-page history pagination: `paged.md` history returns 2 items per page (`< 51`,
+    //     modeling the 3 MiB per-page cap). `bba doc rollback --to-version 1` MUST continue paging
+    //     across 3 short pages via `before_version`, match the cached v1 digest, and succeed!
+    let out_rb_paged = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "rollback",
+            "--channel",
+            &chn_str,
+            "--name",
+            "paged.md",
+            "--to-version",
+            "1",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_rb_paged.status.code(),
+        Some(0),
+        "rollback across short (<51) history pages must succeed: {}",
+        String::from_utf8_lossy(&out_rb_paged.stderr)
+    );
 
     // 2b. Validation errors: `--expected-head-sha384` without `--expected-version` (exit 2) and
     //     `--expected-version 0` (exit 2).
@@ -1091,6 +1302,20 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         .await
         .ok_or("mock server task missing")??;
     assert_eq!(st.rollback_post_count, 0, "stale rollback must never POST");
+    assert_eq!(
+        st.paged_rollback_targets,
+        vec![1],
+        "rollback across short history pages must locate v1 and submit rollback"
+    );
+    assert_eq!(
+        st.seen_history_queries,
+        vec![
+            "limit=51".to_string(),
+            "limit=51&before_version=5".to_string(),
+            "limit=51&before_version=3".to_string(),
+        ],
+        "rollback history scan must keep paging past short (<51) pages via before_version"
+    );
     assert_eq!(
         st.mls_commit_post_count, 0,
         "pre_send blocked evict-pending must never POST MLS commit"

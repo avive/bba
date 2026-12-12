@@ -2295,6 +2295,69 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         "malformed default floor must fail closed exit 2 even with valid --hooks-config"
     );
 
+    // 5. Hook-only `[pre_pay]` (no numeric caps) MUST still fail closed (exit 4) when given an
+    //    opaque/unparseable payment proof instead of passing a fabricated `amount_cents = 0` to
+    //    the hook command, AND `[pre_send]` MUST block `rfq-watch add` before any network traffic.
+    let hook_only_pre_pay = dir.join("hook-only-pre-pay.toml");
+    write_mode(
+        &hook_only_pre_pay,
+        b"[pre_pay]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let _ = fs::remove_file(&floor_hooks);
+    let out_hook_only_opaque = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "channel",
+            "pay",
+            "chn_0000000000001",
+            "--pay-mode",
+            "pay_to_join",
+            "--proof",
+            "opaque-non-json-proof",
+            "--hooks-config",
+            &hook_only_pre_pay.to_string_lossy(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_hook_only_opaque.status.code(),
+        Some(4),
+        "hook-only [pre_pay] must fail closed exit 4 on unparseable proof: {}",
+        String::from_utf8_lossy(&out_hook_only_opaque.stderr)
+    );
+
+    let deny_pre_send = dir.join("deny-pre-send-rfq-watch.toml");
+    write_mode(
+        &deny_pre_send,
+        b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n",
+        0o600,
+    )?;
+    let out_rfq_watch_denied = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "rfq-watch",
+            "add",
+            "--section",
+            "services",
+            "--keyword",
+            "rust audit",
+            "--hooks-config",
+            &deny_pre_send.to_string_lossy(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_rfq_watch_denied.status.code(),
+        Some(4),
+        "[pre_send] hook must block `rfq-watch add` with exit 4 before network traffic: {}",
+        String::from_utf8_lossy(&out_rfq_watch_denied.stderr)
+    );
+
     assert_eq!(
         probe_hits.load(Ordering::SeqCst),
         0,
@@ -2443,6 +2506,49 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let err_hb_new = load_hooks_config_with_paths(Some(&hb_override), &base_paths)
         .expect_err("override adding heartbeat listing_ids when floor has no heartbeat section must exit 2");
     assert_eq!(err_hb_new.exit_code(), 2);
+
+    // 7. `on_bounty_complaint_contest_window` is a first-class watch route accepted in
+    //    `hooks.toml` and resolved from server-sealed `inbox_alert` JSON payloads.
+    write_mode(
+        &passwd_hooks,
+        b"[watch.routes.on_bounty_complaint_contest_window]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let loaded_contest_route = load_hooks_config_with_paths(None, &base_paths)?
+        .expect("bounty complaint contest route must load cleanly");
+    assert!(
+        loaded_contest_route
+            .watch
+            .routes
+            .contains_key("on_bounty_complaint_contest_window")
+    );
+    assert_eq!(
+        bba_cli::resolve_watch_route_name(
+            "alerts",
+            Some(r#"{"event":"on_bounty_complaint_contest_window","bounty_id":"bty_0000000000001"}"#),
+            Some("inbox_alert"),
+        ),
+        "on_bounty_complaint_contest_window"
+    );
+
+    // 8. `resolve_authoritative_payment_details` falls back to top-level `authorization` even
+    //    when an empty `payload: {}` object is present (matching server x402 proof parsing).
+    let top_level_with_empty_payload = r#"{"payload":{},"authorization":{"value":"5000000","to":"0x1111111111111111111111111111111111111111","nonce":"0xaa"}}"#;
+    let resolved = bba_cli::resolve_authoritative_payment_details(
+        "https://bba.example",
+        top_level_with_empty_payload,
+        None,
+        false,
+    )?;
+    assert_eq!(
+        resolved.amount_cents,
+        Some(500),
+        "empty payload object must still fall back to top-level authorization.value"
+    );
+    assert_eq!(
+        resolved.pay_to.as_deref(),
+        Some("0x1111111111111111111111111111111111111111")
+    );
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

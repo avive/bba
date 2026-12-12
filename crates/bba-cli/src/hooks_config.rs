@@ -33,6 +33,7 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_HOOKS_CONFIG_BYTES: usize = 64 * 1024;
 pub const MIN_HOOK_TIMEOUT_MS: u64 = 100;
@@ -53,7 +54,7 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 25 canonical callback route names plus `"default"`.
+/// Closed 26 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
@@ -64,6 +65,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_join_request",
     "on_follow_request",
     "on_bounty_deadline",
+    "on_bounty_complaint_contest_window",
     "on_delphi_reveal",
     "on_rfq_quote",
     "on_rfq_match",
@@ -913,6 +915,17 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
     load_hooks_config_with_paths(explicit_cli, &FloorPaths::production())
 }
 
+fn warn_home_fallback_once(env_floor_path: &Path, passwd_floor_path: &Path) {
+    static WARNED_HOME_FALLBACK: AtomicBool = AtomicBool::new(false);
+    if !WARNED_HOME_FALLBACK.swap(true, Ordering::AcqRel) {
+        eprintln!(
+            "bba hooks: warning: loaded hooks.toml only from $HOME fallback ({}) because neither /etc/bba/hooks.toml nor OS passwd-home floor ({}) exists; $HOME fallback is not an agent-tamper-proof owner floor — install /etc/bba/hooks.toml or place the floor under the OS passwd home",
+            env_floor_path.display(),
+            passwd_floor_path.display(),
+        );
+    }
+}
+
 /// Layered `hooks.toml` loader accepting explicit [`FloorPaths`] so production uses the real OS
 /// system/passwd floors while integration tests can exercise every floor and failure mode in
 /// isolated temporary directories.
@@ -966,6 +979,7 @@ pub fn load_hooks_config_with_paths(
     // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` points elsewhere (acts as fallback hook
     // config when Layers 1–2 are absent — NEVER permitted to grant `[devices].allow` — or as a
     // strict narrowing override when Layers 1–2 are already active).
+    let had_trusted_floor = active_floor.is_some();
     if let Some(ref env_h) = env_home {
         let env_floor_path = env_h.join(".config").join("bba").join("hooks.toml");
         let already_loaded = active_floor
@@ -979,6 +993,9 @@ pub fn load_hooks_config_with_paths(
                 Some(effective_override_home),
             )?;
             apply_hooks_layer(&mut active_floor, env_loaded, false)?;
+            if !had_trusted_floor && active_floor.is_some() {
+                warn_home_fallback_once(&env_floor_path, &passwd_floor_path);
+            }
         }
     }
 

@@ -1353,13 +1353,20 @@ impl LocalMlsStateV1 {
     }
 
     /// Evict all cached rollback snapshots and admin policy snapshots for `(channel_id, doc_name)`
-    /// (for example after `bba doc delete` succeeds on the server), returning `true` if any cached
-    /// entry was removed.
+    /// (for example after `bba doc delete` succeeds on the server or a live `GET` returns `404`),
+    /// returning `true` if any cached entry was removed.
     pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
         let key = format!("{channel_id}/{doc_name}");
         let removed_snap = self.living_doc_snapshots.remove(&key).is_some();
         let removed_pol = self.living_doc_policies.remove(&key).is_some();
         removed_snap || removed_pol
+    }
+
+    /// Evict only the cached admin policy snapshot for `(channel_id, doc_name)` (for example when
+    /// `GET /docs/{name}/policy` returns `404 NotFound`), returning `true` if removed.
+    pub fn evict_doc_policy_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = format!("{channel_id}/{doc_name}");
+        self.living_doc_policies.remove(&key).is_some()
     }
 
     /// Increment and return the consecutive transient failure counter for `welcome_id`, bounded to

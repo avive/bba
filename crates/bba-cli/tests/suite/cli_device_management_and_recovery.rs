@@ -10,17 +10,17 @@
 //!   + auto-revoke / `--keep-old-device`, crash-safe `--overwrite-keystore`, and `--keep-device-key`.
 
 use bba_cli::hooks_config::FloorPaths;
-use bba_cli::keystore::load_keystore;
+use bba_cli::keystore::{LocalKeystoreState, load_keystore, save_keystore};
 use bba_cli::run_with_args_and_floor_paths;
 use bba_crypto::{
-    ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, canonical_auth_challenge_bytes,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
-    verify_device_auth_cert, verify_ml_dsa_87,
+    HpkePrivateKey, ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, PqHpkeBox,
+    canonical_auth_challenge_bytes, canonical_device_recover_replace_v2_bytes,
+    canonical_device_revoke_bytes, sha384, verify_device_auth_cert, verify_ml_dsa_87,
 };
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto, IdKind,
-    RecoverDeviceChallengeDto, RecoverDeviceRequestDto, RevokeDeviceResponseDto,
+    AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto, ErrorCode,
+    IdKind, RecoverDeviceChallengeDto, RecoverDeviceRequestDto, RevokeDeviceResponseDto,
     RootRevokeDeviceRequestDto, SignupVerifyResponseDto, StandingTier, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
@@ -414,6 +414,15 @@ fn handle_mock_request(
                     StatusCode::UNAUTHORIZED,
                     "INVALID_SIGNATURE",
                     "Root recovery signature failed",
+                );
+            }
+            if let Some(rid) = rev_id
+                && st.devices.get(&rid).is_some_and(|d| d.revoked_at_ms.is_some())
+            {
+                return err_resp(
+                    StatusCode::CONFLICT,
+                    "CONFLICT",
+                    "revoke_device_id is already revoked",
                 );
             }
             let assigned = st.next_device_id;
@@ -1265,9 +1274,54 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )
     .await?;
 
-    // 7d. `device recover --overwrite-keystore --keep-root-seed` replaces keystore in place via
-    //     crash-safe staging (leaving zero `.bba-recover-staging-*` files behind), rotates keys,
-    //     and auto-revokes the replaced device!
+    // 7d. Seed independent active + pending RFQ ephemeral keys into `ks_rec_out_path` BEFORE
+    //     `device recover --overwrite-keystore --keep-root-seed`, then verify:
+    //     - crash-safe staging leaves zero `.bba-recover-staging-*` files behind,
+    //     - device keys rotate and replaced device is auto-revoked, AND
+    //     - BOTH active and pending RFQ seeds survive rotation and decrypt an HPKE-sealed quote!
+    let rfq_suite = CipherSuiteId::HpkeXwingChaCha20Poly1305;
+    let mut rfq_box = PqHpkeBox::for_suite(rfq_suite)?;
+    let (active_rfq_seed, _active_rfq_sk, active_rfq_pk) = rfq_box.generate_seeded_keypair()?;
+    let (pending_rfq_seed, _pending_rfq_sk, _pending_rfq_pk) = rfq_box.generate_seeded_keypair()?;
+    let (rfq_enc, rfq_ct) = rfq_box.seal_oneshot(
+        &active_rfq_pk,
+        b"bba-rfq-quote-info",
+        b"rfq_test_aad",
+        b"confidential seller quote surviving device rotation",
+    )?;
+    let active_rfq_id = format_typed_id(IdKind::Rfq, 955_001);
+    let pending_rfq_fp = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    {
+        let mut ks_before_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+        ks_before_ow
+            .stage_pending_rfq_key(
+                "00112233445566778899aabbccddeeff",
+                rfq_suite,
+                active_rfq_seed.as_slice().to_vec(),
+                9_999_999_999_999,
+                1_770_000_000_000,
+            )
+            .map_err(|e| format!("stage active rfq key: {e:?}"))?;
+        ks_before_ow.promote_pending_rfq_key(
+            "00112233445566778899aabbccddeeff",
+            active_rfq_id.clone(),
+            rfq_suite,
+            Vec::new(),
+            9_999_999_999_999,
+            1_770_000_000_000,
+        );
+        ks_before_ow
+            .stage_pending_rfq_key(
+                pending_rfq_fp,
+                rfq_suite,
+                pending_rfq_seed.as_slice().to_vec(),
+                9_999_999_999_999,
+                1_770_000_000_000,
+            )
+            .map_err(|e| format!("stage pending rfq key: {e:?}"))?;
+        save_keystore(&ks_rec_out_path, worker_pass_str.as_bytes(), &ks_before_ow)?;
+    }
+
     run_with_args_and_floor_paths(
         &[
             "device",
@@ -1299,6 +1353,25 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());
     assert_ne!(ow_sig_fp, rec_out_sig_fp);
     assert!(ks_after_ow.root_seed.is_some());
+    let (surv_suite, surv_sk, _surv_pk) = ks_after_ow
+        .rfq_keypair(&active_rfq_id)?
+        .expect("active RFQ key must survive --overwrite-keystore device rotation");
+    assert_eq!(surv_suite, rfq_suite);
+    let opened_quote = rfq_box.open_oneshot(
+        &rfq_enc,
+        &HpkePrivateKey::new(surv_sk.to_vec()),
+        b"bba-rfq-quote-info",
+        b"rfq_test_aad",
+        &rfq_ct,
+    )?;
+    assert_eq!(
+        opened_quote.as_slice(),
+        b"confidential seller quote surviving device rotation"
+    );
+    assert!(
+        ks_after_ow.pending_rfq_keypair(pending_rfq_fp)?.is_some(),
+        "pending RFQ key must also survive --overwrite-keystore device rotation"
+    );
 
     // 7e. `device recover --keep-device-key` retains the exact existing device signing keypair.
     run_with_args_and_floor_paths(
@@ -1408,6 +1481,94 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "self-revoke must clear cached session in keystore"
     );
 
+    // 7h. Following self-revocation, explicit `--revoke-device <already_revoked>` MUST fail closed
+    //     with 409 Conflict (exit 5), while default `device recover --overwrite-keystore` (auto-
+    //     selecting the already-revoked previous device) MUST retry cleanly with a fresh challenge
+    //     and `revoke_device_id: None` and succeed while still preserving RFQ keys!
+    let err_explicit_already_rev = run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--revoke-device",
+            &final_rec_dev_id,
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("explicit --revoke-device on an already-revoked device must still fail 409");
+    assert_eq!(err_explicit_already_rev.body.code, ErrorCode::Conflict);
+
+    run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    let ks_post_self_rev_rec = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let post_self_rev_dev_id = ks_post_self_rev_rec
+        .device_id
+        .clone()
+        .expect("recovered device_id after self-revoke");
+    assert_ne!(post_self_rev_dev_id, final_rec_dev_id);
+    assert!(
+        ks_post_self_rev_rec.rfq_keypair(&active_rfq_id)?.is_some(),
+        "active RFQ key must also survive post-self-revoke recovery rotation"
+    );
+
+    // 7i. Lost-response recovery hint: a pre-POST staged recovery keystore carrying `agent_id`
+    //     and `trusted_origin` with `device_id: None` and `session_token: None` MUST be bindable
+    //     with `bba device bind --agent <agt> --device <dev> --keystore <staged>`!
+    let staged_lost_resp_path = dir.join("ks-staged-lost-response.json");
+    let mut staged_lost = LocalKeystoreState::from_device_and_optional_root(
+        None,
+        ks_post_self_rev_rec.device.clone(),
+    );
+    staged_lost.agent_id = Some(agent_str.clone());
+    staged_lost
+        .bind_trusted_origin(&server_url, true)
+        .map_err(|e| format!("bind staged origin: {e}"))?;
+    save_keystore(&staged_lost_resp_path, worker_pass_str.as_bytes(), &staged_lost)?;
+    let out_bind_staged = run_bba(
+        &dir,
+        &server_url,
+        &staged_lost_resp_path,
+        &worker_pass_file,
+        &[
+            "device",
+            "bind",
+            "--agent",
+            &agent_str,
+            "--device",
+            &post_self_rev_dev_id,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_bind_staged.status.code(),
+        Some(0),
+        "staged recovery keystore bind must succeed: {}",
+        String::from_utf8_lossy(&out_bind_staged.stderr)
+    );
+    let bound_staged_ks = load_keystore(&staged_lost_resp_path, worker_pass_str.as_bytes())?;
+    assert_eq!(
+        bound_staged_ks.device_id.as_deref(),
+        Some(post_self_rev_dev_id.as_str())
+    );
+
     // 8. Negative guardrails: DLP secret in `--label` (exit 4), invalid device ID prefix (exit 2).
     let err_dlp = run_with_args_and_floor_paths(
         &[
@@ -1434,11 +1595,75 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         &server_url,
         ks1_path.clone(),
         Some(pass_str),
-        isolated_floor,
+        isolated_floor.clone(),
     )
     .await
     .expect_err("non-dev_ ID on device revoke must exit 2");
     assert_eq!(err_bad_prefix.exit_code(), 2);
+
+    // 9. Legacy already-enrolled keystore lacking `trusted_origin` / `session_origin` MUST fail
+    //    closed on BOTH `device bind` and `device recover` (never silently binding or signing a
+    //    challenge for an untrusted `--server`).
+    let ks1_loaded = load_keystore(&ks1_path, pass_str.as_bytes())?;
+    let mut legacy_ks = LocalKeystoreState::from_device_and_optional_root(
+        ks1_loaded.root_seed,
+        ks1_loaded.device.clone(),
+    );
+    legacy_ks.agent_id = Some(agent_str.clone());
+    legacy_ks.device_id = Some(dev1_str.clone());
+    let legacy_ks_path = dir.join("ks-legacy-unbound.json");
+    save_keystore(&legacy_ks_path, pass_str.as_bytes(), &legacy_ks)?;
+
+    let err_legacy_bind = run_with_args_and_floor_paths(
+        &[
+            "device",
+            "bind",
+            "--agent",
+            &agent_str,
+            "--device",
+            &dev1_str,
+        ],
+        &server_url,
+        legacy_ks_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("legacy enrolled keystore without trusted_origin must fail closed on device bind");
+    assert_eq!(err_legacy_bind.exit_code(), 3);
+    assert!(
+        err_legacy_bind
+            .body
+            .message
+            .contains("legacy enrolled keystore has no bound server origin"),
+        "unexpected legacy bind error: {}",
+        err_legacy_bind.body.message
+    );
+
+    let err_legacy_recover = run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        legacy_ks_path,
+        Some(pass_str),
+        isolated_floor,
+    )
+    .await
+    .expect_err("legacy enrolled keystore without trusted_origin must fail closed on device recover");
+    assert_eq!(err_legacy_recover.exit_code(), 3);
+    assert!(
+        err_legacy_recover
+            .body
+            .message
+            .contains("legacy enrolled keystore has no bound server origin"),
+        "unexpected legacy recover error: {}",
+        err_legacy_recover.body.message
+    );
 
     let _ = stop_tx.send(());
     let st = srv_tasks
@@ -1447,7 +1672,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         .ok_or("mock server task missing")??;
     assert_eq!(st.verified_add_count, 2);
     assert_eq!(st.verified_revoke_ids.len(), 2);
-    assert_eq!(st.verified_recover_count, 5);
+    assert_eq!(st.verified_recover_count, 6);
     // Expected revocations during recovery:
     // 1) explicit `--revoke-device <dev2>` on fresh recovery
     // 2) auto-revoke `<rec1>` during `--out-keystore` rotation

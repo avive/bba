@@ -31,6 +31,45 @@ use zeroize::Zeroizing;
 
 /// Upper safety bound on pages per section so a misbehaving server cannot loop forever.
 const MAX_EXPORT_PAGES_PER_SECTION: usize = 10_000;
+/// Maximum automatic `429 RateLimited` retry attempts per export page request.
+const MAX_EXPORT_429_RETRIES: usize = 4;
+/// Upper bound on per-attempt `429` back-off delay for `bba export`.
+const MAX_EXPORT_429_BACKOFF_MS: u64 = 10_000;
+
+async fn fetch_export_page_with_backoff(
+    client: &BbaHttpClient,
+    path: &str,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+) -> Result<AgentExportPageDto, CliError> {
+    let mut attempt = 0usize;
+    loop {
+        match client
+            .authed_get_json::<AgentExportPageDto>(path, ks, &opts.keystore_path, pass)
+            .await
+        {
+            Ok(page) => return Ok(page),
+            Err(err)
+                if err.body.code == ErrorCode::RateLimited
+                    && attempt < MAX_EXPORT_429_RETRIES =>
+            {
+                let default_ms = 500u64.saturating_mul(1u64 << attempt);
+                let delay_ms = err
+                    .body
+                    .retry_after_ms
+                    .unwrap_or(default_ms)
+                    .clamp(50, MAX_EXPORT_429_BACKOFF_MS);
+                attempt += 1;
+                eprintln!(
+                    "bba export: rate limited on `{path}` (retry {attempt}/{MAX_EXPORT_429_RETRIES} after {delay_ms}ms)"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct PrivateListMetaPlaintext {
@@ -488,14 +527,14 @@ pub(crate) async fn cmd_export(
     let client = BbaHttpClient::new(&opts.server_url);
 
     // Fetch manifest first before creating output directories on disk.
-    let manifest_page: AgentExportPageDto = client
-        .authed_get_json(
-            "/v1/agents/me/export?section=manifest",
-            &mut ks,
-            &opts.keystore_path,
-            pass,
-        )
-        .await?;
+    let manifest_page: AgentExportPageDto = fetch_export_page_with_backoff(
+        &client,
+        "/v1/agents/me/export?section=manifest",
+        &mut ks,
+        opts,
+        pass,
+    )
+    .await?;
 
     create_or_harden_private_dir(&out_dir, true)?;
 
@@ -552,9 +591,8 @@ pub(crate) async fn cmd_export(
                 ),
                 None => format!("/v1/agents/me/export?section={sec_name}&limit=100"),
             };
-            let page: AgentExportPageDto = client
-                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-                .await?;
+            let page: AgentExportPageDto =
+                fetch_export_page_with_backoff(&client, &path, &mut ks, opts, pass).await?;
             if let Some(items) = page.data.as_array() {
                 for item in items {
                     writer.write_json_line(item)?;

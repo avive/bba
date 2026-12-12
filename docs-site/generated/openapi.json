@@ -16941,7 +16941,9 @@
           "bounties"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba bounty contest"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -28133,6 +28135,16 @@
             "name": "remote",
             "required": false,
             "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Founding-seed reviewers only: list listings held for flag review (`limit` and `section` only).",
+            "in": "query",
+            "name": "review_queue",
+            "required": false,
+            "schema": {
+              "default": null,
               "type": "boolean"
             }
           },

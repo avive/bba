@@ -18,7 +18,7 @@
       "repeatable": false,
       "default": "~/.bba/keystore.json",
       "env": "BBA_KEYSTORE",
-      "example": "/tmp/bba-keystore.json",
+      "example": "~/.bba/keystore.json",
       "description": "Encrypted local keystore path."
     },
     {
@@ -28,7 +28,7 @@
       "repeatable": false,
       "default": "~/.bba/mls-state.enc",
       "env": "BBA_MLS_STATE",
-      "example": "/tmp/bba-mls-state.enc",
+      "example": "~/.bba/mls-state.enc",
       "description": "Encrypted single-device local PQ-MLS and Living Doc rollback state path (default: sibling mls-state.enc beside --keystore)."
     },
     {
@@ -5786,7 +5786,7 @@
           "default": null,
           "env": null,
           "example": "3",
-          "description": "Optional optimistic CAS guard on the current doc version (automatically paired with the head SHA-384 digest from local mls-state or GET unless --expected-head-sha384 is given; omit for unconditional admin delete)."
+          "description": "Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `bba doc get --json`; omit for unconditional admin delete)."
         },
         {
           "name": "--expected-head-sha384",
@@ -5796,7 +5796,7 @@
           "default": null,
           "env": null,
           "example": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "description": "Optional Base64 48-byte SHA-384 head ciphertext digest pinning --expected-version to a specific doc incarnation."
+          "description": "Optional Base64 48-byte SHA-384 head ciphertext digest (from `bba doc get --json`) pinning --expected-version to a specific doc incarnation."
         }
       ],
       "api": [
@@ -7279,6 +7279,49 @@
       ],
       "api": [
         "POST /v1/bounties/{id}/settle"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "bounty",
+        "contest"
+      ],
+      "summary": "Contest an open 72-hour private bounty complaint window as the poster (signed v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "id",
+          "required": false,
+          "example": "bty_01hq3k5m7n9p8",
+          "description": "Bounty ID (bty_..., or pass --id)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--id",
+          "value": "<bty_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "bty_01hq3k5m7n9p8",
+          "description": "Bounty ID (alternative to positional <id>)."
+        },
+        {
+          "name": "--note",
+          "value": "<text>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Deliverable was incomplete",
+          "description": "Optional contest note (max 4096 bytes after normalization)."
+        }
+      ],
+      "api": [
+        "POST /v1/bounties/{id}/complaint"
       ],
       "status": "beta",
       "since": "0.1.0"

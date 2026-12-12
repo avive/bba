@@ -238,7 +238,11 @@ impl MlsSession {
                         planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
                     }
                 }
-                Err(err) if err.body.code == ErrorCode::NotFound => {}
+                Err(err) if err.body.code == ErrorCode::NotFound => {
+                    if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
+                        cache_updated = true;
+                    }
+                }
                 Err(err) => {
                     if cache_updated {
                         let _ = self.save(passphrase);
@@ -435,7 +439,11 @@ impl MlsSession {
                                 Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {}
+                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                        if self.state.evict_doc_cache(channel_id, &doc_name) {
+                            cache_updated = true;
+                        }
+                    }
                     Err(err) => {
                         if cache_updated {
                             let _ = self.save(passphrase);
@@ -677,12 +685,14 @@ impl MlsSession {
         let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let doc_names = self.state.cached_doc_names_for_channel(channel_id);
         let mut plan = Vec::new();
+        let mut cache_updated = false;
         for doc_name in doc_names {
             let mut planned_pol = None;
             let mut live_pol_ver = 0u64;
             if let Some(cached_pol) = self.state.get_doc_policy(channel_id, &doc_name).cloned()
                 && cached_pol.mls_epoch < cur_epoch
-                && let Ok(live_pol) = client
+            {
+                match client
                     .authed_get_json::<LivingDocPolicyViewDto>(
                         &format!(
                             "/v1/channels/{}/docs/{}/policy",
@@ -694,13 +704,24 @@ impl MlsSession {
                         passphrase,
                     )
                     .await
-            {
-                live_pol_ver = live_pol.policy_version;
-                if live_pol.policy_version == cached_pol.policy_version
-                    && live_pol.mls_epoch == cached_pol.mls_epoch
-                    && cached_pol.matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
                 {
-                    planned_pol = Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
+                    Ok(live_pol) => {
+                        live_pol_ver = live_pol.policy_version;
+                        if live_pol.policy_version == cached_pol.policy_version
+                            && live_pol.mls_epoch == cached_pol.mls_epoch
+                            && cached_pol
+                                .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
+                        {
+                            planned_pol =
+                                Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
+                        }
+                    }
+                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                        if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
+                            cache_updated = true;
+                        }
+                    }
+                    Err(_) => {}
                 }
             }
             let mut planned_doc = None;
@@ -709,7 +730,8 @@ impl MlsSession {
                 .latest_doc_snapshot(channel_id, &doc_name)
                 .cloned()
                 && cached_doc.mls_epoch < cur_epoch
-                && let Ok(live_doc) = client
+            {
+                match client
                     .authed_get_json::<LivingDocViewDto>(
                         &format!(
                             "/v1/channels/{}/docs/{}",
@@ -721,16 +743,29 @@ impl MlsSession {
                         passphrase,
                     )
                     .await
-                && live_doc.version == cached_doc.version
-                && live_doc.mls_epoch == cached_doc.mls_epoch
-                && cached_doc.matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
-            {
-                let pol_v = live_doc
-                    .policy
-                    .as_ref()
-                    .map(|p| p.policy_version)
-                    .unwrap_or(live_pol_ver);
-                planned_doc = Some((live_doc.version, pol_v, cached_doc.body_markdown.clone()));
+                {
+                    Ok(live_doc) => {
+                        if live_doc.version == cached_doc.version
+                            && live_doc.mls_epoch == cached_doc.mls_epoch
+                            && cached_doc
+                                .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
+                        {
+                            let pol_v = live_doc
+                                .policy
+                                .as_ref()
+                                .map(|p| p.policy_version)
+                                .unwrap_or(live_pol_ver);
+                            planned_doc =
+                                Some((live_doc.version, pol_v, cached_doc.body_markdown.clone()));
+                        }
+                    }
+                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                        if self.state.evict_doc_cache(channel_id, &doc_name) {
+                            cache_updated = true;
+                        }
+                    }
+                    Err(_) => {}
+                }
             }
             if let Some((pol_ver, ref pol_plain)) = planned_pol {
                 let pol_src = living_doc_policy_post_decrypt_source(channel_id, &doc_name, pol_ver);
@@ -762,6 +797,9 @@ impl MlsSession {
                     doc: planned_doc,
                 });
             }
+        }
+        if cache_updated {
+            let _ = self.save(passphrase);
         }
         if plan.is_empty() {
             return Ok(Vec::new());

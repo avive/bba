@@ -449,6 +449,7 @@ pub(crate) async fn cmd_doc(
                 .map_err(|_| CliError::local(ErrorCode::InternalError, "invalid nonce length"))?;
             let ct = b64_decode(&view.ciphertext_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let head_sha384_b64 = b64_encode(&living_doc_head_digest_sha384(&nonce, &ct));
             let aad = living_doc_aead_aad(channel_raw, &name, view.version, view.mls_epoch);
             let plain = aes256_gcm_open(&resolved.key, &nonce, &aad, &ct).map_err(|e| {
                 CliError::local(
@@ -613,6 +614,7 @@ pub(crate) async fn cmd_doc(
                 let mut out = json!({
                     "version": view.version,
                     "mls_epoch": view.mls_epoch,
+                    "head_sha384_b64": head_sha384_b64,
                     "pi_warnings": pi_warnings,
                     "fenced": fenced,
                 });
@@ -1074,10 +1076,11 @@ pub(crate) async fn cmd_doc(
             {
                 (Some(_), Some(arr)) => Some(arr),
                 (Some(exp_ver), None) => {
-                    // Prefer the locally cached digest for `(channel, clean_name, exp_ver)` when
-                    // available so a read -> delete+recreate -> delete race cannot delete a brand-
-                    // new incarnation that restarted at `exp_ver`. Fall back to live `GET` when
-                    // uncached.
+                    // Require a locally cached head digest captured at the original read in
+                    // `mls-state.enc` when `--expected-version` is passed without an explicit
+                    // `--expected-head-sha384`. NEVER fall back to a live `GET` and sign whatever
+                    // replacement incarnation currently occupies `exp_ver`, which would defeat
+                    // delete+recreate TOCTOU protection on cache miss.
                     let cached_digest = if std::fs::symlink_metadata(&mls_path).is_ok() {
                         crate::mls_sync::MlsSession::open(opts, &ks, pass)
                             .ok()
@@ -1093,40 +1096,9 @@ pub(crate) async fn cmd_doc(
                     match cached_digest {
                         Some(d) => Some(d),
                         None => {
-                            let live: LivingDocViewDto = client
-                                .authed_get_json(
-                                    &format!(
-                                        "/v1/channels/{}/docs/{}",
-                                        percent_encode(&channel),
-                                        percent_encode(&clean_name)
-                                    ),
-                                    &mut ks,
-                                    &opts.keystore_path,
-                                    pass,
-                                )
-                                .await?;
-                            if live.version != exp_ver {
-                                return Err(CliError::local(
-                                    ErrorCode::Conflict,
-                                    format!(
-                                        "living doc `{channel}/{clean_name}` is at version {}, not expected version {exp_ver}",
-                                        live.version
-                                    ),
-                                ));
-                            }
-                            let nonce = b64_decode(&live.nonce_b64).map_err(|_| {
-                                CliError::local(
-                                    ErrorCode::InternalError,
-                                    "malformed nonce_b64 in living doc head response",
-                                )
-                            })?;
-                            let ct = b64_decode(&live.ciphertext_b64).map_err(|_| {
-                                CliError::local(
-                                    ErrorCode::InternalError,
-                                    "malformed ciphertext_b64 in living doc head response",
-                                )
-                            })?;
-                            Some(living_doc_head_digest_sha384(&nonce, &ct))
+                            return Err(bad_input(format!(
+                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `bba doc get {channel} {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
+                            )));
                         }
                     }
                 }

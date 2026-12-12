@@ -164,6 +164,26 @@ async fn cmd_rfq_watch_add(
         }
     };
 
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "rfq-watch add",
+        section.as_slug(),
+        serde_json::json!({
+            "section": section.as_slug(),
+            "keyword": clean_keyword,
+            "min_budget_cents": min_budget_cents,
+            "remote": remote,
+            "country": clean_country,
+            "region": clean_region,
+            "city": clean_city,
+            "neighborhood": clean_neighborhood,
+            "lat": lat,
+            "lon": lon,
+            "radius_km": radius_km,
+        }),
+    )
+    .await?;
+
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks

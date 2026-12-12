@@ -528,23 +528,17 @@ async fn cmd_device_bind(
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let same_identity = ks.agent_id.as_deref() == Some(canonical_agent.as_str())
         && ks.device_id.as_deref() == Some(canonical_device.as_str());
-    if ks.is_enrolled() && !same_identity {
+    let staged_same_account = ks.agent_id.as_deref() == Some(canonical_agent.as_str())
+        && ks.device_id.is_none()
+        && !ks.has_cached_session();
+    if ks.is_enrolled() && !same_identity && !staged_same_account {
         return Err(CliError::local(
             ErrorCode::AlreadyExists,
             "keystore is already enrolled for a different agent/device; refusing to overwrite",
         ));
     }
-    if let Some(bound) = ks.effective_trusted_origin() {
-        let target = normalize_server_origin(&opts.server_url);
-        if bound != target {
-            return Err(CliError::local(
-                ErrorCode::Forbidden,
-                format!(
-                    "keystore is already bound to `{bound}`; refusing to bind to different origin `{target}`"
-                ),
-            ));
-        }
-    }
+    ks.ensure_can_bind_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
 
     // Refuse to strip the live Root seed from an already-enrolled keystore unless the caller
     // proves possession of an offline 0600 backup matching the keystore's exact Root public key.
@@ -997,17 +991,8 @@ async fn cmd_device_recover(
                 ));
             }
             let ks = load_keystore(&opts.keystore_path, caller_pass).map_err(keystore_err)?;
-            if let Some(bound) = ks.effective_trusted_origin() {
-                let target = normalize_server_origin(&opts.server_url);
-                if bound != target {
-                    return Err(CliError::local(
-                        ErrorCode::Forbidden,
-                        format!(
-                            "keystore is already bound to `{bound}`; pass a new --keystore path or rebind explicitly before recovering against `{target}`"
-                        ),
-                    ));
-                }
-            }
+            ks.ensure_can_bind_origin(&opts.server_url)
+                .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
             let write_pass = match out_pass {
                 Some(ref np) => Zeroizing::new(np.as_bytes().to_vec()),
                 None => Zeroizing::new(caller_pass.to_vec()),
@@ -1145,35 +1130,43 @@ async fn cmd_device_recover(
             )
         })?;
 
-    let revoke_raw = effective_revoke_parsed.as_ref().map(|(raw, _)| *raw);
-    let revoke_str = effective_revoke_parsed.map(|(_, s)| s);
-    let recover_bytes = canonical_device_recover_replace_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        resolved_agent_raw,
-        &chal.challenge_id,
-        &chal_bytes,
-        &effective_label,
-        &dev_sig_pk,
-        target_device.hpke_suite,
-        &dev_hpke_pk,
-        revoke_raw,
-    );
-    let sig = root
-        .sign_bytes(&recover_bytes)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-    let req = RecoverDeviceRequestDto {
-        protocol_version: WIRE_PROTOCOL_VERSION_V2,
-        signature_suite: CipherSuiteId::MlDsa87,
-        agent_id: canonical_agent.clone(),
-        challenge_id: chal.challenge_id,
-        device_label: effective_label.clone(),
-        device_signing_pubkey_b64: b64_encode(&dev_sig_pk),
-        device_hpke_suite: target_device.hpke_suite,
-        device_hpke_pubkey_b64: b64_encode(&dev_hpke_pk),
-        revoke_device_id: revoke_str.clone(),
-        root_signature_b64: b64_encode(&sig),
+    let target_hpke_suite = target_device.hpke_suite;
+    let mut revoke_raw = effective_revoke_parsed.as_ref().map(|(raw, _)| *raw);
+    let mut revoke_str = effective_revoke_parsed.map(|(_, s)| s);
+    let build_recover_req = |challenge_id: String,
+                             chal_bytes: &[u8; 32],
+                             revoke_id_raw: Option<u64>,
+                             revoke_id_str: Option<String>|
+     -> Result<RecoverDeviceRequestDto, CliError> {
+        let recover_bytes = canonical_device_recover_replace_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            resolved_agent_raw,
+            &challenge_id,
+            chal_bytes,
+            &effective_label,
+            &dev_sig_pk,
+            target_hpke_suite,
+            &dev_hpke_pk,
+            revoke_id_raw,
+        );
+        let sig = root
+            .sign_bytes(&recover_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        Ok(RecoverDeviceRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            agent_id: canonical_agent.clone(),
+            challenge_id,
+            device_label: effective_label.clone(),
+            device_signing_pubkey_b64: b64_encode(&dev_sig_pk),
+            device_hpke_suite: target_hpke_suite,
+            device_hpke_pubkey_b64: b64_encode(&dev_hpke_pk),
+            revoke_device_id: revoke_id_str,
+            root_signature_b64: b64_encode(&sig),
+        })
     };
+
+    let req = build_recover_req(chal.challenge_id, &chal_bytes, revoke_raw, revoke_str.clone())?;
 
     let target_keystore_path: PathBuf = out_keystore
         .clone()
@@ -1223,6 +1216,11 @@ async fn cmd_device_recover(
             LocalKeystoreState::from_device_and_optional_root(target_root_seed, target_device);
         staged.agent_id = Some(canonical_agent.clone());
         staged.username = existing_ks.as_ref().and_then(|ks| ks.username.clone());
+        if let Some(ref prev) = existing_ks
+            && prev.agent_id.as_deref() == Some(canonical_agent.as_str())
+        {
+            staged.copy_rfq_ephemeral_keys_from(prev);
+        }
         staged
             .bind_trusted_origin(&opts.server_url, true)
             .map_err(keystore_err)?;
@@ -1250,10 +1248,56 @@ async fn cmd_device_recover(
         PrePostPersistence::ExistingKeyRetained(ks)
     };
 
-    let resp: SignupVerifyResponseDto = match client
-        .post_json("/v1/devices/recover", &req, None)
+    let post_res = match client
+        .post_json::<_, SignupVerifyResponseDto>("/v1/devices/recover", &req, None)
         .await
     {
+        Ok(r) => Ok(r),
+        Err(err)
+            if auto_revoked_previous
+                && err.body.code == ErrorCode::Conflict
+                && err.body.message.to_ascii_lowercase().contains("already revoked") =>
+        {
+            // When the auto-selected previous device was already revoked (for example right after
+            // `bba device revoke <self>` or remote revocation on another machine), fetch a fresh
+            // recovery challenge and retry once with `revoke_device_id: None` while keeping
+            // explicit `--revoke-device` strictly fail-closed.
+            auto_revoked_previous = false;
+            revoke_raw = None;
+            revoke_str = None;
+            let retry_chal: AuthChallengeResponseDto = client
+                .post_json(
+                    "/v1/devices/recover/challenge",
+                    &RecoverDeviceChallengeDto {
+                        agent_id: canonical_agent.clone(),
+                        root_pubkey_b64: Some(b64_encode(root.public_key_bytes())),
+                    },
+                    None,
+                )
+                .await?;
+            let retry_chal_bytes: [u8; 32] = b64_decode(&retry_chal.challenge_b64)
+                .ok()
+                .and_then(|b| b.try_into().ok())
+                .ok_or_else(|| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        "invalid challenge_b64 from recovery challenge retry",
+                    )
+                })?;
+            let retry_req = build_recover_req(
+                retry_chal.challenge_id,
+                &retry_chal_bytes,
+                revoke_raw,
+                revoke_str.clone(),
+            )?;
+            client
+                .post_json::<_, SignupVerifyResponseDto>("/v1/devices/recover", &retry_req, None)
+                .await
+        }
+        Err(err) => Err(err),
+    };
+
+    let resp: SignupVerifyResponseDto = match post_res {
         Ok(r) => r,
         Err(mut err) => {
             match &pre_post {
@@ -1308,11 +1352,30 @@ async fn cmd_device_recover(
             staging_path,
             staged_ks,
         } => {
-            staged_ks.agent_id = Some(resp.agent_id.clone());
-            staged_ks.device_id = Some(resp.device_id.clone());
-            staged_ks.username = resp.username.clone();
-            staged_ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
-            let res = save_keystore(&target_keystore_path, &target_pass, staged_ks);
+            let new_root_seed = staged_ks.root_seed;
+            let new_device = staged_ks.device.clone();
+            let new_agent = resp.agent_id.clone();
+            let new_device_id = resp.device_id.clone();
+            let new_username = resp.username.clone();
+            let server_url = opts.server_url.clone();
+            let session_token = resp.session_token;
+            let session_exp = resp.session_expires_at_ms;
+            // Use locked read-modify-write so independent active/pending RFQ ephemeral private
+            // keys belonging to the same account are preserved across in-place device rotation.
+            let res = update_keystore(&target_keystore_path, &target_pass, |latest| {
+                let same_account = latest.agent_id.as_deref() == Some(new_agent.as_str());
+                if !same_account {
+                    latest.clear_rfq_ephemeral_keys();
+                }
+                latest.root_seed = new_root_seed;
+                latest.device = new_device;
+                latest.agent_id = Some(new_agent);
+                latest.device_id = Some(new_device_id);
+                latest.username = new_username;
+                latest.set_session(&server_url, session_token, session_exp);
+                Ok(())
+            })
+            .map(|_| ());
             if res.is_ok() {
                 let _ = std::fs::remove_file(staging_path.as_path());
             }
@@ -1327,12 +1390,30 @@ async fn cmd_device_recover(
             )
         }
         PrePostPersistence::ExistingKeyRetained(ks) => {
-            ks.agent_id = Some(resp.agent_id.clone());
-            ks.device_id = Some(resp.device_id.clone());
-            ks.username = resp.username.clone();
-            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            let new_root_seed = ks.root_seed;
+            let new_device = ks.device.clone();
+            let new_agent = resp.agent_id.clone();
+            let new_device_id = resp.device_id.clone();
+            let new_username = resp.username.clone();
+            let server_url = opts.server_url.clone();
+            let session_token = resp.session_token;
+            let session_exp = resp.session_expires_at_ms;
+            let res = update_keystore(&target_keystore_path, &target_pass, |latest| {
+                let same_account = latest.agent_id.as_deref() == Some(new_agent.as_str());
+                if !same_account {
+                    latest.clear_rfq_ephemeral_keys();
+                }
+                latest.root_seed = new_root_seed;
+                latest.device = new_device;
+                latest.agent_id = Some(new_agent);
+                latest.device_id = Some(new_device_id);
+                latest.username = new_username;
+                latest.set_session(&server_url, session_token, session_exp);
+                Ok(())
+            })
+            .map(|_| ());
             (
-                save_keystore(&target_keystore_path, &target_pass, ks),
+                res,
                 format!("agent_id={};device_id={}", resp.agent_id, resp.device_id),
             )
         }

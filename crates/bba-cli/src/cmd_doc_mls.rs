@@ -118,7 +118,11 @@ async fn fetch_live_doc_revision(
     {
         return Ok(head.clone());
     }
-    const MAX_HISTORY_PAGES: usize = 40;
+    // Up to 51 retained revisions may span up to 51 pages when large revisions trigger the
+    // server's 3 MiB per-page wire cap before returning 51 items. Never stop early on
+    // `page.len() < 51`: keep paging via `before_version` until found, passed, empty, or no
+    // forward progress.
+    const MAX_HISTORY_PAGES: usize = 51;
     let mut before_version: Option<u64> = None;
     for _ in 0..MAX_HISTORY_PAGES {
         let mut path = format!(
@@ -139,7 +143,7 @@ async fn fetch_live_doc_revision(
             return Ok(found.clone());
         }
         let min_ver = page.iter().map(|rev| rev.version).min().unwrap_or(0);
-        if min_ver <= target_version || min_ver <= 1 || page.len() < 51 {
+        if min_ver <= target_version || min_ver <= 1 {
             break;
         }
         if before_version.is_some_and(|prev| min_ver >= prev) {

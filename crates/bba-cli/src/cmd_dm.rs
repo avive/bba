@@ -449,6 +449,15 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }
             }
         }
+        // Strip raw peer-supplied Base64 ciphertext fields from `dm list` unless `--unsafe-raw`
+        // is passed (`dm list` is non-destructive and already emits fenced `decrypted_body`).
+        if !opts.unsafe_raw
+            && let Some(obj) = val.as_object_mut()
+        {
+            obj.remove("ciphertext_b64");
+            obj.remove("encapsulated_key_b64");
+            obj.remove("device_seals");
+        }
         out_items.push(val);
     }
 

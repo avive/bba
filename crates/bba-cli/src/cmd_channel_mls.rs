@@ -387,15 +387,14 @@ pub(crate) async fn cmd_channel_join(
                 (g, "welcome")
             }
             Err(err)
-                if matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                    || (err.body.code == ErrorCode::InvalidSignature
-                        && (err.body.message.contains("process commit failed:")
-                            || err.body.message.contains("Lifetime")
-                            || err.body.message.contains("InvalidLeafNodeLifetime"))) =>
+                if matches!(
+                    err.body.code,
+                    ErrorCode::NotFound | ErrorCode::Conflict | ErrorCode::InvalidSignature
+                ) =>
             {
-                // Local `mls-state.enc` holds a stale pre-removal, pruned-epoch, or unfollowable
-                // commit-processing state for this channel; rejoin cleanly at the latest epoch via
-                // External Commit.
+                // Local `mls-state.enc` holds a stale pre-removal, pruned-epoch, or locally
+                // rejected commit state for this channel; step over it by rejoining cleanly at the
+                // latest epoch via External Commit (which re-verifies GroupInfo + every live leaf).
                 let g = session
                     .join_via_external_commit(
                         &client,

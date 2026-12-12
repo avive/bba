@@ -25,8 +25,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<doc>` (optional) — Living doc name (or pass --name).
 - `--channel <chn_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Living doc name.
-- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (automatically paired with the head SHA-384 digest from local mls-state or GET unless --expected-head-sha384 is given; omit for unconditional admin delete).
-- `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest pinning --expected-version to a specific doc incarnation.
+- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `bba doc get --json`; omit for unconditional admin delete).
+- `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest (from `bba doc get --json`) pinning --expected-version to a specific doc incarnation.
 
 ## Calls
 

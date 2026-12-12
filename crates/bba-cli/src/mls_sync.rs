@@ -24,11 +24,11 @@ use bba_crypto::{
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, ChannelPayMode,
-    CipherSuiteId, ErrorCode, GroupInfoViewDto, IdKind, MlsCommitRequestDto, MlsCommitViewDto,
-    MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto,
-    PutGroupInfoRequestDto, UploadKeyPackageItemDto, UploadKeyPackagesRequestDto,
-    UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    CipherSuiteId, ErrorCode, GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto,
+    MlsCommitViewDto, MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto,
+    PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
+    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -50,6 +50,24 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 pub(crate) fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+fn header_indicates_epoch_pruned(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(HEADER_EPOCH_PRUNED)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
+}
+
+fn format_external_commit_resync_failure(rejoin_err: &CliError) -> String {
+    if rejoin_err.body.code == ErrorCode::Forbidden {
+        format!(
+            "{} (if you are currently muted on this channel, ask an admin to un-mute you before resyncing)",
+            rejoin_err.body.message
+        )
+    } else {
+        rejoin_err.body.message.clone()
+    }
 }
 
 impl From<MlsStateError> for CliError {
@@ -398,8 +416,13 @@ impl MlsSession {
             percent_encode(channel_id),
             pending.expected_epoch
         );
-        let commits: Vec<MlsCommitViewDto> = client
-            .authed_get_json(&commits_path, ks, &opts.keystore_path, passphrase)
+        let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+            .authed_get_json_with_response_headers(
+                &commits_path,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
             .await?;
 
         match inspect_target_epoch(&commits) {
@@ -415,6 +438,18 @@ impl MlsSession {
             Some(false) => {
                 // Definitive rival commit occupies `target_epoch`; our original POST bound to
                 // `expected_epoch` can never commit now, so clearing staged state is safe.
+                let _ = self.mls.clear_pending_commit(&mut group);
+                self.state.pending_commits.remove(channel_id);
+                self.state.pending_commit_payloads.remove(channel_id);
+                self.save(passphrase)?;
+                return Ok(false);
+            }
+            None if header_indicates_epoch_pruned(&commits_headers)
+                || commits.iter().any(|c| c.epoch > pending.target_epoch) =>
+            {
+                // `target_epoch` has already been pruned or superseded on the server; clear the
+                // stale local pending commit so commit catch-up immediately resyncs via External
+                // Commit at the live epoch instead of looping on a dead epoch.
                 let _ = self.mls.clear_pending_commit(&mut group);
                 self.state.pending_commits.remove(channel_id);
                 self.state.pending_commit_payloads.remove(channel_id);
@@ -465,10 +500,16 @@ impl MlsSession {
                 Ok(true)
             }
             Err(err) if err.body.code == ErrorCode::Conflict => {
-                // Either our original in-flight POST committed right before this replay, or a
-                // rival commit won `target_epoch`. Re-check the authoritative commit log.
-                let recheck: Vec<MlsCommitViewDto> = client
-                    .authed_get_json(&commits_path, ks, &opts.keystore_path, passphrase)
+                // Either our original in-flight POST committed right before this replay, a rival
+                // commit won `target_epoch`, or `target_epoch` was already pruned. Re-check the
+                // authoritative commit log and `X-BBA-Epoch-Pruned` header.
+                let (recheck, recheck_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+                    .authed_get_json_with_response_headers(
+                        &commits_path,
+                        ks,
+                        &opts.keystore_path,
+                        passphrase,
+                    )
                     .await?;
                 match inspect_target_epoch(&recheck) {
                     Some(true) => {
@@ -481,6 +522,15 @@ impl MlsSession {
                         Ok(true)
                     }
                     Some(false) => {
+                        let _ = self.mls.clear_pending_commit(&mut group);
+                        self.state.pending_commits.remove(channel_id);
+                        self.state.pending_commit_payloads.remove(channel_id);
+                        self.save(passphrase)?;
+                        Ok(false)
+                    }
+                    None if header_indicates_epoch_pruned(&recheck_headers)
+                        || recheck.iter().any(|c| c.epoch > pending.target_epoch) =>
+                    {
                         let _ = self.mls.clear_pending_commit(&mut group);
                         self.state.pending_commits.remove(channel_id);
                         self.state.pending_commit_payloads.remove(channel_id);
@@ -944,7 +994,8 @@ impl MlsSession {
                         if matches!(
                             err.body.code,
                             ErrorCode::NotFound | ErrorCode::InvalidSignature
-                        ) =>
+                        ) || (err.body.code == ErrorCode::Conflict
+                            && err.body.message.contains("refusing MLS group_id collision:")) =>
                     {
                         eprintln!(
                             "bba mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
@@ -1368,9 +1419,35 @@ impl MlsSession {
                 "/v1/channels/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
                 percent_encode(channel_id)
             );
-            let commits: Vec<MlsCommitViewDto> = client
-                .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+                .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
                 .await?;
+            if header_indicates_epoch_pruned(&resp_headers) {
+                // Server signaled `X-BBA-Epoch-Pruned: true` (`cur_epoch + 1` expired or was
+                // pruned while newer epochs exist, possibly returning an empty page). Recover by
+                // self-rejoining the live epoch via External Commit rather than stalling as if
+                // up to date.
+                match self
+                    .join_via_external_commit(
+                        client, ks, opts, passphrase, channel_id, None, None, None,
+                    )
+                    .await
+                {
+                    Ok(mut rejoined) => {
+                        on_epoch_ready(self, &mut rejoined);
+                        return Ok(merged + 1);
+                    }
+                    Err(rejoin_err) => {
+                        return Err(CliError::local(
+                            ErrorCode::Conflict,
+                            format!(
+                                "MLS commit history after local epoch {cur_epoch} was pruned on {channel_id}; automatic External Commit resync failed: {}",
+                                format_external_commit_resync_failure(&rejoin_err)
+                            ),
+                        ));
+                    }
+                }
+            }
             if commits.is_empty() {
                 break;
             }
@@ -1404,7 +1481,8 @@ impl MlsSession {
                                 ErrorCode::Conflict,
                                 format!(
                                     "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
-                                    c.epoch, rejoin_err.body.message
+                                    c.epoch,
+                                    format_external_commit_resync_failure(&rejoin_err)
                                 ),
                             ));
                         }
@@ -1487,36 +1565,39 @@ impl MlsSession {
                 };
                 if let Err(e) = merge_res {
                     let msg = e.to_string();
-                    // Per the PQ-MLS External Commit resync contract, if a server-accepted commit
-                    // whose outer ML-DSA-87 signature verified fails inside OpenMLS processing
-                    // (including an unfollowable External Commit or a leaf-lifetime rejection on a
-                    // server-accepted commit), recover automatically by self-rejoining at the
-                    // current epoch via External Commit so one bad epoch is never terminal. Never
-                    // mask explicit BBA proposal-allowlist, credential, or ACL rejections!
-                    let is_unfollowable_commit_processing = msg.contains("process commit failed:");
-                    if is_unfollowable_commit_processing {
-                        match self
-                            .join_via_external_commit(
-                                client, ks, opts, passphrase, channel_id, None, None, None,
-                            )
-                            .await
-                        {
-                            Ok(mut rejoined) => {
-                                on_epoch_ready(self, &mut rejoined);
-                                return Ok(merged + 1);
-                            }
-                            Err(rejoin_err) => {
-                                return Err(CliError::local(
-                                    ErrorCode::InvalidSignature,
-                                    format!(
-                                        "{msg} (automatic External Commit resync failed: {})",
-                                        rejoin_err.body.message
-                                    ),
-                                ));
-                            }
+                    // Per the PQ-MLS External Commit resync contract, once a server-accepted
+                    // commit's outer ML-DSA-87 signature verified, refusing to merge it (whether
+                    // due to OpenMLS commit processing, leaf-lifetime mismatch, or a signed-ACL /
+                    // proposal-allowlist rejection) must NOT wedge the channel forever at
+                    // `local_ep`. Step over the rejected commit by self-rejoining at the live
+                    // epoch via External Commit, which independently fetches the server-validated
+                    // GroupInfo + RatchetTree, verifies the GroupInfo signature and group_id
+                    // binding, and re-verifies every live member leaf's BBA device credential
+                    // before promoting.
+                    eprintln!(
+                        "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
+                        c.epoch
+                    );
+                    match self
+                        .join_via_external_commit(
+                            client, ks, opts, passphrase, channel_id, None, None, None,
+                        )
+                        .await
+                    {
+                        Ok(mut rejoined) => {
+                            on_epoch_ready(self, &mut rejoined);
+                            return Ok(merged + 1);
+                        }
+                        Err(rejoin_err) => {
+                            return Err(CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!(
+                                    "{msg} (automatic External Commit resync failed: {})",
+                                    format_external_commit_resync_failure(&rejoin_err)
+                                ),
+                            ));
                         }
                     }
-                    return Err(CliError::local(ErrorCode::InvalidSignature, msg));
                 }
                 // Drain unread messages belonging to this newly entered epoch BEFORE advancing
                 // to any subsequent epoch so continuing members never lose current-epoch mail!

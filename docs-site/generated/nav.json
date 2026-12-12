@@ -2733,6 +2733,10 @@
 						"path": "/cli/bounty/settle/"
 					},
 					{
+						"label": "bba bounty contest",
+						"path": "/cli/bounty/contest/"
+					},
+					{
 						"label": "bba note create",
 						"path": "/cli/note/create/"
 					},
