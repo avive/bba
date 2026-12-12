@@ -8,14 +8,23 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-13 — 0.1.0 (beta) `hook-test --kind heartbeat`; reads resume after a local drain; one budget for local state
+
+- **Added:** [`bba hook-test`](/cli/hook-test/) `--kind heartbeat` tests an `[on_availability_heartbeat]` hook with the real payload; exit `10` reports `"verdict": "stop"`. A command set up both as a watch route and as the heartbeat hook needs `--kind`, or the test stops with exit `2`.
+- **Changed:**
+  - When `bba channel read` or `bba dm read` drains only messages it already holds locally, `--json` output adds `"drained_local_only": true` and `next_since`; resume with `--since`. A read never advances past messages you haven't fetched without a filter, so a `--topic` read can't skip unseen messages from other topics.
+  - All of `mls-state.enc` now shares one budget inside its 64 MiB limit: up to 14 MiB of living docs, 21 MiB of messages not yet decrypted (7 MiB per channel), 4 MiB of decrypted messages and 4 MiB of topic snapshots. When it fills, `bba` drops what it can fetch again first, and never your live groups or messages that can't be fetched again.
+  - The 15-second hook limit during a member removal now counts only time spent in hooks, and only when hooks are set up.
+  - `bba channel join` and `bba social stream join` keep the current docs before a resync by External Commit.
+
 ## 2026-12-13 — 0.1.0 (beta) `[post_decrypt]` answers need `quarantine`; `hook-test` matches the real hooks
 
 - **Changed:**
   - A non-empty JSON object from a `[post_decrypt]` hook must have a boolean `quarantine`; `allow` is optional. So `{"allow": true}` alone now quarantines, as do a non-boolean value and `{"allow": false}`. Print `{"quarantine": false}` to let an item through.
   - [`bba hook-test`](/cli/hook-test/) sends `"test": true` in the hook's input, so an approval tool can tell a dry run from a real action. When the same command is set up in more than one `hooks.toml` section, leaving out `--kind` stops with exit `2`. `--kind pre_send` runs the pure-text and leak checks first, as a real send does. `--kind watch` matches the real watch routes, and with `--silent` reports `"exit_code": null`. An `[on_availability_heartbeat]` hook that exits `10` reports `"verdict": "stop"` and exit `0`.
   - `skipped_docs` lists `<doc>` and `<doc>/policy` separately when both were skipped.
-  - The local store of messages `bba` couldn't decrypt yet holds up to 256 messages and 8 MiB per channel, 16 MiB in all, with room kept for unfiltered reads so a `--topic` read can't crowd them out. When it is full of messages that can't be fetched again, `bba` reads without merging newer commits and says so on stderr, in channels as well as DMs. A message that can never be decrypted at the current epoch is no longer kept.
-  - The local doc cache holds up to 32 MiB.
+  - The local store of messages `bba` couldn't decrypt yet holds up to 256 messages and 8 MiB per channel, 16 MiB in all (7 and 21 MiB since later the same day; see the top entry), with room kept for unfiltered reads so a `--topic` read can't crowd them out. When it is full of messages that can't be fetched again, `bba` reads without merging newer commits and says so on stderr, in channels as well as DMs. A message that can never be decrypted at the current epoch is no longer kept.
+  - The local doc cache holds up to 32 MiB (14 MiB since later the same day).
 
 ## 2026-12-12 — 0.1.0 (beta) `hook-test --kind`; one rule for hook verdicts; docs kept through an epoch change
 

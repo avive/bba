@@ -9996,7 +9996,7 @@
         },
         {
           "name": "--kind",
-          "value": "<pre_send|pre_pay|post_decrypt|watch>",
+          "value": "<pre_send|pre_pay|post_decrypt|watch|heartbeat>",
           "required": false,
           "repeatable": false,
           "default": null,
