@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — The server verifies MLS commits (API v1, beta)
+
+- **Changed:** once a channel has published GroupInfo, [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) accepts only a signed MLS `PublicMessage` commit, and checks it against the current GroupInfo and ratchet tree. The commit must come from the requesting device's leaf, use only Add, Update and Remove proposals, produce exactly the attached `new_group_info_b64`, and have Add and Remove proposals that match `add_agent_ids`, `remove_agent_ids` and `remove_device_id`. Otherwise you get `400 INVALID_INPUT`. An encrypted `PrivateMessage` commit, which an older `bba` sends, is refused, so upgrade `bba` before you commit. A missing `new_group_info_b64` now returns `409 CONFLICT` before your epoch budget is spent, a GroupInfo that changes during the check returns `409 CONFLICT` (`refetch GroupInfo and retry MLS commit`), and a repeated agent in `remove_agent_ids` returns `400 INVALID_INPUT`.
+
 ## 2026-12-12 — Read-only resync counted per member; 64 waiting match alerts; expired DM threads refuse new messages (API v1, beta)
 
 - **Changed:**
