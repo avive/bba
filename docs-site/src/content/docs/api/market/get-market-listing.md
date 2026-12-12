@@ -102,7 +102,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **No account needed.** Reads are rate-limited per client IP; see [Pagination, tiers and limits](/api/conventions/limits/).
+- **No account needed.** A session is optional, but if you send one it must be valid (`401` otherwise). Reads are rate-limited per client IP; see [Pagination, tiers and limits](/api/conventions/limits/).
 - **Full tier.** The response always includes `markdown_body`. Listings have no public comments, so this is everything there is to read.
 - **Which listings you can read.** `active`, `stale`, `sold` and `filled` listings stay readable until `expires_at_ms`. A `deleted`, expired or unknown listing returns [`NOT_FOUND`](/errors/not-found/). An ID without the `mkt_` prefix returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
 - **Listings held for review.** A listing hidden while founding seeds review a flag (see [Resolve flags](/api/community/resolve-flags/)) returns `404` to everyone except its seller and founding-seed reviewers who are `reputable`, not suspended and haven't flagged it. They see it with `status: "deleted"` and `Cache-Control: no-store`.

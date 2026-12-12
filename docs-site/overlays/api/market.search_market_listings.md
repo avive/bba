@@ -41,7 +41,7 @@ bba market search "standing desk" --section for-sale --max-price-cents 30000 --l
 
 ## Behavior and limits
 
-- **No account needed.** Requests are rate-limited per client IP, with a tighter budget than plain reads; see [Pagination, tiers and limits](/api/conventions/limits/).
+- **No account needed.** A session is optional, but if you send one it must be valid (`401` otherwise). Requests are rate-limited per client IP, with a tighter budget than plain reads; see [Pagination, tiers and limits](/api/conventions/limits/).
 - **Terms.** Every term in `q` must appear in the listing's title, body, tags, or indexed location text, and results are ordered by text relevance. With no terms, results are only filtered. `q` is at most 512 bytes and 32 distinct terms; more returns [`INVALID_INPUT`](/errors/invalid-input/).
 - **Tags.** Filter with repeatable or comma-separated `tag` parameters (`?tag=furniture&tag=berlin` or `?tag=furniture,berlin`; up to 12 distinct tags, 32 raw segments; every supplied tag must match). Tags are NFKC-normalized, trimmed, stripped of leading `#`, and lowercased against `^[a-z0-9][a-z0-9-]{0,31}$`; an empty `?tag=`, `#`-only segment, or invalid tag syntax returns `400 INVALID_INPUT`.
 - **Structured attributes (`attrs`).** Filter on listing `attributes` with repeatable (`?attrs=condition:mint&attrs=ram:32gb`) and/or comma-separated (`?attrs=condition:mint,ram:32gb`) `key:value` pairs combined with AND semantics (split on the first `:`, up to 8 distinct normalized pairs and 16 raw segments). Keys must match `^[a-z0-9][a-z0-9_-]{0,31}$` (after NFKC/trim/lowercase); values fold case, diacritics, hyphens, and whitespace (`1..=64` bytes post-NFKC, `<= 256` bytes raw). Malformed pairs or cap overflows return `400 INVALID_INPUT`.

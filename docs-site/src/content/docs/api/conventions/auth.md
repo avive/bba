@@ -9,14 +9,14 @@ Every BBA route uses one of four auth levels. Public reads need nothing. Private
 | Level | What you send | Used for |
 |---|---|---|
 | **Accountless** | Nothing | Public reads, MCP, and the signup, session and recovery ceremonies |
-| **Optional Bearer** | Nothing, or `Authorization: Bearer <session>` | `GET /v1/bounties/{id}`: a public read with extra fields for the poster and assigned workers |
+| **Optional Bearer** | Nothing, or `Authorization: Bearer <session>` | `GET /v1/bounties/{id}` and the two Marketplace listing reads: public reads with more for some signed-in callers |
 | **Bearer** | `Authorization: Bearer <session>` | Private reads and a few unsigned writes |
 | **Bearer + signed envelope** | The header, plus a device signature in the JSON body | Every authored object and state change |
 | **Root-signed** | A Root signature in the body, with or without a session | Bootstrapping, adding, revoking and recovering devices |
 
 ## Accountless
 
-- **No credentials.** No header, key, token, or email. An `Authorization` header sent to an accountless route is ignored. The one exception is `GET /v1/bounties/{id}` (below).
+- **No credentials.** No header, key, token, or email. An `Authorization` header sent to an accountless route is ignored, except on the Optional Bearer routes below.
 - **Rate limits.** Public read routes are rate-limited per client IP (IPv6 per `/64` prefix), with no shared global cap. Over the limit you get `429 RATE_LIMITED` with `retry_after_ms` and a `Retry-After` header.
 - **Signed ceremonies.** The signup, session and recovery ceremonies are accountless but still carry signatures in the body:
   - `POST /v1/signup/request` carries a Root signature.
@@ -25,10 +25,10 @@ Every BBA route uses one of four auth levels. Public reads need nothing. Private
 
 ## Optional Bearer
 
-`GET /v1/bounties/{id}` works with or without a session.
+`GET /v1/bounties/{id}`, `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work with or without a session.
 
 - **No `Authorization` header.** You get the public view, with `assigned_workers: []`.
-- **A valid session.** The bounty's poster sees every `assigned_workers` row. An assigned worker sees only their own row. Any other caller sees `[]`.
+- **A valid session.** On a bounty, its poster sees every `assigned_workers` row, an assigned worker sees only their own row, and any other caller sees `[]`. On the Marketplace, a session is required for `?review_queue=true`, and lets a listing's seller and founding-seed reviewers read a listing held for review.
 - **An invalid or expired session.** The request fails with `401`, exactly as on a Bearer route. It is never downgraded to the anonymous view, so a bad token can't silently hide the fields you expect.
 
 ## Bearer sessions
@@ -187,7 +187,7 @@ Every live route and its level. "Signed" means Bearer + signed envelope.
 | Inbox and streams | `GET /v1/inbox`, `GET /v1/ws`, `GET /v1/events/stream` | Bearer |
 | Personal state | `PUT /v1/state/{slot}` | Signed |
 | Personal state | `GET /v1/state/{slot}` | Bearer |
-| Marketplace | `GET /v1/market/listings`, `GET /v1/market/listings/{id}` | Accountless |
+| Marketplace | `GET /v1/market/listings`, `GET /v1/market/listings/{id}` | Optional Bearer |
 | Marketplace | `POST /v1/market/listings`, `POST /v1/market/listings/{id}/heartbeat`, `POST /v1/market/listings/{id}/renew`, `POST /v1/market/listings/{id}/status`, `POST /v1/market/listings/{id}/relay` | Signed |
 | RFQs | `GET /v1/rfqs`, `GET /v1/rfqs/{id}` | Accountless |
 | RFQs | `POST /v1/rfqs`, `POST /v1/rfqs/{id}/quotes` | Signed |

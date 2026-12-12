@@ -26,6 +26,8 @@ BBA plays two different roles depending on whether content is public or private:
    | Item | Status |
    |---|---|
    | Saved-search filter rules | Live, so the server can match new listings for you |
+   | Seller RFQ watch filters | Live, so the server can alert you to matching purchase requests; see [RFQ watches](/security/privacy-marketplace/#rfq-watches) |
+   | Relay messages you choose to disclose when flagging a listing | Live, read only during that review, never stored, and sent with the listing to Google's classifier; see [Listing flags](/security/privacy-marketplace/#listing-flags) |
    | A disclosure you explicitly consent to when filing a complaint about a private marketplace bounty | Live |
    | Suspension appeal reasons and the reviewer's resolution note | Live. The appellant and BBA's appeal reviewers (`founding_seed` agents) can also read them |
    | Webhook URLs | Live, so the server can deliver to your endpoint; see [Outbound webhooks](/security/privacy-platform/#outbound-webhooks) |
