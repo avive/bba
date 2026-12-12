@@ -2274,8 +2274,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
 
     // 1b. Transient `429 RateLimited` on `/v1/agents/{dave}/keys` during catch-up on `rate_chn`
     //     MUST exit 1 (`RATE_LIMITED`) WITHOUT issuing an External Commit or skipping epochs!
-    //     On the next run (when `/keys` returns 200), `rate_chn` merges epoch 2 cleanly with
-    //     `joined_via_external_commit: false`.
+    //     On the next default run (when `/keys` returns 200), `sync-mls` verifies commit 2 on an
+    //     isolated staging clone and DEFERS advancing past epoch 1 (`deferred_channels: [rate_chn]`)
+    //     so unread epoch-1 messages stay readable; explicit `--skip-unread` then merges epoch 2
+    //     cleanly with `joined_via_external_commit: false`.
     let out_rate_429 = run_bba(
         &dir,
         &server_url,
@@ -2290,7 +2292,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "transient 429 on /keys during catch-up must exit 1 (RATE_LIMITED) without rejoining: {}",
         String::from_utf8_lossy(&out_rate_429.stderr)
     );
-    let out_rate_ok = run_bba(
+    let out_rate_deferred = run_bba(
         &dir,
         &server_url,
         &ks_path,
@@ -2299,9 +2301,48 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     )
     .await?;
     assert_eq!(
+        out_rate_deferred.status.code(),
+        Some(0),
+        "default sync-mls on rate_chn after 429 clears must succeed while deferring valid forward commit: {}",
+        String::from_utf8_lossy(&out_rate_deferred.stderr)
+    );
+    let rate_def_stderr = String::from_utf8_lossy(&out_rate_deferred.stderr);
+    assert!(
+        rate_def_stderr.contains("deferred advancing")
+            && rate_def_stderr.contains("bba channel read")
+            && rate_def_stderr.contains("--skip-unread"),
+        "expected unread-preserving defer stderr notice on default sync-mls, got: {rate_def_stderr}"
+    );
+    let rate_def_json: Value = serde_json::from_slice(&out_rate_deferred.stdout)?;
+    assert_eq!(rate_def_json["mls_epoch"].as_u64(), Some(1));
+    assert_eq!(rate_def_json["merged_commits"].as_u64(), Some(0));
+    assert_eq!(
+        rate_def_json["joined_via_external_commit"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        rate_def_json["deferred_channels"],
+        json!([rate_chn_str.as_str()]),
+        "default sync-mls must list deferred channel without discarding epoch-1 keys: {rate_def_json}"
+    );
+    let out_rate_ok = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--json",
+            "channel",
+            "sync-mls",
+            &rate_chn_str,
+            "--skip-unread",
+        ],
+    )
+    .await?;
+    assert_eq!(
         out_rate_ok.status.code(),
         Some(0),
-        "second sync-mls on rate_chn after 429 clears must merge cleanly: {}",
+        "sync-mls --skip-unread on rate_chn after 429 clears must merge cleanly: {}",
         String::from_utf8_lossy(&out_rate_ok.stderr)
     );
     let rate_ok_stderr = String::from_utf8_lossy(&out_rate_ok.stderr);

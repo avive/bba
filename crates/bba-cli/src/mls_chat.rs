@@ -588,9 +588,9 @@ pub(crate) async fn run_mls_read(
 
     let already_joined = session.channel_group_ids.contains_key(channel_id);
     if !already_joined {
-        // Defer post-Welcome commit merging (`catch_up_existing_commits = false`) so a newly
-        // welcomed offline device drains messages sent at the Welcome epoch BEFORE stepping
-        // through subsequent commits under `.max_past_epochs(0)`.
+        // Defer post-Welcome commit merging (`CommitCatchUpMode::Skip`) so a newly welcomed
+        // offline device drains messages sent at the Welcome epoch BEFORE stepping through
+        // subsequent commits under `.max_past_epochs(0)`.
         let _ = session
             .ensure_channel_group_with_options(
                 &client,
@@ -601,7 +601,7 @@ pub(crate) async fn run_mls_read(
                 target.dm_peer(),
                 true,
                 true,
-                false,
+                crate::mls_sync::CommitCatchUpMode::Skip,
             )
             .await?;
     } else {

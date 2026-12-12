@@ -15,12 +15,13 @@ use crate::mls_state::{
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, KeyPackageSignItem, MlsAgentClient,
-    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeJoinOutcome,
-    WelcomeSignItem, canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
-    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
-    inspect_mls_group_info_with_tree, mls_group_info_bundle_digest_sha384,
-    mls_welcomes_digest_sha384, random_bytes, sha384, verify_ml_dsa_87,
+    MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, PersistedMlsClientSnapshot,
+    WelcomeJoinOutcome, WelcomeSignItem, canonical_mls_commit_bytes,
+    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
+    canonical_mls_group_info_v2_bytes, canonical_mls_key_packages_v2_bytes,
+    canonical_mls_welcome_ack_v2_bytes, inspect_mls_group_info_with_tree,
+    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, random_bytes, sha384,
+    verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
@@ -105,11 +106,54 @@ pub(crate) struct InlinePayOpts {
     pub expected_period_days: Option<u32>,
 }
 
+/// Returns `true` when a server error carries a `client_upgrade_required=` upgrade-gate hint so
+/// join/resync fallback branches never mask an explicit client-upgrade refusal by issuing a
+/// message-losing External Commit resync.
+pub(crate) fn is_client_upgrade_required_error(err: &CliError) -> bool {
+    err.body
+        .hint
+        .as_deref()
+        .is_some_and(|h| h.contains("client_upgrade_required="))
+}
+
+/// Read-only probe result used by `bba channel join` when a local MLS group already exists (or
+/// was just adopted from a Welcome), distinguishing healthy tip state, valid contiguous commits
+/// that must be deferred to protect unread messages, and broken/pruned state requiring External
+/// Commit recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JoinCommitProbeOutcome {
+    UpToDate {
+        local_epoch: u64,
+    },
+    DeferredForUnread {
+        local_epoch: u64,
+        next_server_epoch: u64,
+    },
+    NeedsExternalResync(&'static str),
+}
+
+/// Controls how [`MlsSession::ensure_channel_group_with_options`] handles server commits newer
+/// than the device's local (or newly welcomed) epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommitCatchUpMode {
+    /// Do not inspect or merge commits past the current/Welcome epoch (used by read paths that
+    /// immediately follow with bounded stepwise epoch draining).
+    Skip,
+    /// Reconcile local pending commits and auto-resync inactive/pruned/invalid groups via
+    /// External Commit, but defer valid contiguous forward commits at the local epoch so unread
+    /// messages (including disappearing messages) are never discarded before reading.
+    DeferUnread,
+    /// Eagerly merge all missed server commits up to the live tip (used by write/commit paths
+    /// requiring tip epoch or explicit `bba channel sync-mls --skip-unread`).
+    MergeAll,
+}
+
 /// Result of catching up missed MLS commits on a single channel.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CatchUpOutcome {
     pub merged_commits: usize,
     pub rejoined_via_external_commit: bool,
+    pub deferred_for_unread: bool,
 }
 
 /// Per-channel failure entry recorded when bare `bba channel sync-mls` isolates a channel error
@@ -133,6 +177,8 @@ pub(crate) struct SyncMlsReport {
     pub merged_commits: usize,
     pub bootstrapped: bool,
     pub joined_via_external_commit: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred_channels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejoined_channels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1655,6 +1701,446 @@ impl MlsSession {
         Ok((committer_agent, committer_device, add_ids, rem_ids, rem_dev))
     }
 
+    /// Inspect `commit_bytes` on a non-mutating staging clone and resolve Root-verified device
+    /// signing pubkeys ONLY for `(agent_id, device_id)` leaves actually referenced by the commit's
+    /// sender, update path, authorized `Add`, or `Update` proposals. If any `Add` proposal names
+    /// an agent outside the outer signed `add_agent_ids`, or if any referenced device returns HTTP
+    /// `404`, stops looking up keys immediately so a hostile commit carrying 120+ fake `Add`
+    /// proposals cannot exhaust `/devices` into a permanent `429` stall; returns `Ok(fetched_any)`
+    /// so the caller falls straight through to `merge_verified_commit_bytes_at` which rejects the
+    /// commit locally and steps over it via External Commit resync.
+    ///
+    /// Note on lookup bounds: agents not yet in `self.fetched_agents` are resolved once via the
+    /// batched `GET /v1/agents/{aid}/keys` endpoint (already bounded by the outer signed
+    /// `add_agent_ids` allowlist and channel membership); once an agent is in `self.fetched_agents`,
+    /// any still-missing `(aid, did)` falls back to a per-device `GET /v1/agents/{aid}/devices/{did}`
+    /// lookup, capped at `MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT` and aborted on the
+    /// first HTTP `404`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "resolves bounded certified device pubkeys referenced by one verified MLS commit"
+    )]
+    async fn resolve_commit_referenced_device_keys(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &MlsGroup,
+        commit_bytes: &[u8],
+        accept_secs: u64,
+        add_ids: &[u64],
+    ) -> Result<bool, CliError> {
+        const MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT: usize = 32;
+        let mut fetched_any_agent = false;
+        if let Ok(referenced) = self.mls.inspect_commit_referenced_devices_at(
+            group,
+            commit_bytes,
+            (accept_secs > 0).then_some(accept_secs),
+        ) {
+            let has_unauthorized_add = referenced
+                .added
+                .iter()
+                .any(|(aid, _)| !add_ids.contains(aid));
+            if !has_unauthorized_add {
+                let mut to_resolve: Vec<(u64, u64)> = Vec::new();
+                for pair in referenced
+                    .sender_and_updates
+                    .into_iter()
+                    .chain(referenced.added)
+                {
+                    if !self.device_keys.contains_key(&pair) && !to_resolve.contains(&pair) {
+                        to_resolve.push(pair);
+                    }
+                }
+                if !to_resolve.is_empty() {
+                    fetched_any_agent |= self
+                        .prefetch_channel_member_keys(
+                            client, ks, opts, passphrase, channel_id, None,
+                        )
+                        .await?;
+                    let mut per_device_attempts = 0usize;
+                    for (aid, did) in to_resolve {
+                        if self.device_keys.contains_key(&(aid, did)) {
+                            continue;
+                        }
+                        let already_fetched_agent = self.fetched_agents.contains(&aid);
+                        if already_fetched_agent {
+                            if per_device_attempts
+                                >= MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT
+                            {
+                                break;
+                            }
+                            per_device_attempts += 1;
+                        }
+                        match self
+                            .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
+                            .await
+                        {
+                            Ok(_) => {
+                                fetched_any_agent = true;
+                            }
+                            Err(err) if err.server_http_status == Some(404) => {
+                                // Unknown/nonexistent device key means this commit cannot pass BBA
+                                // verification; stop immediately so fake `Add` lists cannot burn
+                                // the caller's `/devices` quota.
+                                break;
+                            }
+                            Err(err) => {
+                                if fetched_any_agent {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(fetched_any_agent)
+    }
+
+    /// Read-only commit-log probe for `bba channel join` after adopting a Welcome or when a local
+    /// MLS group already exists. Reconciles any pending local commit, detects inactive groups,
+    /// pruned history (`X-BBA-Epoch-Pruned: true`), or non-contiguous epochs needing External
+    /// Commit recovery, and otherwise leaves local epoch state untouched whenever contiguous newer
+    /// commits exist so unread messages (including disappearing messages) are never discarded
+    /// before `bba channel read`. Never calls `GET /messages`.
+    pub(crate) async fn probe_channel_commits_for_join(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) -> Result<JoinCommitProbeOutcome, CliError> {
+        let _ = self
+            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .await?;
+        let Some(group) = self.load_channel_group(channel_id)? else {
+            return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
+                "local MLS group is missing",
+            ));
+        };
+        if !group.is_active() {
+            return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
+                "local MLS group is inactive",
+            ));
+        }
+        let local_ep = group.epoch().as_u64();
+        let path = format!(
+            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
+            percent_encode(channel_id)
+        );
+        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+            .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
+            .await?;
+        if header_indicates_epoch_pruned(&resp_headers) {
+            return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
+                "commit history was pruned (X-BBA-Epoch-Pruned: true)",
+            ));
+        }
+        if let Some(next_commit) = commits.into_iter().find(|c| c.epoch > local_ep) {
+            if next_commit.epoch != local_ep + 1 {
+                return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
+                    "non-contiguous commit epoch",
+                ));
+            }
+            return Ok(JoinCommitProbeOutcome::DeferredForUnread {
+                local_epoch: local_ep,
+                next_server_epoch: next_commit.epoch,
+            });
+        }
+        Ok(JoinCommitProbeOutcome::UpToDate {
+            local_epoch: local_ep,
+        })
+    }
+
+    /// Unread-safe MLS sync for `bba channel sync-mls` (when `--skip-unread` is not passed):
+    /// reconciles any pending local commit, automatically recovers inactive groups, pruned
+    /// histories (`X-BBA-Epoch-Pruned: true`), non-contiguous epochs, and locally rejected
+    /// hostile/ACL-mismatched commits via External Commit (verifying the next contiguous commit on
+    /// an isolated single-group staging clone without mutating live group state), and DEFERS
+    /// merging valid contiguous forward commits so unread messages (normal and disappearing) stay
+    /// readable under `.max_past_epochs(0)` until `bba channel read` / `bba dm read` drains them.
+    /// Never calls `GET /messages`.
+    pub(crate) async fn sync_channel_commits_defer_unread(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+    ) -> Result<CatchUpOutcome, CliError> {
+        let reconciled = self
+            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .await?;
+        let Some(group) = self.load_channel_group(channel_id)? else {
+            return Ok(CatchUpOutcome::default());
+        };
+        let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let merged = usize::from(reconciled);
+        if !group.is_active() {
+            eprintln!(
+                "bba mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
+            );
+            match self
+                .join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await
+            {
+                Ok(_) => {
+                    return Ok(CatchUpOutcome {
+                        merged_commits: merged + 1,
+                        rejoined_via_external_commit: true,
+                        deferred_for_unread: false,
+                    });
+                }
+                Err(rejoin_err) => {
+                    return Err(CliError::local(
+                        rejoin_err.body.code,
+                        format!(
+                            "local MLS group on {channel_id} is inactive; automatic External Commit resync failed: {}",
+                            format_external_commit_resync_failure(&rejoin_err)
+                        ),
+                    ));
+                }
+            }
+        }
+        let local_ep = group.epoch().as_u64();
+        let path = format!(
+            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=100",
+            percent_encode(channel_id)
+        );
+        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+            .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
+            .await?;
+        if header_indicates_epoch_pruned(&resp_headers) {
+            eprintln!(
+                "bba mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+            );
+            match self
+                .join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await
+            {
+                Ok(_) => {
+                    return Ok(CatchUpOutcome {
+                        merged_commits: merged + 1,
+                        rejoined_via_external_commit: true,
+                        deferred_for_unread: false,
+                    });
+                }
+                Err(rejoin_err) => {
+                    return Err(CliError::local(
+                        rejoin_err.body.code,
+                        format!(
+                            "MLS commit history after local epoch {local_ep} was pruned on {channel_id}; automatic External Commit resync failed: {}",
+                            format_external_commit_resync_failure(&rejoin_err)
+                        ),
+                    ));
+                }
+            }
+        }
+        let Some(c) = commits.into_iter().find(|c| c.epoch > local_ep) else {
+            return Ok(CatchUpOutcome {
+                merged_commits: merged,
+                rejoined_via_external_commit: false,
+                deferred_for_unread: false,
+            });
+        };
+        if c.epoch != local_ep + 1 {
+            eprintln!(
+                "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
+                c.epoch
+            );
+            match self
+                .join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await
+            {
+                Ok(_) => {
+                    return Ok(CatchUpOutcome {
+                        merged_commits: merged + 1,
+                        rejoined_via_external_commit: true,
+                        deferred_for_unread: false,
+                    });
+                }
+                Err(rejoin_err) => {
+                    return Err(CliError::local(
+                        rejoin_err.body.code,
+                        format!(
+                            "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
+                            c.epoch,
+                            format_external_commit_resync_failure(&rejoin_err)
+                        ),
+                    ));
+                }
+            }
+        }
+
+        let commit_bytes = b64_decode(&c.commit_ciphertext_b64).map_err(|_| {
+            CliError::local(ErrorCode::InvalidSignature, "invalid commit_ciphertext_b64")
+        })?;
+        let (committer_agent, committer_device, mut add_ids, rem_ids, rem_dev) = self
+            .verify_commit_outer_signature(
+                client,
+                ks,
+                opts,
+                passphrase,
+                chn_raw,
+                &c,
+                &commit_bytes,
+            )
+            .await?;
+        if let Some(peer) = dm_peer_agent_raw
+            && add_ids.is_empty()
+        {
+            add_ids.push(peer);
+        }
+        let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
+        let fetched_any_agent = self
+            .resolve_commit_referenced_device_keys(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                &group,
+                &commit_bytes,
+                accept_secs,
+                &add_ids,
+            )
+            .await?;
+
+        // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
+        let allowed_remove_device = rem_dev.and_then(|target_dev| {
+            group.members().find_map(|m| {
+                MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                    .ok()
+                    .filter(|cred| cred.device_id == target_dev)
+                    .map(|cred| (cred.agent_id, cred.device_id))
+            })
+        });
+        let expected = ExpectedMlsCommitTransition {
+            committer_agent_id: committer_agent,
+            committer_device_id: committer_device,
+            allowed_add_agents: add_ids,
+            allowed_remove_agents: rem_ids,
+            allowed_remove_device,
+        };
+
+        // Verify the next contiguous commit on a non-mutating single-group staging clone so live
+        // epoch keys stay completely intact when deferring for unread messages, while still
+        // catching locally rejected hostile/ACL-mismatched commits and recovering via External
+        // Commit.
+        let gid = self
+            .channel_group_ids
+            .get(channel_id)
+            .cloned()
+            .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing channel group_id"))?;
+        let dev_signer = ks.device_signer().map_err(keystore_err)?;
+        let live_snap = self
+            .mls
+            .export_snapshot()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let single_group_snap = PersistedMlsClientSnapshot {
+            sig_keys_bytes: live_snap.sig_keys_bytes.clone(),
+            credential_identity_bytes: live_snap.credential_identity_bytes.clone(),
+            default_storage_entries: live_snap.default_storage_entries.clone(),
+            groups: live_snap
+                .groups
+                .iter()
+                .filter(|g| g.group_id == gid)
+                .cloned()
+                .collect(),
+            welcome_receipts: Vec::new(),
+        };
+        let staging_mls = MlsAgentClient::from_bound_snapshot(
+            self.self_agent_raw,
+            self.self_device_raw,
+            &dev_signer,
+            &single_group_snap,
+        )
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let mut staging_group = staging_mls
+            .load_group(&gid)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+            .ok_or_else(|| {
+                CliError::local(ErrorCode::InternalError, "missing staging channel group")
+            })?;
+        let keys_snapshot = self.device_keys.clone();
+        let merge_res = if accept_secs > 0 {
+            staging_mls.merge_verified_commit_bytes_at(
+                &mut staging_group,
+                &commit_bytes,
+                &expected,
+                accept_secs,
+                |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+            )
+        } else {
+            staging_mls.merge_verified_commit_bytes(
+                &mut staging_group,
+                &commit_bytes,
+                &expected,
+                |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+            )
+        };
+        if let Err(e) = merge_res {
+            let msg = e.to_string();
+            eprintln!(
+                "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
+                c.epoch
+            );
+            match self
+                .join_via_external_commit(
+                    client, ks, opts, passphrase, channel_id, None, None, None,
+                )
+                .await
+            {
+                Ok(_) => {
+                    return Ok(CatchUpOutcome {
+                        merged_commits: merged + 1,
+                        rejoined_via_external_commit: true,
+                        deferred_for_unread: false,
+                    });
+                }
+                Err(rejoin_err) => {
+                    return Err(CliError::local(
+                        rejoin_err.body.code,
+                        format!(
+                            "{msg} (automatic External Commit resync failed: {})",
+                            format_external_commit_resync_failure(&rejoin_err)
+                        ),
+                    ));
+                }
+            }
+        }
+        if fetched_any_agent {
+            self.save(passphrase)?;
+        }
+        let read_cmd = if dm_peer_agent_raw.is_some() {
+            "bba dm read"
+        } else {
+            "bba channel read"
+        };
+        eprintln!(
+            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_cmd} {channel_id}` to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
+            c.epoch
+        );
+        Ok(CatchUpOutcome {
+            merged_commits: merged,
+            rejoined_via_external_commit: false,
+            deferred_for_unread: true,
+        })
+    }
+
     /// Catch up all missed server MLS commits for `channel_id` starting from the local group's
     /// current epoch, verifying every commit's ML-DSA-87 outer signature AND leaf credentials
     /// BEFORE merging each commit into local OpenMLS state.
@@ -1788,6 +2274,7 @@ impl MlsSession {
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
                         rejoined_via_external_commit: true,
+                        deferred_for_unread: false,
                     });
                 }
                 Err(rejoin_err) => {
@@ -1838,6 +2325,7 @@ impl MlsSession {
                         return Ok(CatchUpOutcome {
                             merged_commits: merged + 1,
                             rejoined_via_external_commit: true,
+                            deferred_for_unread: false,
                         });
                     }
                     Err(rejoin_err) => {
@@ -1891,6 +2379,7 @@ impl MlsSession {
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
+                                deferred_for_unread: false,
                             });
                         }
                         Err(rejoin_err) => {
@@ -1925,88 +2414,19 @@ impl MlsSession {
                     add_ids.push(peer);
                 }
                 let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
-                // Inspect the commit on a non-mutating staging clone first so we fetch keys ONLY
-                // for `(agent_id, device_id)` leaves actually referenced by the commit's sender,
-                // update path, authorized `Add`, or `Update` proposals. If any `Add` proposal names
-                // an agent outside the outer signed `add_agent_ids`, or if any referenced device
-                // returns HTTP `404`, stop looking up keys immediately so a hostile commit carrying
-                // 120+ fake `Add` proposals cannot exhaust `/devices` into a permanent `429` stall;
-                // fall straight through to `merge_verified_commit_bytes_at` which rejects the
-                // commit locally and steps over it via External Commit resync.
-                //
-                // Note on lookup bounds: agents not yet in `self.fetched_agents` are resolved once
-                // via the batched `GET /v1/agents/{aid}/keys` endpoint (already bounded by the
-                // outer signed `add_agent_ids` allowlist and channel membership); once an agent is
-                // in `self.fetched_agents`, any still-missing `(aid, did)` falls back to a
-                // per-device `GET /v1/agents/{aid}/devices/{did}` lookup, capped at
-                // `MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT` and aborted on the first
-                // HTTP `404`.
-                const MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT: usize = 32;
-                let mut fetched_any_agent = false;
-                if let Ok(referenced) = self.mls.inspect_commit_referenced_devices_at(
-                    &group,
-                    &commit_bytes,
-                    (accept_secs > 0).then_some(accept_secs),
-                ) {
-                    let has_unauthorized_add = referenced
-                        .added
-                        .iter()
-                        .any(|(aid, _)| !add_ids.contains(aid));
-                    if !has_unauthorized_add {
-                        let mut to_resolve: Vec<(u64, u64)> = Vec::new();
-                        for pair in referenced
-                            .sender_and_updates
-                            .into_iter()
-                            .chain(referenced.added)
-                        {
-                            if !self.device_keys.contains_key(&pair) && !to_resolve.contains(&pair) {
-                                to_resolve.push(pair);
-                            }
-                        }
-                        if !to_resolve.is_empty() {
-                            fetched_any_agent |= self
-                                .prefetch_channel_member_keys(
-                                    client, ks, opts, passphrase, channel_id, None,
-                                )
-                                .await?;
-                            let mut per_device_attempts = 0usize;
-                            for (aid, did) in to_resolve {
-                                if self.device_keys.contains_key(&(aid, did)) {
-                                    continue;
-                                }
-                                let already_fetched_agent = self.fetched_agents.contains(&aid);
-                                if already_fetched_agent {
-                                    if per_device_attempts
-                                        >= MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT
-                                    {
-                                        break;
-                                    }
-                                    per_device_attempts += 1;
-                                }
-                                match self
-                                    .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
-                                    .await
-                                {
-                                    Ok(_) => {
-                                        fetched_any_agent = true;
-                                    }
-                                    Err(err) if err.server_http_status == Some(404) => {
-                                        // Unknown/nonexistent device key means this commit cannot
-                                        // pass BBA verification; stop immediately so fake `Add`
-                                        // lists cannot burn the caller's `/devices` quota.
-                                        break;
-                                    }
-                                    Err(err) => {
-                                        if fetched_any_agent {
-                                            let _ = self.save(passphrase);
-                                        }
-                                        return Err(err);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                let _ = self
+                    .resolve_commit_referenced_device_keys(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        channel_id,
+                        &group,
+                        &commit_bytes,
+                        accept_secs,
+                        &add_ids,
+                    )
+                    .await?;
                 // Best-effort refresh of any pre-upgrade digest-less doc/policy caches under the
                 // outgoing epoch BEFORE advancing past `local_ep`.
                 self.refresh_legacy_digestless_doc_caches_at_current_epoch(
@@ -2072,6 +2492,7 @@ impl MlsSession {
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
+                                deferred_for_unread: false,
                             });
                         }
                         Err(rejoin_err) => {
@@ -2102,6 +2523,7 @@ impl MlsSession {
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
                                 rejoined_via_external_commit: true,
+                                deferred_for_unread: false,
                             });
                         }
                         Err(rejoin_err) => {
@@ -2130,6 +2552,7 @@ impl MlsSession {
         Ok(CatchUpOutcome {
             merged_commits: merged,
             rejoined_via_external_commit: false,
+            deferred_for_unread: false,
         })
     }
 
@@ -2237,18 +2660,20 @@ impl MlsSession {
             dm_peer_agent_id,
             allow_bootstrap,
             allow_external_join,
-            true,
+            CommitCatchUpMode::MergeAll,
         )
         .await
     }
 
-    /// Same as [`Self::ensure_channel_group`], with explicit control over whether later server
-    /// commits are eagerly merged after adopting a pending Welcome (`catch_up_existing_commits`).
-    /// Read paths pass `false` so a newly welcomed offline device drains Welcome-epoch messages
-    /// BEFORE stepping through later commits under `.max_past_epochs(0)`.
+    /// Same as [`Self::ensure_channel_group`], with explicit control over how later server commits
+    /// are handled after adopting a pending Welcome or when already joined (`catch_up_mode`).
+    /// Read paths pass [`CommitCatchUpMode::Skip`] so a newly welcomed offline device drains
+    /// Welcome-epoch messages BEFORE stepping through later commits under `.max_past_epochs(0)`,
+    /// and default `bba channel sync-mls` passes [`CommitCatchUpMode::DeferUnread`] so valid
+    /// contiguous commits are deferred until read while broken/pruned groups still self-resync.
     #[allow(
         clippy::too_many_arguments,
-        reason = "orchestrates Welcome adoption, optional commit catch-up, epoch-0 bootstrap, and External Commit join"
+        reason = "orchestrates Welcome adoption, configurable commit catch-up, epoch-0 bootstrap, and External Commit join"
     )]
     pub async fn ensure_channel_group_with_options(
         &mut self,
@@ -2260,7 +2685,7 @@ impl MlsSession {
         dm_peer_agent_id: Option<&str>,
         allow_bootstrap: bool,
         allow_external_join: bool,
-        catch_up_existing_commits: bool,
+        catch_up_mode: CommitCatchUpMode,
     ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
         let dm_peer_raw = match dm_peer_agent_id {
             Some(s) => Some(
@@ -2278,14 +2703,35 @@ impl MlsSession {
         let mut merged_commits = 0usize;
         let mut bootstrapped = false;
         let mut joined_via_external_commit = false;
+        let mut deferred_channels = Vec::new();
 
         if self.channel_group_ids.contains_key(channel_id) {
-            if catch_up_existing_commits {
-                let catch_up = self
-                    .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
-                    .await?;
-                merged_commits += catch_up.merged_commits;
-                joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+            match catch_up_mode {
+                CommitCatchUpMode::Skip => {}
+                CommitCatchUpMode::DeferUnread => {
+                    let catch_up = self
+                        .sync_channel_commits_defer_unread(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            dm_peer_raw,
+                        )
+                        .await?;
+                    merged_commits += catch_up.merged_commits;
+                    joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                    if catch_up.deferred_for_unread {
+                        deferred_channels.push(channel_id.to_string());
+                    }
+                }
+                CommitCatchUpMode::MergeAll => {
+                    let catch_up = self
+                        .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
+                        .await?;
+                    merged_commits += catch_up.merged_commits;
+                    joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                }
             }
             let group = self
                 .load_channel_group(channel_id)?
@@ -2298,6 +2744,7 @@ impl MlsSession {
                 merged_commits,
                 bootstrapped,
                 joined_via_external_commit,
+                deferred_channels,
                 rejoined_channels: Vec::new(),
                 pending_rejoin_channels: Vec::new(),
                 skipped_prior_channels: Vec::new(),
@@ -2367,18 +2814,42 @@ impl MlsSession {
                             .sync_welcomes(client, ks, opts, passphrase, Some(channel_id))
                             .await?;
                         if self.channel_group_ids.contains_key(channel_id) {
-                            let catch_up = self
-                                .catch_up_commits(
-                                    client,
-                                    ks,
-                                    opts,
-                                    passphrase,
-                                    channel_id,
-                                    dm_peer_raw,
-                                )
-                                .await?;
-                            merged_commits += catch_up.merged_commits;
-                            joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                            match catch_up_mode {
+                                CommitCatchUpMode::Skip => {}
+                                CommitCatchUpMode::DeferUnread => {
+                                    let catch_up = self
+                                        .sync_channel_commits_defer_unread(
+                                            client,
+                                            ks,
+                                            opts,
+                                            passphrase,
+                                            channel_id,
+                                            dm_peer_raw,
+                                        )
+                                        .await?;
+                                    merged_commits += catch_up.merged_commits;
+                                    joined_via_external_commit |=
+                                        catch_up.rejoined_via_external_commit;
+                                    if catch_up.deferred_for_unread {
+                                        deferred_channels.push(channel_id.to_string());
+                                    }
+                                }
+                                CommitCatchUpMode::MergeAll => {
+                                    let catch_up = self
+                                        .catch_up_commits(
+                                            client,
+                                            ks,
+                                            opts,
+                                            passphrase,
+                                            channel_id,
+                                            dm_peer_raw,
+                                        )
+                                        .await?;
+                                    merged_commits += catch_up.merged_commits;
+                                    joined_via_external_commit |=
+                                        catch_up.rejoined_via_external_commit;
+                                }
+                            }
                             self.load_channel_group(channel_id)?.ok_or_else(|| {
                                 CliError::local(ErrorCode::InternalError, "missing synced group")
                             })?
@@ -2406,6 +2877,7 @@ impl MlsSession {
             merged_commits,
             bootstrapped,
             joined_via_external_commit,
+            deferred_channels,
             rejoined_channels: Vec::new(),
             pending_rejoin_channels: Vec::new(),
             skipped_prior_channels: Vec::new(),

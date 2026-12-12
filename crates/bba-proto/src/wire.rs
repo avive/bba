@@ -47,9 +47,9 @@ pub const CLIENT_UPGRADE_REQUIRED_BBASDM01_EXT_HINT: &str = "client_upgrade_requ
 /// when a client without `bbasdm02` capability encounters a `BBASDM02` or oldest 28-byte
 /// `BBASDM01` scheduled DM.
 pub const CLIENT_UPGRADE_REQUIRED_BBASDM02_HINT: &str = "client_upgrade_required=bbasdm02";
-/// Machine-readable error hint returned with `409 CONFLICT` on `GET /v1/channels/{id}/mls/commits`
-/// (or `400 INVALID_INPUT` on legacy `PrivateMessage` commit upload) when a pre-upgrade client
-/// lacks `mlspub1` support for RFC 9420 `PublicMessage` member commits.
+/// Machine-readable error hint returned with non-retryable `400 INVALID_INPUT` on
+/// `GET /v1/channels/{id}/mls/commits` (and on legacy `PrivateMessage` commit upload) when a
+/// pre-upgrade client lacks `mlspub1` support for RFC 9420 `PublicMessage` member commits.
 pub const CLIENT_UPGRADE_REQUIRED_MLSPUB1_HINT: &str = "client_upgrade_required=mlspub1";
 
 fn is_false(v: &bool) -> bool {

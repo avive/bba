@@ -427,9 +427,15 @@ impl MlsSession {
         Ok((clean, living_doc_envelope_sha384(&nonce, &ct)))
     }
 
-    /// Fetch, cryptographically verify, and decrypt live Living Doc policies (and heads when
-    /// `policies_only == false`) under the PRE-COMMIT epoch `E` BEFORE advancing to `E+1`.
-    /// Never substitutes stale cached text for a newer live revision.
+    /// Fetch, cryptographically verify, and decrypt live Living Doc policies and heads under the
+    /// PRE-COMMIT epoch `E` BEFORE advancing to `E+1`. Never substitutes stale cached text for a
+    /// newer live revision.
+    ///
+    /// When `best_effort_doc_heads` is `true` (used during `bba channel remove-member`), a live
+    /// doc head that fails local content/signature/quarantine/DLP/hook screening is skipped with a
+    /// stderr notice instead of aborting the removal commit, so a vandalized or poisoned doc head
+    /// can never block an admin from removing the vandal while legitimate unread edits are still
+    /// captured, cached, and re-sealed into `E+1`.
     #[allow(
         clippy::too_many_arguments,
         reason = "authenticates and decrypts live Living Doc heads and policies under current epoch E prior to epoch advance"
@@ -442,7 +448,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
         group: &MlsGroup,
-        policies_only: bool,
+        best_effort_doc_heads: bool,
     ) -> Result<Vec<VerifiedDocRewrap>, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -568,117 +574,142 @@ impl MlsSession {
             }
 
             let mut planned_doc: Option<(u64, u64, String)> = None;
-            if !policies_only {
-                match client
-                    .authed_get_json::<LivingDocViewDto>(
-                        &format!(
-                            "/v1/channels/{}/docs/{}",
-                            percent_encode(channel_id),
-                            percent_encode(&doc_name)
-                        ),
-                        ks,
-                        &opts.keystore_path,
-                        passphrase,
-                    )
-                    .await
-                {
-                    Ok(doc) => {
-                        let doc_pol_ver = doc
-                            .policy
-                            .as_ref()
-                            .map(|p| p.policy_version)
-                            .unwrap_or(live_pol_ver);
-                        if doc.mls_epoch == cur_epoch {
-                            let (clean, digest) = match self
-                                .verify_and_decrypt_live_doc(
-                                    client,
-                                    ks,
-                                    opts,
-                                    passphrase,
+            match client
+                .authed_get_json::<LivingDocViewDto>(
+                    &format!(
+                        "/v1/channels/{}/docs/{}",
+                        percent_encode(channel_id),
+                        percent_encode(&doc_name)
+                    ),
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+            {
+                Ok(doc) => {
+                    let doc_pol_ver = doc
+                        .policy
+                        .as_ref()
+                        .map(|p| p.policy_version)
+                        .unwrap_or(live_pol_ver);
+                    if doc.mls_epoch == cur_epoch {
+                        match self
+                            .verify_and_decrypt_live_doc(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                chn_raw,
+                                &doc_name,
+                                &cur_key,
+                                &doc,
+                                post_decrypt_cfg.as_ref(),
+                            )
+                            .await
+                        {
+                            Ok((clean, digest)) => {
+                                self.state.record_doc_snapshot(
                                     channel_id,
-                                    chn_raw,
                                     &doc_name,
-                                    &cur_key,
-                                    &doc,
+                                    doc.version,
+                                    doc.mls_epoch,
+                                    clean.clone(),
+                                    now,
+                                    Some(digest),
+                                );
+                                cache_updated = true;
+                                planned_doc = Some((doc.version, doc_pol_ver, clean));
+                            }
+                            Err(err)
+                                if best_effort_doc_heads
+                                    && is_doc_head_content_or_policy_refusal(&err) =>
+                            {
+                                eprintln!(
+                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                                    doc.version,
+                                    err.body.code.wire_name(),
+                                    err.body.message
+                                );
+                            }
+                            Err(err) => {
+                                if cache_updated {
+                                    let _ = self.save(passphrase);
+                                }
+                                return Err(err);
+                            }
+                        }
+                    } else if doc.mls_epoch < cur_epoch
+                        && let Some(cached) =
+                            self.state
+                                .get_doc_snapshot(channel_id, &doc_name, doc.version)
+                        && cached.mls_epoch == doc.mls_epoch
+                    {
+                        if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
+                            if is_quarantined_doc_placeholder(&cached.body_markdown) {
+                                eprintln!(
+                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
+                                    doc.version, doc.mls_epoch
+                                );
+                            } else {
+                                // Strictly verified exact version+epoch match in local cache — still
+                                // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                let doc_src = living_doc_post_decrypt_source(
+                                    channel_id,
+                                    &doc_name,
+                                    doc.version,
+                                );
+                                match screen_cached_rewrap_post_decrypt(
                                     post_decrypt_cfg.as_ref(),
+                                    &doc_src,
+                                    &cached.body_markdown,
+                                    &format!("cached doc `{doc_name}` v{}", doc.version),
                                 )
                                 .await
-                            {
-                                Ok(v) => v,
-                                Err(err) => {
-                                    if cache_updated {
-                                        let _ = self.save(passphrase);
+                                {
+                                    Ok(()) => {
+                                        planned_doc = Some((
+                                            doc.version,
+                                            doc_pol_ver,
+                                            cached.body_markdown.clone(),
+                                        ));
                                     }
-                                    return Err(err);
-                                }
-                            };
-                            self.state.record_doc_snapshot(
-                                channel_id,
-                                &doc_name,
-                                doc.version,
-                                doc.mls_epoch,
-                                clean.clone(),
-                                now,
-                                Some(digest),
-                            );
-                            cache_updated = true;
-                            planned_doc = Some((doc.version, doc_pol_ver, clean));
-                        } else if doc.mls_epoch < cur_epoch
-                            && let Some(cached) =
-                                self.state
-                                    .get_doc_snapshot(channel_id, &doc_name, doc.version)
-                            && cached.mls_epoch == doc.mls_epoch
-                        {
-                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
-                                if is_quarantined_doc_placeholder(&cached.body_markdown) {
-                                    eprintln!(
-                                        "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
-                                        doc.version, doc.mls_epoch
-                                    );
-                                } else {
-                                    // Strictly verified exact version+epoch match in local cache — still
-                                    // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                                    let doc_src = living_doc_post_decrypt_source(
-                                        channel_id,
-                                        &doc_name,
-                                        doc.version,
-                                    );
-                                    if let Err(err) = screen_cached_rewrap_post_decrypt(
-                                        post_decrypt_cfg.as_ref(),
-                                        &doc_src,
-                                        &cached.body_markdown,
-                                        &format!("cached doc `{doc_name}` v{}", doc.version),
-                                    )
-                                    .await
+                                    Err(err)
+                                        if best_effort_doc_heads
+                                            && is_doc_head_content_or_policy_refusal(&err) =>
                                     {
+                                        eprintln!(
+                                            "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                                            doc.version,
+                                            err.body.code.wire_name(),
+                                            err.body.message
+                                        );
+                                    }
+                                    Err(err) => {
                                         if cache_updated {
                                             let _ = self.save(passphrase);
                                         }
                                         return Err(err);
                                     }
-                                    planned_doc = Some((
-                                        doc.version,
-                                        doc_pol_ver,
-                                        cached.body_markdown.clone(),
-                                    ));
                                 }
-                            } else if cached.ciphertext_sha384.is_none() {
-                                eprintln!(
-                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
-                                    doc.version
-                                );
                             }
+                        } else if cached.ciphertext_sha384.is_none() {
+                            eprintln!(
+                                "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
+                                doc.version
+                            );
                         }
                     }
-                    Err(err) if err.server_http_status == Some(404) => {
-                        cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                }
+                Err(err) if err.server_http_status == Some(404) => {
+                    cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
+                }
+                Err(err) => {
+                    if cache_updated {
+                        let _ = self.save(passphrase);
                     }
-                    Err(err) => {
-                        if cache_updated {
-                            let _ = self.save(passphrase);
-                        }
-                        return Err(err);
-                    }
+                    return Err(err);
                 }
             }
 
@@ -692,14 +723,23 @@ impl MlsSession {
                 }
                 return Err(err);
             }
-            if let Some((_, _, ref doc_plain)) = planned_doc
+            if let Some((doc_ver, _, ref doc_plain)) = planned_doc
                 && let Err(err) =
                     screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
             {
-                if cache_updated {
-                    let _ = self.save(passphrase);
+                if best_effort_doc_heads && is_doc_head_content_or_policy_refusal(&err) {
+                    eprintln!(
+                        "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` or `bba doc put`",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                    planned_doc = None;
+                } else {
+                    if cache_updated {
+                        let _ = self.save(passphrase);
+                    }
+                    return Err(err);
                 }
-                return Err(err);
             }
             if planned_pol.is_some() || planned_doc.is_some() {
                 plan.push(VerifiedDocRewrap {
@@ -810,7 +850,7 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if err.body.code == ErrorCode::Forbidden {
+                        if err.parsed_from_api_error && err.body.code == ErrorCode::Forbidden {
                             settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                                 channel_id,
                                 &item.doc_name,
@@ -824,7 +864,8 @@ impl MlsSession {
                             // `AllMembers` channel; `403 Forbidden` on policy re-seal leaves the
                             // server's `policy_version` unchanged (`active_policy_version` still
                             // matches), so continue re-sealing the doc head instead of skipping it.
-                        } else if err.body.code == ErrorCode::Conflict {
+                        } else if err.parsed_from_api_error && err.body.code == ErrorCode::Conflict
+                        {
                             // Do not mark settled on `409 Conflict` (the policy version or epoch
                             // may still need re-seal on the next pass), and keep `409` in the
                             // benign bucket so it never hides a real `429`/`5xx` on another doc.
@@ -903,7 +944,7 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if err.body.code == ErrorCode::Forbidden {
+                        if err.parsed_from_api_error && err.body.code == ErrorCode::Forbidden {
                             settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                                 channel_id,
                                 &item.doc_name,
@@ -913,7 +954,8 @@ impl MlsSession {
                             if first_benign_err.is_none() {
                                 first_benign_err = Some(err);
                             }
-                        } else if err.body.code == ErrorCode::Conflict {
+                        } else if err.parsed_from_api_error && err.body.code == ErrorCode::Conflict
+                        {
                             // Never mark settled on a doc-head `409 Conflict` (it can mean a
                             // concurrent policy re-seal bumped `policy_version` while the doc head
                             // still sits at the old epoch); the next run's GET settles real
@@ -963,6 +1005,7 @@ impl MlsSession {
         let doc_names = self.state.cached_doc_names_for_channel(channel_id);
         let mut plan = Vec::new();
         let mut cache_updated = false;
+        let mut first_get_err: Option<CliError> = None;
         let mut first_blocked_err: Option<CliError> = None;
         for doc_name in doc_names {
             let mut planned_pol = None;
@@ -1024,7 +1067,11 @@ impl MlsSession {
                     Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        if first_get_err.is_none() {
+                            first_get_err = Some(err);
+                        }
+                    }
                 }
             }
             let mut planned_doc = None;
@@ -1115,7 +1162,11 @@ impl MlsSession {
                     Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        if first_get_err.is_none() {
+                            first_get_err = Some(err);
+                        }
+                    }
                 }
             }
             if let Some((pol_ver, ref pol_plain)) = planned_pol {
@@ -1202,15 +1253,19 @@ impl MlsSession {
         };
         match apply_res {
             Ok(rewrapped) => {
-                if let Some(err) = first_blocked_err {
+                if let Some(err) = first_get_err.or(first_blocked_err) {
                     return Err(err);
                 }
                 Ok(rewrapped)
             }
-            Err(err) if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {
-                // Never let a benign `403`/`409` on another doc mask a local hook/DLP refusal.
-                if let Some(blocked) = first_blocked_err {
-                    return Err(blocked);
+            Err(err)
+                if err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) =>
+            {
+                // Never let a benign structured `403`/`409` on another doc mask a non-404 live
+                // GET error (`429`/`5xx`/`401`/transport) or a local hook/DLP refusal.
+                if let Some(priority_err) = first_get_err.or(first_blocked_err) {
+                    return Err(priority_err);
                 }
                 Err(err)
             }
@@ -1245,7 +1300,9 @@ impl MlsSession {
             .await
         {
             Ok(_) => {}
-            Err(err) if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
+            Err(err)
+                if err.parsed_from_api_error
+                    && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
             Err(err) => {
                 eprintln!(
                     "bba doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `bba channel sync-mls --channel {channel_id}`",
@@ -1255,6 +1312,21 @@ impl MlsSession {
             }
         }
     }
+}
+
+/// Returns `true` when an error during live doc-head verification or screening reflects a
+/// per-document content/signature/quarantine/DLP/hook refusal (or vanished author key `404`)
+/// rather than a transient network, rate-limit, or server failure. Used during member removal so
+/// a vandalized or poisoned doc head can never block an admin from removing the vandal.
+fn is_doc_head_content_or_policy_refusal(err: &CliError) -> bool {
+    err.server_http_status == Some(404)
+        || (err.server_http_status.is_none()
+            && matches!(
+                err.body.code,
+                ErrorCode::InvalidSignature
+                    | ErrorCode::PureTextViolation
+                    | ErrorCode::PayloadTooLarge
+            ))
 }
 
 /// Returns `true` if `body` is a pure-text quarantine placeholder string so pre-upgrade caches

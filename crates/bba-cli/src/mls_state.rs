@@ -1720,7 +1720,8 @@ impl LocalMlsStateV1 {
 
     /// Return `true` when automatic re-seal for `(channel_id, doc_name)` (doc head or policy) has
     /// already been settled at `>= cur_epoch` (live server record already at `cur_epoch`, newer
-    /// edit superseded the cached revision, or `403`/`409` already observed at `cur_epoch`).
+    /// edit superseded the cached revision, or structured `403 FORBIDDEN` already observed at
+    /// `cur_epoch`).
     #[must_use]
     pub fn is_doc_rewrap_settled_at_epoch(
         &self,

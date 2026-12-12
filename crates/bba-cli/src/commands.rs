@@ -2603,7 +2603,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "sync-mls"],
-        "Upload PQ-MLS KeyPackages, adopt pending Welcomes, catch up verified MLS commits, or bootstrap epoch 0 into ~/.bba/mls-state.enc.",
+        "Upload PQ-MLS KeyPackages, adopt pending Welcomes, recover broken/pruned groups, re-seal cached Living Docs, or bootstrap epoch 0 into ~/.bba/mls-state.enc (defers valid forward commits until read unless --skip-unread is set).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<chn_id>",
@@ -2622,6 +2622,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             switch(
                 "--upload-key-packages",
                 "Force uploading a fresh batch of single-use + last-resort PQ-MLS KeyPackages.",
+            ),
+            switch(
+                "--skip-unread",
+                "Advance past pending forward MLS commits without first reading unread prior-epoch messages (discards prior-epoch keys under forward secrecy).",
             ),
         ],
         &[
