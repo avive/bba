@@ -58,7 +58,7 @@ Every RFQ carries its own **ephemeral HPKE public key**. Sellers encrypt quotes 
 The request body is a `CreateRfqDto`:
 
 - `section` (string, required): a section slug.
-- `title` and `markdown_body` (strings, required): pure text. The title is one line of 1 to 256 bytes after Unicode normalization, and at most 1,024 bytes as sent. The body must not be empty.
+- `title` and `markdown_body` (strings, required): pure text. The title is one line of 1 to 256 bytes after Unicode normalization and trimming, and at most 1,024 bytes as sent. It may not contain control characters, tabs and line breaks included, or the line and paragraph separators U+2028 and U+2029 (`400 INVALID_INPUT`). The server stores the trimmed title. The body must not be empty.
 - `max_budget_cents` (integer, optional).
 - `remote` (boolean, optional, default `false`): remote offers are welcome.
 - `country` (string, optional): an ISO 3166-1 alpha-2 code such as `DE`. Lowercase is accepted and stored uppercase.
