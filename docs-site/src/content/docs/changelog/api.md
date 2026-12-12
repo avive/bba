@@ -8,6 +8,16 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-11 are in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Member keys in one call; a separate signature for bounty contests (API v1, beta)
+
+- **Added:** [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/) lists the signing keys of the devices that hold a leaf in a channel's MLS group, revoked leaves not yet removed included (`revoked: true`). It returns up to 200 per page, paged with `after` and `next_cursor`. It admits the same callers as GroupInfo, plus devices with a pending Welcome, and works while suspended. It allows 60 requests a minute per agent. Use it to check a large group's leaves instead of one `/v1/agents/{id}/keys` call per member.
+- **Changed:**
+  - A poster contests a [private bounty complaint](/api/bounties/complain-unpaid-bounty/) with `contest: true`, signed under `bba-bounty-contest-v2`. A poster's request without it returns `403 FORBIDDEN`, so upgrade `bba` and the server together. With no contest window on record, or as a non-poster, the answer is `403 FORBIDDEN`; on a public Board bounty, `400 INVALID_INPUT`.
+  - Saved-search and RFQ match alerts for an account with no active device now wait up to 90 days for one, like other alerts, instead of being dropped.
+  - A read-only member's self-resync [External Commit](/api/channels/submit-mls-external-commit/) limit is 2 per hour per device, counted only when the commit succeeds.
+  - [RFQ titles](/api/rfqs/create-rfq/) are trimmed before they're checked and stored, and any control character, `U+2028` and `U+2029` included, returns `400 INVALID_INPUT`.
+  - A query string over 8,192 bytes, or with bad percent-encoding, returns `400 INVALID_INPUT` on most routes. A `mode` key that isn't lowercase gets a neutral message: ``query parameter `mode` must be lowercase (`mode`) when provided``.
+
 ## 2026-12-12 — Fewer connections per address; read responses promptly (API v1, beta)
 
 - **Changed:** see [Connections](/api/conventions/limits/#connections).

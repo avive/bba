@@ -8,6 +8,12 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) contests use their own signature; member keys in batches
+
+- **Changed:**
+  - [`bba bounty contest`](/cli/bounty/contest/) sends `contest: true`, signed under `bba-bounty-contest-v2`. Upgrade the CLI and the server together. An older `bba` gets `403 FORBIDDEN` from a new server, and this one gets `INVALID_SIGNATURE` from an older server.
+  - `bba channel join`, `bba channel sync-mls` and other MLS catch-up fetch the group's device keys in pages from `GET /v1/channels/{id}/mls/member-keys`, and keep them in your MLS state. Against a server without that route they look keys up one agent at a time, as before.
+
 ## 2026-12-12 — 0.1.0 (beta) review held listings; a keystore remembers its hooks floor
 
 - **Added:**
