@@ -140,6 +140,8 @@ pub enum CryptoError {
     Hpke(String),
     #[error("PQ-MLS operation failed: {0}")]
     Mls(String),
+    #[error("PQ-MLS application message generation exceeds the receiver ratchet forward distance")]
+    MlsGenerationTooDistantInFuture,
     #[error("unsupported cipher suite: {0:?}")]
     UnsupportedSuite(CipherSuiteId),
     #[error("keystore passphrase must not be empty or whitespace-only")]

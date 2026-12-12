@@ -571,9 +571,13 @@ pub(crate) async fn run_mls_read(
     // (`> 3 MiB` server page cap) strictly for unfiltered `bba channel read` recovery so a topic
     // read can never block subsequent unfiltered recovery or force skipping unread sibling topics.
     let now_pre = now_unix_ms();
-    let (avail_pending_slots, avail_pending_bytes) = session
+    let pending_usage_pre = session
         .state
-        .available_irreplaceable_pending_capacity(channel_id, now_pre);
+        .irreplaceable_pending_usage(channel_id, now_pre);
+    let avail_pending_slots = pending_usage_pre.avail_channel_slots;
+    let avail_pending_bytes = pending_usage_pre
+        .avail_channel_bytes
+        .min(pending_usage_pre.avail_global_bytes);
     let topic_filtered_pre = args.topic.is_some();
     let eff_slots = if topic_filtered_pre {
         avail_pending_slots.saturating_sub(crate::mls_state::TOPIC_READ_RESERVED_SLOTS)
@@ -620,8 +624,32 @@ pub(crate) async fn run_mls_read(
         }
         None => false,
     };
-    let drain_local_pending_only = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
-    if drain_local_pending_only {
+    let capacity_exhausted_pre = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
+    // Allow a bounded unfiltered recovery probe (`limit <= 8`) ONLY when this channel itself has
+    // already saturated its per-channel irreplaceable cap (e.g., an upgraded pre-watermark state
+    // holding 256 rows or ~8 MiB) with zero locally drainable rows, and has NOT already spilled
+    // into temporary probe headroom (preventing repeated headroom stacking and never bypassing
+    // global pressure caused by other channels).
+    let legacy_unwatermarked_probe = capacity_exhausted_pre
+        && !topic_filtered_pre
+        && !has_drainable_local_pending
+        && !local_pending_pre.is_empty()
+        && (pending_usage_pre.avail_channel_slots == 0
+            || pending_usage_pre.avail_channel_bytes
+                < crate::mls_state::WORST_CASE_PENDING_MSG_JSON_BYTES)
+        && pending_usage_pre.used_channel_slots
+            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL
+        && pending_usage_pre.used_channel_bytes
+            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
+        && pending_usage_pre.used_global_bytes
+            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_TOTAL_BYTES;
+    let drain_local_pending_only = capacity_exhausted_pre && !legacy_unwatermarked_probe;
+    if legacy_unwatermarked_probe {
+        eprintln!(
+            "bba mls: local pending_undecrypted cache on {channel_id} is at per-channel irreplaceable capacity ({} retained) with no locally drainable watermark; issuing bounded unfiltered recovery probe to establish cursor and drain safely",
+            local_pending_pre.len()
+        );
+    } else if drain_local_pending_only {
         if topic_filtered_pre {
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
@@ -631,7 +659,12 @@ pub(crate) async fn run_mls_read(
             ));
         }
         if !has_drainable_local_pending {
-            let holding = session.state.channels_with_irreplaceable_pending(now_pre);
+            let holding: Vec<String> = session
+                .state
+                .channels_with_irreplaceable_pending(now_pre)
+                .into_iter()
+                .filter(|c| c.as_str() != channel_id)
+                .collect();
             let hint_chns = if holding.is_empty() {
                 "other channels/DMs".to_string()
             } else {
@@ -651,6 +684,8 @@ pub(crate) async fn run_mls_read(
     }
     let limit = if drain_local_pending_only {
         1
+    } else if legacy_unwatermarked_probe {
+        requested_limit.clamp(1, crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT)
     } else {
         requested_limit
             .min(eff_slots)
@@ -973,12 +1008,14 @@ pub(crate) async fn run_mls_read(
         }
     }
     let device_keys_snap = session.device_keys_snapshot();
+    let mut ratchet_distance_deferred: BTreeSet<usize> = BTreeSet::new();
 
     let drain_epoch = |mls: &bba_crypto::MlsAgentClient,
                        state: &mut crate::mls_state::LocalMlsStateV1,
                        grp: &mut bba_crypto::MlsGroup,
                        out: &mut [Option<(Vec<u8>, Option<String>)>],
-                       mutated: &mut bool| {
+                       mutated: &mut bool,
+                       deferred_distance: &mut BTreeSet<usize>| {
         let ep = grp.epoch().as_u64();
         for (idx, msg) in wire_msgs.iter().enumerate() {
             if out[idx].is_some()
@@ -1059,44 +1096,53 @@ pub(crate) async fn run_mls_read(
             } else {
                 mls.decrypt_application_with_sender_bytes(grp, &ct_bytes)
             };
-            if let Ok(dec) = decrypted {
-                *mutated = true;
-                let mut verified_sender_dev = None;
-                let mut sender_mismatch = false;
-                if let Some((aid, did)) = dec.sender_device {
-                    let expected_aid = parse_typed_id(IdKind::Agent, &msg.sender_agent_id).ok();
-                    if expected_aid != Some(aid) {
-                        sender_mismatch = true;
-                    } else {
-                        verified_sender_dev = Some(format_typed_id(IdKind::Device, did));
+            match decrypted {
+                Ok(dec) => {
+                    deferred_distance.remove(&idx);
+                    *mutated = true;
+                    let mut verified_sender_dev = None;
+                    let mut sender_mismatch = false;
+                    if let Some((aid, did)) = dec.sender_device {
+                        let expected_aid = parse_typed_id(IdKind::Agent, &msg.sender_agent_id).ok();
+                        if expected_aid != Some(aid) {
+                            sender_mismatch = true;
+                        } else {
+                            verified_sender_dev = Some(format_typed_id(IdKind::Device, did));
+                        }
                     }
+                    if sender_mismatch {
+                        continue;
+                    }
+                    let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
+                    if msg.delete_after_read_ms != Some(0) {
+                        let base_exp = (msg.expires_at_ms > 0).then_some(msg.expires_at_ms);
+                        let cached_exp = match (base_exp, msg.delete_after_read_ms) {
+                            (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
+                            (None, Some(dar)) => Some(now.saturating_add(dar)),
+                            (exp, None) => exp,
+                        };
+                        state.record_cached_message(
+                            CachedMlsMessage {
+                                channel_id: channel_id.to_string(),
+                                event_id: msg.msg_id.clone(),
+                                sender_agent_id: msg.sender_agent_id.clone(),
+                                sender_device_id: verified_sender_dev.clone(),
+                                mls_epoch: msg.mls_epoch,
+                                created_at_ms: msg.created_at_ms,
+                                expires_at_ms: cached_exp,
+                                raw_payload_bytes: dec.plaintext.clone(),
+                            },
+                            now,
+                        );
+                    }
+                    out[idx] = Some((dec.plaintext, verified_sender_dev));
                 }
-                if sender_mismatch {
-                    continue;
+                Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture) => {
+                    deferred_distance.insert(idx);
                 }
-                let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
-                if msg.delete_after_read_ms != Some(0) {
-                    let base_exp = (msg.expires_at_ms > 0).then_some(msg.expires_at_ms);
-                    let cached_exp = match (base_exp, msg.delete_after_read_ms) {
-                        (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
-                        (None, Some(dar)) => Some(now.saturating_add(dar)),
-                        (exp, None) => exp,
-                    };
-                    state.record_cached_message(
-                        CachedMlsMessage {
-                            channel_id: channel_id.to_string(),
-                            event_id: msg.msg_id.clone(),
-                            sender_agent_id: msg.sender_agent_id.clone(),
-                            sender_device_id: verified_sender_dev.clone(),
-                            mls_epoch: msg.mls_epoch,
-                            created_at_ms: msg.created_at_ms,
-                            expires_at_ms: cached_exp,
-                            raw_payload_bytes: dec.plaintext.clone(),
-                        },
-                        now,
-                    );
+                Err(_) => {
+                    deferred_distance.remove(&idx);
                 }
-                out[idx] = Some((dec.plaintext, verified_sender_dev));
             }
         }
     };
@@ -1156,6 +1202,7 @@ pub(crate) async fn run_mls_read(
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     let mut active_topic_mls = topic_mls;
                     let mut topic_decrypted = false;
+                    let mut topic_deferred: BTreeSet<usize> = BTreeSet::new();
                     if let Some(mut topic_group) = active_topic_mls
                         .load_group(&gid)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
@@ -1166,6 +1213,7 @@ pub(crate) async fn run_mls_read(
                             &mut topic_group,
                             &mut decrypted_by_idx,
                             &mut topic_decrypted,
+                            &mut topic_deferred,
                         );
                     }
                     // If a persisted topic snapshot fell behind the channel's live group (e.g., an
@@ -1184,6 +1232,7 @@ pub(crate) async fn run_mls_read(
                         )
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                         let mut live_clone_decrypted = false;
+                        let mut live_clone_deferred: BTreeSet<usize> = BTreeSet::new();
                         if let Some(mut live_clone_group) = live_clone_mls
                             .load_group(&gid)
                             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
@@ -1194,11 +1243,29 @@ pub(crate) async fn run_mls_read(
                                 &mut live_clone_group,
                                 &mut decrypted_by_idx,
                                 &mut live_clone_decrypted,
+                                &mut live_clone_deferred,
                             );
                         }
                         if live_clone_decrypted {
                             active_topic_mls = live_clone_mls;
                             topic_decrypted = true;
+                        }
+                        // Only mark a row deferred for forward ratchet distance if BOTH the
+                        // persisted topic ratchet AND the live ratchet agreed it exceeded 1,000
+                        // generations (so a corrupted payload rejected by AEAD on an advanced
+                        // topic ratchet can never be misclassified as forward-distance on an older
+                        // live clone).
+                        for idx in topic_deferred {
+                            if decrypted_by_idx[idx].is_none() && live_clone_deferred.contains(&idx)
+                            {
+                                ratchet_distance_deferred.insert(idx);
+                            }
+                        }
+                    } else {
+                        for idx in topic_deferred {
+                            if decrypted_by_idx[idx].is_none() {
+                                ratchet_distance_deferred.insert(idx);
+                            }
                         }
                     }
                     if topic_decrypted {
@@ -1227,6 +1294,7 @@ pub(crate) async fn run_mls_read(
                     &mut local_group,
                     &mut decrypted_by_idx,
                     &mut state_mutated,
+                    &mut ratchet_distance_deferred,
                 );
             }
             ep
@@ -1341,6 +1409,7 @@ pub(crate) async fn run_mls_read(
                         grp,
                         &mut decrypted_by_idx,
                         &mut state_mutated,
+                        &mut ratchet_distance_deferred,
                     )
                 },
             )
@@ -1373,14 +1442,17 @@ pub(crate) async fn run_mls_read(
     let effective_next_since: Option<String> = if server_page_last_msg_id.is_some() {
         server_page_last_msg_id.clone()
     } else if drain_local_pending_only {
-        wire_msgs
+        let last_drained_raw = wire_msgs
             .last()
-            .map(|m| m.msg_id.clone())
-            .or_else(|| {
-                unfiltered_wm
-                    .filter(|wm| wm.max_event_id > 0)
-                    .map(|wm| format_typed_id(IdKind::Event, wm.max_event_id))
-            })
+            .and_then(|m| parse_typed_id(IdKind::Event, &m.msg_id).ok())
+            .unwrap_or(0);
+        let wm_raw = unfiltered_wm.map(|wm| wm.max_event_id).unwrap_or(0);
+        let best_raw = last_drained_raw.max(wm_raw);
+        if best_raw > 0 {
+            Some(format_typed_id(IdKind::Event, best_raw))
+        } else {
+            wire_msgs.last().map(|m| m.msg_id.clone())
+        }
     } else {
         None
     };
@@ -1506,16 +1578,21 @@ pub(crate) async fn run_mls_read(
                 first_key_lookup_error = Some(err.clone());
             }
             // Retain undecrypted rows ONLY when there is a recoverable deferral reason (future
-            // epoch awaiting catch-up, sync error, transient key-lookup failure, or scheduled DM
-            // requiring `bba dm read`), never retaining permanent plain decrypt failures at the
-            // current epoch even when `delete_after_read_ms` is set (preventing hostile garbage
-            // messages from exhausting pending capacity). Purge any previously retained row that
-            // permanently failed decryption once its epoch was reached.
+            // epoch awaiting catch-up, sync error, transient key-lookup failure, scheduled DM
+            // requiring `bba dm read`, or authenticated sender-data `TooDistantInTheFuture` when
+            // unseen earlier same-epoch rows may still exist on a topic-filtered or non-empty
+            // page), never retaining permanent plain decrypt failures at the current epoch even
+            // when `delete_after_read_ms` is set (preventing hostile garbage messages from
+            // exhausting pending capacity). Purge any previously retained row that permanently
+            // failed decryption once its epoch was reached.
+            let allow_ratchet_distance_retention = topic_filtered || !server_page_empty;
             let recoverable_future_epoch = row.wire.mls_epoch > group_epoch_after;
             let recoverable_current_epoch = row.wire.mls_epoch == group_epoch_after
                 && (sync_error.is_some()
                     || unresolved_scheduled_dm_indices.contains(&row.idx)
-                    || key_lookup_errors.contains_key(&row.idx));
+                    || key_lookup_errors.contains_key(&row.idx)
+                    || (allow_ratchet_distance_retention
+                        && ratchet_distance_deferred.contains(&row.idx)));
             if recoverable_future_epoch || recoverable_current_epoch {
                 let rank = match row.wire.delete_after_read_ms {
                     Some(0) => 0u8,
@@ -1532,10 +1609,25 @@ pub(crate) async fn run_mls_read(
         }
     }
     to_retain_priority.sort_by_key(|(rank, _)| *rank);
+    let (retain_extra_slots, retain_extra_bytes) =
+        if legacy_unwatermarked_probe || drain_local_pending_only {
+            (
+                crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT,
+                crate::mls_state::LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES,
+            )
+        } else {
+            (0, 0)
+        };
     for (_, wire) in to_retain_priority {
         session
             .state
-            .record_pending_undecrypted_message(channel_id, wire, now);
+            .record_pending_undecrypted_message_with_headroom(
+                channel_id,
+                wire,
+                now,
+                retain_extra_slots,
+                retain_extra_bytes,
+            );
         state_mutated = true;
     }
 
@@ -1575,6 +1667,8 @@ pub(crate) async fn run_mls_read(
     }
     let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
     let mut topic_epoch_advance_deferred = false;
+    let mut ratchet_distance_deferred_count: usize = 0;
+    let allow_ratchet_distance_retention = topic_filtered || !server_page_empty;
     for DecryptedRow {
         idx,
         wire,
@@ -1597,6 +1691,12 @@ pub(crate) async fn run_mls_read(
             } else if topic_filtered && wire.mls_epoch > group_epoch_after {
                 topic_epoch_advance_deferred = true;
                 "deferred_topic_filtered_epoch_advance"
+            } else if allow_ratchet_distance_retention
+                && wire.mls_epoch == group_epoch_after
+                && ratchet_distance_deferred.contains(&idx)
+            {
+                ratchet_distance_deferred_count += 1;
+                "deferred_ratchet_forward_distance"
             } else if wire.mls_epoch < group_epoch_after {
                 "unavailable_past_epoch_forward_secrecy"
             } else {
@@ -1634,6 +1734,12 @@ pub(crate) async fn run_mls_read(
                 });
             }
         }
+    }
+
+    if ratchet_distance_deferred_count > 0 {
+        eprintln!(
+            "bba mls: deferred {ratchet_distance_deferred_count} message(s) at epoch {group_epoch_after} on {channel_id} because more than 1,000 intervening same-epoch messages sit ahead of the local receive ratchet; retained encrypted wire envelope(s) — run unfiltered `{read_cmd} {target_arg}` to advance the receive ratchet and decrypt them"
+        );
     }
 
     let extra_known_targets: BTreeSet<String> = cached_bodies.keys().cloned().collect();

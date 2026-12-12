@@ -660,19 +660,39 @@ pub(crate) async fn cmd_channel_sync_mls(
         } else {
             0
         };
-        let (_g, mut rep) = session
-            .ensure_channel_group_with_options(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                chn,
-                None,
-                true,
-                true,
-                catch_up_mode,
-            )
-            .await?;
+        let (_g, mut rep) = if skip_unread {
+            let mut skip_breaker =
+                crate::mls_doc_rewrap::HookPassBreaker::unbounded_allow_capture_overflow();
+            let (g, mut r) = session
+                .ensure_channel_group_with_breaker(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    chn,
+                    None,
+                    true,
+                    true,
+                    Some(&mut skip_breaker),
+                )
+                .await?;
+            r.skipped_capture_docs = skip_breaker.skipped_capture_docs.into_iter().collect();
+            (g, r)
+        } else {
+            session
+                .ensure_channel_group_with_options(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    chn,
+                    None,
+                    true,
+                    true,
+                    catch_up_mode,
+                )
+                .await?
+        };
         if rep.deferred_channels.is_empty() {
             let rewrapped_docs = match session
                 .retry_pending_living_doc_rewraps(&client, &mut ks, opts, pass, chn, true)
@@ -707,11 +727,15 @@ pub(crate) async fn cmd_channel_sync_mls(
         let mut joined_via_external_commit = false;
         let mut deferred_channels: Vec<String> = Vec::new();
         let mut failed_channels: Vec<SyncChannelFailure> = Vec::new();
+        let mut skipped_capture_docs_all: std::collections::BTreeSet<String> =
+            std::collections::BTreeSet::new();
         for chn in known_channels {
             let allow_external_commit =
                 !stopped_early && !paused_welcome_channels.contains_key(&chn);
             let sync_res = if skip_unread {
-                session
+                let mut skip_breaker =
+                    crate::mls_doc_rewrap::HookPassBreaker::unbounded_allow_capture_overflow();
+                let res = session
                     .catch_up_commits_with_options(
                         &client,
                         &mut ks,
@@ -720,9 +744,13 @@ pub(crate) async fn cmd_channel_sync_mls(
                         &chn,
                         None,
                         allow_external_commit,
-                        None,
+                        Some(&mut skip_breaker),
                     )
-                    .await
+                    .await;
+                for name in skip_breaker.skipped_capture_docs {
+                    skipped_capture_docs_all.insert(format!("{chn}/{name}"));
+                }
+                res
             } else {
                 session
                     .sync_channel_commits_defer_unread_with_options(
@@ -897,6 +925,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             pending_rejoin_channels,
             skipped_prior_channels,
             failed_channels,
+            skipped_capture_docs: skipped_capture_docs_all.into_iter().collect(),
         }
     };
     println!(

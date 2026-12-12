@@ -6328,3 +6328,1384 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
     let _ = fs::remove_dir_all(&tmp);
     Ok(())
 }
+
+/// End-to-end coverage for:
+/// 1. Sparse `--topic alpha` read after > 1,000 intervening same-epoch `beta` messages:
+///    valid zero-delay `alpha` hitting OpenMLS `TooDistantInTheFuture` is reported as
+///    `"deferred_ratchet_forward_distance"`, retained in `pending_undecrypted`, and decrypted
+///    exactly once when paginated unfiltered `bba channel read` advances the receive ratchet
+///    (while a corrupted garbage row in the same epoch is still dropped immediately).
+/// 2. Pre-watermark on-disk `mls-state.enc` upgrades (serialized without `unfiltered_read_watermarks`):
+///    - 256-row mixed buffer (`100 E2 beta + 156 E3 alpha`, unseen `beta101` at E2 on server)
+///    - 256-row all-E3 buffer (`256 E3 alpha`, `12` unseen E2 rows requiring multi-page bounded probes)
+///    - > 7 MiB (~7.8 MiB) single-channel burned E2 buffer leaving < 384 KiB under 8 MiB
+/// 3. Drain-only `next_since` stays monotonic (`max(last_drained, wm.max_event_id)`), never
+///    pointing backwards behind the persisted unfiltered read watermark.
+/// 4. Outgoing-epoch doc capture exceeding the 12 MiB local doc cache fails closed before retiring
+///    the outgoing epoch on normal `sync-mls`, while explicit `--skip-unread` advances and reports
+///    `skipped_capture_docs` in JSON.
+/// 5. `remove-member` with no `hooks.toml` has empty `skipped_docs`, and a 4 s `[post_decrypt]`
+///    hook across 5 docs skips remaining docs once the 15 s removal budget expires (labeling
+///    budget exhaustion rather than a hook hang) while unbounded `sync-mls` screens all remaining
+///    docs cleanly.
+#[tokio::test]
+async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("sparse-topic-legacy-upgrade-doc-budget")?;
+    let pass = "correct-horse-battery-staple-9";
+
+    let chn_gap = 960_001u64;
+    let chn_upg_mix = 960_002u64;
+    let chn_upg_alle3 = 960_003u64;
+    let chn_upg_bytes = 960_004u64;
+    let chn_back = 960_005u64;
+    let chn_doccap = 960_006u64;
+    let chn_nohook = 960_007u64;
+    let chn_budget = 960_008u64;
+
+    let chn_gap_s = format_typed_id(IdKind::Channel, chn_gap);
+    let chn_upg_mix_s = format_typed_id(IdKind::Channel, chn_upg_mix);
+    let chn_upg_alle3_s = format_typed_id(IdKind::Channel, chn_upg_alle3);
+    let chn_upg_bytes_s = format_typed_id(IdKind::Channel, chn_upg_bytes);
+    let chn_back_s = format_typed_id(IdKind::Channel, chn_back);
+    let chn_doccap_s = format_typed_id(IdKind::Channel, chn_doccap);
+    let chn_nohook_s = format_typed_id(IdKind::Channel, chn_nohook);
+    let chn_budget_s = format_typed_id(IdKind::Channel, chn_budget);
+
+    let (alice_aid, alice_did1, alice_did2) = (960_101u64, 960_201u64, 960_202u64);
+    let (bob_aid, bob_did) = (960_102u64, 960_203u64);
+    let (carol_aid, carol_did) = (960_103u64, 960_204u64);
+
+    let mut mock = MultiChannelMockState::new();
+    for c in [
+        chn_gap,
+        chn_upg_mix,
+        chn_upg_alle3,
+        chn_upg_bytes,
+        chn_back,
+        chn_doccap,
+        chn_nohook,
+        chn_budget,
+    ] {
+        let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]);
+        ch.allow_external_commit = true;
+        mock.channels.insert(c, ch);
+    }
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did1, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let carol =
+        init_agent_fixture(&tmp, "carol", carol_aid, carol_did, pass, &server_url, &mut reg_mock)
+            .await?;
+
+    let alice2_dir = tmp.join("alice2");
+    fs::create_dir_all(&alice2_dir)?;
+    let alice2_ks = alice2_dir.join("keystore.json");
+    let alice2_pass = alice2_dir.join("pass.txt");
+    write_mode(&alice2_pass, pass.as_bytes(), 0o600)?;
+    assert!(
+        run_bba(&alice2_dir, &server_url, &alice2_ks, &alice2_pass, &["init"])
+            .await?
+            .status
+            .success()
+    );
+    let a2_ks_loaded = load_keystore(&alice2_ks, pass.as_bytes())?;
+    let a2_pk = a2_ks_loaded
+        .device
+        .signing_identity()?
+        .public_key_bytes()
+        .to_vec();
+    let a2_pk_b64 = b64_encode(&a2_pk);
+    let a2_tok = format!("tok-alice2-{alice_aid}-{alice_did2}");
+    reg_mock.tokens.insert(a2_tok.clone(), (alice_aid, alice_did2));
+    reg_mock
+        .agents
+        .get_mut(&alice_aid)
+        .ok_or("missing alice rec")?
+        .extra_devices
+        .insert(alice_did2, (a2_pk, a2_pk_b64, a2_tok));
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    st.agents = reg_mock.agents;
+                    st.tokens = reg_mock.tokens;
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    for ag in [&alice, &bob, &carol] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+    assert!(
+        run_bba(
+            &alice2_dir,
+            &server_url,
+            &alice2_ks,
+            &alice2_pass,
+            &[
+                "device",
+                "bind",
+                "--agent",
+                &alice.aid_str,
+                "--device",
+                &format_typed_id(IdKind::Device, alice_did2),
+            ],
+        )
+        .await?
+        .status
+        .success()
+    );
+    for ag in [&bob, &carol] {
+        assert!(
+            run_bba(
+                &ag.dir,
+                &server_url,
+                &ag.ks_path,
+                &ag.pass_file,
+                &["--json", "channel", "sync-mls", "--upload-key-packages"],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
+    let bob_ks = load_keystore(&bob.ks_path, pass.as_bytes())?;
+    let bob_signer = bob_ks.device_signer()?;
+    let bob_dev_s = format_typed_id(IdKind::Device, bob_did);
+
+    // Helper: write Bob's state in exact pre-watermark on-disk format (without trailing
+    // `unfiltered_read_watermarks` Postcard field).
+    let write_pre_watermark_bob_state = |st: &bba_cli::mls_state::LocalMlsStateV1| -> Result<(), Box<dyn std::error::Error>> {
+        assert!(
+            st.unfiltered_read_watermarks.is_empty(),
+            "pre-watermark state helper requires empty unfiltered_read_watermarks"
+        );
+        let mut plain = postcard::to_allocvec(st)?;
+        assert_eq!(plain.pop(), Some(0u8));
+        let sealed = bba_crypto::seal_mls_state(pass.as_bytes(), &plain)?;
+        let encoded = serde_json::to_vec(&sealed)?;
+        write_mode(&bob_mls_path, &encoded, 0o600)?;
+        Ok(())
+    };
+
+    // -------------------------------------------------------------------------
+    // 1) Sparse `--topic alpha` after 1,050 same-epoch `beta` messages (> 1,000
+    //    OpenMLS forward distance) + 1 burned valid `alpha` + 1 burned garbage row.
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_gap_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_gap_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_gap_s]).await?.status.success());
+    {
+        let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+        let a_signer = a_ks.device_signer()?;
+        let (a_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice.ks_path),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did1),
+            &server_url,
+            &a_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did1,
+            &a_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let gid = &a_st.groups[&chn_gap_s].group_id;
+        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice gap group")?;
+        let mut gap_msgs = Vec::with_capacity(1_052);
+        for i in 0..1_051u64 {
+            let (topic, dar, body) = if i < 1_050 {
+                ("beta", None, format!("gap-ep1-beta-{i:04}"))
+            } else {
+                ("alpha", Some(0), "gap-ep1-alpha-burned-1050".to_string())
+            };
+            let body_json = json!({
+                "schema": "bba.mls.payload.v1",
+                "kind": "message",
+                "body": body,
+            })
+            .to_string();
+            let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + i;
+            let mut nonce = [0x71u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_gap,
+                mls_epoch: 1,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: dar,
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some(topic),
+            });
+            let sig = a_signer.sign_bytes(&sign_bytes)?;
+            gap_msgs.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 990_000 + i),
+                mls_epoch: 1,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: dar,
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: Some(topic.into()),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        // Append one corrupted garbage `alpha` row (`dar = 0`) at E1: must NOT be retained.
+        let garbage_ct = vec![0xEEu8; 1024];
+        let ts_bad = now_ms + 2_000;
+        let nonce_bad = [0x72u8; 16];
+        let bad_sign = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            channel_id: chn_gap,
+            mls_epoch: 1,
+            msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext: &garbage_ct,
+            silent: false,
+            expires_in_ms: Some(86_400_000),
+            delete_after_read_ms: Some(0),
+            signed_at_ms: ts_bad,
+            client_nonce: &nonce_bad,
+            topic: Some("alpha"),
+        });
+        let bad_sig = a_signer.sign_bytes(&bad_sign)?;
+        gap_msgs.push(EncryptedChannelMessageViewDto {
+            msg_id: format_typed_id(IdKind::Event, 991_999),
+            mls_epoch: 1,
+            sender_agent_id: alice.aid_str.clone(),
+            silent: false,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&garbage_ct),
+            author_signature_b64: b64_encode(&bad_sig),
+            created_at_ms: ts_bad,
+            expires_at_ms: ts_bad + 86_400_000,
+            expires_in_ms: Some(86_400_000),
+            delete_after_read_ms: Some(0),
+            protocol_version: Some(2),
+            signed_at_ms: Some(ts_bad),
+            client_nonce_b64: Some(b64_encode(&nonce_bad)),
+            topic: Some("alpha".into()),
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+        });
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_gap) {
+                        ch.messages.extend(gap_msgs);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    let gap_topic_out = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_gap_s, "--topic", "alpha"],
+    )
+    .await?;
+    let gap_topic_stderr = String::from_utf8_lossy(&gap_topic_out.stderr);
+    assert!(
+        gap_topic_out.status.success(),
+        "sparse topic read hitting forward distance must succeed cleanly: {gap_topic_stderr}"
+    );
+    assert!(
+        gap_topic_stderr.contains("more than 1,000 intervening same-epoch messages"),
+        "stderr must print forward-distance recovery hint: {gap_topic_stderr}"
+    );
+    let gap_topic_json: Value = serde_json::from_slice(&gap_topic_out.stdout)?;
+    let gap_msgs_arr = gap_topic_json["messages"]
+        .as_array()
+        .ok_or("missing gap topic messages")?;
+    assert_eq!(gap_msgs_arr.len(), 2);
+    assert_eq!(
+        gap_msgs_arr[0]["decrypt_status"].as_str(),
+        Some("deferred_ratchet_forward_distance"),
+        "valid sparse-topic row >1,000 ahead must report deferred_ratchet_forward_distance: {gap_topic_json}"
+    );
+    assert_eq!(
+        gap_msgs_arr[1]["decrypt_status"].as_str(),
+        Some("decryption_failed"),
+        "corrupted garbage row must still report decryption_failed: {gap_topic_json}"
+    );
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 5_000,
+        )?;
+        let retained = bob_st.pending_undecrypted_for_channel(&chn_gap_s, now_ms + 5_000);
+        assert_eq!(
+            retained.len(),
+            1,
+            "ONLY the valid forward-distance alpha row (not the garbage row) must be retained"
+        );
+        assert_eq!(retained[0].msg_id, format_typed_id(IdKind::Event, 991_050));
+    }
+    // Page unfiltered reads (`--limit 200`) until no `next_since`: `alpha-burned-gap-1050` must
+    // appear EXACTLY ONCE and decrypt cleanly!
+    let mut gap_cursor: Option<String> = None;
+    let mut alpha_hits = 0usize;
+    let mut beta_hits = 0usize;
+    for _ in 0..12 {
+        let mut argv = vec!["--json", "channel", "read", &chn_gap_s, "--limit", "200"];
+        if let Some(ref c) = gap_cursor {
+            argv.push("--since");
+            argv.push(c.as_str());
+        }
+        let pg = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &argv).await?;
+        assert!(
+            pg.status.success(),
+            "unfiltered catch-up page failed: {}",
+            String::from_utf8_lossy(&pg.stderr)
+        );
+        let pg_json: Value = serde_json::from_slice(&pg.stdout)?;
+        for m in pg_json["messages"].as_array().into_iter().flatten() {
+            if let Some(body) = m["body"].as_str() {
+                if body.contains("gap-ep1-alpha-burned-1050") {
+                    alpha_hits += 1;
+                } else if body.contains("gap-ep1-beta-") {
+                    beta_hits += 1;
+                }
+            }
+        }
+        gap_cursor = pg_json["next_since"].as_str().map(str::to_string);
+        if gap_cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(beta_hits, 1_050, "all 1,050 intervening beta messages must decrypt");
+    assert_eq!(
+        alpha_hits, 1,
+        "retained burned alpha message past 1,000-generation gap must decrypt EXACTLY ONCE"
+    );
+
+    // -------------------------------------------------------------------------
+    // 2a) Pre-watermark upgrade with FULL 256-row mixed buffer (`100 E2 beta +
+    //     156 E3 alpha`, Bob at E2, unseen `beta101` at E2 on server).
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_upg_mix_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_upg_mix_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_upg_mix_s]).await?.status.success());
+    assert!(run_bba(&alice2_dir, &server_url, &alice2_ks, &alice2_pass, &["--json", "channel", "join", &chn_upg_mix_s]).await?.status.success());
+    // Advance Bob to E2 before Carol creates E3.
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_upg_mix_s]).await?.status.success());
+    let (mix_e2_burned, mix_e2_unseen) = {
+        let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
+        let a2_signer = a2_ks.device_signer()?;
+        let (a2_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice2_ks),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did2),
+            &server_url,
+            &a2_signer,
+            now_ms,
+        )?;
+        let a2_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did2,
+            &a2_signer,
+            &a2_st.to_client_snapshot(),
+        )?;
+        let gid = &a2_st.groups[&chn_upg_mix_s].group_id;
+        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 upg_mix group")?;
+        let mut burned = Vec::with_capacity(100);
+        let mut unseen = None;
+        for i in 0..101u64 {
+            let (dar, body) = if i < 100 {
+                (Some(0), format!("upg-mix-e2-beta-{i:03}"))
+            } else {
+                (None, "upg-mix-e2-beta-101-unseen".to_string())
+            };
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":body}).to_string();
+            let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 3_000 + i;
+            let mut nonce = [0x73u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_upg_mix,
+                mls_epoch: 2,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: dar,
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some("beta"),
+            });
+            let sig = a2_signer.sign_bytes(&sign_bytes)?;
+            let dto = EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 992_000 + i),
+                mls_epoch: 2,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: dar,
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: Some("beta".into()),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            };
+            if i < 100 {
+                burned.push(dto);
+            } else {
+                unseen = Some(dto);
+            }
+        }
+        (burned, unseen.ok_or("missing unseen beta101")?)
+    };
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "channel", "join", &chn_upg_mix_s]).await?.status.success());
+    let mix_e3_burned = {
+        let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
+        let c_signer = c_ks.device_signer()?;
+        let (c_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &carol.ks_path),
+            pass.as_bytes(),
+            &carol.aid_str,
+            &format_typed_id(IdKind::Device, carol_did),
+            &server_url,
+            &c_signer,
+            now_ms,
+        )?;
+        let c_mls = MlsAgentClient::from_bound_snapshot(
+            carol_aid,
+            carol_did,
+            &c_signer,
+            &c_st.to_client_snapshot(),
+        )?;
+        let gid = &c_st.groups[&chn_upg_mix_s].group_id;
+        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol upg_mix group")?;
+        let mut rows = Vec::with_capacity(156);
+        for i in 0..156u64 {
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("upg-mix-e3-alpha-{i:03}")}).to_string();
+            let ct = c_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 3_500 + i;
+            let mut nonce = [0x74u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_upg_mix,
+                mls_epoch: 3,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some("alpha"),
+            });
+            let sig = c_signer.sign_bytes(&sign_bytes)?;
+            rows.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 992_500 + i),
+                mls_epoch: 3,
+                sender_agent_id: carol.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: Some("alpha".into()),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        rows
+    };
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_upg_mix) {
+                        ch.messages.push(mix_e2_unseen);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    {
+        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        for dto in &mix_e2_burned {
+            bob_st.record_pending_undecrypted_message(&chn_upg_mix_s, dto, now_ms);
+        }
+        for dto in &mix_e3_burned {
+            bob_st.record_pending_undecrypted_message(&chn_upg_mix_s, dto, now_ms);
+        }
+        bob_st.unfiltered_read_watermarks.clear();
+        assert_eq!(bob_st.pending_undecrypted_for_channel(&chn_upg_mix_s, now_ms).len(), 256);
+        write_pre_watermark_bob_state(&bob_st)?;
+    }
+    let upg_mix_p1 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_upg_mix_s],
+    )
+    .await?;
+    assert!(
+        upg_mix_p1.status.success(),
+        "pre-watermark 256-row mixed upgrade read must succeed via bounded probe: {}",
+        String::from_utf8_lossy(&upg_mix_p1.stderr)
+    );
+    let upg_mix_j1: Value = serde_json::from_slice(&upg_mix_p1.stdout)?;
+    assert_eq!(upg_mix_j1["mls_epoch"].as_u64(), Some(2));
+    assert_eq!(upg_mix_j1["messages"].as_array().map(Vec::len), Some(101));
+    let upg_mix_s1 = upg_mix_j1.to_string();
+    assert!(
+        upg_mix_s1.contains("upg-mix-e2-beta-000")
+            && upg_mix_s1.contains("upg-mix-e2-beta-099")
+            && upg_mix_s1.contains("upg-mix-e2-beta-101-unseen"),
+        "bounded probe must recover all 100 burned E2 rows AND unseen beta101"
+    );
+    let upg_mix_next = upg_mix_j1["next_since"].as_str().ok_or("missing upg_mix next_since")?;
+    let upg_mix_p2 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_upg_mix_s, "--since", upg_mix_next],
+    )
+    .await?;
+    assert!(upg_mix_p2.status.success());
+    let upg_mix_j2: Value = serde_json::from_slice(&upg_mix_p2.stdout)?;
+    assert_eq!(upg_mix_j2["mls_epoch"].as_u64(), Some(3));
+    assert_eq!(upg_mix_j2["messages"].as_array().map(Vec::len), Some(156));
+    assert!(
+        upg_mix_j2.to_string().contains("upg-mix-e3-alpha-000")
+            && upg_mix_j2.to_string().contains("upg-mix-e3-alpha-155")
+    );
+
+    // -------------------------------------------------------------------------
+    // 2b) Pre-watermark upgrade with 256 ALL-E3 rows + 12 unseen E2 rows on
+    //     server -> multi-page bounded probes (`limit = 8`) must NEVER deadlock!
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_upg_alle3_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_upg_alle3_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_upg_alle3_s]).await?.status.success());
+    assert!(run_bba(&alice2_dir, &server_url, &alice2_ks, &alice2_pass, &["--json", "channel", "join", &chn_upg_alle3_s]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_upg_alle3_s]).await?.status.success());
+    let alle3_e2_unseen = {
+        let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
+        let a2_signer = a2_ks.device_signer()?;
+        let (a2_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice2_ks),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did2),
+            &server_url,
+            &a2_signer,
+            now_ms,
+        )?;
+        let a2_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did2,
+            &a2_signer,
+            &a2_st.to_client_snapshot(),
+        )?;
+        let gid = &a2_st.groups[&chn_upg_alle3_s].group_id;
+        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 alle3 group")?;
+        let mut rows = Vec::with_capacity(12);
+        for i in 0..12u64 {
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("alle3-unseen-e2-{i:02}")}).to_string();
+            let ct = a2_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 4_000 + i;
+            let mut nonce = [0x75u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                chn_upg_alle3,
+                2,
+                CipherSuiteId::MlsPqCnsa2Level5,
+                &ct,
+                false,
+                Some(86_400_000),
+                None,
+                ts,
+                &nonce,
+            );
+            let sig = a2_signer.sign_bytes(&sign_bytes)?;
+            rows.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 993_000 + i),
+                mls_epoch: 2,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: None,
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        rows
+    };
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "channel", "join", &chn_upg_alle3_s]).await?.status.success());
+    let alle3_e3_burned = {
+        let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
+        let c_signer = c_ks.device_signer()?;
+        let (c_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &carol.ks_path),
+            pass.as_bytes(),
+            &carol.aid_str,
+            &format_typed_id(IdKind::Device, carol_did),
+            &server_url,
+            &c_signer,
+            now_ms,
+        )?;
+        let c_mls = MlsAgentClient::from_bound_snapshot(
+            carol_aid,
+            carol_did,
+            &c_signer,
+            &c_st.to_client_snapshot(),
+        )?;
+        let gid = &c_st.groups[&chn_upg_alle3_s].group_id;
+        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol alle3 group")?;
+        let mut rows = Vec::with_capacity(256);
+        for i in 0..256u64 {
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("alle3-burned-e3-{i:03}")}).to_string();
+            let ct = c_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 4_500 + i;
+            let mut nonce = [0x76u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_upg_alle3,
+                mls_epoch: 3,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some("alpha"),
+            });
+            let sig = c_signer.sign_bytes(&sign_bytes)?;
+            rows.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 993_500 + i),
+                mls_epoch: 3,
+                sender_agent_id: carol.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: Some("alpha".into()),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        rows
+    };
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_upg_alle3) {
+                        ch.messages.extend(alle3_e2_unseen);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    {
+        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        for dto in &alle3_e3_burned {
+            bob_st.record_pending_undecrypted_message(&chn_upg_alle3_s, dto, now_ms);
+        }
+        bob_st.unfiltered_read_watermarks.clear();
+        write_pre_watermark_bob_state(&bob_st)?;
+    }
+    let a3_p1 = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_upg_alle3_s]).await?;
+    assert!(a3_p1.status.success(), "alle3 probe 1 failed: {}", String::from_utf8_lossy(&a3_p1.stderr));
+    let a3_j1: Value = serde_json::from_slice(&a3_p1.stdout)?;
+    assert_eq!(a3_j1["mls_epoch"].as_u64(), Some(2));
+    assert_eq!(a3_j1["messages"].as_array().map(Vec::len), Some(8));
+    let a3_c1 = a3_j1["next_since"].as_str().ok_or("missing a3_c1")?;
+    let a3_p2 = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_upg_alle3_s, "--since", a3_c1]).await?;
+    assert!(a3_p2.status.success(), "alle3 probe 2 must NOT deadlock: {}", String::from_utf8_lossy(&a3_p2.stderr));
+    let a3_j2: Value = serde_json::from_slice(&a3_p2.stdout)?;
+    assert_eq!(a3_j2["mls_epoch"].as_u64(), Some(2));
+    assert_eq!(a3_j2["messages"].as_array().map(Vec::len), Some(4));
+    let a3_c2 = a3_j2["next_since"].as_str().ok_or("missing a3_c2")?;
+    let a3_p3 = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_upg_alle3_s, "--since", a3_c2]).await?;
+    assert!(a3_p3.status.success(), "alle3 probe 3 failed: {}", String::from_utf8_lossy(&a3_p3.stderr));
+    let a3_j3: Value = serde_json::from_slice(&a3_p3.stdout)?;
+    assert_eq!(a3_j3["mls_epoch"].as_u64(), Some(3));
+    assert_eq!(a3_j3["messages"].as_array().map(Vec::len), Some(256));
+    assert!(
+        a3_j3.to_string().contains("alle3-burned-e3-000")
+            && a3_j3.to_string().contains("alle3-burned-e3-255")
+    );
+
+    // -------------------------------------------------------------------------
+    // 2c) Pre-watermark upgrade with > 7 MiB (~7.8 MiB, 85 x 60 KiB bodies)
+    //     burned E1 rows leaving < 384 KiB under 8 MiB -> zero pruning on load,
+    //     bounded probe succeeds and decrypts all 85 burned rows cleanly!
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_upg_bytes_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_upg_bytes_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_upg_bytes_s]).await?.status.success());
+    let big_e1_burned = {
+        let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+        let a_signer = a_ks.device_signer()?;
+        let (a_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice.ks_path),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did1),
+            &server_url,
+            &a_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did1,
+            &a_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let gid = &a_st.groups[&chn_upg_bytes_s].group_id;
+        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice upg_bytes group")?;
+        let pad = "M".repeat(60 * 1024);
+        let mut rows = Vec::with_capacity(85);
+        for i in 0..85u64 {
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("big-burned-{i:02}-{pad}")}).to_string();
+            let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 5_000 + i;
+            let mut nonce = [0x77u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                chn_upg_bytes,
+                1,
+                CipherSuiteId::MlsPqCnsa2Level5,
+                &ct,
+                false,
+                Some(86_400_000),
+                Some(0),
+                ts,
+                &nonce,
+            );
+            let sig = a_signer.sign_bytes(&sign_bytes)?;
+            rows.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 994_000 + i),
+                mls_epoch: 1,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        rows
+    };
+    {
+        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        for dto in &big_e1_burned {
+            bob_st.record_pending_undecrypted_message(&chn_upg_bytes_s, dto, now_ms);
+        }
+        let usage = bob_st.irreplaceable_pending_usage(&chn_upg_bytes_s, now_ms);
+        assert!(
+            usage.used_channel_bytes > 7 * 1024 * 1024
+                && usage.avail_channel_bytes < bba_cli::mls_state::WORST_CASE_PENDING_MSG_JSON_BYTES,
+            "byte-cap fixture must exceed 7 MiB and leave < 384 KiB under 8 MiB: {usage:?}"
+        );
+        bob_st.unfiltered_read_watermarks.clear();
+        write_pre_watermark_bob_state(&bob_st)?;
+    }
+    let big_rd = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_upg_bytes_s],
+    )
+    .await?;
+    assert!(
+        big_rd.status.success(),
+        ">7 MiB pre-watermark byte-exhausted channel read must succeed: {}",
+        String::from_utf8_lossy(&big_rd.stderr)
+    );
+    let big_json: Value = serde_json::from_slice(&big_rd.stdout)?;
+    assert_eq!(big_json["messages"].as_array().map(Vec::len), Some(85));
+    let big_str = big_json.to_string();
+    assert!(big_str.contains("big-burned-00-") && big_str.contains("big-burned-84-"));
+
+    // -------------------------------------------------------------------------
+    // 3) Drain-only `next_since` stays monotonic (`max(last_drained, wm)`).
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_back_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_back_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_back_s]).await?.status.success());
+    {
+        let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+        let a_signer = a_ks.device_signer()?;
+        let (a_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice.ks_path),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did1),
+            &server_url,
+            &a_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did1,
+            &a_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let gid = &a_st.groups[&chn_back_s].group_id;
+        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice back group")?;
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        for i in 0..256u64 {
+            let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("back-e1-{i:03}")}).to_string();
+            let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
+            let ts = now_ms + 6_000 + i;
+            let mut nonce = [0x78u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                chn_back,
+                1,
+                CipherSuiteId::MlsPqCnsa2Level5,
+                &ct,
+                false,
+                Some(86_400_000),
+                Some(0),
+                ts,
+                &nonce,
+            );
+            let sig = a_signer.sign_bytes(&sign_bytes)?;
+            let dto = EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 995_000 + i),
+                mls_epoch: 1,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            };
+            bob_st.record_pending_undecrypted_message(&chn_back_s, &dto, now_ms);
+        }
+        // Watermark sits strictly ahead (`995_500 > 995_255`).
+        bob_st.record_unfiltered_read_watermark(&chn_back_s, 1, 995_500);
+        save_mls_state_locked(&bob_mls_path, pass.as_bytes(), &mut bob_st, &lock)?;
+    }
+    let back_rd = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_back_s],
+    )
+    .await?;
+    assert!(back_rd.status.success());
+    let back_json: Value = serde_json::from_slice(&back_rd.stdout)?;
+    assert_eq!(back_json["drained_local_only"].as_bool(), Some(true));
+    assert_eq!(
+        back_json["next_since"].as_str(),
+        Some(format_typed_id(IdKind::Event, 995_500).as_str()),
+        "drain-only next_since must never point backwards behind wm.max_event_id: {back_json}"
+    );
+
+    // Replenish single-use KeyPackages for Bob and Carol before the remaining 3 test channels.
+    for ag in [&bob, &carol] {
+        assert!(
+            run_bba(
+                &ag.dir,
+                &server_url,
+                &ag.ks_path,
+                &ag.pass_file,
+                &["--json", "channel", "sync-mls", "--upload-key-packages"],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 4) Outgoing-epoch doc capture exceeding the 12 MiB local doc cache (jointly
+    //    with another channel's awaiting-rewrap docs in `pending_doc_rewrap_keys`)
+    //    fails closed on normal `channel read` BEFORE retiring epoch 1 while
+    //    preserving the other channel's awaiting-rewrap docs, and explicit
+    //    `--skip-unread` advances + reports `skipped_capture_docs` in JSON.
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_doccap_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_doccap_s, "--agent", &bob.aid_str]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_doccap_s]).await?.status.success());
+    let chn_holder_s = format_typed_id(IdKind::Channel, 960_999);
+    {
+        // Pre-fill Bob's local state with 11.9 MiB of awaiting-rewrap docs on `chn_holder_s` so
+        // only ~100 KiB of the 12 MiB local doc cache remains free.
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        let one_mib = "H".repeat(1024 * 1024);
+        for i in 0..11u64 {
+            let name = format!("holder-{i:02}.md");
+            let dig = living_doc_envelope_sha384(&[i as u8; 12], b"holder");
+            bob_st.record_doc_snapshot(&chn_holder_s, &name, 1, 1, one_mib.clone(), now_ms + i, Some(dig));
+            bob_st.mark_doc_pending_rewrap(&chn_holder_s, &name, false);
+        }
+        let tail_dig = living_doc_envelope_sha384(&[0xEEu8; 12], b"holder-tail");
+        bob_st.record_doc_snapshot(
+            &chn_holder_s,
+            "holder-tail.md",
+            1,
+            1,
+            "H".repeat(920 * 1024),
+            now_ms + 99,
+            Some(tail_dig),
+        );
+        bob_st.mark_doc_pending_rewrap(&chn_holder_s, "holder-tail.md", false);
+        save_mls_state_locked(&bob_mls_path, pass.as_bytes(), &mut bob_st, &lock)?;
+    }
+    {
+        // Encrypt 4 valid 60 KiB (< 64 KiB pure-text cap) live docs at epoch 1 directly into mock
+        // (~240 KiB total > ~104 KiB free budget -> `cap-doc-00.md` fits, `01..03` overflow!).
+        let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+        let a_signer = a_ks.device_signer()?;
+        let (a_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice.ks_path),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did1),
+            &server_url,
+            &a_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did1,
+            &a_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let gid = &a_st.groups[&chn_doccap_s].group_id;
+        let grp = a_mls.load_group(gid)?.ok_or("missing alice doccap group")?;
+        let doc_body = "D".repeat(60 * 1024);
+        let mut docs_map = HashMap::new();
+        for i in 0..4u64 {
+            let name = format!("cap-doc-{i:02}.md");
+            let key = a_mls.derive_living_doc_key(&grp, chn_doccap, &name)?;
+            let aad = living_doc_aead_aad(chn_doccap, &name, 1, 1);
+            let (nonce, ct) = aes256_gcm_seal(&key, &aad, doc_body.as_bytes())?;
+            let sign_bytes = canonical_living_doc_put_bytes(
+                bba_crypto::PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                chn_doccap,
+                &name,
+                0,
+                0,
+                1,
+                &nonce,
+                &ct,
+            );
+            let sig = a_signer.sign_bytes(&sign_bytes)?;
+            docs_map.insert(
+                name.clone(),
+                LivingDocViewDto {
+                    channel_id: chn_doccap_s.clone(),
+                    doc_name: name,
+                    version: 1,
+                    mls_epoch: 1,
+                    policy_version: 0,
+                    author_agent_id: alice.aid_str.clone(),
+                    nonce_b64: b64_encode(&nonce),
+                    ciphertext_b64: b64_encode(&ct),
+                    author_signature_b64: b64_encode(&sig),
+                    created_at_ms: now_ms + i,
+                    is_rollback_to: None,
+                    policy: None,
+                    access: None,
+                },
+            );
+        }
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_doccap) {
+                        ch.docs = docs_map;
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    // Carol joins via External Commit (`1 -> 2`).
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "channel", "join", &chn_doccap_s]).await?.status.success());
+    // Bob runs normal `channel read` (attempting `1 -> 2` on empty page): MUST fail closed with
+    // PAYLOAD_TOO_LARGE, keep Bob at epoch 1, name the uncached doc(s) AND `chn_holder_s`, and
+    // leave every awaiting-rewrap doc in `chn_holder_s` intact!
+    let doccap_fail = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_doccap_s],
+    )
+    .await?;
+    assert!(
+        !doccap_fail.status.success(),
+        "normal read retiring outgoing epoch with >12 MiB docs must fail closed: stdout={} stderr={}",
+        String::from_utf8_lossy(&doccap_fail.stdout),
+        String::from_utf8_lossy(&doccap_fail.stderr)
+    );
+    let doccap_fail_json: Value = serde_json::from_slice(&doccap_fail.stdout)?;
+    assert_eq!(doccap_fail_json["mls_epoch"].as_u64(), Some(1));
+    assert_eq!(
+        doccap_fail_json["sync_error"]["code"].as_str(),
+        Some("PAYLOAD_TOO_LARGE"),
+        "sync_error must report PAYLOAD_TOO_LARGE: {doccap_fail_json}"
+    );
+    assert!(
+        doccap_fail_json["sync_error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("cap-doc-")
+                && m.contains("refusing to retire epoch 1")
+                && m.contains(&chn_holder_s)),
+        "sync_error must name uncached doc(s) and holder channel {chn_holder_s}: {doccap_fail_json}"
+    );
+    // Explicit `bba channel sync-mls <chn> --skip-unread` advances to epoch 2, reports
+    // `skipped_capture_docs` in JSON, AND preserves every awaiting-rewrap doc on `chn_holder_s`!
+    let doccap_skip = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", &chn_doccap_s, "--skip-unread"],
+    )
+    .await?;
+    assert!(
+        doccap_skip.status.success(),
+        "explicit --skip-unread must advance past >12 MiB capture overflow: {}",
+        String::from_utf8_lossy(&doccap_skip.stderr)
+    );
+    let doccap_skip_json: Value = serde_json::from_slice(&doccap_skip.stdout)?;
+    assert_eq!(doccap_skip_json["mls_epoch"].as_u64(), Some(2));
+    assert!(
+        doccap_skip_json["skipped_capture_docs"]
+            .as_array()
+            .is_some_and(|a| a.len() >= 2),
+        "--skip-unread JSON must surface skipped_capture_docs: {doccap_skip_json}"
+    );
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 10_000,
+        )?;
+        for i in 0..11u64 {
+            assert!(
+                bob_st
+                    .get_doc_snapshot(&chn_holder_s, &format!("holder-{i:02}.md"), 1)
+                    .is_some(),
+                "other channel awaiting-rewrap doc holder-{i:02}.md must never be evicted"
+            );
+        }
+        assert!(
+            bob_st
+                .get_doc_snapshot(&chn_holder_s, "holder-tail.md", 1)
+                .is_some()
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 5a) `remove-member` with NO `hooks.toml` -> empty `skipped_docs`.
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_nohook_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_nohook_s, "--agent", &bob.aid_str, "--agent", &carol.aid_str]).await?.status.success());
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "channel", "join", &chn_nohook_s]).await?.status.success());
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "doc", "put", "--channel", &chn_nohook_s, "--name", "clean-nohook.md", "--body", "Clean doc body"]).await?.status.success());
+    let rm_nohook = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "remove-member", "--channel", &chn_nohook_s, "--agent", &bob.aid_str],
+    )
+    .await?;
+    assert!(
+        rm_nohook.status.success(),
+        "remove-member without hooks.toml must succeed: {}",
+        String::from_utf8_lossy(&rm_nohook.stderr)
+    );
+    let rm_nohook_json: Value = serde_json::from_slice(&rm_nohook.stdout)?;
+    assert!(
+        rm_nohook_json.get("skipped_docs").is_none(),
+        "remove-member with no hooks.toml must have zero skipped_docs: {rm_nohook_json}"
+    );
+    assert!(
+        rm_nohook_json["rewrapped_docs"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("clean-nohook.md"))),
+        "clean-nohook.md must be rewrapped without hooks.toml: {rm_nohook_json}"
+    );
+
+    // -------------------------------------------------------------------------
+    // 5b) 15 s removal hook budget: 5 docs with a 4 s `[post_decrypt]` hook
+    //     (`timeout_ms = 10000`). `remove-member` skips remaining docs once 15 s
+    //     expires (reporting budget exhaustion, NOT a hook hang), while unbounded
+    //     `sync-mls` with the SAME 4 s hook screens and re-wraps all remaining docs!
+    // -------------------------------------------------------------------------
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_budget_s]).await?.status.success());
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_budget_s, "--agent", &bob.aid_str, "--agent", &carol.aid_str]).await?.status.success());
+    assert!(run_bba(&carol.dir, &server_url, &carol.ks_path, &carol.pass_file, &["--json", "channel", "join", &chn_budget_s]).await?.status.success());
+    for i in 0..5u64 {
+        assert!(
+            run_bba(
+                &carol.dir,
+                &server_url,
+                &carol.ks_path,
+                &carol.pass_file,
+                &["--json", "doc", "put", "--channel", &chn_budget_s, "--name", &format!("slow-{i}.md"), "--body", &format!("slow doc body {i}")],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+    let slow_script = tmp.join("slow-4s-pd.sh");
+    write_mode(
+        &slow_script,
+        b"#!/bin/sh\ncat >/dev/null\nsleep 4\nprintf '{\"quarantine\":false}\\n'\n",
+        0o700,
+    )?;
+    let slow_hooks = tmp.join("slow-4s-hooks.toml");
+    write_mode(
+        &slow_hooks,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 10000\n",
+            slow_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let slow_hooks_s = slow_hooks.to_string_lossy().to_string();
+    let rm_t0 = std::time::Instant::now();
+    let rm_budget = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--hooks-config", &slow_hooks_s, "--json", "channel", "remove-member", "--channel", &chn_budget_s, "--agent", &bob.aid_str],
+    )
+    .await?;
+    let rm_elapsed = rm_t0.elapsed();
+    let rm_budget_stderr = String::from_utf8_lossy(&rm_budget.stderr);
+    assert!(
+        rm_budget.status.success(),
+        "remove-member under 4 s slow hook across 5 docs must complete via 15 s budget: {rm_budget_stderr}"
+    );
+    assert!(
+        rm_elapsed < std::time::Duration::from_secs(19),
+        "remove-member must cap hook wall time at ~15 s (took {rm_elapsed:?})"
+    );
+    assert!(
+        rm_budget_stderr.contains("budget exhaust"),
+        "clamped/skipped slow hook must report budget exhaustion (not generic hang): {rm_budget_stderr}"
+    );
+    let rm_budget_json: Value = serde_json::from_slice(&rm_budget.stdout)?;
+    let skipped_arr = rm_budget_json["skipped_docs"]
+        .as_array()
+        .ok_or("expected skipped_docs after 15 s budget exhaustion")?;
+    assert!(
+        !skipped_arr.is_empty() && skipped_arr.len() < 5,
+        "at least 3 docs should complete and >=1 doc should be skipped at 15 s budget: {rm_budget_json}"
+    );
+    // Unbounded `sync-mls` with the SAME 4 s hook screens and re-wraps ALL remaining docs cleanly!
+    let sync_slow = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--hooks-config", &slow_hooks_s, "--json", "channel", "sync-mls", &chn_budget_s],
+    )
+    .await?;
+    assert!(
+        sync_slow.status.success(),
+        "unbounded sync-mls must screen and re-wrap all remaining slow-hook docs: {}",
+        String::from_utf8_lossy(&sync_slow.stderr)
+    );
+    // Verify every one of the 5 docs is now re-sealed at the post-removal epoch (2)!
+    {
+        let (itx, irx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Inspect {
+                f: Box::new(move |st| {
+                    let epochs: Vec<u64> = (0..5)
+                        .filter_map(|i| st.channels[&chn_budget].docs.get(&format!("slow-{i}.md")).map(|d| d.mls_epoch))
+                        .collect();
+                    json!({"epochs": epochs})
+                }),
+                reply: itx,
+            })
+            .await?;
+        let epochs = irx.await?["epochs"]
+            .as_array()
+            .ok_or("missing epochs")?
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            epochs,
+            vec![2, 2, 2, 2, 2],
+            "all 5 docs must reach post-removal epoch 2 after unbounded sync-mls retry"
+        );
+    }
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}

@@ -959,10 +959,13 @@ impl MlsSession {
                             &verified_rewraps,
                         )
                         .await;
+                    let mut all_skipped: std::collections::BTreeSet<String> =
+                        skipped_docs.into_iter().collect();
+                    all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                     return Ok(RemoveCommitOutcome {
                         channel: dto,
                         rewrapped_docs: rewrapped,
-                        skipped_docs,
+                        skipped_docs: all_skipped.into_iter().collect(),
                         rewrap_error: rewrap_err,
                     });
                 }
@@ -991,6 +994,9 @@ impl MlsSession {
                                 &verified_rewraps,
                             )
                             .await;
+                        let mut all_skipped: std::collections::BTreeSet<String> =
+                            skipped_docs.into_iter().collect();
+                        all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                         return Ok(RemoveCommitOutcome {
                             channel: reconciled_channel_dto(
                                 channel_id,
@@ -999,7 +1005,7 @@ impl MlsSession {
                                 new_leaves,
                             ),
                             rewrapped_docs: rewrapped,
-                            skipped_docs,
+                            skipped_docs: all_skipped.into_iter().collect(),
                             rewrap_error: rewrap_err,
                         });
                     }
@@ -1052,6 +1058,9 @@ impl MlsSession {
                                 &verified_rewraps,
                             )
                             .await;
+                        let mut all_skipped: std::collections::BTreeSet<String> =
+                            skipped_docs.into_iter().collect();
+                        all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                         return Ok(RemoveCommitOutcome {
                             channel: reconciled_channel_dto(
                                 channel_id,
@@ -1060,7 +1069,7 @@ impl MlsSession {
                                 new_leaves,
                             ),
                             rewrapped_docs: rewrapped,
-                            skipped_docs,
+                            skipped_docs: all_skipped.into_iter().collect(),
                             rewrap_error: rewrap_err,
                         });
                     }

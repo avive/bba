@@ -1678,9 +1678,20 @@ impl MlsAgentClient {
         let proto = msg_in.try_into_protocol_message().map_err(|e| {
             CryptoError::Mls(format!("app msg into protocol message failed: {e:?}"))
         })?;
-        let processed = group
-            .process_message(prov, proto)
-            .map_err(|e| CryptoError::Mls(format!("process application message failed: {e:?}")))?;
+        let processed = group.process_message(prov, proto).map_err(|e| {
+            if matches!(
+                e,
+                ProcessMessageError::ValidationError(ValidationError::UnableToDecrypt(
+                    openmls::framing::errors::MessageDecryptionError::SecretTreeError(
+                        openmls::framing::errors::SecretTreeError::TooDistantInTheFuture
+                    )
+                ))
+            ) {
+                CryptoError::MlsGenerationTooDistantInFuture
+            } else {
+                CryptoError::Mls(format!("process application message failed: {e:?}"))
+            }
+        })?;
         let sender_device =
             MlsDeviceBindingCredential::from_bytes(processed.credential().serialized_content())
                 .ok()

@@ -196,6 +196,8 @@ pub(crate) struct SyncMlsReport {
     pub skipped_prior_channels: Vec<SyncChannelFailure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_channels: Vec<SyncChannelFailure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_capture_docs: Vec<String>,
 }
 
 /// Outcome of fetching and verifying pending device-scoped Welcomes.
@@ -3223,6 +3225,7 @@ impl MlsSession {
                 pending_rejoin_channels: Vec::new(),
                 skipped_prior_channels: Vec::new(),
                 failed_channels: Vec::new(),
+                skipped_capture_docs: Vec::new(),
             };
             return Ok((group, report));
         }
@@ -3359,6 +3362,7 @@ impl MlsSession {
             pending_rejoin_channels: Vec::new(),
             skipped_prior_channels: Vec::new(),
             failed_channels: Vec::new(),
+            skipped_capture_docs: Vec::new(),
         };
         Ok((group, report))
     }

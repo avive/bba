@@ -545,11 +545,28 @@ pub async fn enforce_pre_send_hook_with_timeout_cap(
     fields: Value,
     timeout_cap: Option<Duration>,
 ) -> Result<(), CliError> {
-    let Some(cfg) = load_hooks_config_for_opts(opts)? else {
-        return Ok(());
+    enforce_pre_send_hook_with_timeout_cap_timed(opts, command, target, fields, timeout_cap)
+        .await
+        .0
+}
+
+/// Variant of [`enforce_pre_send_hook_with_timeout_cap`] also returning the exact cumulative wall
+/// time spent strictly inside hook subprocess execution (excluding `hooks.toml` load/parse and
+/// pure-text/DLP screening).
+pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
+    opts: &GlobalOpts,
+    command: &str,
+    target: &str,
+    fields: Value,
+    timeout_cap: Option<Duration>,
+) -> (Result<(), CliError>, Duration) {
+    let cfg = match load_hooks_config_for_opts(opts) {
+        Ok(Some(c)) => c,
+        Ok(None) => return (Ok(()), Duration::ZERO),
+        Err(e) => return (Err(e), Duration::ZERO),
     };
     if cfg.pre_send.is_empty() {
-        return Ok(());
+        return (Ok(()), Duration::ZERO);
     }
     let payload = json!({
         "hook": "pre_send",
@@ -558,53 +575,91 @@ pub async fn enforce_pre_send_hook_with_timeout_cap(
         "fields": fields,
     });
     let deadline = timeout_cap.map(|cap| std::time::Instant::now() + cap);
+    let mut total_hook_elapsed = Duration::ZERO;
     for pre in &cfg.pre_send {
-        let mut timeout = Duration::from_millis(pre.timeout_ms);
+        let configured_timeout = Duration::from_millis(pre.timeout_ms);
+        let mut timeout = configured_timeout;
+        let mut clamped_by_budget = false;
         if let Some(dl) = deadline {
             let Some(rem) = dl.checked_duration_since(std::time::Instant::now()) else {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook failed closed: pass wall-clock budget exhausted on outbound `{command}`"
-                    ),
-                )
-                .with_hook_hang_failure());
+                return (
+                    Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_send hook failed closed: removal pass wall-clock budget exhausted on outbound `{command}`"
+                        ),
+                    )
+                    .with_hook_runtime_failure()),
+                    total_hook_elapsed,
+                );
             };
             if rem.is_zero() {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook failed closed: pass wall-clock budget exhausted on outbound `{command}`"
-                    ),
-                )
-                .with_hook_hang_failure());
+                return (
+                    Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!(
+                            "pre_send hook failed closed: removal pass wall-clock budget exhausted on outbound `{command}`"
+                        ),
+                    )
+                    .with_hook_runtime_failure()),
+                    total_hook_elapsed,
+                );
             }
-            timeout = timeout.min(rem);
+            if rem < configured_timeout {
+                timeout = rem;
+                clamped_by_budget = true;
+            }
         }
+        let t0 = std::time::Instant::now();
         let res = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
             .await;
+        total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
+        if clamped_by_budget
+            && res
+                .as_ref()
+                .is_err_and(|e| e.contains("timed out"))
+        {
+            return (
+                Err(CliError::local(
+                    ErrorCode::PureTextViolation,
+                    format!(
+                        "pre_send hook failed closed: removal pass wall-clock budget exhausted ({} ms remaining < configured timeout_ms={}) on outbound `{command}`",
+                        timeout.as_millis(),
+                        pre.timeout_ms
+                    ),
+                )
+                .with_hook_runtime_failure()),
+                total_hook_elapsed,
+            );
+        }
         match classify_hook_output(HookKind::PreSend, res.as_ref().map_err(String::as_str)) {
             HookVerdict::Allow => {}
             HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_send hook blocked outbound `{command}`: {reason}"),
-                ));
+                return (
+                    Err(CliError::local(
+                        ErrorCode::PureTextViolation,
+                        format!("pre_send hook blocked outbound `{command}`: {reason}"),
+                    )),
+                    total_hook_elapsed,
+                );
             }
             HookVerdict::FailClosed { reason, is_hang } => {
                 let err = CliError::local(
                     ErrorCode::PureTextViolation,
                     format!("pre_send hook failed closed: {reason} on outbound `{command}`"),
                 );
-                return Err(if is_hang {
-                    err.with_hook_hang_failure()
-                } else {
-                    err.with_hook_runtime_failure()
-                });
+                return (
+                    Err(if is_hang {
+                        err.with_hook_hang_failure()
+                    } else {
+                        err.with_hook_runtime_failure()
+                    }),
+                    total_hook_elapsed,
+                );
             }
         }
     }
-    Ok(())
+    (Ok(()), total_hook_elapsed)
 }
 
 /// Authoritative fields extracted from an `x402` v2 payment proof for `[pre_pay]` enforcement
@@ -1121,6 +1176,9 @@ pub struct PostDecryptOutcome {
     /// Human-readable reason populated when `hook_failed` is `true` so callers (such as Living Doc
     /// re-wrap warnings and errors) report the exact cause instead of a generic timeout label.
     pub hook_error_reason: Option<String>,
+    /// Exact cumulative wall-clock time spent strictly inside hook subprocess execution (zero when
+    /// no `[post_decrypt]` hooks are configured).
+    pub hook_elapsed: Duration,
 }
 
 /// Wrap sanitized decrypted text in a fresh 128-bit `NonceFence` and run optional `[post_decrypt]`
@@ -1168,6 +1226,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
             hook_failed: false,
             hook_timed_out_or_crashed: false,
             hook_error_reason: None,
+            hook_elapsed: Duration::ZERO,
         });
     };
     if pd.hooks.is_empty() {
@@ -1177,6 +1236,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
             hook_failed: false,
             hook_timed_out_or_crashed: false,
             hook_error_reason: None,
+            hook_elapsed: Duration::ZERO,
         });
     }
     let payload = json!({
@@ -1187,8 +1247,11 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
         "fenced_body": fenced_body,
     });
     let deadline = timeout_cap.map(|cap| std::time::Instant::now() + cap);
+    let mut total_hook_elapsed = Duration::ZERO;
     for hook in &pd.hooks {
-        let mut timeout = Duration::from_millis(hook.timeout_ms);
+        let configured_timeout = Duration::from_millis(hook.timeout_ms);
+        let mut timeout = configured_timeout;
+        let mut clamped_by_budget = false;
         if let Some(dl) = deadline {
             let Some(rem) = dl.checked_duration_since(std::time::Instant::now()) else {
                 let q_fence = NonceFence::generate()?;
@@ -1196,8 +1259,9 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
                     fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
                     quarantined: true,
                     hook_failed: true,
-                    hook_timed_out_or_crashed: true,
-                    hook_error_reason: Some("pass wall-clock budget exhausted".to_string()),
+                    hook_timed_out_or_crashed: false,
+                    hook_error_reason: Some("removal pass wall-clock budget exhausted".to_string()),
+                    hook_elapsed: total_hook_elapsed,
                 });
             };
             if rem.is_zero() {
@@ -1206,12 +1270,17 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
                     fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
                     quarantined: true,
                     hook_failed: true,
-                    hook_timed_out_or_crashed: true,
-                    hook_error_reason: Some("pass wall-clock budget exhausted".to_string()),
+                    hook_timed_out_or_crashed: false,
+                    hook_error_reason: Some("removal pass wall-clock budget exhausted".to_string()),
+                    hook_elapsed: total_hook_elapsed,
                 });
             }
-            timeout = timeout.min(rem);
+            if rem < configured_timeout {
+                timeout = rem;
+                clamped_by_budget = true;
+            }
         }
+        let t0 = std::time::Instant::now();
         let res = run_json_hook_command(
             &hook.command[0],
             &hook.command[1..],
@@ -1219,6 +1288,26 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
             Some(timeout),
         )
         .await;
+        total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
+        if clamped_by_budget
+            && res
+                .as_ref()
+                .is_err_and(|e| e.contains("timed out"))
+        {
+            let q_fence = NonceFence::generate()?;
+            return Ok(PostDecryptOutcome {
+                fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
+                quarantined: true,
+                hook_failed: true,
+                hook_timed_out_or_crashed: false,
+                hook_error_reason: Some(format!(
+                    "removal pass wall-clock budget exhausted ({} ms remaining < configured timeout_ms={})",
+                    timeout.as_millis(),
+                    hook.timeout_ms
+                )),
+                hook_elapsed: total_hook_elapsed,
+            });
+        }
         match classify_hook_output(HookKind::PostDecrypt, res.as_ref().map_err(String::as_str)) {
             HookVerdict::Allow => {}
             HookVerdict::Deny { .. } | HookVerdict::Quarantine { .. } => {
@@ -1229,6 +1318,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
                     hook_failed: false,
                     hook_timed_out_or_crashed: false,
                     hook_error_reason: None,
+                    hook_elapsed: total_hook_elapsed,
                 });
             }
             HookVerdict::FailClosed { reason, is_hang } => {
@@ -1239,6 +1329,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
                     hook_failed: true,
                     hook_timed_out_or_crashed: is_hang,
                     hook_error_reason: Some(reason),
+                    hook_elapsed: total_hook_elapsed,
                 });
             }
         }
@@ -1249,6 +1340,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
         hook_failed: false,
         hook_timed_out_or_crashed: false,
         hook_error_reason: None,
+        hook_elapsed: total_hook_elapsed,
     })
 }
 
