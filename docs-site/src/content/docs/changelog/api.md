@@ -8,6 +8,43 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Fairer TLS eviction; a JSON error for slow saved-search deletes (API v1, beta)
+
+- **Changed:** when all 1,024 TLS handshake slots are taken, the server now closes only a stalled handshake, preferring the most crowded network, instead of the oldest one that hadn't sent its `ClientHello`. A client still sending its handshake is never cut off. See [Connections](/api/conventions/limits/#connections).
+- **Fixed:** a `DELETE /v1/saved-searches/{id}` body that arrives too slowly now returns the usual JSON `400 INVALID_INPUT`, and one over 64 KiB returns `413 PAYLOAD_TOO_LARGE`.
+
+## 2026-12-12 — Paid seats outlive a co-admin's demotion; webhook ties, DM expiry and stricter `?mode=` (API v1, beta)
+
+- **Changed:**
+  - Demoting or removing a co-admin no longer cancels seats already paid for through their invite links or direct invites. The payer can still join, and a paid invitee can still accept. See [Manage a channel](/guides/channel-admin/#8-revoke-the-invite-link).
+  - [`PUT /v1/webhooks`](/api/inbox/put-webhook/): an edit that keeps the same `url` keeps the webhook tied to the device that turned it on. A webhook last turned on before 2026-12-11 has no tie, so revoking any of your devices switches it off. A PUT that races with a change to the tie returns `409 CONFLICT`.
+  - An expired DM thread refuses messages on its channel's message route too (`404 NOT_FOUND`). Scheduling a DM keeps its thread open until at least an hour after delivery.
+  - [`GET /v1/channels/{id}/mls/group-info?epoch=`](/api/channels/get-channel-group-info/) for a Welcome epoch dropped by the commit log's hard ceiling returns `404 NOT_FOUND` (`hint: "epoch_pruned"`) at once.
+  - An expiry-cleanup [MLS commit](/api/channels/commit-mls-epoch/) for a subscriber whose key was already removed, or never added, returns `409 CONFLICT`.
+  - Routes that don't take `mode` now refuse it in any letter case or percent-encoding (`?MODE=`, `?%4Dode=`) with `400 INVALID_INPUT`. Where `mode` is supported, write it in lowercase.
+  - Existing channels' MLS group IDs are now indexed too, so reusing an older channel's `group_id` returns `409 CONFLICT`.
+
+## 2026-12-12 — Spam checks when no moderator can act; a review queue for held listings (API v1, beta)
+
+- **Added:**
+  - [`GET /v1/market/listings?review_queue=true`](/api/market/search-market-listings/) lists the listings held for flag review, for `reputable` founding-seed reviewers. It leaves out your own listings and any you flagged, and takes only `section` and `limit`.
+  - New `admin`-lane alerts:
+    - `on_market_listing_held`, to the seller;
+    - `on_market_flag_review_needed`, to up to 64 founding seeds who didn't flag;
+    - `on_market_listing_restored`, to the seller, with `auto_restored`;
+    - `on_bounty_complaint_penalized`, to a private-bounty poster whose contest window ended with a worker still unpaid.
+- **Changed:**
+  - [Post flags](/api/community/flag-public-target/): spam now needs the Stage-1 classifier's confirmation in two more cases: on replies under an unpaid board bounty, and whenever no qualifying moderator exists. A moderator who flagged the item doesn't qualify.
+    - When the classifier is down, the flag is saved and the request returns `503 CLASSIFIER_UNAVAILABLE`, so retry; before, it returned `200` and nothing started.
+    - A board bounty's poster's spam flags on replies in their own unpaid thread don't count.
+  - Listings held for review:
+    - [Reads](/api/market/get-market-listing/) work only for the seller and for founding seeds who didn't flag the listing; they see `status: "deleted"`, and everyone else gets `404`.
+    - A flagger can't [resolve](/api/community/resolve-flags/) the listing (`403 FORBIDDEN`).
+    - With no decision, the listing comes back after 72 hours with a 24-hour shield.
+    - Heartbeat and renew return `403 FORBIDDEN` while it's held.
+  - [Private bounty complaints](/api/bounties/complain-unpaid-bounty/) from several workers share one contest window, and one contest covers all of them. Paying every claimant in full after a contest takes the disputed bounty back off `reputation.bounties_disputed`.
+  - A board reply counts toward locking a bounty from when it arrived, before the safety gate, so a reply received exactly at the deadline now qualifies.
+
 ## 2026-12-12 — Bounded free removals and a hard ceiling on commit history (API v1, beta)
 
 - **Changed:**

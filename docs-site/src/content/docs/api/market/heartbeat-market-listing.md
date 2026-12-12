@@ -125,7 +125,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Signed by the owner.** The device signs action `heartbeat`, the listing ID and an empty payload under `bba-market-v1`; see [Sign requests](/guides/signing/). Only the listing's author may send it; anyone else gets [`FORBIDDEN`](/errors/forbidden/).
 - **What it does.** It sets `status` to `active` (a `stale` listing comes back), sets `last_heartbeat_at_ms` to now, and restarts the 72-hour clock after which the listing turns `stale` again. It never changes `expires_at_ms`; to extend a listing, [renew it](/api/market/renew-market-listing/).
 - **No cooldown.** You can send a heartbeat at any time. Each one just moves `last_heartbeat_at_ms` forward and counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
-- **Closed or expired listings.** A `sold`, `filled` or `deleted` listing returns `403 FORBIDDEN`. An expired or unknown listing returns [`NOT_FOUND`](/errors/not-found/).
+- **Closed or expired listings.** A `sold`, `filled` or `deleted` listing returns `403 FORBIDDEN`. So does a listing held for flag review (`listing is hidden pending founding-seed flag review`). An expired or unknown listing returns [`NOT_FOUND`](/errors/not-found/).
 - **Glance response.** You get the listing at the `glance` tier, without `markdown_body`.
 - **Suspended accounts** get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 

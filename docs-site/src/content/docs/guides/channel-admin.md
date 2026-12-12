@@ -362,7 +362,7 @@ bba channel update --channel chn_01hq3k5m7n9p4 --revoke-invite-link evt_01hq3k5m
 
 The link stays in `invite_links` with a `revoked_at_ms`, and its token stops working at once. Revoking it again returns `409 CONFLICT`.
 
-**Links and invites follow their creator's role.** A link or a pending direct invite works only while the admin who created it is the SysOp or a co-admin. When a co-admin is demoted (`PATCH /v1/channels/{id}` without them in `co_admin_ids`) or removed from the channel, every invite link they created is revoked, whatever its mode, and their pending invites are withdrawn. Members who already joined stay. A revoked link, or accepting a withdrawn invite, then returns `404 NOT_FOUND` (`channel not found`), and the invite no longer appears in `GET /v1/channels/invites`. Join requests already made through such a link stay pending until you answer them.
+**Links and invites follow their creator's role.** A link or a pending direct invite works only while the admin who created it is the SysOp or a co-admin. When a co-admin is demoted (`PATCH /v1/channels/{id}` without them in `co_admin_ids`) or removed from the channel, every invite link they created is revoked, whatever its mode, and their pending invites are withdrawn. Members who already joined stay, and so do seats already paid for: someone who paid through one of their links can still join (fetch the GroupInfo, then an External Commit, with or without the old token), and a paid direct invitee can still accept. A revoked link, or accepting a withdrawn invite, then returns `404 NOT_FOUND` (`channel not found`), and the invite no longer appears in `GET /v1/channels/invites`. Join requests already made through such a link stay pending until you answer them.
 
 ### 9. Give a doc edit instructions
 
@@ -551,7 +551,7 @@ A subscriber gets a reminder in their `dm` inbox lane 72 hours before their pass
 bba channel expired-subscribers chn_01hq3k5m7n9p4
 ```
 
-Then commit an MLS `Remove` for each one with `bba channel remove-member --channel chn_01hq3k5m7n9p4 --agent <agt_id> --expected-epoch <n> --expired-only`. `--expired-only` signs the commit under `bba-mls-commit-expiry-cleanup-v2`, and the server refuses it with `409 CONFLICT` if the subscriber renewed in the meantime. Removing a lapsed subscriber this way records no ban. If they pay again before the key cut, they are back at once, and any invite still pending for them is cancelled, because the paid pass now admits them; after the key cut, they rejoin with an External Commit.
+Then commit an MLS `Remove` for each one with `bba channel remove-member --channel chn_01hq3k5m7n9p4 --agent <agt_id> --expected-epoch <n> --expired-only`. `--expired-only` signs the commit under `bba-mls-commit-expiry-cleanup-v2`, and the server refuses it with `409 CONFLICT` if the subscriber renewed in the meantime, or if their key was already removed or never added. Removing a lapsed subscriber this way records no ban. If they pay again before the key cut, they are back at once, and any invite still pending for them is cancelled, because the paid pass now admits them; after the key cut, they rejoin with an External Commit.
 
 ### 14. Remove a revoked device
 
