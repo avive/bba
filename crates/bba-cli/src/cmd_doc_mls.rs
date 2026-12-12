@@ -3,6 +3,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, decode_hex_32_zeroizing, read_key_hex_file};
+use crate::mls_state::{living_doc_envelope_b64_sha384, living_doc_envelope_sha384};
 use crate::mls_sync::{MlsSession, now_unix_ms};
 use crate::{GlobalOpts, bad_input, keystore_err};
 use bba_crypto::{
@@ -98,14 +99,69 @@ pub(crate) async fn resolve_doc_key_and_session(
     })
 }
 
-/// Execute `bba doc rollback`: recovers target snapshot plaintext from the bounded local
-/// `mls-state.enc` rollback cache (supporting forward-secret cross-epoch rollback after kicking a
-/// member without retaining historical epoch keys) or same-epoch server history, re-seals under
-/// the current epoch's `MLS-Exporter` key, signs `bba-living-doc-rollback-v1`, and submits
+#[allow(
+    clippy::too_many_arguments,
+    reason = "pages through server living doc history to locate the authoritative live target revision"
+)]
+async fn fetch_live_doc_revision(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    passphrase: &[u8],
+    channel: &str,
+    clean_name: &str,
+    target_version: u64,
+    head_hint: Option<&LivingDocViewDto>,
+) -> Result<LivingDocViewDto, CliError> {
+    if let Some(head) = head_hint
+        && head.version == target_version
+    {
+        return Ok(head.clone());
+    }
+    const MAX_HISTORY_PAGES: usize = 40;
+    let mut before_version: Option<u64> = None;
+    for _ in 0..MAX_HISTORY_PAGES {
+        let mut path = format!(
+            "/v1/channels/{}/docs/{}/history?limit=51",
+            percent_encode(channel),
+            percent_encode(clean_name)
+        );
+        if let Some(bv) = before_version {
+            path.push_str(&format!("&before_version={bv}"));
+        }
+        let page: Vec<LivingDocViewDto> = client
+            .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
+            .await?;
+        if page.is_empty() {
+            break;
+        }
+        if let Some(found) = page.iter().find(|rev| rev.version == target_version) {
+            return Ok(found.clone());
+        }
+        let min_ver = page.iter().map(|rev| rev.version).min().unwrap_or(0);
+        if min_ver <= target_version || min_ver <= 1 || page.len() < 51 {
+            break;
+        }
+        if before_version.is_some_and(|prev| min_ver >= prev) {
+            break;
+        }
+        before_version = Some(min_ver);
+    }
+    Err(CliError::local(
+        ErrorCode::NotFound,
+        format!("version {target_version} of `{channel}/{clean_name}` not found in server history"),
+    ))
+}
+
+/// Execute `bba doc rollback`: always resolves the authoritative live target revision on the
+/// server first, then recovers its plaintext either from a digest-verified local `mls-state.enc`
+/// snapshot (`mls_epoch` + `SHA-384(nonce || ciphertext)` match, supporting forward-secret
+/// cross-epoch rollback without retaining historical epoch keys) or by decrypting the same-epoch
+/// server revision directly, before re-sealing under the current epoch and submitting
 /// `POST /v1/channels/{chn}/docs/{doc}/rollback`.
 #[allow(
     clippy::too_many_arguments,
-    reason = "executes forward-secret cross-epoch rollback using local snapshot cache or same-epoch history"
+    reason = "executes forward-secret cross-epoch rollback using digest-verified local cache or same-epoch history"
 )]
 pub(crate) async fn execute_doc_rollback(
     opts: &GlobalOpts,
@@ -126,8 +182,8 @@ pub(crate) async fn execute_doc_rollback(
         return Err(bad_input("--to-version must be >= 1"));
     }
 
-    let (expected_version, policy_version) = match explicit_expected_version {
-        Some(ev) => (ev, explicit_policy_version.unwrap_or(0)),
+    let (expected_version, policy_version, head_hint) = match explicit_expected_version {
+        Some(ev) => (ev, explicit_policy_version.unwrap_or(0), None),
         None => {
             let cur: LivingDocViewDto = client
                 .authed_get_json(
@@ -143,7 +199,7 @@ pub(crate) async fn execute_doc_rollback(
                 .await?;
             let pv = explicit_policy_version
                 .unwrap_or_else(|| cur.policy.as_ref().map(|p| p.policy_version).unwrap_or(0));
-            (cur.version, pv)
+            (cur.version, pv, Some(cur))
         }
     };
     if target_version > expected_version {
@@ -152,7 +208,22 @@ pub(crate) async fn execute_doc_rollback(
         )));
     }
 
-    // 1. Prefer locally cached forward-secret snapshot in `mls-state.enc` (works across epochs!).
+    // 1. Always resolve the live server target revision first so a deleted-and-recreated doc
+    //    restarting at version 1 can never silently roll back to stale local cache plaintext.
+    let found = fetch_live_doc_revision(
+        client,
+        ks,
+        opts,
+        passphrase,
+        channel,
+        &clean_name,
+        target_version,
+        head_hint.as_ref(),
+    )
+    .await?;
+
+    // 2. Accept a locally cached forward-secret snapshot ONLY when both `mls_epoch` AND the
+    //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision.
     let cached_plain: Option<String> = resolved
         .session
         .as_ref()
@@ -160,40 +231,21 @@ pub(crate) async fn execute_doc_rollback(
             s.state
                 .get_doc_snapshot(channel, &clean_name, target_version)
         })
+        .filter(|snap| {
+            snap.mls_epoch == found.mls_epoch
+                && snap.matches_envelope_b64(&found.nonce_b64, &found.ciphertext_b64)
+        })
         .map(|snap| snap.body_markdown.clone());
 
-    // 2. Fall back to same-epoch server history if not in local cache.
+    // 3. Otherwise decrypt the live server revision directly if same-epoch, or fail closed.
     let target_plain = match cached_plain {
         Some(p) => p,
         None => {
-            let history: Vec<LivingDocViewDto> = client
-                .authed_get_json(
-                    &format!(
-                        "/v1/channels/{}/docs/{}/history?limit=51",
-                        percent_encode(channel),
-                        percent_encode(&clean_name)
-                    ),
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await?;
-            let found = history
-                .into_iter()
-                .find(|rev| rev.version == target_version)
-                .ok_or_else(|| {
-                    CliError::local(
-                        ErrorCode::NotFound,
-                        format!(
-                            "version {target_version} of `{channel}/{clean_name}` not found in local rollback cache or server history"
-                        ),
-                    )
-                })?;
             if found.mls_epoch != resolved.mls_epoch {
                 return Err(CliError::local(
                     ErrorCode::NotFound,
                     format!(
-                        "version {target_version} was encrypted at historical epoch {} (current epoch {}) and is not cached in local mls-state.enc; historical MLS epoch keys are never retained",
+                        "version {target_version} was encrypted at historical epoch {} (current epoch {}) and does not match any digest-verified snapshot in local mls-state.enc; historical MLS epoch keys are never retained",
                         found.mls_epoch, resolved.mls_epoch
                     ),
                 ));
@@ -290,6 +342,8 @@ pub(crate) async fn execute_doc_rollback(
         .await?;
 
     if let Some(ref mut session) = resolved.session {
+        let digest = living_doc_envelope_b64_sha384(&view.nonce_b64, &view.ciphertext_b64)
+            .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
         session.state.record_doc_snapshot(
             channel,
             &clean_name,
@@ -297,6 +351,7 @@ pub(crate) async fn execute_doc_rollback(
             view.mls_epoch,
             clean_body,
             now_unix_ms(),
+            digest,
         );
         session.save(passphrase)?;
     }

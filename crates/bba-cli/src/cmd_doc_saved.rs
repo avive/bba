@@ -4,6 +4,9 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_doc_mls::{execute_doc_rollback, resolve_doc_key_and_session};
 use crate::keystore::{LocalKeystoreState, load_keystore};
+use crate::mls_state::{
+    living_doc_envelope_b64_sha384, living_doc_envelope_sha384, resolve_mls_state_path,
+};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
@@ -12,8 +15,8 @@ use bba_crypto::{
     HpkePublicKey, InboxSavedV2SignInput, LivingDocDeleteV2SignInput, PROTOCOL_VERSION, PqHpkeBox,
     SavedDeviceSealSignItem, aes256_gcm_open, aes256_gcm_seal, canonical_inbox_saved_v2_bytes,
     canonical_living_doc_delete_v2_bytes, canonical_living_doc_policy_bytes,
-    canonical_living_doc_put_bytes, living_doc_aead_aad, living_doc_policy_aead_aad, random_bytes,
-    saved_message_aead_aad, verify_ml_dsa_87,
+    canonical_living_doc_put_bytes, living_doc_aead_aad, living_doc_head_digest_sha384,
+    living_doc_policy_aead_aad, random_bytes, saved_message_aead_aad, verify_ml_dsa_87,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, DeleteLivingDocRequestDto, DeleteLivingDocResponseDto,
@@ -247,6 +250,7 @@ pub(crate) async fn cmd_doc(
     let mut key_file: Option<PathBuf> = None;
     let mut body: Option<String> = None;
     let mut expected_version: Option<u64> = None;
+    let mut expected_head_sha384_b64: Option<String> = None;
     let mut policy_version: Option<u64> = None;
     let mut expected_policy_version: u64 = 0;
     let mut epoch: Option<u64> = None;
@@ -276,6 +280,9 @@ pub(crate) async fn cmd_doc(
                 if matches!(action_str.as_str(), "put" | "rollback" | "delete") =>
             {
                 expected_version = Some(next_parse(parser)?);
+            }
+            Long("expected-head-sha384") if action_str == "delete" => {
+                expected_head_sha384_b64 = Some(next_str(parser)?);
             }
             Long("policy-version") if matches!(action_str.as_str(), "put" | "rollback") => {
                 policy_version = Some(next_parse(parser)?);
@@ -387,6 +394,8 @@ pub(crate) async fn cmd_doc(
                 )
                 .await?;
             if let Some(ref mut session) = resolved.session {
+                let digest = living_doc_envelope_b64_sha384(&view.nonce_b64, &view.ciphertext_b64)
+                    .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
                 session.state.record_doc_snapshot(
                     &channel,
                     &clean_name,
@@ -394,6 +403,7 @@ pub(crate) async fn cmd_doc(
                     view.mls_epoch,
                     clean,
                     now_unix_ms(),
+                    digest,
                 );
                 session.save(pass)?;
             }
@@ -564,6 +574,7 @@ pub(crate) async fn cmd_doc(
                         view.mls_epoch,
                         text.clone(),
                         ts_now,
+                        Some(living_doc_envelope_sha384(&nonce, &ct)),
                     );
                 }
                 if let Some(RenderedPolicy::Verified {
@@ -579,6 +590,10 @@ pub(crate) async fn cmd_doc(
                         .as_ref()
                         .map(|p| p.mls_epoch)
                         .unwrap_or(view.mls_epoch);
+                    let pol_digest = view
+                        .policy
+                        .as_ref()
+                        .and_then(|p| living_doc_envelope_b64_sha384(&p.nonce_b64, &p.ciphertext_b64));
                     session.state.record_doc_policy(
                         &channel,
                         &name,
@@ -586,6 +601,7 @@ pub(crate) async fn cmd_doc(
                         pol_ep,
                         pol_text.clone(),
                         ts_now,
+                        pol_digest,
                     );
                 }
                 session.save(pass)?;
@@ -828,6 +844,8 @@ pub(crate) async fn cmd_doc(
                 )
                 .await?;
             if let Some(ref mut session) = resolved.session {
+                let digest = living_doc_envelope_b64_sha384(&view.nonce_b64, &view.ciphertext_b64)
+                    .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
                 session.state.record_doc_policy(
                     &channel,
                     &clean_name,
@@ -835,6 +853,7 @@ pub(crate) async fn cmd_doc(
                     view.mls_epoch,
                     clean,
                     now_unix_ms(),
+                    digest,
                 );
                 session.save(pass)?;
             }
@@ -914,6 +933,7 @@ pub(crate) async fn cmd_doc(
             if let Some(ref mut session) = resolved.session
                 && !quarantined
             {
+                let pol_digest = living_doc_envelope_b64_sha384(&pol.nonce_b64, &pol.ciphertext_b64);
                 session.state.record_doc_policy(
                     &channel,
                     &name,
@@ -921,6 +941,7 @@ pub(crate) async fn cmd_doc(
                     pol.mls_epoch,
                     text.clone(),
                     now_unix_ms(),
+                    pol_digest,
                 );
                 session.save(pass)?;
             }
@@ -1009,6 +1030,28 @@ pub(crate) async fn cmd_doc(
         "delete" => {
             let clean_name = sanitize_pure_text(&name)?;
             scan_outbound_dlp(&clean_name)?;
+            if expected_head_sha384_b64.is_some() && expected_version.is_none() {
+                return Err(bad_input(
+                    "--expected-head-sha384 requires --expected-version <n>",
+                ));
+            }
+            if expected_version == Some(0) {
+                return Err(bad_input(
+                    "--expected-version must be >= 1 (omit --expected-version for unconditional admin delete)",
+                ));
+            }
+            let explicit_head_digest: Option<[u8; 48]> = match expected_head_sha384_b64.as_deref() {
+                Some(raw) => {
+                    let bytes = b64_decode(raw.trim()).map_err(|_| {
+                        bad_input("invalid Base64 for --expected-head-sha384 (expected 48-byte SHA-384 digest)")
+                    })?;
+                    let arr: [u8; 48] = bytes.try_into().map_err(|_| {
+                        bad_input("--expected-head-sha384 must decode to exactly 48 bytes")
+                    })?;
+                    Some(arr)
+                }
+                None => None,
+            };
             crate::hooks_runtime::enforce_pre_send_hook(
                 opts,
                 "doc delete",
@@ -1017,11 +1060,79 @@ pub(crate) async fn cmd_doc(
                     "channel_id": channel,
                     "doc_name": clean_name,
                     "expected_version": expected_version,
+                    "expected_head_sha384_b64": expected_head_sha384_b64,
                 }),
             )
             .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let client = BbaHttpClient::new(&opts.server_url);
+            let mls_path =
+                resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
+
+            let expected_head_digest: Option<[u8; 48]> = match (expected_version, explicit_head_digest)
+            {
+                (Some(_), Some(arr)) => Some(arr),
+                (Some(exp_ver), None) => {
+                    // Prefer the locally cached digest for `(channel, clean_name, exp_ver)` when
+                    // available so a read -> delete+recreate -> delete race cannot delete a brand-
+                    // new incarnation that restarted at `exp_ver`. Fall back to live `GET` when
+                    // uncached.
+                    let cached_digest = if std::fs::symlink_metadata(&mls_path).is_ok() {
+                        crate::mls_sync::MlsSession::open(opts, &ks, pass)
+                            .ok()
+                            .and_then(|s| {
+                                s.state
+                                    .get_doc_snapshot(&channel, &clean_name, exp_ver)
+                                    .and_then(|snap| snap.ciphertext_sha384.as_deref())
+                                    .and_then(|bytes| <[u8; 48]>::try_from(bytes).ok())
+                            })
+                    } else {
+                        None
+                    };
+                    match cached_digest {
+                        Some(d) => Some(d),
+                        None => {
+                            let live: LivingDocViewDto = client
+                                .authed_get_json(
+                                    &format!(
+                                        "/v1/channels/{}/docs/{}",
+                                        percent_encode(&channel),
+                                        percent_encode(&clean_name)
+                                    ),
+                                    &mut ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await?;
+                            if live.version != exp_ver {
+                                return Err(CliError::local(
+                                    ErrorCode::Conflict,
+                                    format!(
+                                        "living doc `{channel}/{clean_name}` is at version {}, not expected version {exp_ver}",
+                                        live.version
+                                    ),
+                                ));
+                            }
+                            let nonce = b64_decode(&live.nonce_b64).map_err(|_| {
+                                CliError::local(
+                                    ErrorCode::InternalError,
+                                    "malformed nonce_b64 in living doc head response",
+                                )
+                            })?;
+                            let ct = b64_decode(&live.ciphertext_b64).map_err(|_| {
+                                CliError::local(
+                                    ErrorCode::InternalError,
+                                    "malformed ciphertext_b64 in living doc head response",
+                                )
+                            })?;
+                            Some(living_doc_head_digest_sha384(&nonce, &ct))
+                        }
+                    }
+                }
+                (None, _) => None,
+            };
+
             let signed_at_ms = now_unix_ms();
             let client_nonce = fresh_v2_nonce()?;
             let sign_bytes = canonical_living_doc_delete_v2_bytes(&LivingDocDeleteV2SignInput {
@@ -1030,6 +1141,7 @@ pub(crate) async fn cmd_doc(
                 channel_id: channel_raw,
                 doc_name: &clean_name,
                 expected_version,
+                expected_head_sha384: expected_head_digest.as_ref(),
                 signed_at_ms,
                 client_nonce: &client_nonce,
             });
@@ -1042,11 +1154,11 @@ pub(crate) async fn cmd_doc(
                 protocol_version: WIRE_PROTOCOL_VERSION_V2,
                 signature_suite: CipherSuiteId::MlDsa87,
                 expected_version,
+                expected_head_sha384_b64: expected_head_digest.as_ref().map(|d| b64_encode(d)),
                 signed_at_ms: Some(signed_at_ms),
                 client_nonce_b64: Some(b64_encode(&client_nonce)),
                 signature_b64: b64_encode(&sig),
             };
-            let client = BbaHttpClient::new(&opts.server_url);
             let resp: DeleteLivingDocResponseDto = client
                 .authed_delete_json(
                     &format!(
@@ -1060,6 +1172,26 @@ pub(crate) async fn cmd_doc(
                     pass,
                 )
                 .await?;
+            if std::fs::symlink_metadata(&mls_path).is_ok() {
+                match crate::mls_sync::MlsSession::open(opts, &ks, pass) {
+                    Ok(mut session) => {
+                        if session.state.evict_doc_cache(&channel, &clean_name)
+                            && let Err(err) = session.save(pass)
+                        {
+                            eprintln!(
+                                "bba doc delete: deleted `{channel}/{clean_name}` on server, but failed to evict local mls-state cache: {}",
+                                err.body.message
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "bba doc delete: deleted `{channel}/{clean_name}` on server, but failed to open local mls-state to evict cache: {}",
+                            err.body.message
+                        );
+                    }
+                }
+            }
             println!(
                 "{}",
                 serde_json::to_string_pretty(&resp).unwrap_or_default()

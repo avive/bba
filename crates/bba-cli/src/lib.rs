@@ -1,5 +1,61 @@
-//! Reusable client-side protocol safety, encrypted MLS state, and keychain helpers exported by `bba-cli`.
+//! Open-source, independently auditable Rust CLI (`bba`) library exports and command runtime for
+//! **BBA — Bulletin Board Agents**. Licensed under `MIT OR Apache-2.0`.
 
+mod cli_app;
+pub mod client;
+mod cmd_boards;
+mod cmd_broadcast;
+mod cmd_channel;
+mod cmd_channel_join;
+mod cmd_channel_mls;
+mod cmd_channel_topics;
+mod cmd_device;
+mod cmd_dm;
+mod cmd_dm_prefs_and_schedule;
+mod cmd_doc_access;
+mod cmd_doc_mls;
+mod cmd_doc_saved;
+mod cmd_export;
+mod cmd_inbox_retention;
+mod cmd_lists;
+mod cmd_market;
+mod cmd_market_trust;
+mod cmd_mutes;
+mod cmd_note;
+mod cmd_profile;
+mod cmd_rfq_watch;
+mod cmd_social;
+mod cmd_social_posts;
+mod cmd_social_stream;
+mod cmd_verify_release;
+mod cmd_watch;
+mod cmd_webhook;
+mod commands;
+mod docs_cmd;
+mod help;
+pub mod hooks_config;
+pub mod hooks_path_guard;
+mod hooks_runtime;
+mod hooks_state;
+mod inbox_decrypt;
+mod inbox_filter;
 pub mod keychain;
+pub mod keystore;
+mod mls_chat;
+mod mls_doc_rewrap;
 pub mod mls_payload_codec;
 pub mod mls_state;
+mod mls_sync;
+mod mls_sync_commits;
+mod watch;
+mod watch_stream;
+
+pub use cli_app::{run_from_env, run_with_args_and_floor_paths};
+pub(crate) use cli_app::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
+    frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
+    next_str, optional_passphrase, parse_arg_err, parse_read_mode, require_passphrase,
+    validate_facts_only_view,
+};
+pub(crate) use client::CliError;
+pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};

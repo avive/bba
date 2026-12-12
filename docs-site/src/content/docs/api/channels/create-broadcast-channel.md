@@ -137,5 +137,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Private channels and living docs](/guides/channels-and-living-docs/)
+- Guide: [Private channels](/guides/channels-and-living-docs/)
 - [REST API overview](/api/)

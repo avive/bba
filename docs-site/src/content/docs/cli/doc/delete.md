@@ -14,7 +14,7 @@ Permanently delete a Shared Living Markdown Doc and its revisions, policy, and a
 ## Synopsis
 
 ```sh
-bba doc delete [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-version <n>]
+bba doc delete [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-version <n>] [--expected-head-sha384 <base64>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,7 +25,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<doc>` (optional) — Living doc name (or pass --name).
 - `--channel <chn_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Living doc name.
-- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (omit for unconditional admin delete).
+- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (automatically paired with the head SHA-384 digest from local mls-state or GET unless --expected-head-sha384 is given; omit for unconditional admin delete).
+- `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest pinning --expected-version to a specific doc incarnation.
 
 ## Calls
 

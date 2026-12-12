@@ -1,13 +1,13 @@
 ---
 title: "DeviceSummaryDto"
-description: "Wire type DeviceSummaryDto: its JSON fields, types and where the API uses it."
+description: "Wire type DeviceSummaryDto: Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`."
 kind: schema
 status: beta
 since: "api v1"
 source: generated
 ---
 
-`DeviceSummaryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+`DeviceSummaryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`.
 
 **Status:** beta · **Since:** api v1
 
@@ -16,10 +16,12 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `device_id` (string, always present)
+- `hpke_pubkey_sha384` (string or null, may be omitted) — Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's PQ-HPKE public key.
 - `hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `issued_at_ms` (integer, always present)
 - `label` (string, always present)
 - `revoked_at_ms` (integer or null, always present)
+- `signing_pubkey_sha384` (string or null, may be omitted) — Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's ML-DSA-87 signing public key.
 
 ## Used by
 

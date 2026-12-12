@@ -918,6 +918,9 @@ impl MlsSession {
                             "bba mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
                             w.welcome_id, w.channel_id
                         );
+                        if self.state.clear_welcome_transient_failure(&w.welcome_id) {
+                            let _ = self.save(passphrase);
+                        }
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                             .await;
@@ -940,20 +943,49 @@ impl MlsSession {
                     Err(err)
                         if matches!(
                             err.body.code,
-                            ErrorCode::NotFound
-                                | ErrorCode::Forbidden
-                                | ErrorCode::InvalidInput
-                                | ErrorCode::InvalidSignature
-                                | ErrorCode::Conflict
+                            ErrorCode::NotFound | ErrorCode::InvalidSignature
                         ) =>
                     {
                         eprintln!(
-                            "bba mls: skipping Welcome {} for {} (epoch {}): {}",
+                            "bba mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
+                        if self.state.clear_welcome_transient_failure(&w.welcome_id) {
+                            let _ = self.save(passphrase);
+                        }
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                             .await;
+                        continue;
+                    }
+                    Err(err)
+                        if matches!(
+                            err.body.code,
+                            ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::Conflict
+                        ) =>
+                    {
+                        let attempts = self.state.record_welcome_transient_failure(&w.welcome_id);
+                        if attempts >= crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD {
+                            eprintln!(
+                                "bba mls: acknowledging Welcome {} for {} (epoch {}) after {attempts} consecutive failures: {}",
+                                w.welcome_id, w.channel_id, w.epoch, err.body.message
+                            );
+                            self.state.clear_welcome_transient_failure(&w.welcome_id);
+                            let _ = self.save(passphrase);
+                            let _ = self
+                                .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
+                                .await;
+                        } else {
+                            eprintln!(
+                                "bba mls: retaining Welcome {} for {} (epoch {}) for retry ({attempts}/{}): {}",
+                                w.welcome_id,
+                                w.channel_id,
+                                w.epoch,
+                                crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD,
+                                err.body.message
+                            );
+                            let _ = self.save(passphrase);
+                        }
                         continue;
                     }
                     Err(err)
@@ -979,6 +1011,9 @@ impl MlsSession {
                         "bba mls: skipping Welcome {} for {}: {}",
                         w.welcome_id, w.channel_id, err.body.message
                     );
+                    if self.state.clear_welcome_transient_failure(&w.welcome_id) {
+                        let _ = self.save(passphrase);
+                    }
                     let _ = self
                         .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                         .await;
@@ -1029,10 +1064,15 @@ impl MlsSession {
                         // uploaded KeyPackages yet.
                         let should_ack_terminal = msg.contains("refusing delayed Welcome rollback")
                             || msg.contains("Welcome matched local KeyPackage lifetime invalid")
-                            || msg.contains("Welcome group_id does not match expected")
+                            || msg.contains(
+                                "refusing Welcome whose MLS group_id does not match expected",
+                            )
                             || (self.state.key_packages_uploaded
                                 && msg.contains("no local KeyPackage matches Welcome recipient"));
                         if should_ack_terminal {
+                            if self.state.clear_welcome_transient_failure(&w.welcome_id) {
+                                let _ = self.save(passphrase);
+                            }
                             let _ = self
                                 .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                                 .await;
@@ -1045,6 +1085,7 @@ impl MlsSession {
                         let gid = group.group_id().as_slice().to_vec();
                         self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &gid)?;
                         self.channel_group_ids.insert(w.channel_id.clone(), gid);
+                        self.state.clear_welcome_transient_failure(&w.welcome_id);
                         self.save(passphrase)?;
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
@@ -1052,6 +1093,9 @@ impl MlsSession {
                         adopted += 1;
                     }
                     WelcomeJoinOutcome::AlreadyJoined { .. } => {
+                        if self.state.clear_welcome_transient_failure(&w.welcome_id) {
+                            let _ = self.save(passphrase);
+                        }
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                             .await;

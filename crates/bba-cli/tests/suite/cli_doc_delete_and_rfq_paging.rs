@@ -1,21 +1,35 @@
-//! End-to-end CLI tests for `bba doc delete` (v2 ML-DSA-87 signed
-//! `DELETE /v1/channels/{id}/docs/{name}` plus `[pre_send]` and DLP guardrails) and
-//! `bba rfq list --before <rfq_id>` (cursor validation, query forwarding, NonceFence framing, and
-//! `X-BBA-Has-More` / `X-BBA-Next-Cursor` stderr reporting).
+//! End-to-end CLI tests for:
+//! - `bba doc delete` (v2 ML-DSA-87 signed `DELETE /v1/channels/{id}/docs/{name}`, paired
+//!   `expected_version` + `expected_head_sha384_b64` CAS, local cache preference + eviction, and
+//!   `[pre_send]` guardrail)
+//! - `bba doc rollback` digest-bound cache check refusing stale cached snapshots after delete+recreate
+//! - `bba social stream evict-pending` `[pre_send]` hook enforcement
+//! - `bba channel sync-mls` transient Welcome retry threshold (retaining on `409 Conflict` for 2
+//!   runs, acknowledging on run 3; immediately acknowledging on `404 NotFound`)
+//! - `bba rfq list --before <rfq_id>` (cursor validation, query forwarding, NonceFence framing, and
+//!   `X-BBA-Has-More` / `X-BBA-Next-Cursor` stderr reporting)
 
+use bba_cli::keystore::load_keystore;
+use bba_cli::mls_state::{
+    acquire_mls_state_lock, living_doc_envelope_sha384, load_or_init_mls_state,
+    save_mls_state_locked,
+};
 use bba_crypto::{
-    LivingDocDeleteV2SignInput, canonical_auth_challenge_bytes,
-    canonical_living_doc_delete_v2_bytes, verify_ml_dsa_87,
+    ExpectedMlsDeviceIdentity, LivingDocDeleteV2SignInput, MlsAgentClient, RootIdentity,
+    canonical_auth_challenge_bytes, canonical_living_doc_delete_v2_bytes,
+    living_doc_head_digest_sha384, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, DeleteLivingDocRequestDto, DeleteLivingDocResponseDto,
-    IdKind, MarketSection, RfqListQuery, RfqViewDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
+    AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId, DeleteLivingDocRequestDto,
+    DeleteLivingDocResponseDto, IdKind, LivingDocViewDto, MarketSection, MlsWelcomeViewDto,
+    PendingStreamEvictionDto, RfqListQuery, RfqViewDto, ToFollowersAdmissionPolicy,
+    ToFollowersEvictionReason, ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
     b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -67,14 +81,28 @@ async fn run_bba(
     cmd.output().await
 }
 
+struct MockDocHead {
+    version: u64,
+    mls_epoch: u64,
+    nonce: [u8; 12],
+    ciphertext: Vec<u8>,
+}
+
 struct MockDocRfqState {
     agent_id: u64,
     device_id: u64,
     channel_id: u64,
+    conflict_welcome_chn_id: u64,
+    not_found_welcome_chn_id: u64,
     device_signing_pubkey: Vec<u8>,
     auth_challenges: HashMap<String, [u8; 32]>,
     session_token: Option<String>,
-    verified_doc_deletes: Vec<(String, Option<u64>)>,
+    docs: HashMap<String, MockDocHead>,
+    verified_doc_deletes: Vec<(String, Option<u64>, Option<String>)>,
+    rollback_post_count: usize,
+    mls_commit_post_count: usize,
+    pending_welcomes: Vec<MlsWelcomeViewDto>,
+    acked_welcome_ids: Vec<String>,
     seen_rfq_queries: Vec<String>,
 }
 
@@ -96,6 +124,24 @@ fn err_resp(
         Vec::new(),
         &json!({ "code": code, "message": msg, "retryable": false }),
     )
+}
+
+fn doc_view_from(chn_str: &str, doc_name: &str, author: &str, h: &MockDocHead) -> LivingDocViewDto {
+    LivingDocViewDto {
+        channel_id: chn_str.to_string(),
+        doc_name: doc_name.to_string(),
+        version: h.version,
+        policy_version: 0,
+        mls_epoch: h.mls_epoch,
+        nonce_b64: b64_encode(&h.nonce),
+        ciphertext_b64: b64_encode(&h.ciphertext),
+        author_agent_id: author.to_string(),
+        author_signature_b64: b64_encode(&[0u8; 16]),
+        is_rollback_to: None,
+        created_at_ms: 1_770_000_000_000,
+        policy: None,
+        access: None,
+    }
 }
 
 fn handle_mock_request(
@@ -173,6 +219,45 @@ fn handle_mock_request(
                 },
             )
         }
+        ("GET", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") && p.ends_with("/history") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let rest = p.trim_start_matches("/v1/channels/");
+            let Some((chn_str, tail)) = rest.split_once("/docs/") else {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc history path");
+            };
+            let doc_name = tail.trim_end_matches("/history");
+            let Some(head) = st.docs.get(doc_name) else {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc missing");
+            };
+            let author = format_typed_id(IdKind::Agent, st.agent_id);
+            let view = doc_view_from(chn_str, doc_name, &author, head);
+            json_resp(StatusCode::OK, Vec::new(), &vec![view])
+        }
+        ("GET", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let rest = p.trim_start_matches("/v1/channels/");
+            let Some((chn_str, doc_name)) = rest.split_once("/docs/") else {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc path");
+            };
+            let Some(head) = st.docs.get(doc_name) else {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc missing");
+            };
+            let author = format_typed_id(IdKind::Agent, st.agent_id);
+            let view = doc_view_from(chn_str, doc_name, &author, head);
+            json_resp(StatusCode::OK, Vec::new(), &view)
+        }
+        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/rollback") => {
+            st.rollback_post_count += 1;
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "unexpected rollback POST",
+            )
+        }
         ("DELETE", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
@@ -196,8 +281,33 @@ fn handle_mock_request(
                     "protocol_version must be 2",
                 );
             }
+            if dto.expected_version.is_some() != dto.expected_head_sha384_b64.is_some() {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "expected_version and expected_head_sha384_b64 must be provided together",
+                );
+            }
+            let expected_head_arr: Option<[u8; 48]> = match dto.expected_head_sha384_b64.as_deref()
+            {
+                Some(b64) => match b64_decode(b64).ok().and_then(|v| <[u8; 48]>::try_from(v).ok()) {
+                    Some(arr) => Some(arr),
+                    None => {
+                        return err_resp(
+                            StatusCode::BAD_REQUEST,
+                            "INVALID_INPUT",
+                            "bad expected_head_sha384_b64",
+                        );
+                    }
+                },
+                None => None,
+            };
             let Some(signed_at_ms) = dto.signed_at_ms else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "missing signed_at_ms");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "missing signed_at_ms",
+                );
             };
             let nonce = dto
                 .client_nonce_b64
@@ -210,6 +320,7 @@ fn handle_mock_request(
                 channel_id: chn_raw,
                 doc_name,
                 expected_version: dto.expected_version,
+                expected_head_sha384: expected_head_arr.as_ref(),
                 signed_at_ms,
                 client_nonce: &nonce,
             });
@@ -221,8 +332,25 @@ fn handle_mock_request(
                     "living doc delete v2 signature failed",
                 );
             }
-            st.verified_doc_deletes
-                .push((doc_name.to_string(), dto.expected_version));
+            if let (Some(exp_ver), Some(exp_digest)) = (dto.expected_version, expected_head_arr) {
+                let Some(live) = st.docs.get(doc_name) else {
+                    return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc not found");
+                };
+                let live_digest = living_doc_head_digest_sha384(&live.nonce, &live.ciphertext);
+                if live.version != exp_ver || live_digest != exp_digest {
+                    return err_resp(
+                        StatusCode::CONFLICT,
+                        "CONFLICT",
+                        "head version or ciphertext digest mismatch",
+                    );
+                }
+            }
+            st.docs.remove(doc_name);
+            st.verified_doc_deletes.push((
+                doc_name.to_string(),
+                dto.expected_version,
+                dto.expected_head_sha384_b64.clone(),
+            ));
             json_resp(
                 StatusCode::OK,
                 Vec::new(),
@@ -234,6 +362,112 @@ fn handle_mock_request(
                     deleted_at_ms: 1_770_000_999_000,
                 },
             )
+        }
+        ("GET", p) if p.starts_with("/v1/agents/") && p.ends_with("/to-followers") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &ToFollowersStreamDto {
+                    owner_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                    channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                    admission_policy: ToFollowersAdmissionPolicy::Open,
+                    members_can_reply: false,
+                    pay_config: None,
+                    auto_delete_ttl_ms: None,
+                    mls_epoch: 0,
+                    active_device_leaves: 1,
+                    version: 1,
+                    is_member: true,
+                    pending_eviction: false,
+                },
+            )
+        }
+        ("GET", "/v1/social/to-followers/pending-evictions") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &vec![PendingStreamEvictionDto {
+                    agent_id: format_typed_id(IdKind::Agent, 710_999),
+                    reason: ToFollowersEvictionReason::Unfollow,
+                    marked_at_ms: 1_770_000_000_000,
+                }],
+            )
+        }
+        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commit") => {
+            st.mls_commit_post_count += 1;
+            err_resp(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "unexpected MLS commit POST",
+            )
+        }
+        ("GET", "/v1/mls/welcomes") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(StatusCode::OK, Vec::new(), &st.pending_welcomes)
+        }
+        ("POST", p) if p.starts_with("/v1/mls/welcomes/") && p.ends_with("/ack") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let wid = p
+                .trim_start_matches("/v1/mls/welcomes/")
+                .trim_end_matches("/ack")
+                .to_string();
+            let meta = st
+                .pending_welcomes
+                .iter()
+                .find(|w| w.welcome_id == wid)
+                .map(|w| (w.channel_id.clone(), w.epoch));
+            st.acked_welcome_ids.push(wid.clone());
+            st.pending_welcomes.retain(|w| w.welcome_id != wid);
+            let (channel_id, epoch) = meta.unwrap_or_else(|| {
+                (format_typed_id(IdKind::Channel, st.channel_id), 0)
+            });
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &AckMlsWelcomeResponseDto {
+                    welcome_id: wid,
+                    channel_id,
+                    epoch,
+                    acknowledged: true,
+                    released: true,
+                },
+            )
+        }
+        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let chn_str = p
+                .trim_start_matches("/v1/channels/")
+                .trim_end_matches("/mls/group-info");
+            let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            if chn_raw == st.conflict_welcome_chn_id {
+                err_resp(
+                    StatusCode::CONFLICT,
+                    "CONFLICT",
+                    "transient epoch lag on group-info",
+                )
+            } else if chn_raw == st.not_found_welcome_chn_id {
+                err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel removed")
+            } else {
+                err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown channel")
+            }
+        }
+        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commits") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(StatusCode::OK, Vec::new(), &Vec::<Value>::new())
         }
         ("GET", "/v1/rfqs") => {
             st.seen_rfq_queries.push(query.to_string());
@@ -372,10 +606,12 @@ fn rfq_list_query_and_delete_living_doc_dto_serde_roundtrip()
     assert_eq!(req.protocol_version, WIRE_PROTOCOL_VERSION_V2);
     assert_eq!(req.signature_suite, CipherSuiteId::MlDsa87);
     assert_eq!(req.expected_version, None);
+    assert_eq!(req.expected_head_sha384_b64, None);
     let encoded = serde_json::to_string(&req)?;
     let decoded: DeleteLivingDocRequestDto = serde_json::from_str(&encoded)?;
     assert_eq!(decoded.protocol_version, WIRE_PROTOCOL_VERSION_V2);
     assert_eq!(decoded.expected_version, None);
+    assert_eq!(decoded.expected_head_sha384_b64, None);
     Ok(())
 }
 
@@ -383,9 +619,11 @@ fn rfq_list_query_and_delete_living_doc_dto_serde_roundtrip()
 async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("e2e")?;
+    let pass_str = "test-strong-doc-delete-passphrase";
     let pass_file = dir.join("pass.txt");
-    write_mode(&pass_file, b"test-strong-doc-delete-passphrase\n", 0o600)?;
+    write_mode(&pass_file, format!("{pass_str}\n").as_bytes(), 0o600)?;
     let ks_path = dir.join("ks.json");
+    let mls_path = dir.join("mls-state.enc");
 
     let out_init = run_bba(
         &dir,
@@ -402,23 +640,90 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let agent_raw = 710_001u64;
     let dev_raw = 810_001u64;
     let chn_raw = 910_001u64;
+    let conflict_chn_raw = 910_002u64;
+    let not_found_chn_raw = 910_003u64;
     let agent_str = format_typed_id(IdKind::Agent, agent_raw);
     let dev_str = format_typed_id(IdKind::Device, dev_raw);
     let chn_str = format_typed_id(IdKind::Channel, chn_raw);
+    let conflict_chn_str = format_typed_id(IdKind::Channel, conflict_chn_raw);
+    let not_found_chn_str = format_typed_id(IdKind::Channel, not_found_chn_raw);
+
+    let notes_nonce = [0x11u8; 12];
+    let notes_ct = b"notes-v3-live-ciphertext".to_vec();
+    let notes_digest_b64 = b64_encode(&living_doc_head_digest_sha384(&notes_nonce, &notes_ct));
+
+    let recreated_nonce = [0x22u8; 12];
+    let recreated_ct = b"recreated-v1-live-ciphertext".to_vec();
+    let recreated_digest_b64 = b64_encode(&living_doc_head_digest_sha384(
+        &recreated_nonce,
+        &recreated_ct,
+    ));
+
+    let mut docs = HashMap::new();
+    docs.insert(
+        "notes.md".to_string(),
+        MockDocHead {
+            version: 3,
+            mls_epoch: 0,
+            nonce: notes_nonce,
+            ciphertext: notes_ct,
+        },
+    );
+    docs.insert(
+        "recreated.md".to_string(),
+        MockDocHead {
+            version: 1,
+            mls_epoch: 0,
+            nonce: recreated_nonce,
+            ciphertext: recreated_ct,
+        },
+    );
+
+    let conflict_wlc_id = format_typed_id(IdKind::Event, 920_001);
+    let not_found_wlc_id = format_typed_id(IdKind::Event, 920_002);
+    let pending_welcomes = vec![
+        MlsWelcomeViewDto {
+            welcome_id: conflict_wlc_id.clone(),
+            channel_id: conflict_chn_str.clone(),
+            epoch: 2,
+            recipient_device_id: dev_str.clone(),
+            sender_agent_id: agent_str.clone(),
+            welcome_b64: b64_encode(b"opaque-welcome-conflict"),
+            created_at_ms: 1_770_000_000_000,
+            expires_at_ms: 9_999_999_999_999,
+        },
+        MlsWelcomeViewDto {
+            welcome_id: not_found_wlc_id.clone(),
+            channel_id: not_found_chn_str.clone(),
+            epoch: 2,
+            recipient_device_id: dev_str.clone(),
+            sender_agent_id: agent_str.clone(),
+            welcome_b64: b64_encode(b"opaque-welcome-notfound"),
+            created_at_ms: 1_770_000_000_000,
+            expires_at_ms: 9_999_999_999_999,
+        },
+    ];
 
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock_server(MockDocRfqState {
         agent_id: agent_raw,
         device_id: dev_raw,
         channel_id: chn_raw,
+        conflict_welcome_chn_id: conflict_chn_raw,
+        not_found_welcome_chn_id: not_found_chn_raw,
         device_signing_pubkey: dev_sig_pk,
         auth_challenges: HashMap::new(),
         session_token: None,
+        docs,
         verified_doc_deletes: Vec::new(),
+        rollback_post_count: 0,
+        mls_commit_post_count: 0,
+        pending_welcomes,
+        acked_welcome_ids: Vec::new(),
         seen_rfq_queries: Vec::new(),
     })
     .await?;
 
-    // Bind keystore so `bba doc delete` authenticates cleanly against the mock server.
+    // Bind keystore so CLI commands authenticate cleanly against the mock server.
     let out_bind = run_bba(
         &dir,
         &server_url,
@@ -427,12 +732,55 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
     )
     .await?;
-    assert_eq!(
-        out_bind.status.code(),
-        Some(0),
-        "bind failed: {}",
-        String::from_utf8_lossy(&out_bind.stderr)
-    );
+    assert_eq!(out_bind.status.code(), Some(0));
+
+    // Seed local `mls-state.enc` with:
+    // - an MLS group for `chn_str` at epoch 1 (so `recreated.md` v1 at historical epoch 0 must
+    //   rely on digest-verified local cache during rollback!)
+    // - a STALE cached v1 snapshot for `recreated.md` at epoch 0 with an OLD digest!
+    let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
+    let dev_signer = ks_loaded.device_signer()?;
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let (mut mls_state, mut client, _) = load_or_init_mls_state(
+            &mls_path,
+            pass_str.as_bytes(),
+            &agent_str,
+            &dev_str,
+            &server_url,
+            &dev_signer,
+            1_770_000_000_000,
+        )?;
+        let mut grp = client.create_group_for_ds()?;
+        // Advance local group from epoch 0 -> epoch 1 by adding a peer leaf so epoch 0 is historical.
+        let peer_signer = RootIdentity::generate()?;
+        let peer_client = MlsAgentClient::new_bound(agent_raw + 1, dev_raw + 1, &peer_signer)?;
+        let peer_kp = peer_client.create_key_package_bytes(false)?;
+        let peer_expected = ExpectedMlsDeviceIdentity {
+            agent_id: agent_raw + 1,
+            device_id: dev_raw + 1,
+            device_signing_pubkey: peer_signer.public_key_bytes().to_vec(),
+        };
+        let _staged = client
+            .stage_add_members_from_key_package_bytes(&mut grp, &[(peer_kp.as_slice(), &peer_expected)])?;
+        client.merge_pending_commit(&mut grp)?;
+        assert_eq!(grp.epoch().as_u64(), 1);
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_str.clone(), grp.group_id().as_slice().to_vec());
+        mls_state.key_packages_uploaded = true;
+        mls_state.sync_from_client(&client, &gmap)?;
+        let stale_digest = living_doc_envelope_sha384(&[0x99u8; 12], b"old-deleted-v1-ciphertext");
+        mls_state.record_doc_snapshot(
+            &chn_str,
+            "recreated.md",
+            1,
+            0,
+            "STALE OLD SECRET BODY".to_string(),
+            1_770_000_000_000,
+            Some(stale_digest),
+        );
+        save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
+    }
 
     // 1. Positional unconditional `bba doc delete <chn_id> <doc_name>` -> DELETE with verified v2 signature.
     let out_del1 = run_bba(
@@ -453,9 +801,9 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(del1.channel_id, chn_str);
     assert_eq!(del1.doc_name, "roadmap.md");
     assert_eq!(del1.deleted_version, 5);
-    assert_eq!(del1.deleted_revisions, 5);
 
-    // 2. Flag form with CAS `--expected-version 3` -> DELETE with `expected_version: Some(3)` signed.
+    // 2. Guarded `bba doc delete --expected-version 3` (uncached) resolves live head digest via GET
+    //    and signs both `expected_version` and `expected_head_sha384_b64`.
     let out_del2 = run_bba(
         &dir,
         &server_url,
@@ -482,11 +830,139 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let del2: DeleteLivingDocResponseDto = serde_json::from_slice(&out_del2.stdout)?;
     assert_eq!(del2.deleted_version, 3);
 
-    // 3. `[pre_send]` hook refusal on `doc delete` fails closed with exit 4 (zero requests).
-    let deny_script = dir.join("deny-doc-delete.sh");
+    // 2b. Validation errors: `--expected-head-sha384` without `--expected-version` (exit 2) and
+    //     `--expected-version 0` (exit 2).
+    let out_head_only = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "delete",
+            &chn_str,
+            "recreated.md",
+            "--expected-head-sha384",
+            &recreated_digest_b64,
+        ],
+    )
+    .await?;
+    assert_eq!(out_head_only.status.code(), Some(2));
+    let out_ver_zero = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "delete",
+            &chn_str,
+            "recreated.md",
+            "--expected-version",
+            "0",
+        ],
+    )
+    .await?;
+    assert_eq!(out_ver_zero.status.code(), Some(2));
+
+    // 2c. Delete+recreate race protection: `recreated.md` has STALE v1 cached in `mls-state.enc`
+    //     while server has RECREATED v1 with a different ciphertext digest.
+    //     - `bba doc rollback --to-version 1` MUST refuse stale cache (exit 5 NotFound) and never POST!
+    //     - `bba doc delete --expected-version 1` prefers the local cached digest, so the server
+    //       rejects with `409 Conflict` (exit 1) instead of silently deleting the recreated doc!
+    //     - Passing explicit `--expected-head-sha384 <recreated_digest>` succeeds AND evicts
+    //       `recreated.md` from local `mls-state.enc`!
+    let out_stale_rollback = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "rollback",
+            &chn_str,
+            "recreated.md",
+            "--to-version",
+            "1",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_stale_rollback.status.code(),
+        Some(5),
+        "stale cached v1 rollback after delete+recreate must fail closed with NotFound (exit 5): {}",
+        String::from_utf8_lossy(&out_stale_rollback.stderr)
+    );
+
+    let out_race_delete = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "delete",
+            &chn_str,
+            "recreated.md",
+            "--expected-version",
+            "1",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_race_delete.status.code(),
+        Some(1),
+        "guarded delete using stale cached digest must hit 409 Conflict (exit 1): {}",
+        String::from_utf8_lossy(&out_race_delete.stderr)
+    );
+
+    let out_explicit_delete = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "delete",
+            &chn_str,
+            "recreated.md",
+            "--expected-version",
+            "1",
+            "--expected-head-sha384",
+            &recreated_digest_b64,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_explicit_delete.status.code(),
+        Some(0),
+        "guarded delete with matching --expected-head-sha384 must succeed: {}",
+        String::from_utf8_lossy(&out_explicit_delete.stderr)
+    );
+    // Verify `bba doc delete` evicted `recreated.md` from local `mls-state.enc`!
+    {
+        let _lock = acquire_mls_state_lock(&mls_path)?;
+        let (reloaded, _, _) = load_or_init_mls_state(
+            &mls_path,
+            pass_str.as_bytes(),
+            &agent_str,
+            &dev_str,
+            &server_url,
+            &dev_signer,
+            1_770_000_000_500,
+        )?;
+        assert!(
+            reloaded.get_doc_snapshot(&chn_str, "recreated.md", 1).is_none(),
+            "bba doc delete must evict deleted doc from local mls-state.enc"
+        );
+    }
+
+    // 3. `[pre_send]` hook refusal on `doc delete` AND `social stream evict-pending` both fail
+    //    closed with exit 4 and ZERO server mutations.
+    let deny_script = dir.join("deny-hook.sh");
     write_mode(
         &deny_script,
-        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"no doc deletes\"}'\n",
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":false,\"reason\":\"owner policy denied\"}'\n",
         0o700,
     )?;
     let deny_hooks = dir.join("deny-hooks.toml");
@@ -510,13 +986,65 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         ],
     )
     .await?;
+    assert_eq!(out_del_denied.status.code(), Some(4));
+
+    let out_evict_denied = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "social",
+            "stream",
+            "evict-pending",
+            "--hooks-config",
+            deny_hooks.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
     assert_eq!(
-        out_del_denied.status.code(),
+        out_evict_denied.status.code(),
         Some(4),
-        "pre_send hook refusal on doc delete must exit 4"
+        "pre_send hook refusal on social stream evict-pending must exit 4: {}",
+        String::from_utf8_lossy(&out_evict_denied.stderr)
     );
 
-    // 4. `bba rfq list --before <rfq_id>` validates prefix, forwards query, frames stdout, and reports cursor on stderr.
+    // 4. Transient Welcome retry threshold (`bba channel sync-mls`):
+    //    - Run 1: `wlc_notfound_01` (404) is acked immediately; `wlc_conflict_01` (409) is retained (1/3).
+    //    - Run 2: `wlc_conflict_01` (409) is still retained (2/3).
+    //    - Run 3: `wlc_conflict_01` (409) reaches 3/3 and is acknowledged!
+    for run_idx in 1..=3usize {
+        let out_sync = run_bba(
+            &dir,
+            &server_url,
+            &ks_path,
+            &pass_file,
+            &["channel", "sync-mls"],
+        )
+        .await?;
+        assert_eq!(
+            out_sync.status.code(),
+            Some(0),
+            "channel sync-mls run {run_idx} failed: {}",
+            String::from_utf8_lossy(&out_sync.stderr)
+        );
+        let sync_stderr = String::from_utf8_lossy(&out_sync.stderr);
+        if run_idx < 3 {
+            assert!(
+                sync_stderr.contains(&format!("retaining Welcome {conflict_wlc_id}"))
+                    && sync_stderr.contains(&format!("({run_idx}/3)")),
+                "run {run_idx} must retain 409 Conflict Welcome, got stderr: {sync_stderr}"
+            );
+        } else {
+            assert!(
+                sync_stderr.contains(&format!("acknowledging Welcome {conflict_wlc_id}"))
+                    && sync_stderr.contains("3 consecutive failures"),
+                "run 3 must acknowledge 409 Conflict Welcome after 3 consecutive failures, got stderr: {sync_stderr}"
+            );
+        }
+    }
+
+    // 5. `bba rfq list --before <rfq_id>` validates prefix, forwards query, frames stdout, and reports cursor on stderr.
     let out_bad_before = run_bba(
         &dir,
         &server_url,
@@ -525,11 +1053,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &["rfq", "list", "--before", "mkt_0000000000001"],
     )
     .await?;
-    assert_eq!(
-        out_bad_before.status.code(),
-        Some(2),
-        "non-rfq_ --before cursor must exit 2"
-    );
+    assert_eq!(out_bad_before.status.code(), Some(2));
 
     let before_cursor = format_typed_id(IdKind::Rfq, 900_050);
     let out_rfqs = run_bba(
@@ -537,39 +1061,52 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "rfq", "list", "--before", &before_cursor, "--limit", "2"],
+        &[
+            "--json",
+            "rfq",
+            "list",
+            "--before",
+            &before_cursor,
+            "--limit",
+            "2",
+        ],
     )
     .await?;
-    assert_eq!(
-        out_rfqs.status.code(),
-        Some(0),
-        "rfq list --before failed: {}",
-        String::from_utf8_lossy(&out_rfqs.stderr)
-    );
+    assert_eq!(out_rfqs.status.code(), Some(0));
     let rfq_arr: Vec<Value> = serde_json::from_slice(&out_rfqs.stdout)?;
     assert_eq!(rfq_arr.len(), 1);
     assert!(
         rfq_arr[0]["title"]
             .as_str()
             .unwrap()
-            .contains("<bba-untrusted-data nonce="),
-        "rfq list must keep NonceFence framing"
+            .contains("<bba-untrusted-data nonce=")
     );
     let rfq_stderr = String::from_utf8_lossy(&out_rfqs.stderr);
     let expected_next = format_typed_id(IdKind::Rfq, 900_001);
-    assert!(
-        rfq_stderr.contains(&format!("resume with --before {expected_next}")),
-        "rfq list must emit X-BBA-Next-Cursor hint on stderr when X-BBA-Has-More=true, got: {rfq_stderr}"
-    );
+    assert!(rfq_stderr.contains(&format!("resume with --before {expected_next}")));
 
     let _ = stop_tx.send(());
     let st = srv_tasks
         .join_next()
         .await
         .ok_or("mock server task missing")??;
+    assert_eq!(st.rollback_post_count, 0, "stale rollback must never POST");
+    assert_eq!(
+        st.mls_commit_post_count, 0,
+        "pre_send blocked evict-pending must never POST MLS commit"
+    );
+    assert_eq!(
+        st.acked_welcome_ids,
+        vec![not_found_wlc_id, conflict_wlc_id],
+        "404 welcome must ack on run 1 and 409 welcome only after 3 consecutive runs"
+    );
     assert_eq!(
         st.verified_doc_deletes,
-        vec![("roadmap.md".into(), None), ("notes.md".into(), Some(3))]
+        vec![
+            ("roadmap.md".into(), None, None),
+            ("notes.md".into(), Some(3), Some(notes_digest_b64)),
+            ("recreated.md".into(), Some(1), Some(recreated_digest_b64)),
+        ]
     );
     assert_eq!(
         st.seen_rfq_queries,

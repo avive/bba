@@ -71,12 +71,19 @@ pub struct RecoverDeviceRequestDto {
     pub root_signature_b64: String,
 }
 
+/// Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeviceSummaryDto {
     pub device_id: String,
     pub label: String,
     pub hpke_suite: CipherSuiteId,
+    /// Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's ML-DSA-87 signing public key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_pubkey_sha384: Option<String>,
+    /// Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's PQ-HPKE public key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hpke_pubkey_sha384: Option<String>,
     pub issued_at_ms: u64,
     pub revoked_at_ms: Option<u64>,
 }

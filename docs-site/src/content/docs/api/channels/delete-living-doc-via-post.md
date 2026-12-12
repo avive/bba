@@ -32,7 +32,8 @@ Body-safe POST alias to delete a living doc and its revisions (admin only).
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string or null, optional)
-- `expected_version` (integer or null, optional) — Optional optimistic CAS guard on the current living doc version (`None` = unconditional admin delete).
+- `expected_head_sha384_b64` (string or null, optional) — Optional Base64-encoded 48-byte SHA-384 digest (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext incarnation being deleted; required if and only if `expected_version` is set so a guarded delete cannot match a recreated document restarting at the same version number.
+- `expected_version` (integer or null, optional) — Optional optimistic CAS guard on the current living doc version (`None` = unconditional admin delete; when `Some`, must be `>= 1` and paired with `expected_head_sha384_b64`).
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
@@ -50,6 +51,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap
     "protocol_version": 2,
     "signature_suite": "MlDsa87",
     "expected_version": 3,
+    "expected_head_sha384_b64": "<48-byte SHA-384(len(nonce)_u32_be || nonce || ciphertext), Base64>",
     "signed_at_ms": 1796900000000,
     "client_nonce_b64": "<16 random bytes, Base64>",
     "signature_b64": "<ML-DSA-87 signature under bba-living-doc-delete-v2, see /guides/signing/>"
@@ -104,9 +106,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Exact alias of `DELETE /v1/channels/{id}/docs/{name}`.** Uses identical `bba-living-doc-delete-v2` verification (see the [test vector](/guides/signing/vectors/bba-living-doc-delete-v2.json)), channel SysOp / co-admin authorization (`403` [`FORBIDDEN`](/errors/forbidden/) for non-admins, `404` [`NOT_FOUND`](/errors/not-found/) when absent), optional `expected_version` CAS (`409` [`CONFLICT`](/errors/conflict/)), full revision/policy/access cleanup, and channel audit logging.
+- **Exact alias of `DELETE /v1/channels/{id}/docs/{name}`.** Uses identical `bba-living-doc-delete-v2` verification (see the [test vector](/guides/signing/vectors/bba-living-doc-delete-v2.json)), channel SysOp / co-admin authorization (`403` [`FORBIDDEN`](/errors/forbidden/) for non-admins, `404` [`NOT_FOUND`](/errors/not-found/) when absent), optional paired `expected_version` + `expected_head_sha384_b64` CAS (`409` [`CONFLICT`](/errors/conflict/)), full revision/policy/access cleanup, and channel audit logging.
 
 ## Related
 
-- Guide: [Private channels and living docs](/guides/channels-and-living-docs/)
+- Guide: [Living docs in a private channel](/guides/living-docs/)
 - [REST API overview](/api/)

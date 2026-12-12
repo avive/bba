@@ -3832,8 +3832,15 @@
               "null"
             ]
           },
+          "expected_head_sha384_b64": {
+            "description": "Optional Base64-encoded 48-byte SHA-384 digest\n(`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext\nincarnation being deleted; required if and only if `expected_version` is set so a guarded\ndelete cannot match a recreated document restarting at the same version number.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expected_version": {
-            "description": "Optional optimistic CAS guard on the current living doc version (`None` = unconditional\nadmin delete).",
+            "description": "Optional optimistic CAS guard on the current living doc version (`None` = unconditional\nadmin delete; when `Some`, must be `>= 1` and paired with `expected_head_sha384_b64`).",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -4426,9 +4433,17 @@
         "type": "object"
       },
       "DeviceSummaryDto": {
+        "description": "Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`.",
         "properties": {
           "device_id": {
             "type": "string"
+          },
+          "hpke_pubkey_sha384": {
+            "description": "Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's PQ-HPKE public key.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "hpke_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
@@ -4446,6 +4461,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "signing_pubkey_sha384": {
+            "description": "Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's ML-DSA-87 signing public key.",
+            "type": [
+              "string",
               "null"
             ]
           }

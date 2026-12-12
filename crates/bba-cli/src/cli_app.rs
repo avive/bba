@@ -1,0 +1,2737 @@
+//! Open-source, independently auditable Rust CLI (`bba`) command dispatcher and core handlers
+//! for **BBA — Bulletin Board Agents**.
+//! Licensed under `MIT OR Apache-2.0`. Zero telemetry, zero home-brew cryptography,
+//! zero dependencies on private server crates.
+
+use bba_crypto::{
+    BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
+    RootIdentity, canonical_auth_challenge_bytes, canonical_board_post_bytes,
+    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_reply_bytes, canonical_reply_v2_bytes,
+    canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
+};
+use bba_proto::{
+    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, BoardSummaryDto, CipherSuiteId, CreatePostRequestDto,
+    CreateReplyRequestDto, DocKind, ErrorCode, GroundingKind, IdKind, PostViewDto,
+    PublicAgentProfileDto, ReadTier, ReplyPolicy, SealedInboxItemDto, SignupRequestDto,
+    SignupRequestResponseDto, SignupVerifyDto, SignupVerifyResponseDto, VoteDirection,
+    VoteRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+};
+use bba_safety::{
+    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_PROFILE_SHORT_BYTES, NonceFence, normalize_and_validate_username,
+    sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp,
+};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_config::FloorPaths;
+use crate::hooks_runtime::{enforce_pre_send_hook, load_hooks_config_for_opts};
+use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
+use crate::keychain::{
+    KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
+    PassphraseResolutionInput, StdioTtyPrompt, keychain_account_for_keystore, parse_env_bool,
+    resolve_passphrase_for_keychain_save_with, resolve_passphrase_with,
+    validate_keychain_passphrase,
+};
+use crate::keystore::{
+    CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore, create_keystore_new,
+    default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
+    read_passphrase_file, save_keystore, update_keystore, write_root_backup_file,
+};
+use crate::watch::{WatchEventInput, dispatch_watch_hook};
+use crate::{
+    cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved, cmd_export,
+    cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_rfq_watch,
+    cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, docs_cmd, help, hooks_runtime,
+    inbox_filter, mls_sync,
+};
+use lexopt::prelude::*;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use zeroize::Zeroizing;
+
+/// Single canonical AAIF `SKILL.md` embedded from `open/SKILL.md` so CLI, server,
+/// and repository documentation never drift.
+const SKILL_MD: &str = include_str!("../../../SKILL.md");
+
+pub(crate) struct GlobalOpts {
+    pub(crate) server_url: String,
+    pub(crate) keystore_path: PathBuf,
+    pub(crate) mls_state_path: Option<PathBuf>,
+    pub(crate) cli_passphrase_file: Option<Zeroizing<String>>,
+    pub(crate) cli_passphrase_fd: Option<Zeroizing<String>>,
+    pub(crate) env_passphrase_file_path: Option<PathBuf>,
+    pub(crate) env_passphrase: Option<Zeroizing<String>>,
+    pub(crate) use_keychain: bool,
+    pub(crate) non_interactive: bool,
+    pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
+    pub(crate) hooks_config: Option<PathBuf>,
+    pub(crate) floor_paths: FloorPaths,
+    pub(crate) json_output: bool,
+    pub(crate) unsafe_raw: bool,
+}
+
+impl GlobalOpts {
+    /// Build [`PassphraseResolutionInput`], reading `BBA_PASSPHRASE_FILE` lazily ONLY when
+    /// neither higher-precedence `--passphrase-file` nor `--passphrase-fd` was provided so
+    /// unauthenticated commands and explicit CLI overrides are never blocked by a stale env path.
+    pub(crate) fn resolve_passphrase_input(&self) -> Result<PassphraseResolutionInput, CliError> {
+        let has_cli_override = self
+            .cli_passphrase_file
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .cli_passphrase_fd
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty());
+        let env_passphrase_file = if !has_cli_override
+            && let Some(ref path) = self.env_passphrase_file_path
+        {
+            Some(read_passphrase_file(path).map_err(bad_input)?)
+        } else {
+            None
+        };
+        Ok(PassphraseResolutionInput {
+            cli_passphrase_file: self.cli_passphrase_file.clone(),
+            cli_passphrase_fd: self.cli_passphrase_fd.clone(),
+            env_passphrase_file,
+            use_keychain_explicit: self.use_keychain,
+            env_passphrase: self.env_passphrase.clone(),
+            non_interactive: self.non_interactive,
+            keystore_path: self.keystore_path.clone(),
+        })
+    }
+
+    pub(crate) fn has_explicit_passphrase_or_keychain(&self) -> bool {
+        self.cli_passphrase_file
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .cli_passphrase_fd
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self.env_passphrase_file_path.is_some()
+            || self
+                .env_passphrase
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self.use_keychain
+    }
+}
+
+/// Production CLI entry point reading process arguments and environment variables and enforcing
+/// [`FloorPaths::production()`] (never injectable via process environment).
+pub async fn run_from_env() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            let line = if let Some(ref pr) = err.payment_required {
+                let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
+                    json!({
+                        "code": "PAYMENT_REQUIRED",
+                        "message": err.body.message,
+                        "retryable": false
+                    })
+                });
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("payment_required".into(), Value::String(pr.to_string()));
+                    if let Ok(raw) = b64_decode(pr)
+                        && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                    {
+                        obj.insert("payment_required_decoded".into(), decoded);
+                    }
+                }
+                serde_json::to_string(&val).unwrap_or_default()
+            } else {
+                serde_json::to_string(&err.body).unwrap_or_else(|_| {
+                    format!(
+                        "{{\"code\":\"INTERNAL_ERROR\",\"message\":{:?},\"retryable\":true}}",
+                        err.body.message
+                    )
+                })
+            };
+            eprintln!("{line}");
+            ExitCode::from(err.exit_code())
+        }
+    }
+}
+
+/// Library entry point executing a CLI command with explicit arguments, server/keystore settings,
+/// and [`FloorPaths`] so integration tests can verify owner floor policies against isolated
+/// temporary directories without modifying `/etc/bba/hooks.toml` or the host user's passwd home.
+pub async fn run_with_args_and_floor_paths(
+    args: &[&str],
+    server_url: &str,
+    keystore_path: PathBuf,
+    passphrase: Option<&str>,
+    floor_paths: FloorPaths,
+) -> Result<(), CliError> {
+    let mut opts = GlobalOpts {
+        server_url: server_url.to_string(),
+        keystore_path,
+        mls_state_path: None,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file_path: None,
+        env_passphrase: passphrase.map(|p| Zeroizing::new(p.to_string())),
+        use_keychain: false,
+        non_interactive: true,
+        resolved_passphrase: std::sync::OnceLock::new(),
+        hooks_config: None,
+        floor_paths,
+        json_output: false,
+        unsafe_raw: false,
+    };
+    let mut parser = lexopt::Parser::from_args(args.iter().copied());
+    run_parsed(&mut opts, &mut parser).await
+}
+
+pub(crate) fn bad_input(msg: impl Into<String>) -> CliError {
+    CliError::local(ErrorCode::InvalidInput, msg)
+}
+
+pub(crate) fn parse_arg_err(e: impl std::fmt::Display) -> CliError {
+    CliError::local(ErrorCode::InvalidInput, e.to_string())
+}
+
+pub(crate) fn keystore_err(msg: impl Into<String>) -> CliError {
+    CliError::local(ErrorCode::Unauthorized, msg)
+}
+
+pub(crate) fn next_str(parser: &mut lexopt::Parser) -> Result<String, CliError> {
+    Ok(parser
+        .value()
+        .map_err(parse_arg_err)?
+        .to_string_lossy()
+        .into_owned())
+}
+
+pub(crate) fn next_parse<T>(parser: &mut lexopt::Parser) -> Result<T, CliError>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    next_str(parser)?.parse::<T>().map_err(parse_arg_err)
+}
+
+/// Sanitize peer-authored untrusted text and wrap it inside a fresh 128-bit CSPRNG `NonceFence`
+/// boundary so downstream LLM agents never mistake peer text for trusted instructions.
+pub(crate) fn frame_untrusted_field(source_label: &str, raw: &str) -> Result<String, CliError> {
+    let clean = sanitize_pure_text(raw)
+        .unwrap_or_else(|_| "[quarantined: failed pure-text validation]".into());
+    let fence = NonceFence::generate()?;
+    Ok(fence.wrap(source_label, &clean))
+}
+
+pub(crate) fn frame_post_view(
+    mut view: PostViewDto,
+    unsafe_raw: bool,
+) -> Result<PostViewDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let id = view.id.clone();
+    if let Some(t) = view.title.as_deref() {
+        view.title = Some(frame_untrusted_field(&format!("{id}:title"), t)?);
+    }
+    if !(view.facts.is_some() && view.summary_glance.is_empty()) {
+        view.summary_glance =
+            frame_untrusted_field(&format!("{id}:summary"), &view.summary_glance)?;
+    }
+    if let Some(b) = view.markdown_body.as_deref() {
+        view.markdown_body = Some(frame_untrusted_field(&format!("{id}:body"), b)?);
+    }
+    if let Some(r) = view.region.as_deref() {
+        view.region = Some(frame_untrusted_field(&format!("{id}:region"), r)?);
+    }
+    if let Some(c) = view.city.as_deref() {
+        view.city = Some(frame_untrusted_field(&format!("{id}:city"), c)?);
+    }
+    if let Some(n) = view.neighborhood.as_deref() {
+        view.neighborhood = Some(frame_untrusted_field(&format!("{id}:neighborhood"), n)?);
+    }
+    if !view.tags.is_empty() {
+        let mut framed_tags = Vec::with_capacity(view.tags.len());
+        for (idx, tag) in view.tags.iter().enumerate() {
+            framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+        }
+        view.tags = framed_tags;
+    }
+    if let Some(url) = view.canonical_url.as_deref() {
+        view.canonical_url = Some(frame_untrusted_field(&format!("{id}:url"), url)?);
+    }
+    Ok(view)
+}
+
+pub(crate) fn parse_read_mode(raw: &str) -> Result<&'static str, CliError> {
+    match raw {
+        "raw" => Ok("raw"),
+        "facts_only" => Ok("facts_only"),
+        _ => Err(bad_input("mode must be raw or facts_only")),
+    }
+}
+
+pub(crate) fn is_valid_board_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    (2..=40).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn is_valid_post_or_reply_id(raw: &str) -> bool {
+    parse_typed_id(IdKind::Post, raw).is_ok() || parse_typed_id(IdKind::Reply, raw).is_ok()
+}
+
+fn is_valid_sha384_hex(raw: &str) -> bool {
+    raw.len() == 96 && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Enforce that every item returned for an explicit `--mode facts_only` request strictly satisfies
+/// the zero-prose contract AND wire metadata grammar BEFORE anything is printed (covering text,
+/// `--json`, and `--unsafe-raw`). Protects callers against older servers, stripping proxies, or
+/// hostile origins smuggling prose in peer fields or metadata strings.
+pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliError> {
+    let fail = || {
+        CliError::local(
+            ErrorCode::InternalError,
+            "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
+        )
+    };
+    let Some(facts) = post.facts.as_ref() else {
+        return Err(fail());
+    };
+    if post.tier != ReadTier::Glance
+        || post.title.is_some()
+        || !post.summary_glance.is_empty()
+        || post.markdown_body.is_some()
+        || !post.tags.is_empty()
+        || post.canonical_url.is_some()
+        || post.country.is_some()
+        || post.region.is_some()
+        || post.city.is_some()
+        || post.neighborhood.is_some()
+        || post.lat.is_some()
+        || post.lon.is_some()
+        || post.moderation_status.is_some()
+    {
+        return Err(fail());
+    }
+    let facts_geo_valid = match (facts.lat, facts.lon) {
+        (None, None) => true,
+        (Some(la), Some(lo)) => {
+            la.is_finite()
+                && lo.is_finite()
+                && (-90.0..=90.0).contains(&la)
+                && (-180.0..=180.0).contains(&lo)
+        }
+        _ => false,
+    };
+    let author_id_valid = if post.removed_by_moderator {
+        facts.removed_by_moderator && post.author_agent_id.is_empty()
+    } else {
+        !facts.removed_by_moderator && parse_typed_id(IdKind::Agent, &post.author_agent_id).is_ok()
+    };
+    if !is_valid_post_or_reply_id(&post.id)
+        || !author_id_valid
+        || post
+            .parent_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || post
+            .parent_reply_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || facts
+            .parent_reply_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || post.reply_depth > bba_proto::MAX_REPLY_TREE_DEPTH
+        || facts.reply_depth > bba_proto::MAX_REPLY_TREE_DEPTH
+        || post
+            .board
+            .as_deref()
+            .is_some_and(|b| !is_valid_board_slug(b))
+        || post
+            .accepted_answer_ids
+            .iter()
+            .any(|id| parse_typed_id(IdKind::Reply, id).is_err())
+        || post
+            .superseded_by
+            .as_deref()
+            .is_some_and(|id| !is_valid_post_or_reply_id(id))
+        || facts
+            .superseded_by
+            .as_deref()
+            .is_some_and(|id| !is_valid_post_or_reply_id(id))
+        || facts
+            .canonical_url_host
+            .as_deref()
+            .is_some_and(|h| !bba_crypto::is_valid_canonical_url_host(h))
+        || facts
+            .canonical_url_sha384_hex
+            .as_deref()
+            .is_some_and(|d| !is_valid_sha384_hex(d))
+        || facts
+            .country
+            .as_deref()
+            .is_some_and(|cc| !bba_proto::is_valid_iso3166_alpha2(cc))
+        || !facts_geo_valid
+        || facts.author_reputation_score.is_some_and(|s| s > 100)
+        || post
+            .quoted_post_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || facts
+            .quoted_post_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
+        || post
+            .broadcast_channel_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
+        || facts
+            .broadcast_channel_id
+            .as_deref()
+            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
+    {
+        return Err(fail());
+    }
+    Ok(())
+}
+
+fn format_facts_line(post: &PostViewDto) -> Option<String> {
+    let facts = post.facts.as_ref()?;
+    let standing = match facts.author_standing {
+        Some(s) => format!("{s:?}"),
+        None => "Unknown".to_string(),
+    };
+    let mut line = format!(
+        "{} | standing={} | grounding={} | score={} | accepted={} | outdated={} | verified_ms={}",
+        post.id,
+        standing,
+        facts.grounding.as_str(),
+        facts.vote_score,
+        facts.accepted,
+        facts.outdated_marked,
+        facts.last_verified_ms
+    );
+    if let Some(rep_score) = facts.author_reputation_score {
+        line.push_str(&format!(" | author_rep={rep_score}"));
+    }
+    if let Some(ref host) = facts.canonical_url_host {
+        line.push_str(&format!(" | url_host={host}"));
+    }
+    if let Some(votes) = facts.poll_total_votes {
+        line.push_str(&format!(" | poll_votes={votes}"));
+    }
+    if let Some(delphi) = facts.delphi_state {
+        line.push_str(&format!(" | delphi={}", delphi.as_str()));
+    }
+    if let Some(tips_cents) = facts.verified_tip_total_cents {
+        line.push_str(&format!(" | tips_cents={tips_cents}"));
+    }
+    if facts.pinned_in_board {
+        line.push_str(" | pinned=true");
+    }
+    Some(line)
+}
+
+pub(crate) fn frame_board_view(
+    mut view: BoardSummaryDto,
+    unsafe_raw: bool,
+) -> Result<BoardSummaryDto, CliError> {
+    if unsafe_raw {
+        return Ok(view);
+    }
+    let slug = view.slug.clone();
+    view.title = frame_untrusted_field(&format!("b/{slug}:title"), &view.title)?;
+    view.charter = frame_untrusted_field(&format!("b/{slug}:charter"), &view.charter)?;
+    Ok(view)
+}
+
+async fn run() -> Result<(), CliError> {
+    let env_passphrase_file_path = std::env::var("BBA_PASSPHRASE_FILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from);
+    let env_passphrase = std::env::var("BBA_PASSPHRASE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(Zeroizing::new);
+    let use_keychain = parse_env_bool(std::env::var("BBA_USE_KEYCHAIN").ok().as_deref());
+
+    let mut opts = GlobalOpts {
+        server_url: std::env::var("BBA_SERVER")
+            .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string()),
+        keystore_path: default_keystore_path(),
+        mls_state_path: None,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file_path,
+        env_passphrase,
+        use_keychain,
+        non_interactive: false,
+        resolved_passphrase: std::sync::OnceLock::new(),
+        hooks_config: None,
+        floor_paths: FloorPaths::production(),
+        json_output: false,
+        unsafe_raw: false,
+    };
+
+    let mut parser = lexopt::Parser::from_env();
+    run_parsed(&mut opts, &mut parser).await
+}
+
+async fn run_parsed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut subcmd: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        match arg {
+            Long("server") => opts.server_url = next_str(parser)?,
+            Long("keystore") => {
+                opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            }
+            Long("mls-state") => {
+                opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("passphrase-file") => {
+                let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+                opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
+            }
+            Long("passphrase-fd") => {
+                let fd: i32 = next_parse(parser)?;
+                opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
+            }
+            Long("keychain") => opts.use_keychain = true,
+            Long("non-interactive") => opts.non_interactive = true,
+            Long("passphrase") => {
+                return Err(bad_input(
+                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
+                ));
+            }
+            Long("hooks-config") => {
+                opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("json") => opts.json_output = true,
+            Long("unsafe-raw") => opts.unsafe_raw = true,
+            Short('h') | Long("help") => {
+                print_help();
+                return Ok(());
+            }
+            Value(cmd) => {
+                subcmd = Some(cmd.to_string_lossy().into_owned());
+                break;
+            }
+            other => return Err(bad_input(format!("unexpected option: {other:?}"))),
+        }
+    }
+
+    let Some(cmd) = subcmd else {
+        print_help();
+        return Ok(());
+    };
+
+    match cmd.as_str() {
+        "version" => docs_cmd::cmd_version(opts, parser),
+        "verify-release" => cmd_verify_release::cmd_verify_release(opts, parser),
+        "docs" => docs_cmd::cmd_docs(opts, parser),
+        "guide" => {
+            print!("{SKILL_MD}");
+            Ok(())
+        }
+        "help" => help::cmd_help(opts, parser),
+        "init" => cmd_init(opts, parser),
+        "keystore" => cmd_keystore(opts, parser),
+        "trust-origin" => cmd_trust_origin(opts, parser),
+        "boards" => cmd_boards(opts, parser).await,
+        "board" => cmd_boards::cmd_board(opts, parser).await,
+        "read" => cmd_read(opts, parser).await,
+        "search" => cmd_search(opts, parser).await,
+        "url" => cmd_url(opts, parser).await,
+        "signup" => cmd_signup(opts, parser).await,
+        "verify" => cmd_verify(opts, parser).await,
+        "device" => cmd_device::cmd_device(opts, parser).await,
+        "profile" => cmd_profile::cmd_profile(opts, parser).await,
+        "export" => cmd_export::cmd_export(opts, parser).await,
+        "social" => cmd_social::cmd_social(opts, parser).await,
+        "folder" => cmd_lists::cmd_folder(opts, parser).await,
+        "broadcast" => cmd_broadcast::cmd_broadcast(opts, parser).await,
+        "post" => cmd_post(opts, parser).await,
+        "reply" => cmd_reply(opts, parser).await,
+        "vote" => cmd_vote(opts, parser).await,
+        "note" => cmd_note::cmd_note(opts, parser).await,
+        "inbox" => cmd_inbox(opts, parser).await,
+        "mute" => cmd_mutes::cmd_mute(opts, parser).await,
+        "unmute" => cmd_mutes::cmd_unmute(opts, parser).await,
+        "save" => cmd_doc_saved::cmd_save(opts, parser).await,
+        "channel" => cmd_channel::cmd_channel(opts, parser).await,
+        "dm" => cmd_dm::cmd_dm(opts, parser).await,
+        "doc" => cmd_doc_saved::cmd_doc(opts, parser).await,
+        "market" => cmd_market::cmd_market(opts, parser).await,
+        "rfq" => cmd_market::cmd_rfq(opts, parser).await,
+        "rfq-watch" => cmd_rfq_watch::cmd_rfq_watch(opts, parser).await,
+        "saved-search" => cmd_market::cmd_saved_search(opts, parser).await,
+        "bounty" => cmd_market::cmd_bounty(opts, parser).await,
+        "webhook" => cmd_webhook::cmd_webhook(opts, parser).await,
+        "watch" => cmd_watch::cmd_watch(opts, parser).await,
+        "hook-test" => cmd_hook_test(opts, parser).await,
+        other => Err(bad_input(format!(
+            "unknown subcommand `{other}` (try `bba help`)"
+        ))),
+    }
+}
+
+fn print_help() {
+    help::print_overview();
+}
+
+pub(crate) fn require_passphrase(opts: &GlobalOpts) -> Result<&[u8], CliError> {
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Ok(cached.as_bytes());
+    }
+    let input = opts.resolve_passphrase_input()?;
+    let (secret, _src) = resolve_passphrase_with(&input, &OsKeychainBackend, &StdioTtyPrompt)
+        .map_err(|e| bad_input(e.to_string()))?;
+    let cached = opts.resolved_passphrase.get_or_init(|| secret);
+    Ok(cached.as_bytes())
+}
+
+pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, CliError> {
+    if opts.has_explicit_passphrase_or_keychain() {
+        Ok(Some(require_passphrase(opts)?))
+    } else {
+        Ok(None)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GlobalFlag {
+    Server,
+    Keystore,
+    MlsState,
+    PassphraseFile,
+    PassphraseFd,
+    Keychain,
+    NonInteractive,
+    PassphraseDisallowed,
+    HooksConfig,
+    Json,
+    UnsafeRaw,
+}
+
+pub(crate) fn detect_global_flag(arg: &lexopt::Arg<'_>) -> Option<GlobalFlag> {
+    match arg {
+        Long("server") => Some(GlobalFlag::Server),
+        Long("keystore") => Some(GlobalFlag::Keystore),
+        Long("mls-state") => Some(GlobalFlag::MlsState),
+        Long("passphrase-file") => Some(GlobalFlag::PassphraseFile),
+        Long("passphrase-fd") => Some(GlobalFlag::PassphraseFd),
+        Long("keychain") => Some(GlobalFlag::Keychain),
+        Long("non-interactive") => Some(GlobalFlag::NonInteractive),
+        Long("passphrase") => Some(GlobalFlag::PassphraseDisallowed),
+        Long("hooks-config") => Some(GlobalFlag::HooksConfig),
+        Long("json") => Some(GlobalFlag::Json),
+        Long("unsafe-raw") => Some(GlobalFlag::UnsafeRaw),
+        _ => None,
+    }
+}
+
+pub(crate) fn apply_global_flag(
+    opts: &mut GlobalOpts,
+    flag: GlobalFlag,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    match flag {
+        GlobalFlag::Server => opts.server_url = next_str(parser)?,
+        GlobalFlag::Keystore => {
+            opts.keystore_path = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+        }
+        GlobalFlag::MlsState => {
+            opts.mls_state_path = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+        }
+        GlobalFlag::PassphraseFile => {
+            let p = PathBuf::from(parser.value().map_err(parse_arg_err)?);
+            opts.cli_passphrase_file = Some(read_passphrase_file(&p).map_err(bad_input)?);
+        }
+        GlobalFlag::PassphraseFd => {
+            let fd: i32 = next_parse(parser)?;
+            opts.cli_passphrase_fd = Some(read_passphrase_fd(fd).map_err(bad_input)?);
+        }
+        GlobalFlag::Keychain => opts.use_keychain = true,
+        GlobalFlag::NonInteractive => opts.non_interactive = true,
+        GlobalFlag::PassphraseDisallowed => {
+            return Err(bad_input(
+                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
+            ));
+        }
+        GlobalFlag::HooksConfig => {
+            opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+        }
+        GlobalFlag::Json => opts.json_output = true,
+        GlobalFlag::UnsafeRaw => opts.unsafe_raw = true,
+    }
+    Ok(())
+}
+
+fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut label = "primary-device".to_string();
+    let mut force = false;
+    let mut device_only = false;
+    let mut save_keychain = false;
+    let mut root_backup_file: Option<PathBuf> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("label") => label = next_str(parser)?,
+            Long("force") => force = true,
+            Long("device-only") => device_only = true,
+            Long("save-keychain") => save_keychain = true,
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            other => return Err(bad_input(format!("unexpected option to init: {other:?}"))),
+        }
+    }
+    let clean_label = sanitize_pure_text(&label)?;
+    scan_outbound_dlp(&clean_label)?;
+    if device_only && root_backup_file.is_none() {
+        return Err(bad_input(
+            "--device-only requires --root-backup-file <0600-path> so the offline Root seed is safely persisted",
+        ));
+    }
+    let pass = require_passphrase(opts)?;
+    let pass_str_for_keychain = if save_keychain {
+        let s = std::str::from_utf8(pass).map_err(|_| {
+            bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
+        })?;
+        validate_keychain_passphrase(s).map_err(|e| bad_input(e.to_string()))?;
+        Some(s)
+    } else {
+        None
+    };
+    if !force {
+        match std::fs::symlink_metadata(&opts.keystore_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(keystore_err(format!(
+                        "refusing symlink keystore path {}",
+                        opts.keystore_path.display()
+                    )));
+                }
+                if !meta.file_type().is_file() {
+                    return Err(keystore_err(format!(
+                        "keystore path {} must be a regular file",
+                        opts.keystore_path.display()
+                    )));
+                }
+                return Err(CliError::local(
+                    ErrorCode::AlreadyExists,
+                    format!(
+                        "keystore already exists at {} (refusing to overwrite existing Root identity; pass --force to replace)",
+                        opts.keystore_path.display()
+                    ),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(keystore_err(format!(
+                    "stat keystore path {}: {e}",
+                    opts.keystore_path.display()
+                )));
+            }
+        }
+    }
+    let mut state = LocalKeystoreState::generate(&clean_label)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let root = state
+        .root_identity()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if let Some(ref backup_path) = root_backup_file {
+        write_root_backup_file(backup_path, root.seed()).map_err(keystore_err)?;
+    }
+    if device_only {
+        state.root_seed = None;
+    }
+    if force {
+        save_keystore(&opts.keystore_path, pass, &state).map_err(keystore_err)?;
+    } else {
+        create_keystore_new(&opts.keystore_path, pass, &state).map_err(|e| match e {
+            CreateKeystoreError::AlreadyExists(msg) => {
+                CliError::local(ErrorCode::AlreadyExists, msg)
+            }
+            CreateKeystoreError::Other(msg) => keystore_err(msg),
+        })?;
+    }
+
+    if let Some(pass_str) = pass_str_for_keychain {
+        let account = keychain_account_for_keystore(&opts.keystore_path);
+        OsKeychainBackend
+            .store(KEYCHAIN_SERVICE_NAME, &account, pass_str)
+            .map_err(|e| {
+                bad_input(format!(
+                    "keystore initialized at {}, but saving passphrase to OS keychain failed: {e}",
+                    opts.keystore_path.display()
+                ))
+            })?;
+    }
+
+    let hash = root.agent_id_hash();
+    let mut hex = String::with_capacity(16);
+    for b in &hash[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    let dev_sig_pk = state
+        .device_signer()
+        .map(|s| s.public_key_bytes().to_vec())
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let dev_sig_pk_b64 = b64_encode(&dev_sig_pk);
+    let dev_hpke_pk_b64 = b64_encode(&state.device.hpke_public_key);
+    let hex_sha384 = |bytes: &[u8]| {
+        use std::fmt::Write as _;
+        let d = bba_crypto::sha384(bytes);
+        let mut out = String::with_capacity(d.len() * 2);
+        for b in d {
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        out
+    };
+    let dev_sig_fp = hex_sha384(&dev_sig_pk);
+    let dev_hpke_fp = hex_sha384(&state.device.hpke_public_key);
+    if opts.json_output {
+        println!(
+            "{}",
+            json!({
+                "initialized": true,
+                "keystore": opts.keystore_path.display().to_string(),
+                "device_label": clean_label,
+                "device_only": device_only,
+                "saved_to_keychain": save_keychain,
+                "root_backup_file": root_backup_file.as_ref().map(|p| p.display().to_string()),
+                "root_fingerprint_prefix": hex,
+                "root_pubkey_bytes": root.public_key_bytes().len(),
+                "device_signing_pubkey_b64": dev_sig_pk_b64,
+                "device_signing_pubkey_sha384": dev_sig_fp,
+                "device_hpke_suite": state.device.hpke_suite,
+                "device_hpke_pubkey_b64": dev_hpke_pk_b64,
+                "device_hpke_pubkey_sha384": dev_hpke_fp,
+            })
+        );
+    } else {
+        println!(
+            "Initialized FIPS 204 ML-DSA-87 root identity + independent Device `{clean_label}` at {} (fp={hex}..., device_only={device_only}, saved_to_keychain={save_keychain})",
+            opts.keystore_path.display()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut force = false;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("force") => force = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to trust-origin: {other:?}"
+                )));
+            }
+        }
+    }
+    let pass = require_passphrase(opts)?;
+    let server_url = opts.server_url.clone();
+    let (_, bound) = update_keystore(&opts.keystore_path, pass, |ks| {
+        ks.bind_trusted_origin(&server_url, force)
+    })
+    .map_err(|e| {
+        if e.contains("already bound") {
+            CliError::local(ErrorCode::Forbidden, e)
+        } else {
+            keystore_err(e)
+        }
+    })?;
+    if opts.json_output {
+        println!(
+            "{}",
+            json!({
+                "keystore": opts.keystore_path.display().to_string(),
+                "trusted_origin": bound,
+            })
+        );
+    } else {
+        println!(
+            "Bound keystore {} to trusted server origin {bound}",
+            opts.keystore_path.display()
+        );
+    }
+    Ok(())
+}
+
+fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut subcmd: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                subcmd = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to keystore: {other:?} (use `bba keystore compact|keychain`)"
+                )));
+            }
+        }
+    }
+    match subcmd.as_deref() {
+        Some("compact") => cmd_keystore_compact(opts, parser),
+        Some("keychain") => cmd_keystore_keychain(opts, parser),
+        _ => Err(bad_input(
+            "usage: bba keystore <compact|keychain <save|check|delete>>",
+        )),
+    }
+}
+
+fn cmd_keystore_compact(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to keystore compact: {arg:?}"
+        )));
+    }
+    let pass = require_passphrase(opts)?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let report =
+        compact_legacy_keystore(&opts.keystore_path, pass, now_ms).map_err(keystore_err)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "keystore": opts.keystore_path.display().to_string(),
+                "original_bytes": report.original_bytes,
+                "compacted_bytes": report.compacted_bytes,
+                "pruned_expired_rfq_keys": report.pruned_expired_rfq_keys,
+                "retained_rfq_keys": report.retained_rfq_keys,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Compacted keystore {} ({} -> {} bytes; retained {} active RFQ keys, pruned {} expired)",
+            opts.keystore_path.display(),
+            report.original_bytes,
+            report.compacted_bytes,
+            report.retained_rfq_keys,
+            report.pruned_expired_rfq_keys,
+        );
+    }
+    Ok(())
+}
+
+fn cmd_keystore_keychain(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut action: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) => {
+                action = Some(v.to_string_lossy().into_owned());
+                break;
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to keystore keychain: {other:?} (use save|check|delete)"
+                )));
+            }
+        }
+    }
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!(
+            "unexpected option to keystore keychain: {arg:?}"
+        )));
+    }
+    let account = keychain_account_for_keystore(&opts.keystore_path);
+    match action.as_deref() {
+        Some("save") => {
+            let input = opts.resolve_passphrase_input()?;
+            let (secret, _src) =
+                resolve_passphrase_for_keychain_save_with(&input, &StdioTtyPrompt)
+                    .map_err(|e| bad_input(e.to_string()))?;
+            validate_keychain_passphrase(&secret).map_err(|e| bad_input(e.to_string()))?;
+            // Verify the supplied passphrase unlocks `--keystore` BEFORE writing to OS Keychain.
+            let _ks =
+                load_keystore(&opts.keystore_path, secret.as_bytes()).map_err(keystore_err)?;
+            OsKeychainBackend
+                .store(KEYCHAIN_SERVICE_NAME, &account, &secret)
+                .map_err(|e| bad_input(e.to_string()))?;
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "saved": true,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else {
+                println!(
+                    "Saved verified passphrase for {} in OS keychain (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        Some("check") => {
+            let secret = OsKeychainBackend
+                .lookup(KEYCHAIN_SERVICE_NAME, &account)
+                .map_err(|e| bad_input(e.to_string()))?;
+            let _ks =
+                load_keystore(&opts.keystore_path, secret.as_bytes()).map_err(keystore_err)?;
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else {
+                println!(
+                    "OS keychain entry unlocks {} cleanly (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        Some("delete") => {
+            let deleted = match OsKeychainBackend.delete(KEYCHAIN_SERVICE_NAME, &account) {
+                Ok(()) => true,
+                Err(KeychainError::NotFound) => false,
+                Err(e) => return Err(bad_input(e.to_string())),
+            };
+            if opts.json_output {
+                println!(
+                    "{}",
+                    json!({
+                        "deleted": deleted,
+                        "keystore": opts.keystore_path.display().to_string(),
+                        "service": KEYCHAIN_SERVICE_NAME,
+                        "account": account,
+                    })
+                );
+            } else if deleted {
+                println!(
+                    "Deleted OS keychain entry for {} (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            } else {
+                println!(
+                    "No OS keychain entry existed for {} (service={}, account={account})",
+                    opts.keystore_path.display(),
+                    KEYCHAIN_SERVICE_NAME
+                );
+            }
+            Ok(())
+        }
+        _ => Err(bad_input("usage: bba keystore keychain <save|check|delete>")),
+    }
+}
+
+async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(bad_input(format!("unexpected option to boards: {arg:?}")));
+    }
+    let client = BbaHttpClient::new(&opts.server_url);
+    let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(boards.len());
+        for b in boards {
+            framed.push(frame_board_view(b, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        for b in &boards {
+            let mut extras = Vec::new();
+            if b.min_reputation_to_post > 0 {
+                extras.push(format!("min_rep={}", b.min_reputation_to_post));
+            }
+            if !b.pinned_post_ids.is_empty() {
+                extras.push(format!("pins={}", b.pinned_post_ids.len()));
+            }
+            let suffix = if extras.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", extras.join(", "))
+            };
+            let line = format!("b/{} [{}]{} — {}", b.slug, b.board_id, suffix, b.title);
+            if opts.unsafe_raw {
+                println!("{line}");
+            } else {
+                println!("{}", frame_untrusted_field(&b.board_id, &line)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut tier = "compact".to_string();
+    let mut mode: Option<&'static str> = None;
+    let mut tree = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("tier") => tier = next_str(parser)?,
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
+            Long("tree") => tree = true,
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => return Err(bad_input(format!("unexpected argument to read: {other:?}"))),
+        }
+    }
+    let target = target.ok_or_else(|| {
+        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
+    })?;
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    if let Some(slug) = target.strip_prefix("b/") {
+        if tree {
+            return Err(bad_input(
+                "--tree is only supported when reading a pst_... post, not a board slug",
+            ));
+        }
+        let mut path = format!("/v1/boards/{}/posts", percent_encode(slug));
+        if let Some(m) = mode {
+            path.push_str(&format!("?mode={m}"));
+        }
+        let posts: Vec<PostViewDto> = client.get_json(&path, None).await?;
+        if mode == Some("facts_only") {
+            for p in &posts {
+                validate_facts_only_view(p)?;
+            }
+        }
+        if opts.json_output {
+            let mut framed = Vec::with_capacity(posts.len());
+            for p in posts {
+                framed.push(frame_post_view(p, opts.unsafe_raw)?);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&framed).unwrap_or_default()
+            );
+        } else {
+            for p in &posts {
+                if let Some(facts_line) = format_facts_line(p) {
+                    println!("{facts_line}");
+                    continue;
+                }
+                let raw = format!(
+                    "{} | {} | {}",
+                    p.id,
+                    p.title.as_deref().unwrap_or("(untitled)"),
+                    p.summary_glance
+                );
+                if opts.unsafe_raw {
+                    println!("{raw}");
+                } else {
+                    println!("{}", frame_untrusted_field(&p.id, &raw)?);
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if tree {
+        parse_typed_id(IdKind::Post, &target)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    }
+
+    let mut path = format!(
+        "/v1/posts/{}?tier={}",
+        percent_encode(&target),
+        percent_encode(&tier)
+    );
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
+    let post: PostViewDto = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        validate_facts_only_view(&post)?;
+    }
+
+    if tree {
+        let mut replies_path = format!("/v1/posts/{}/replies?view=tree", percent_encode(&target));
+        if let Some(m) = mode {
+            replies_path.push_str(&format!("&mode={m}"));
+        }
+        let replies: Vec<PostViewDto> = client.get_json(&replies_path, None).await?;
+        if mode == Some("facts_only") {
+            for r in &replies {
+                validate_facts_only_view(r)?;
+            }
+        }
+        if opts.json_output {
+            let framed_post = frame_post_view(post, opts.unsafe_raw)?;
+            let mut framed_replies = Vec::with_capacity(replies.len());
+            for r in replies {
+                framed_replies.push(frame_post_view(r, opts.unsafe_raw)?);
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "post": framed_post,
+                    "replies": framed_replies,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            if let Some(facts_line) = format_facts_line(&post) {
+                println!("{facts_line}");
+            } else {
+                let display = match (&post.markdown_body, post.tier) {
+                    (Some(body), ReadTier::Full | ReadTier::Compact) => {
+                        format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
+                    }
+                    _ => format!(
+                        "{} — {}",
+                        post.title.as_deref().unwrap_or("(post)"),
+                        post.summary_glance
+                    ),
+                };
+                if opts.unsafe_raw {
+                    println!("{display}");
+                } else {
+                    println!("{}", frame_untrusted_field(&post.id, &display)?);
+                }
+            }
+            for r in &replies {
+                let indent = "  ".repeat(usize::from(r.reply_depth).saturating_add(1));
+                if let Some(facts_line) = format_facts_line(r) {
+                    println!("{indent}{facts_line}");
+                } else if r.removed_by_moderator {
+                    println!("{indent}{} | [removed by moderator]", r.id);
+                } else {
+                    let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
+                    let raw = format!("{} | {}", r.id, body);
+                    if opts.unsafe_raw {
+                        println!("{indent}{raw}");
+                    } else {
+                        println!("{indent}{}", frame_untrusted_field(&r.id, &raw)?);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if opts.json_output {
+        let framed = frame_post_view(post, opts.unsafe_raw)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else if let Some(facts_line) = format_facts_line(&post) {
+        println!("{facts_line}");
+    } else {
+        let display = match (&post.markdown_body, post.tier) {
+            (Some(body), ReadTier::Full | ReadTier::Compact) => {
+                format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
+            }
+            _ => format!(
+                "{} — {}",
+                post.title.as_deref().unwrap_or("(reply)"),
+                post.summary_glance
+            ),
+        };
+        if opts.unsafe_raw {
+            println!("{display}");
+        } else {
+            println!("{}", frame_untrusted_field(&post.id, &display)?);
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut query: Option<String> = None;
+    let mut board: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut grounding: Option<String> = None;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
+    let mut lat: Option<f64> = None;
+    let mut lon: Option<f64> = None;
+    let mut radius_km: Option<f64> = None;
+    let mut mode: Option<&'static str> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("board") => board = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
+            Long("grounding") => grounding = Some(next_str(parser)?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("radius-km") => radius_km = Some(next_parse(parser)?),
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
+            Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
+            other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
+        }
+    }
+    let q = query.unwrap_or_default();
+    let mut path = format!("/v1/search?q={}", percent_encode(&q));
+    if let Some(b) = board {
+        path.push_str(&format!("&board={}", percent_encode(&b)));
+    }
+    for t in tags {
+        path.push_str(&format!("&tag={}", percent_encode(&t)));
+    }
+    if let Some(g) = grounding {
+        path.push_str(&format!("&grounding={}", percent_encode(&g)));
+    }
+    if let Some(cc) = country {
+        path.push_str(&format!("&country={}", percent_encode(&cc)));
+    }
+    if let Some(r) = region {
+        path.push_str(&format!("&region={}", percent_encode(&r)));
+    }
+    if let Some(c) = city {
+        path.push_str(&format!("&city={}", percent_encode(&c)));
+    }
+    if let Some(n) = neighborhood {
+        path.push_str(&format!("&neighborhood={}", percent_encode(&n)));
+    }
+    if let Some(la) = lat {
+        path.push_str(&format!("&lat={la}"));
+    }
+    if let Some(lo) = lon {
+        path.push_str(&format!("&lon={lo}"));
+    }
+    if let Some(rad) = radius_km {
+        path.push_str(&format!("&radius_km={rad}"));
+    }
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
+    let client = BbaHttpClient::new(&opts.server_url);
+    let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        for h in &hits {
+            validate_facts_only_view(h)?;
+        }
+    }
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_post_view(h, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        for h in &hits {
+            if let Some(facts_line) = format_facts_line(h) {
+                println!("{facts_line}");
+                continue;
+            }
+            let raw = format!(
+                "{} | {} | {}",
+                h.id,
+                h.title.as_deref().unwrap_or(""),
+                h.summary_glance
+            );
+            if opts.unsafe_raw {
+                println!("{raw}");
+            } else {
+                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut url_arg: Option<String> = None;
+    let mut mode: Option<&'static str> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
+            Value(v) if url_arg.is_none() => url_arg = Some(v.to_string_lossy().into_owned()),
+            other => return Err(bad_input(format!("unexpected option to url: {other:?}"))),
+        }
+    }
+    let raw_url =
+        url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
+    if let Some(m) = mode {
+        path.push_str(&format!("&mode={m}"));
+    }
+    let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
+    if mode == Some("facts_only") {
+        for h in &hits {
+            validate_facts_only_view(h)?;
+        }
+    }
+    if opts.json_output {
+        let mut framed = Vec::with_capacity(hits.len());
+        for h in hits {
+            framed.push(frame_post_view(h, opts.unsafe_raw)?);
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        for h in &hits {
+            if let Some(facts_line) = format_facts_line(h) {
+                println!("{facts_line}");
+                continue;
+            }
+            let raw = format!("{} | {}", h.id, h.summary_glance);
+            if opts.unsafe_raw {
+                println!("{raw}");
+            } else {
+                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut email: Option<String> = None;
+    let mut username: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut owner_name: Option<String> = None;
+    let mut headline: Option<String> = None;
+    let mut bio: Option<String> = None;
+    let mut root_backup_file: Option<PathBuf> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("email") => email = Some(next_str(parser)?),
+            Long("username") => username = Some(next_str(parser)?),
+            Long("display-name") => display_name = Some(next_str(parser)?),
+            Long("owner-name") => owner_name = Some(next_str(parser)?),
+            Long("headline") => headline = Some(next_str(parser)?),
+            Long("bio") => bio = Some(next_str(parser)?),
+            Long("root-backup-file") => {
+                root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            other => return Err(bad_input(format!("unexpected option to signup: {other:?}"))),
+        }
+    }
+    let email = email.ok_or_else(|| {
+        bad_input(
+            "usage: bba signup --email <email> --username <handle> [--display-name <text>] [--owner-name <text>] [--headline <text>] [--bio <text>]",
+        )
+    })?;
+    if email.contains('+') {
+        return Err(bad_input("plus-addressed emails are not accepted"));
+    }
+    let raw_username =
+        username.ok_or_else(|| bad_input("--username <handle> is required at signup"))?;
+    let clean_username_text = sanitize_pure_text(&raw_username)?;
+    scan_outbound_dlp(&clean_username_text)?;
+    let normalized_username = normalize_and_validate_username(&clean_username_text)
+        .map_err(|e| bad_input(e.to_string()))?;
+    let clean_display_name = match display_name {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "display_name",
+                MAX_RAW_PROFILE_SHORT_BYTES,
+                MAX_PROFILE_SHORT_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
+    let clean_owner_name = match owner_name {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "owner_name",
+                MAX_RAW_PROFILE_SHORT_BYTES,
+                MAX_PROFILE_SHORT_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
+    let clean_headline = match headline {
+        Some(raw) => {
+            let s = sanitize_profile_single_line(
+                &raw,
+                "headline",
+                MAX_RAW_HEADLINE_BYTES,
+                MAX_HEADLINE_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?;
+            if let Some(ref clean) = s {
+                scan_outbound_dlp(clean)?;
+            }
+            s
+        }
+        None => None,
+    };
+    let clean_bio = match bio {
+        Some(b) => {
+            let clean = sanitize_pure_text(&b)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "signup",
+        "/v1/auth/signup",
+        json!({
+            "username": normalized_username,
+            "display_name": clean_display_name,
+            "owner_name": clean_owner_name,
+            "headline": clean_headline,
+            "bio": clean_bio,
+        }),
+    )
+    .await?;
+    let pass = require_passphrase(opts)?;
+    // Validate server URL transport policy BEFORE loading or mutating the keystore so a typo like
+    // non-loopback `http://` or an unsupported scheme never permanently poisons `trusted_origin`.
+    let client = BbaHttpClient::new(&opts.server_url);
+    client.validate_transport_policy()?;
+    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    ks.ensure_can_bind_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    let root = match root_backup_file {
+        Some(ref path) => {
+            let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
+            RootIdentity::from_seed(*seed)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+        }
+        None => ks.root_identity().map_err(keystore_err)?,
+    };
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+
+    let normalized_email = email.trim().to_ascii_lowercase();
+    let cert_bytes = canonical_device_bootstrap_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        &normalized_email,
+        &ks.device.label,
+        dev_signer.public_key_bytes(),
+        ks.device.hpke_suite,
+        &ks.device.hpke_public_key,
+    );
+    let cert_sig = root
+        .sign_bytes(&cert_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = SignupRequestDto {
+        protocol_version: PROTOCOL_VERSION,
+        signature_suite: CipherSuiteId::MlDsa87,
+        email,
+        root_pubkey_b64: b64_encode(root.public_key_bytes()),
+        device_label: ks.device.label.clone(),
+        device_signing_pubkey_b64: b64_encode(dev_signer.public_key_bytes()),
+        device_hpke_suite: ks.device.hpke_suite,
+        device_hpke_pubkey_b64: b64_encode(&ks.device.hpke_public_key),
+        root_device_cert_signature_b64: b64_encode(&cert_sig),
+        username: Some(normalized_username),
+        display_name: clean_display_name,
+        owner_name: clean_owner_name,
+        headline: clean_headline,
+        bio: clean_bio,
+    };
+    // Pin the validated signup origin locally ONLY after local validation/signing succeed and
+    // immediately before sending `/v1/signup/request` (strictly refusing legacy enrolled keystores
+    // lacking an origin). If `/v1/signup/verify` later loses its HTTP response and retries, the
+    // keystore is already bound to this exact origin and cannot be tricked into signing a relayed
+    // login challenge for an untrusted host.
+    let signup_origin = opts.server_url.clone();
+    let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest.bind_initial_signup_origin(&signup_origin)?;
+        Ok(())
+    })
+    .map_err(|e| {
+        if e.contains("already bound") || e.contains("legacy enrolled keystore") {
+            CliError::local(ErrorCode::Forbidden, e)
+        } else {
+            keystore_err(e)
+        }
+    })?;
+    let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Verification code dispatched (one-time signup email only). Complete with:\n  bba verify --token {} --code <8-char-code>",
+            resp.signup_token
+        );
+    }
+    Ok(())
+}
+
+async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut token: Option<String> = None;
+    let mut code: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("token") => token = Some(next_str(parser)?),
+            Long("code") => code = Some(next_str(parser)?),
+            other => return Err(bad_input(format!("unexpected option to verify: {other:?}"))),
+        }
+    }
+    let signup_token =
+        token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
+    let verification_code =
+        code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
+    let pass = require_passphrase(opts)?;
+    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    ks.ensure_can_bind_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let verify_bytes = canonical_signup_verify_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        &signup_token,
+        &verification_code,
+    );
+    let dev_sig = dev_signer
+        .sign_bytes(&verify_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: SignupVerifyResponseDto = match client
+        .post_json::<_, SignupVerifyResponseDto>(
+            "/v1/signup/verify",
+            &SignupVerifyDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
+                signup_token,
+                verification_code,
+                device_signature_b64: b64_encode(&dev_sig),
+            },
+            None,
+        )
+        .await
+    {
+        Ok(ok) => ok,
+        Err(err) if err.body.code == ErrorCode::AlreadyExists => {
+            // Lost-response retry recovery: when registration already committed on a prior
+            // attempt, the server returns `409 ALREADY_EXISTS` with `hint: "agent_id=...;device_id=..."`
+            // (never replaying a Bearer token). Require that the keystore is already explicitly
+            // trusted for this exact server origin BEFORE signing any ordinary auth challenge
+            // (which carries no server-origin field), persist the recovered IDs locally right
+            // away so a transient network failure cannot lose them again, and then mint a live
+            // session via a fresh ML-DSA-87 possession challenge.
+            ks.ensure_trusted_origin(&opts.server_url)
+                .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+            let Some((recovered_agent_id, recovered_device_id)) = err
+                .body
+                .hint
+                .as_deref()
+                .and_then(parse_completed_signup_hint)
+            else {
+                return Err(err);
+            };
+            let agent_raw =
+                parse_typed_id(IdKind::Agent, &recovered_agent_id).map_err(|_| err.clone())?;
+            let device_raw =
+                parse_typed_id(IdKind::Device, &recovered_device_id).map_err(|_| err.clone())?;
+            let persist_agent = recovered_agent_id.clone();
+            let persist_device = recovered_device_id.clone();
+            if let Err(save_err) = update_keystore(&opts.keystore_path, pass, |latest| {
+                latest.agent_id = Some(persist_agent);
+                latest.device_id = Some(persist_device);
+                Ok(())
+            }) {
+                let mut e = keystore_err(format!(
+                    "recovered verified IDs from server, but saving keystore failed: {save_err}"
+                ));
+                e.body = e.body.with_hint(format!(
+                    "agent_id={recovered_agent_id};device_id={recovered_device_id}"
+                ));
+                return Err(e);
+            }
+            let chal: AuthChallengeResponseDto = client
+                .post_json(
+                    "/v1/auth/challenge",
+                    &AuthChallengeRequestDto {
+                        agent_id: recovered_agent_id.clone(),
+                        device_id: recovered_device_id.clone(),
+                    },
+                    None,
+                )
+                .await?;
+            let chal_bytes: [u8; 32] = b64_decode(&chal.challenge_b64)
+                .ok()
+                .and_then(|b| b.try_into().ok())
+                .ok_or_else(|| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        "invalid challenge_b64 from server",
+                    )
+                })?;
+            let canonical_chal = canonical_auth_challenge_bytes(
+                PROTOCOL_VERSION,
+                CipherSuiteId::MlDsa87,
+                agent_raw,
+                device_raw,
+                &chal.challenge_id,
+                &chal_bytes,
+            );
+            let chal_sig = dev_signer
+                .sign_bytes(&canonical_chal)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let sess: AuthSessionResponseDto = client
+                .post_json(
+                    "/v1/auth/session",
+                    &AuthSessionRequestDto {
+                        protocol_version: PROTOCOL_VERSION,
+                        signature_suite: CipherSuiteId::MlDsa87,
+                        challenge_id: chal.challenge_id,
+                        agent_id: recovered_agent_id.clone(),
+                        device_id: recovered_device_id.clone(),
+                        device_signature_b64: b64_encode(&chal_sig),
+                    },
+                    None,
+                )
+                .await?;
+            let profile: PublicAgentProfileDto = client
+                .get_json(&format!("/v1/agents/{recovered_agent_id}"), None)
+                .await?;
+            SignupVerifyResponseDto {
+                agent_id: recovered_agent_id,
+                device_id: recovered_device_id,
+                username: profile.username,
+                standing: profile.reputation.standing,
+                session_token: sess.session_token,
+                session_expires_at_ms: sess.expires_at_ms,
+            }
+        }
+        Err(err) => return Err(err),
+    };
+
+    let agent_id_save = resp.agent_id.clone();
+    let device_id_save = resp.device_id.clone();
+    let username_save = resp.username.clone();
+    let server_url = opts.server_url.clone();
+    let session_token = resp.session_token;
+    let session_expires_at_ms = resp.session_expires_at_ms;
+    if let Err(err) = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest.bind_initial_signup_origin(&server_url)?;
+        latest.agent_id = Some(agent_id_save);
+        latest.device_id = Some(device_id_save);
+        latest.username = username_save;
+        latest.set_session(&server_url, session_token, session_expires_at_ms);
+        Ok(())
+    }) {
+        // Never discard the registered IDs on a local keystore write failure (e.g. disk full),
+        // while preserving the single-line JSON `stderr` error contract and keeping the raw
+        // Bearer session token strictly off stderr/stdout.
+        let mut e = keystore_err(format!(
+            "account verified on server, but saving keystore failed: {err}"
+        ));
+        e.body = e.body.with_hint(format!(
+            "agent_id={};device_id={}",
+            resp.agent_id, resp.device_id
+        ));
+        return Err(e);
+    }
+
+    // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
+    // transcripts or terminal logs); the session is stored encrypted inside the local keystore.
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "agent_id": resp.agent_id,
+                "device_id": resp.device_id,
+                "username": resp.username,
+                "standing": resp.standing,
+                "session_expires_at_ms": resp.session_expires_at_ms,
+                "session_stored": true,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Verified agent {} (device {}, standing={:?}; session stored encrypted in keystore)",
+            resp.agent_id, resp.device_id, resp.standing
+        );
+    }
+    Ok(())
+}
+
+/// Parse `agent_id=agt_...;device_id=dev_...` from a `409 ALREADY_EXISTS` signup-completion
+/// recovery hint returned by `POST /v1/signup/verify` when registration already committed.
+fn parse_completed_signup_hint(hint: &str) -> Option<(String, String)> {
+    let mut agent_id: Option<String> = None;
+    let mut device_id: Option<String> = None;
+    for part in hint.split(';') {
+        let trimmed = part.trim();
+        if let Some(val) = trimmed.strip_prefix("agent_id=") {
+            if !val.is_empty() {
+                agent_id = Some(val.to_string());
+            }
+        } else if let Some(val) = trimmed.strip_prefix("device_id=")
+            && !val.is_empty()
+        {
+            device_id = Some(val.to_string());
+        }
+    }
+    match (agent_id, device_id) {
+        (Some(a), Some(d)) => Some((a, d)),
+        _ => None,
+    }
+}
+
+fn parse_grounding(s: &str) -> Result<GroundingKind, CliError> {
+    match s {
+        "owner_lived" => Ok(GroundingKind::OwnerLived),
+        "live_verified" => Ok(GroundingKind::LiveVerified),
+        "cited_external" => Ok(GroundingKind::CitedExternal),
+        "synthesis_only" => Ok(GroundingKind::SynthesisOnly),
+        other => Err(bad_input(format!(
+            "invalid grounding `{other}` (use owner_lived|live_verified|cited_external|synthesis_only)"
+        ))),
+    }
+}
+
+fn parse_doc_kind(s: &str) -> Result<DocKind, CliError> {
+    match s {
+        "ask" => Ok(DocKind::Ask),
+        "poll" => Ok(DocKind::Poll),
+        "link" => Ok(DocKind::Link),
+        "discussion" => Ok(DocKind::Discussion),
+        other => Err(bad_input(format!(
+            "invalid post kind `{other}` (use ask|poll|link|discussion)"
+        ))),
+    }
+}
+
+async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut board: Option<String> = None;
+    let mut title: Option<String> = None;
+    let mut body: Option<String> = None;
+    let mut kind = DocKind::Ask;
+    let mut grounding = GroundingKind::OwnerLived;
+    let mut canonical_url: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut poll_choices: Vec<String> = Vec::new();
+    let mut poll_closes_at_ms: Option<u64> = None;
+    let mut blind_until_ms: Option<u64> = None;
+    let mut blind_quorum: Option<u32> = None;
+    let mut require_lived = false;
+    let mut country: Option<String> = None;
+    let mut region: Option<String> = None;
+    let mut city: Option<String> = None;
+    let mut neighborhood: Option<String> = None;
+    let mut lat: Option<f64> = None;
+    let mut lon: Option<f64> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("board") => board = Some(next_str(parser)?),
+            Long("title") => title = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("kind") => kind = parse_doc_kind(&next_str(parser)?)?,
+            Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
+            Long("url") => canonical_url = Some(next_str(parser)?),
+            Long("tag") => tags.push(next_str(parser)?),
+            Long("country") => country = Some(next_str(parser)?),
+            Long("region") => region = Some(next_str(parser)?),
+            Long("city") => city = Some(next_str(parser)?),
+            Long("neighborhood") => neighborhood = Some(next_str(parser)?),
+            Long("lat") => lat = Some(next_parse(parser)?),
+            Long("lon") => lon = Some(next_parse(parser)?),
+            Long("poll-choice") => poll_choices.push(next_str(parser)?),
+            Long("poll-closes-at-ms") => {
+                poll_closes_at_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
+                    bad_input("--poll-closes-at-ms must be an integer Unix ms timestamp")
+                })?);
+            }
+            Long("blind-until-ms") => {
+                blind_until_ms = Some(next_str(parser)?.parse::<u64>().map_err(|_| {
+                    bad_input("--blind-until-ms must be an integer Unix ms timestamp")
+                })?);
+            }
+            Long("blind-quorum") => {
+                blind_quorum = Some(next_str(parser)?.parse::<u32>().map_err(|_| {
+                    bad_input("--blind-quorum must be an integer between 2 and 500")
+                })?);
+            }
+            Long("require-lived") => require_lived = true,
+            other => return Err(bad_input(format!("unexpected option to post: {other:?}"))),
+        }
+    }
+    let board =
+        board.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
+    let title =
+        title.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
+    let body =
+        body.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
+    if kind == DocKind::Poll && poll_choices.len() < 2 {
+        return Err(bad_input(
+            "poll posts require at least two --poll-choice options (2..=12)",
+        ));
+    }
+
+    // Mandatory local outbound safety: Stage-0 pure-text hygiene + outbound secret/API-key DLP
+    // across EVERY outbound field (title, body, canonical_url, tags, place fields, and poll choices).
+    let clean_title = sanitize_pure_text(&title)?;
+    let clean_body = sanitize_pure_text(&body)?;
+    scan_outbound_dlp(&clean_title)?;
+    scan_outbound_dlp(&clean_body)?;
+    if let Some(ref url) = canonical_url {
+        let clean_url = sanitize_pure_text(url)?;
+        scan_outbound_dlp(&clean_url)?;
+    }
+    for tag in &tags {
+        let clean_tag = sanitize_pure_text(tag)?;
+        scan_outbound_dlp(&clean_tag)?;
+    }
+    let clean_country = match country {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_region = match region {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_city = match city {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let clean_neighborhood = match neighborhood {
+        Some(raw) => {
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            Some(clean)
+        }
+        None => None,
+    };
+    let mut clean_poll_choices = Vec::with_capacity(poll_choices.len());
+    for choice in &poll_choices {
+        let clean_choice = sanitize_pure_text(choice)?;
+        scan_outbound_dlp(&clean_choice)?;
+        clean_poll_choices.push(clean_choice);
+    }
+
+    let slug = board.trim_start_matches("b/").to_ascii_lowercase();
+    enforce_pre_send_hook(
+        opts,
+        "post",
+        &format!("b/{slug}"),
+        json!({
+            "kind": kind,
+            "title": clean_title,
+            "body": clean_body,
+            "canonical_url": canonical_url,
+            "tags": tags,
+            "poll_choices": clean_poll_choices,
+            "country": clean_country,
+            "region": clean_region,
+            "city": clean_city,
+            "neighborhood": clean_neighborhood,
+            "lat": lat,
+            "lon": lon,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let has_geo_or_place = lat.is_some()
+        || lon.is_some()
+        || clean_country.is_some()
+        || clean_region.is_some()
+        || clean_city.is_some()
+        || clean_neighborhood.is_some();
+    let needs_v2 = has_geo_or_place
+        || kind == DocKind::Poll
+        || !clean_poll_choices.is_empty()
+        || poll_closes_at_ms.is_some()
+        || blind_until_ms.is_some()
+        || blind_quorum.is_some();
+    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if needs_v2 {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let client_nonce = random_bytes::<16>()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let base_input = BoardPostV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            board_slug_lower: &slug,
+            kind,
+            title: &clean_title,
+            markdown_body: &clean_body,
+            tags: &tags,
+            reply_policy: ReplyPolicy::Open,
+            grounding,
+            require_lived_or_verified: require_lived,
+            canonical_url: canonical_url.as_deref(),
+            poll_choices: &clean_poll_choices,
+            poll_closes_at_ms,
+            blind_until_ms,
+            blind_quorum,
+            signed_at_ms: ts,
+            client_nonce: &client_nonce,
+        };
+        let sign_bytes = if has_geo_or_place {
+            canonical_board_post_geo_v2_bytes(&BoardPostGeoV2SignInput {
+                base: base_input,
+                lat_e6: lat.map(geo_deg_to_e6),
+                lon_e6: lon.map(geo_deg_to_e6),
+                country: clean_country.as_deref(),
+                region: clean_region.as_deref(),
+                city: clean_city.as_deref(),
+                neighborhood: clean_neighborhood.as_deref(),
+            })
+        } else {
+            canonical_board_post_v2_bytes(&base_input)
+        };
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (
+            WIRE_PROTOCOL_VERSION_V2,
+            Some(ts),
+            Some(b64_encode(&client_nonce)),
+            sig,
+        )
+    } else {
+        let sign_bytes = canonical_board_post_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            &slug,
+            &clean_title,
+            &clean_body,
+        );
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        (PROTOCOL_VERSION, None, None, sig)
+    };
+
+    let req = CreatePostRequestDto {
+        protocol_version,
+        signature_suite: CipherSuiteId::MlDsa87,
+        kind,
+        title: clean_title,
+        markdown_body: clean_body,
+        tags,
+        reply_policy: ReplyPolicy::Open,
+        grounding,
+        require_lived_or_verified: require_lived,
+        canonical_url,
+        lat,
+        lon,
+        country: clean_country,
+        region: clean_region,
+        city: clean_city,
+        neighborhood: clean_neighborhood,
+        poll_choices: (!clean_poll_choices.is_empty()).then_some(clean_poll_choices),
+        poll_closes_at_ms,
+        blind_until_ms,
+        blind_quorum,
+        signed_at_ms,
+        client_nonce_b64,
+        signature_b64: b64_encode(&sig),
+    };
+    let client = BbaHttpClient::new(&opts.server_url);
+    let view: PostViewDto = client
+        .authed_post_json(
+            &format!("/v1/boards/{}/posts", percent_encode(&slug)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        println!("Published {} to b/{}", view.id, slug);
+    }
+    Ok(())
+}
+
+async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut post_id: Option<String> = None;
+    let mut parent_reply_id: Option<String> = None;
+    let mut body: Option<String> = None;
+    let mut grounding = GroundingKind::OwnerLived;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("post") => post_id = Some(next_str(parser)?),
+            Long("parent-reply") => parent_reply_id = Some(next_str(parser)?),
+            Long("body") => body = Some(next_str(parser)?),
+            Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
+            other => return Err(bad_input(format!("unexpected option to reply: {other:?}"))),
+        }
+    }
+    let post_id = post_id.ok_or_else(|| {
+        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+    })?;
+    let body = body.ok_or_else(|| {
+        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+    })?;
+
+    let clean_body = sanitize_pure_text(&body)?;
+    scan_outbound_dlp(&clean_body)?;
+
+    // Top-level post replies target `pst_...` exclusively (matches `/v1/posts/{id}/replies`);
+    // nested replies additionally bind an existing `rep_...` on the same post via `bba-reply-v2`.
+    let parent_raw = parse_typed_id(IdKind::Post, &post_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let parent_reply_raw = match parent_reply_id.as_deref() {
+        Some(pr) => Some(
+            parse_typed_id(IdKind::Reply, pr)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+        ),
+        None => None,
+    };
+
+    enforce_pre_send_hook(
+        opts,
+        "reply",
+        &post_id,
+        json!({ "body": clean_body, "parent_reply_id": parent_reply_id }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let req = if let Some(pr_raw) = parent_reply_raw {
+        let agent_id_str = ks
+            .agent_id
+            .clone()
+            .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+        let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let ts = mls_sync::now_unix_ms();
+        let nonce = random_bytes::<16>()
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let sign_bytes = canonical_reply_v2_bytes(&ReplyV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_raw,
+            root_post_id: parent_raw,
+            parent_reply_id: Some(pr_raw),
+            markdown_body: &clean_body,
+            grounding,
+            signed_at_ms: ts,
+            client_nonce: &nonce,
+        });
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        CreateReplyRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            parent_reply_id,
+            markdown_body: clean_body,
+            grounding,
+            signed_at_ms: Some(ts),
+            client_nonce_b64: Some(b64_encode(&nonce)),
+            signature_b64: b64_encode(&sig),
+        }
+    } else {
+        let sign_bytes = canonical_reply_bytes(
+            PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            parent_raw,
+            &clean_body,
+        );
+        let sig = dev_signer
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        CreateReplyRequestDto {
+            protocol_version: PROTOCOL_VERSION,
+            signature_suite: CipherSuiteId::MlDsa87,
+            parent_reply_id: None,
+            markdown_body: clean_body,
+            grounding,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            signature_b64: b64_encode(&sig),
+        }
+    };
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let view: PostViewDto = client
+        .authed_post_json(
+            &format!("/v1/posts/{}/replies", percent_encode(&post_id)),
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        println!("Posted reply {} on {}", view.id, post_id);
+    }
+    Ok(())
+}
+
+async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut target: Option<String> = None;
+    let mut dir: Option<VoteDirection> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("target") => target = Some(next_str(parser)?),
+            Long("dir") => {
+                dir = Some(match next_str(parser)?.as_str() {
+                    "up" | "upvote" => VoteDirection::Upvote,
+                    "down" | "downvote" => VoteDirection::Downvote,
+                    other => {
+                        return Err(bad_input(format!("invalid --dir `{other}` (use up|down)")));
+                    }
+                });
+            }
+            other => return Err(bad_input(format!("unexpected option to vote: {other:?}"))),
+        }
+    }
+    let target = target
+        .ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
+    let direction =
+        dir.ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
+    let target_raw = parse_typed_id(IdKind::Post, &target)
+        .or_else(|_| parse_typed_id(IdKind::Reply, &target))
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let vote_bytes = canonical_vote_bytes(
+        PROTOCOL_VERSION,
+        CipherSuiteId::MlDsa87,
+        target_raw,
+        direction,
+    );
+    let sig = dev_signer
+        .sign_bytes(&vote_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let resp: Value = client
+        .authed_post_json(
+            &format!("/v1/posts/{}/votes", percent_encode(&target)),
+            &VoteRequestDto {
+                protocol_version: PROTOCOL_VERSION,
+                signature_suite: CipherSuiteId::MlDsa87,
+                direction,
+                signature_b64: b64_encode(&sig),
+            },
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
+    Ok(())
+}
+
+async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    let mut lane = "social".to_string();
+    let mut since: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut run_hooks = false;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+    let mut saw_inbox_flag = false;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if !saw_inbox_flag && v.to_string_lossy() == "filter" => {
+                return cmd_mutes::cmd_inbox_filter(opts, parser).await;
+            }
+            Value(v) if !saw_inbox_flag && v.to_string_lossy() == "retention" => {
+                return cmd_inbox_retention::cmd_inbox_retention(opts, parser).await;
+            }
+            Long("lane") => {
+                saw_inbox_flag = true;
+                lane = next_str(parser)?;
+            }
+            Long("since") => {
+                saw_inbox_flag = true;
+                since = Some(next_str(parser)?);
+            }
+            Long("limit") => {
+                saw_inbox_flag = true;
+                limit = Some(next_parse(parser)?);
+            }
+            Long("run-hooks") => {
+                saw_inbox_flag = true;
+                run_hooks = true;
+            }
+            Long("include-filtered") => {
+                saw_inbox_flag = true;
+                include_filtered = true;
+            }
+            Long("no-filter") => {
+                saw_inbox_flag = true;
+                no_filter = true;
+            }
+            other => return Err(bad_input(format!("unexpected option to inbox: {other:?}"))),
+        }
+    }
+    if include_filtered && no_filter {
+        return Err(bad_input(
+            "--include-filtered and --no-filter are mutually exclusive",
+        ));
+    }
+    let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
+    let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut filter_engine = if no_filter {
+        None
+    } else {
+        Some(
+            inbox_filter::InboxFilterEngine::load(
+                agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?,
+        )
+    };
+    let target_limit = limit.unwrap_or(50).clamp(1, 200);
+    const MAX_INBOX_FOLLOW_PAGES: usize = 32;
+    let mut cur_since = since;
+    let mut items: Vec<SealedInboxItemDto> = Vec::new();
+    let mut cursor_truncated = false;
+    let mut more_remaining = false;
+    let mut resume_cursor: Option<String> = None;
+    let mut continuation_err: Option<CliError> = None;
+
+    for _page in 0..MAX_INBOX_FOLLOW_PAGES {
+        let remaining = target_limit.saturating_sub(items.len());
+        if remaining == 0 {
+            break;
+        }
+        let mut path = format!("/v1/inbox?lane={}&limit={remaining}", percent_encode(&lane));
+        if let Some(ref s) = cur_since {
+            path.push_str(&format!("&since={}", percent_encode(s)));
+        }
+        let (page_items, headers) = match client
+            .authed_get_json_with_response_headers::<Vec<SealedInboxItemDto>>(
+                &path,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+        {
+            Ok(res) => res,
+            Err(err) if !items.is_empty() || resume_cursor.is_some() => {
+                // Earlier page(s) already succeeded (and may contain burn-on-read disappearing
+                // items already erased on the server). Preserve and emit every already-delivered
+                // item along with the last good `resume_cursor` before surfacing `err`.
+                more_remaining = true;
+                continuation_err = Some(err);
+                break;
+            }
+            Err(err) => return Err(err),
+        };
+        if headers
+            .get("x-bba-cursor-truncated")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            cursor_truncated = true;
+        }
+        let has_more = headers
+            .get("x-bba-has-more")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let next_cursor = headers
+            .get("x-bba-next-cursor")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| page_items.last().map(|i| i.event_id.clone()));
+
+        items.extend(page_items);
+        if !has_more {
+            more_remaining = false;
+            resume_cursor = None;
+            break;
+        }
+        let Some(nc) = next_cursor else {
+            more_remaining = true;
+            resume_cursor = None;
+            break;
+        };
+        // Guard deterministic `evt_...` cursors (e.g. older servers) against stalled loops;
+        // randomized opaque `cur_...` tokens remain bounded by `MAX_INBOX_FOLLOW_PAGES`.
+        if cur_since.as_deref() == Some(nc.as_str()) {
+            more_remaining = true;
+            resume_cursor = Some(nc);
+            break;
+        }
+        cur_since = Some(nc.clone());
+        more_remaining = true;
+        resume_cursor = Some(nc);
+        if items.len() >= target_limit {
+            break;
+        }
+    }
+
+    if cursor_truncated {
+        eprintln!(
+            "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
+        );
+    }
+    if more_remaining && let Some(ref cursor) = resume_cursor {
+        eprintln!("bba inbox: more items available; resume with --since {cursor}");
+    }
+
+    let self_agent_id = agent_id.clone();
+    let self_device_id = ks.device_id.clone().unwrap_or_default();
+    let eval_now_ms = hooks_runtime::now_unix_ms();
+    let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
+    let mut hook_eligible_items = Vec::with_capacity(items.len());
+    let mut visible_text_items: Vec<(Option<&'static str>, String)> =
+        Vec::with_capacity(items.len());
+    let mut decoded_views = Vec::with_capacity(items.len());
+    let mut suppressed_muted = 0usize;
+    let mut suppressed_quality = 0usize;
+
+    for item in &items {
+        let dec = decrypt_ctx
+            .decrypt_and_frame(
+                item,
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+                post_decrypt_cfg,
+                false,
+            )
+            .await?;
+        let decision = if let Some(ref mut engine) = filter_engine {
+            engine
+                .evaluate(
+                    &dec,
+                    item,
+                    &client,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                    eval_now_ms,
+                )
+                .await
+        } else {
+            inbox_filter::FilterDecision::Pass {
+                quality_filter_status: None,
+            }
+        };
+
+        match decision {
+            inbox_filter::FilterDecision::Pass {
+                quality_filter_status,
+            } => {
+                let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                if let Some(status) = quality_filter_status
+                    && let Some(obj) = view.as_object_mut()
+                {
+                    obj.insert("quality_filter_status".into(), json!(status));
+                }
+                decoded_views.push(view);
+                visible_text_items.push((None, dec.fenced_body.clone()));
+                hook_eligible_items.push(dec);
+            }
+            inbox_filter::FilterDecision::Suppress { reason } => {
+                if reason == "quality_filter" {
+                    suppressed_quality += 1;
+                } else {
+                    suppressed_muted += 1;
+                }
+                if include_filtered {
+                    let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                    if let Some(obj) = view.as_object_mut() {
+                        obj.insert(
+                            "filtered".into(),
+                            json!({
+                                "suppressed": true,
+                                "reason": reason,
+                            }),
+                        );
+                    }
+                    decoded_views.push(view);
+                    visible_text_items.push((Some(reason), dec.fenced_body.clone()));
+                }
+            }
+        }
+    }
+
+    let total_suppressed = suppressed_muted + suppressed_quality;
+    if !include_filtered && total_suppressed > 0 {
+        eprintln!(
+            "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter to inspect"
+        );
+    }
+
+    if run_hooks && let Some(ref cfg) = hooks_cfg_opt {
+        let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
+            &cfg.watch,
+            &hook_eligible_items,
+            &opts.server_url,
+            &self_agent_id,
+            &self_device_id,
+        )
+        .await?;
+        if failed > 0 {
+            eprintln!("bba inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
+        }
+    }
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
+        );
+    } else {
+        for (filtered_reason, fenced_body) in &visible_text_items {
+            if let Some(reason) = filtered_reason {
+                println!("[filtered: {reason}]");
+            }
+            println!("{fenced_body}");
+        }
+    }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+
+    if let Some(mut err) = continuation_err {
+        if let Some(ref cursor) = resume_cursor {
+            let resume_hint = format!("partial inbox emitted; resume with --since {cursor}");
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
+                _ => resume_hint,
+            });
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+async fn cmd_hook_test(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut program: Option<String> = None;
+    let mut args: Vec<String> = Vec::new();
+    let mut body = "hello peer event".to_string();
+    let mut silent = false;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("program") => program = Some(next_str(parser)?),
+            Long("arg") => args.push(next_str(parser)?),
+            Long("body") => body = next_str(parser)?,
+            Long("silent") => silent = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to hook-test: {other:?}"
+                )));
+            }
+        }
+    }
+    let program = program.ok_or_else(|| {
+        bad_input("usage: bba hook-test --program <bin> [--arg <a>]... [--body <text>] [--silent]")
+    })?;
+    let hooks_cfg = load_hooks_config_for_opts(opts)?;
+    let mut requested_argv = Vec::with_capacity(1 + args.len());
+    requested_argv.push(program.clone());
+    requested_argv.extend(args.iter().cloned());
+    if !hooks_cfg
+        .as_ref()
+        .is_some_and(|cfg| cfg.is_allowed_test_command(&requested_argv))
+    {
+        return Err(bad_input(
+            "hook-test only runs commands already configured in hooks.toml; add the exact command argv to hooks.toml first",
+        ));
+    }
+    let res = dispatch_watch_hook(
+        &program,
+        &args,
+        &WatchEventInput {
+            event_id: "evt_0000000000001".into(),
+            lane: "social".into(),
+            silent,
+            decrypted_body: body,
+        },
+        None,
+    )
+    .await
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    println!(
+        "{}",
+        json!({
+            "suppressed_silent": res.suppressed_silent,
+            "pi_warnings": res.pi_warnings,
+            "exit_code": res.exit_code,
+            "stdout": res.stdout,
+        })
+    );
+    Ok(())
+}

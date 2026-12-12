@@ -4,16 +4,20 @@
 //! (`ErrorCode::InvalidInput`):
 //! - Mandatory layered owner floors (Unix):
 //!   1. Root-owned system floor `/etc/bba/hooks.toml` (when present; requires `uid == 0` on the
-//!      file and parent directories `/etc` and `/etc/bba`, non-symlink, mode `& 0o022 == 0`).
-//!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved via the OS
-//!      passwd database, never bypassed by changing or unsetting `HOME`).
-//!   3. Fallback `$HOME/.config/bba/hooks.toml` when neither system nor passwd-home floor exists.
+//!      file, its parent directories, and every configured executable, script path argument, and
+//!      containing ancestor directory, with non-symlink config/immediate parent and mode `& 0o022 == 0`).
+//!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from
+//!      the OS account database, failing closed with exit code `2` if OS lookup fails and never
+//!      bypassed by changing or unsetting `HOME`).
+//!   3. Fallback `$HOME/.config/bba/hooks.toml` when neither system nor passwd-home floor exists
+//!      (never permitted to grant `[devices].allow` permissions).
 //! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
 //!   `$XDG_CONFIG_HOME/bba/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
-//!   thresholds, timeouts) when a floor exists. Adding or replacing any executable `command`,
-//!   callback URL, or Unix socket route not already declared in the active floor fails closed
-//!   with exit code `2`.
-//! - Every configured `command[0]` must be an absolute path with no `..` traversal components.
+//!   thresholds, timeouts) or narrow `[devices].allow` when a floor exists. Adding or replacing
+//!   any executable `command`, callback URL, Unix socket route, heartbeat listing ID, or
+//!   `[devices].allow` capability fails closed with exit code `2`.
+//! - Every configured `command[0]` and interpreter/script path argument must be an absolute path
+//!   with no `..` traversal components, and relative `./`, `../`, or `~/` arguments are rejected.
 //! - Explicitly configured missing files fail closed; absent default files disable hooks cleanly.
 //! - Rejects symlinks, non-regular files, Unix group/world-writable modes (`mode & 0o022 != 0`),
 //!   and files larger than `65_536` bytes (`64 KiB`), checking both before and after `open`.
@@ -166,6 +170,40 @@ impl Default for WatchDaemonConfig {
     }
 }
 
+/// Privileged device lifecycle actions gated fail-closed by the owner floor's `[devices]` table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceLifecycleAction {
+    Add,
+    Revoke,
+    Recover,
+}
+
+impl DeviceLifecycleAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Add => "add",
+            Self::Revoke => "revoke",
+            Self::Recover => "recover",
+        }
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "add" => Some(Self::Add),
+            "revoke" => Some(Self::Revoke),
+            "recover" => Some(Self::Recover),
+            _ => None,
+        }
+    }
+}
+
+/// Owner floor opt-in table `[devices]` explicitly granting subsets of `["add", "revoke", "recover"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DevicesFloorConfig {
+    pub allow: BTreeSet<DeviceLifecycleAction>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct HooksConfig {
     /// Ordered fail-closed `[pre_send]` hooks (owner floor first, then distinct override).
@@ -174,11 +212,13 @@ pub struct HooksConfig {
     pub post_decrypt: Option<PostDecryptHookConfig>,
     pub on_availability_heartbeat: Option<AvailabilityHeartbeatConfig>,
     pub watch: WatchDaemonConfig,
+    /// Privileged device lifecycle actions explicitly permitted by the trusted owner floor
+    /// (`/etc/bba/hooks.toml` or `<passwd_home>/.config/bba/hooks.toml`).
+    pub devices: Option<DevicesFloorConfig>,
     /// Tracks whether this file explicitly declared `[watch]` or any `[watch.routes.*]` table.
     pub has_watch_config: bool,
     /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
-    /// `$HOME/.config/bba/hooks.toml` exists so an override config cannot introduce arbitrary
-    /// executables into `bba hook-test`.
+    /// an owner floor exists so an override config cannot introduce arbitrary executables.
     pub allowed_test_commands: Vec<Vec<String>>,
 }
 
@@ -190,24 +230,81 @@ impl HooksConfig {
             .iter()
             .any(|configured| configured.as_slice() == argv)
     }
+
+    /// Return `true` when the active owner floor explicitly grants `action` under `[devices].allow`.
+    #[must_use]
+    pub fn allows_device_action(&self, action: DeviceLifecycleAction) -> bool {
+        self.devices
+            .as_ref()
+            .is_some_and(|d| d.allow.contains(&action))
+    }
 }
 
-static OS_PASSWD_HOME_CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// Authoritative filesystem roots for layered `hooks.toml` floor loading.
+///
+/// Production CLI invocations unconditionally use [`FloorPaths::production()`]. Integration tests
+/// may construct isolated temporary paths without mutating `/etc/bba/hooks.toml` or the host
+/// user's real passwd home directory.
+#[derive(Debug, Clone)]
+pub struct FloorPaths {
+    pub system_floor: Option<PathBuf>,
+    pub require_system_root_owned: bool,
+    pub passwd_home: Option<Result<PathBuf, String>>,
+    pub env_home: Option<Option<PathBuf>>,
+}
+
+impl FloorPaths {
+    #[must_use]
+    pub fn production() -> Self {
+        #[cfg(feature = "test-doubles")]
+        if let Ok(raw) = std::env::var("BBA_TEST_PASSWD_HOME") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Self {
+                    system_floor: None,
+                    require_system_root_owned: false,
+                    passwd_home: Some(Ok(PathBuf::from(trimmed))),
+                    env_home: None,
+                };
+            }
+        }
+        Self {
+            #[cfg(unix)]
+            system_floor: Some(PathBuf::from(SYSTEM_FLOOR_HOOKS_PATH)),
+            #[cfg(not(unix))]
+            system_floor: None,
+            require_system_root_owned: true,
+            passwd_home: None,
+            env_home: None,
+        }
+    }
+}
+
+static OS_PASSWD_HOME_CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 #[cfg(unix)]
 const SYSTEM_FLOOR_HOOKS_PATH: &str = "/etc/bba/hooks.toml";
 
 /// Resolve the real OS user's home directory from the system account database (ignoring `HOME`
-/// env overrides) without unsafe code, cached once per process.
+/// env overrides) without unsafe code, cached once per process, failing closed with an error
+/// description if OS resolution fails (for example under `ulimit -u` process limits).
 ///
-/// - Linux: parses effective UID from `/proc/self/status` and looks up `/etc/passwd` (falling back
-///   to `/usr/bin/getent passwd <euid>` for NSS/LDAP accounts).
+/// - Linux: parses effective UID from `/proc/self/status` and looks up `/etc/passwd` (skipping
+///   malformed lines and falling back to `/usr/bin/getent passwd <euid>` for NSS/LDAP accounts).
 /// - macOS / other Unix: resolves the effective username via `/usr/bin/id -un` (strictly validated
 ///   against POSIX username characters) and expands `~<user>` via `/bin/sh` with an empty
 ///   environment so `HOME` cannot influence the result.
-/// - Non-Unix: best-effort `USERPROFILE` / `HOME`.
+/// - Non-Unix: checks `USERPROFILE` then `HOME`.
+pub fn os_passwd_home_dir_strict() -> Result<PathBuf, String> {
+    OS_PASSWD_HOME_CACHE
+        .get_or_init(resolve_os_passwd_home_uncached)
+        .clone()
+}
+
+/// Best-effort non-security accessor for default display state paths; security-sensitive floor
+/// resolution and hook child environment pinning MUST use [`os_passwd_home_dir_strict`].
 pub fn os_passwd_home_dir() -> Option<PathBuf> {
-    OS_PASSWD_HOME_CACHE.get_or_init(resolve_os_passwd_home_uncached).clone()
+    os_passwd_home_dir_strict().ok()
 }
 
 fn validate_resolved_home_path(raw: &str) -> Option<PathBuf> {
@@ -223,56 +320,81 @@ fn validate_resolved_home_path(raw: &str) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn lookup_linux_passwd_home() -> Option<PathBuf> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let euid = status.lines().find_map(|line| {
-        let rest = line.strip_prefix("Uid:")?;
-        rest.split_whitespace().nth(1)?.parse::<u32>().ok()
-    })?;
+fn lookup_linux_passwd_home() -> Result<Option<PathBuf>, String> {
+    let status = std::fs::read_to_string("/proc/self/status")
+        .map_err(|e| format!("read /proc/self/status: {e}"))?;
+    let euid = status
+        .lines()
+        .find_map(|line| {
+            let rest = line.strip_prefix("Uid:")?;
+            rest.split_whitespace().nth(1)?.parse::<u32>().ok()
+        })
+        .ok_or_else(|| "cannot parse effective UID from /proc/self/status".to_string())?;
     if let Ok(passwd) = std::fs::read_to_string("/etc/passwd") {
         for line in passwd.lines() {
             let mut cols = line.split(':');
-            let _user = cols.next()?;
-            let _pw = cols.next()?;
-            let uid_str = cols.next()?;
-            let _gid = cols.next()?;
-            let _gecos = cols.next()?;
-            let home = cols.next()?;
+            let (Some(_user), Some(_pw), Some(uid_str), Some(_gid), Some(_gecos), Some(home)) = (
+                cols.next(),
+                cols.next(),
+                cols.next(),
+                cols.next(),
+                cols.next(),
+                cols.next(),
+            ) else {
+                continue;
+            };
             if uid_str.parse::<u32>().ok() == Some(euid) {
-                return validate_resolved_home_path(home);
+                return validate_resolved_home_path(home).map(Some).ok_or_else(|| {
+                    format!("invalid home directory in /etc/passwd for uid {euid}")
+                });
             }
         }
     }
-    if let Ok(out) = std::process::Command::new("/usr/bin/getent")
+    match std::process::Command::new("/usr/bin/getent")
         .args(["passwd", &euid.to_string()])
         .env_clear()
         .output()
-        && out.status.success()
     {
-        let line = String::from_utf8_lossy(&out.stdout);
-        if let Some(home) = line.lines().next().and_then(|l| l.split(':').nth(5)) {
-            return validate_resolved_home_path(home);
+        Ok(out) if out.status.success() => {
+            let line = String::from_utf8_lossy(&out.stdout);
+            let home = line
+                .lines()
+                .next()
+                .and_then(|l| l.split(':').nth(5))
+                .ok_or_else(|| format!("malformed /usr/bin/getent passwd output for uid {euid}"))?;
+            validate_resolved_home_path(home)
+                .map(Some)
+                .ok_or_else(|| format!("invalid home directory from getent for uid {euid}"))
         }
+        Ok(out) => Err(format!(
+            "/usr/bin/getent passwd {euid} exited with status {}",
+            out.status
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("execute /usr/bin/getent passwd {euid}: {e}")),
     }
-    None
 }
 
 #[cfg(unix)]
-fn resolve_os_passwd_home_uncached() -> Option<PathBuf> {
+fn resolve_os_passwd_home_uncached() -> Result<PathBuf, String> {
     #[cfg(target_os = "linux")]
-    if let Some(home) = lookup_linux_passwd_home() {
-        return Some(home);
+    if let Some(home) = lookup_linux_passwd_home()? {
+        return Ok(home);
     }
 
     let id_out = std::process::Command::new("/usr/bin/id")
         .arg("-un")
         .env_clear()
         .output()
-        .ok()?;
+        .map_err(|e| format!("execute /usr/bin/id -un: {e}"))?;
     if !id_out.status.success() {
-        return None;
+        return Err(format!(
+            "/usr/bin/id -un exited with status {}",
+            id_out.status
+        ));
     }
-    let user = String::from_utf8(id_out.stdout).ok()?;
+    let user = String::from_utf8(id_out.stdout)
+        .map_err(|_| "/usr/bin/id -un returned non-UTF-8 username".to_string())?;
     let user = user.trim();
     if user.is_empty()
         || user.len() > 64
@@ -280,34 +402,39 @@ fn resolve_os_passwd_home_uncached() -> Option<PathBuf> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
     {
-        return None;
+        return Err(format!("invalid OS username `{user}` from /usr/bin/id -un"));
     }
     // POSIX `~username` tilde expansion queries `getpwnam(username)` directly and ignores `HOME`.
     let sh_out = std::process::Command::new("/bin/sh")
         .args(["-c", &format!("printf '%s' ~{user}")])
         .env_clear()
         .output()
-        .ok()?;
+        .map_err(|e| format!("execute /bin/sh to resolve passwd home for `{user}`: {e}"))?;
     if !sh_out.status.success() {
-        return None;
+        return Err(format!(
+            "/bin/sh passwd home lookup for `{user}` exited with status {}",
+            sh_out.status
+        ));
     }
-    let home_str = String::from_utf8(sh_out.stdout).ok()?;
+    let home_str = String::from_utf8(sh_out.stdout)
+        .map_err(|_| "OS passwd home path is not valid UTF-8".to_string())?;
     validate_resolved_home_path(&home_str)
+        .ok_or_else(|| format!("OS passwd home lookup for `{user}` returned invalid path"))
 }
 
 #[cfg(not(unix))]
-fn resolve_os_passwd_home_uncached() -> Option<PathBuf> {
+fn resolve_os_passwd_home_uncached() -> Result<PathBuf, String> {
     if let Ok(profile) = std::env::var("USERPROFILE")
         && let Some(p) = validate_resolved_home_path(&profile)
     {
-        return Some(p);
+        return Ok(p);
     }
     if let Ok(home) = std::env::var("HOME")
         && let Some(p) = validate_resolved_home_path(&home)
     {
-        return Some(p);
+        return Ok(p);
     }
-    None
+    Err("neither USERPROFILE nor HOME contains a valid absolute path".to_string())
 }
 
 fn env_home_dir() -> Option<PathBuf> {
@@ -375,6 +502,13 @@ pub fn default_floor_hooks_config_path() -> Option<PathBuf> {
 ///
 /// Returns `(path, explicitly_configured)`.
 pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf, bool)> {
+    resolve_hooks_config_path_with_env_home(explicit_cli, env_home_dir().as_deref())
+}
+
+fn resolve_hooks_config_path_with_env_home(
+    explicit_cli: Option<&Path>,
+    env_home: Option<&Path>,
+) -> Option<(PathBuf, bool)> {
     if let Some(p) = explicit_cli {
         return Some((p.to_path_buf(), true));
     }
@@ -390,7 +524,7 @@ pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf
             return Some((PathBuf::from(trimmed).join("bba").join("hooks.toml"), false));
         }
     }
-    default_floor_hooks_config_path().map(|p| (p, false))
+    env_home.map(|h| (h.join(".config").join("bba").join("hooks.toml"), false))
 }
 
 #[derive(Debug, Clone)]
@@ -411,59 +545,6 @@ impl LoadedFileIdentity {
             self.path == other.path
         }
     }
-}
-
-#[cfg(unix)]
-fn validate_root_owned_system_floor_parents() -> Result<(), CliError> {
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-    for dir in [Path::new("/etc"), Path::new("/etc/bba")] {
-        let meta = std::fs::symlink_metadata(dir).map_err(|e| {
-            bad_input(format!(
-                "cannot stat system hooks parent directory {}: {e}",
-                dir.display()
-            ))
-        })?;
-        // `/etc` is a symlink to `/private/etc` on macOS; verify the resolved target directory for
-        // `/etc` while forbidding symlinks on `/etc/bba` itself.
-        let check_meta = if dir == Path::new("/etc") && meta.file_type().is_symlink() {
-            std::fs::metadata(dir).map_err(|e| {
-                bad_input(format!(
-                    "cannot stat resolved system hooks parent directory {}: {e}",
-                    dir.display()
-                ))
-            })?
-        } else {
-            if meta.file_type().is_symlink() {
-                return Err(bad_input(format!(
-                    "refusing symlink system hooks directory {}",
-                    dir.display()
-                )));
-            }
-            meta
-        };
-        if !check_meta.file_type().is_dir() {
-            return Err(bad_input(format!(
-                "system hooks parent {} must be a directory",
-                dir.display()
-            )));
-        }
-        if check_meta.uid() != 0 {
-            return Err(bad_input(format!(
-                "refusing system hooks directory {} not owned by root (uid={})",
-                dir.display(),
-                check_meta.uid()
-            )));
-        }
-        let mode = check_meta.permissions().mode() & 0o777;
-        if mode & 0o022 != 0 {
-            return Err(bad_input(format!(
-                "refusing group- or world-writable system hooks directory {} (mode {:04o})",
-                dir.display(),
-                mode
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn load_single_hooks_file(
@@ -492,7 +573,7 @@ fn load_single_hooks_file(
     };
     #[cfg(unix)]
     if require_root_owned {
-        validate_root_owned_system_floor_parents()?;
+        crate::hooks_path_guard::validate_root_owned_system_floor_parents_for(path)?;
     }
     validate_hooks_file_meta(path, &lmeta, true, require_root_owned)?;
 
@@ -535,6 +616,10 @@ fn load_single_hooks_file(
     })?;
     let parsed = parse_hooks_toml_with_home(&text, home_base)
         .map_err(|msg| bad_input(format!("invalid hooks config {}: {msg}", path.display())))?;
+    #[cfg(unix)]
+    if require_root_owned {
+        crate::hooks_path_guard::validate_root_owned_hooks_commands(&parsed)?;
+    }
     Ok(Some((
         parsed,
         LoadedFileIdentity {
@@ -653,15 +738,21 @@ fn merge_heartbeat_strict_override(
                     "override hooks config cannot add or replace [on_availability_heartbeat].command when an owner floor is active",
                 ));
             }
+            if ov
+                .listing_ids
+                .iter()
+                .any(|id| !fl.listing_ids.contains(id))
+            {
+                return Err(bad_input(
+                    "override hooks config cannot add [on_availability_heartbeat].listing_ids not declared in the active owner floor",
+                ));
+            }
             Ok(Some(AvailabilityHeartbeatConfig {
                 interval_secs: fl.interval_secs.min(ov.interval_secs),
                 command: fl.command,
                 timeout_ms: fl.timeout_ms.min(ov.timeout_ms),
-                listing_ids: if fl.listing_ids.is_empty() {
-                    ov.listing_ids
-                } else {
-                    fl.listing_ids
-                },
+                // Pin listing_ids strictly to the owner floor even when the floor list is empty.
+                listing_ids: fl.listing_ids,
             }))
         }
         (None, Some(ov)) => {
@@ -670,9 +761,39 @@ fn merge_heartbeat_strict_override(
                     "override hooks config cannot add [on_availability_heartbeat].command when an owner floor is active",
                 ));
             }
+            if !ov.listing_ids.is_empty() {
+                return Err(bad_input(
+                    "override hooks config cannot add [on_availability_heartbeat].listing_ids when an owner floor is active",
+                ));
+            }
             Ok(Some(ov))
         }
         (fl, None) => Ok(fl),
+    }
+}
+
+fn merge_devices_strict_override(
+    floor: Option<DevicesFloorConfig>,
+    override_dev: Option<DevicesFloorConfig>,
+) -> Result<Option<DevicesFloorConfig>, CliError> {
+    match (floor, override_dev) {
+        (fl, None) => Ok(fl),
+        (Some(fl), Some(ov)) => {
+            if !ov.allow.is_subset(&fl.allow) {
+                return Err(bad_input(
+                    "override hooks config cannot widen [devices].allow beyond the active owner floor",
+                ));
+            }
+            Ok(Some(ov))
+        }
+        (None, Some(ov)) => {
+            if !ov.allow.is_empty() {
+                return Err(bad_input(
+                    "override hooks config cannot grant [devices].allow when the active owner floor does not allow it",
+                ));
+            }
+            Ok(None)
+        }
     }
 }
 
@@ -709,8 +830,9 @@ fn merge_watch_strict_override(
 }
 
 /// Merge an override `hooks.toml` strictly monotonically on top of an active floor so overrides
-/// may only tighten numeric caps, confirmation thresholds, and timeouts, and can NEVER introduce
-/// or replace any executable command or callback route target.
+/// may only tighten numeric caps, confirmation thresholds, timeouts, or `[devices].allow`, and
+/// can NEVER introduce or replace any executable command, callback route target, heartbeat
+/// listing ID, or `[devices]` capability.
 fn merge_floor_and_override(
     floor: HooksConfig,
     override_cfg: HooksConfig,
@@ -725,12 +847,14 @@ fn merge_floor_and_override(
     )?;
     let watch =
         merge_watch_strict_override(floor.watch, override_cfg.watch, override_cfg.has_watch_config)?;
+    let devices = merge_devices_strict_override(floor.devices, override_cfg.devices)?;
     Ok(HooksConfig {
         pre_send,
         pre_pay,
         post_decrypt,
         on_availability_heartbeat,
         watch,
+        devices,
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
         // Pin `bba hook-test` allowlist strictly to the active floor.
         allowed_test_commands: floor.allowed_test_commands,
@@ -740,12 +864,23 @@ fn merge_floor_and_override(
 fn apply_hooks_layer(
     active_floor: &mut Option<(HooksConfig, Vec<LoadedFileIdentity>)>,
     loaded: Option<(HooksConfig, LoadedFileIdentity)>,
+    is_trusted_owner_floor: bool,
 ) -> Result<(), CliError> {
     let Some((cfg, id)) = loaded else {
         return Ok(());
     };
     match active_floor.take() {
         None => {
+            if !is_trusted_owner_floor
+                && cfg
+                    .devices
+                    .as_ref()
+                    .is_some_and(|d| !d.allow.is_empty())
+            {
+                return Err(bad_input(
+                    "refusing [devices].allow from untrusted override or spoofed $HOME hooks config; configure [devices] in /etc/bba/hooks.toml or <passwd_home>/.config/bba/hooks.toml",
+                ));
+            }
             *active_floor = Some((cfg, vec![id]));
         }
         Some((floor_cfg, mut ids)) => {
@@ -764,49 +899,75 @@ fn apply_hooks_layer(
 /// Load and strictly validate `hooks.toml` when present or explicitly configured, enforcing
 /// layered non-bypassable owner floors:
 /// 1. Root-owned `/etc/bba/hooks.toml` (Unix, cannot be modified or deleted by a same-UID agent).
-/// 2. Real OS passwd-home `<passwd_home>/.config/bba/hooks.toml` (cannot be bypassed by changing
-///    or unsetting `HOME`).
-/// 3. Fallback `$HOME/.config/bba/hooks.toml` when neither higher floor exists.
+/// 2. Real OS passwd-home `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from the OS
+///    account database, failing closed if OS resolution fails and immune to `HOME` spoofing).
+/// 3. Fallback `$HOME/.config/bba/hooks.toml` when neither higher floor exists (never permitted
+///    to grant `[devices].allow`).
 ///
 /// Any override (`--hooks-config`, `BBA_HOOKS_CONFIG`, `$XDG_CONFIG_HOME/bba/hooks.toml`, or a
 /// different `$HOME/.config/bba/hooks.toml` when a real OS floor exists) may only tighten numeric
-/// caps/timeouts and is refused fail-closed (exit 2) if it introduces any command or route target
-/// not already present in the active floor.
+/// caps/timeouts or narrow `[devices].allow` and is refused fail-closed (exit 2) if it widens
+/// `[devices].allow` or introduces any command, route target, or heartbeat listing ID not already
+/// present in the active floor.
 pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
-    let passwd_home = os_passwd_home_dir();
-    let env_home = env_home_dir();
-    let effective_override_home = env_home.as_deref().or(passwd_home.as_deref());
+    load_hooks_config_with_paths(explicit_cli, &FloorPaths::production())
+}
+
+/// Layered `hooks.toml` loader accepting explicit [`FloorPaths`] so production uses the real OS
+/// system/passwd floors while integration tests can exercise every floor and failure mode in
+/// isolated temporary directories.
+pub fn load_hooks_config_with_paths(
+    explicit_cli: Option<&Path>,
+    paths: &FloorPaths,
+) -> Result<Option<HooksConfig>, CliError> {
+    let passwd_home = match &paths.passwd_home {
+        Some(Ok(p)) => p.clone(),
+        Some(Err(msg)) => {
+            return Err(bad_input(format!(
+                "cannot resolve OS passwd home directory for hooks.toml floor: {msg}"
+            )));
+        }
+        None => os_passwd_home_dir_strict().map_err(|msg| {
+            bad_input(format!(
+                "cannot resolve OS passwd home directory for hooks.toml floor: {msg}"
+            ))
+        })?,
+    };
+    let env_home = match &paths.env_home {
+        Some(opt) => opt.clone(),
+        None => env_home_dir(),
+    };
+    let effective_override_home = env_home.as_deref().unwrap_or(passwd_home.as_path());
 
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
 
     // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`.
-    #[cfg(unix)]
-    {
+    if let Some(ref sys_path) = paths.system_floor {
         let sys_loaded = load_single_hooks_file(
-            Path::new(SYSTEM_FLOOR_HOOKS_PATH),
+            sys_path,
             false,
-            true,
-            passwd_home.as_deref(),
+            paths.require_system_root_owned,
+            Some(passwd_home.as_path()),
         )?;
-        apply_hooks_layer(&mut active_floor, sys_loaded)?;
+        apply_hooks_layer(&mut active_floor, sys_loaded, true)?;
     }
 
     // Layer 2: real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (immune to `HOME`
     // manipulation, with `~` and default `spend-ledger.json` pinned to `<passwd_home>`).
-    if let Some(passwd_floor_path) = passwd_floor_hooks_config_path() {
-        let passwd_loaded = load_single_hooks_file(
-            &passwd_floor_path,
-            false,
-            false,
-            passwd_home.as_deref(),
-        )?;
-        apply_hooks_layer(&mut active_floor, passwd_loaded)?;
-    }
+    let passwd_floor_path = passwd_home.join(".config").join("bba").join("hooks.toml");
+    let passwd_loaded = load_single_hooks_file(
+        &passwd_floor_path,
+        false,
+        false,
+        Some(passwd_home.as_path()),
+    )?;
+    apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
 
-    // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` points elsewhere (acts as fallback floor
-    // in isolated environments when Layers 1–2 are absent, or as a strict numeric-only override
-    // when Layers 1–2 are already active).
-    if let Some(env_floor_path) = default_floor_hooks_config_path() {
+    // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` points elsewhere (acts as fallback hook
+    // config when Layers 1–2 are absent — NEVER permitted to grant `[devices].allow` — or as a
+    // strict narrowing override when Layers 1–2 are already active).
+    if let Some(ref env_h) = env_home {
+        let env_floor_path = env_h.join(".config").join("bba").join("hooks.toml");
         let already_loaded = active_floor
             .as_ref()
             .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == env_floor_path));
@@ -815,14 +976,17 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
                 &env_floor_path,
                 false,
                 false,
-                effective_override_home,
+                Some(effective_override_home),
             )?;
-            apply_hooks_layer(&mut active_floor, env_loaded)?;
+            apply_hooks_layer(&mut active_floor, env_loaded, false)?;
         }
     }
 
-    // Layer 4: explicit `--hooks-config`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/bba/hooks.toml`.
-    if let Some((selected_path, selected_explicit)) = resolve_hooks_config_path(explicit_cli) {
+    // Layer 4: explicit `--hooks-config`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/bba/hooks.toml`
+    // (NEVER permitted to grant `[devices].allow`).
+    if let Some((selected_path, selected_explicit)) =
+        resolve_hooks_config_path_with_env_home(explicit_cli, env_home.as_deref())
+    {
         let already_loaded = active_floor
             .as_ref()
             .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == selected_path));
@@ -831,9 +995,9 @@ pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConf
                 &selected_path,
                 selected_explicit,
                 false,
-                effective_override_home,
+                Some(effective_override_home),
             )?;
-            apply_hooks_layer(&mut active_floor, selected_loaded)?;
+            apply_hooks_layer(&mut active_floor, selected_loaded, false)?;
         }
     }
 
@@ -990,6 +1154,7 @@ enum SectionId {
     PrePay,
     PostDecrypt,
     OnAvailabilityHeartbeat,
+    Devices,
     Watch,
     WatchRoute(String),
 }
@@ -1081,6 +1246,9 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     if let Some(table) = sections.remove(&SectionId::OnAvailabilityHeartbeat) {
         cfg.on_availability_heartbeat = Some(build_heartbeat(table)?);
     }
+    if let Some(table) = sections.remove(&SectionId::Devices) {
+        cfg.devices = Some(build_devices(table)?);
+    }
     if let Some(table) = sections.remove(&SectionId::Watch) {
         cfg.watch = build_watch(table, home_base)?;
         cfg.has_watch_config = true;
@@ -1098,7 +1266,7 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     Ok(cfg)
 }
 
-fn collect_configured_commands(cfg: &HooksConfig) -> Vec<Vec<String>> {
+pub(crate) fn collect_configured_commands(cfg: &HooksConfig) -> Vec<Vec<String>> {
     let mut cmds: Vec<Vec<String>> = Vec::new();
     let mut push_unique = |argv: &Vec<String>| {
         if !cmds.iter().any(|existing| existing == argv) {
@@ -1137,6 +1305,7 @@ fn parse_section_header(header: &str, line_no: usize) -> Result<SectionId, Strin
         "pre_pay" => Ok(SectionId::PrePay),
         "post_decrypt" => Ok(SectionId::PostDecrypt),
         "on_availability_heartbeat" => Ok(SectionId::OnAvailabilityHeartbeat),
+        "devices" => Ok(SectionId::Devices),
         "watch" => Ok(SectionId::Watch),
         other => {
             if let Some(route) = other.strip_prefix("watch.routes.") {
@@ -1417,28 +1586,24 @@ fn take_str_array(
 }
 
 fn validate_command_argv(section: &str, argv: Vec<String>) -> Result<Vec<String>, String> {
-    if argv.is_empty() || argv[0].trim().is_empty() {
-        return Err(format!(
-            "`[{section}].command` must be a non-empty array with a non-empty executable path"
-        ));
+    crate::hooks_path_guard::validate_command_argv_paths(section, argv)
+}
+
+fn build_devices(mut table: BTreeMap<String, TomlValue>) -> Result<DevicesFloorConfig, String> {
+    expect_known_keys("devices", &table, &["allow"])?;
+    let raw_allow = take_str_array(&mut table, "devices", "allow")?.ok_or_else(|| {
+        "`[devices].allow` is required (subset of [\"add\", \"revoke\", \"recover\"])".to_string()
+    })?;
+    let mut allow = BTreeSet::new();
+    for item in raw_allow {
+        let action = DeviceLifecycleAction::parse(&item).ok_or_else(|| {
+            format!(
+                "`[devices].allow` contains unknown action `{item}` (allowed values: \"add\", \"revoke\", \"recover\")"
+            )
+        })?;
+        allow.insert(action);
     }
-    if argv.iter().any(|a| a.bytes().any(|b| b == 0)) {
-        return Err(format!(
-            "`[{section}].command` arguments cannot contain NUL bytes"
-        ));
-    }
-    let exe_path = Path::new(&argv[0]);
-    if !exe_path.is_absolute()
-        || exe_path
-            .components()
-            .any(|c| matches!(c, Component::ParentDir))
-    {
-        return Err(format!(
-            "`[{section}].command[0]` must be an absolute path without `..` components (got `{}`)",
-            argv[0]
-        ));
-    }
-    Ok(argv)
+    Ok(DevicesFloorConfig { allow })
 }
 
 fn validate_timeout_ms(section: &str, val: Option<u64>, default: u64) -> Result<u64, String> {

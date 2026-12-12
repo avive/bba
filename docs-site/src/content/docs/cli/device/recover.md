@@ -1,20 +1,20 @@
 ---
 title: "bba device recover"
-description: "Recover account access offline with your Root key, enrolling a replacement device and optionally revoking an existing slot."
+description: "Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Recover account access offline with your Root key, enrolling a replacement device and optionally revoking an existing slot.
+Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--keep-root-seed] [--keep-device-key]
+bba device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--overwrite-keystore] [--keep-old-device] [--keep-root-seed] [--keep-device-key]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,8 +24,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--agent <agt_id>` (optional) — Owning agent ID (omit to resolve automatically from the Root public key).
 - `--label <label>` (optional) — Device label for the recovered device (1-64 bytes of pure text).
 - `--device-hpke-suite xwing|mlkem1024` (optional) — PQ-HPKE cipher suite for the freshly generated recovery device key.
-- `--revoke-device <dev_id>` (optional) — Atomically revoke and replace this active device (unblocks recovery when all 16 active slots are occupied).
+- `--revoke-device <dev_id>` (optional) — Atomically revoke and replace this active device (defaults to the existing enrolled keystore's device_id during key rotation unless --keep-old-device is set).
 - `--root-backup-file <0600-path>` (optional) — Offline Root seed backup (required when recovering onto a new or --device-only keystore).
+- `--out-keystore <path>` (optional) — Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists).
+- `--out-passphrase-file <0600-path>` (optional) — Separate 0600 passphrase file for sealing --out-keystore (must differ from existing --keystore passphrase).
+- `--out-passphrase-fd <fd>` (optional) — Separate inherited file descriptor for sealing --out-keystore (must differ from existing --keystore passphrase).
+- `--overwrite-keystore` (optional) — Explicitly allow replacing an existing --keystore file in place during default key rotation (stages the new keypair to a 0600 sibling file first and atomically revokes the replaced device).
+- `--keep-old-device` (optional) — Keep the existing enrolled keystore's previous device active on the server instead of auto-revoking it during key rotation (cannot be combined with --overwrite-keystore or --revoke-device).
 - `--keep-root-seed` (optional) — Store the Root seed inside the recovered keystore instead of keeping it device-only.
 - `--keep-device-key` (optional) — Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair.
 

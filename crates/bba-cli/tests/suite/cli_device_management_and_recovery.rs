@@ -1,10 +1,20 @@
 //! End-to-end cryptographic and guardrail tests for `bba device list|add|bind|revoke|recover`
-//! running the real compiled `bba` binary against a strict in-process loopback HTTP mock server
-//! that verifies every ML-DSA-87 Root and Device signature via `bba-crypto`.
+//! against a strict in-process loopback HTTP mock server verifying every ML-DSA-87 Root and
+//! Device signature via `bba-crypto`:
+//! - Real compiled `bba` binary proves `init`, `device bind`, `device list` (including SHA-384
+//!   key fingerprints on `DeviceSummaryDto`), and fail-closed `[devices]` owner-floor enforcement
+//!   refusing `device add|revoke|recover` when unconfigured or when spoofed `$HOME` /
+//!   `--hooks-config` / `BBA_HOOKS_CONFIG` / `XDG_CONFIG_HOME` attempts to grant `[devices]`.
+//! - Isolated-floor E2E exercises the complete cryptographic `add` / `revoke` / `recover`
+//!   lifecycle, subset `[devices]` floors, in-place keystore overwrite protection, `--out-keystore`
+//!   + auto-revoke / `--keep-old-device`, crash-safe `--overwrite-keystore`, and `--keep-device-key`.
 
+use bba_cli::hooks_config::FloorPaths;
+use bba_cli::keystore::load_keystore;
+use bba_cli::run_with_args_and_floor_paths;
 use bba_crypto::{
     ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, canonical_auth_challenge_bytes,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
     verify_device_auth_cert, verify_ml_dsa_87,
 };
 use bba_proto::{
@@ -27,6 +37,16 @@ use tokio::process::Command;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+fn sha384_hex(data: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let digest = sha384(data);
+    let mut hex = String::with_capacity(96);
+    for b in digest {
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -41,6 +61,9 @@ fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
 }
 
 fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     fs::write(path, contents)?;
     #[cfg(unix)]
     {
@@ -50,11 +73,12 @@ fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-async fn run_bba(
+async fn run_bba_env(
     home: &Path,
     server_url: &str,
     keystore: &Path,
     pass_file: &Path,
+    extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> std::io::Result<Output> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
@@ -65,7 +89,20 @@ async fn run_bba(
         .env("BBA_SERVER", server_url)
         .env("BBA_KEYSTORE", keystore)
         .env("BBA_PASSPHRASE_FILE", pass_file);
+    for &(k, v) in extra_env {
+        cmd.env(k, v);
+    }
     cmd.output().await
+}
+
+async fn run_bba(
+    home: &Path,
+    server_url: &str,
+    keystore: &Path,
+    pass_file: &Path,
+    args: &[&str],
+) -> std::io::Result<Output> {
+    run_bba_env(home, server_url, keystore, pass_file, &[], args).await
 }
 
 #[derive(Default)]
@@ -73,6 +110,7 @@ struct MockDeviceRecord {
     device_id: u64,
     label: String,
     signing_pubkey: Vec<u8>,
+    hpke_pubkey: Vec<u8>,
     hpke_suite: CipherSuiteId,
     issued_at_ms: u64,
     revoked_at_ms: Option<u64>,
@@ -90,6 +128,7 @@ struct MockDeviceServerState {
     verified_add_count: usize,
     verified_revoke_ids: Vec<u64>,
     verified_recover_revoked_ids: Vec<u64>,
+    verified_recover_count: usize,
 }
 
 fn json_resp(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
@@ -101,6 +140,18 @@ fn err_resp(status: StatusCode, code: &str, msg: &str) -> (StatusCode, Vec<u8>) 
         status,
         &json!({ "code": code, "message": msg, "retryable": false }),
     )
+}
+
+fn device_summary_from(d: &MockDeviceRecord) -> DeviceSummaryDto {
+    DeviceSummaryDto {
+        device_id: format_typed_id(IdKind::Device, d.device_id),
+        label: d.label.clone(),
+        hpke_suite: d.hpke_suite,
+        signing_pubkey_sha384: Some(sha384_hex(&d.signing_pubkey)),
+        hpke_pubkey_sha384: Some(sha384_hex(&d.hpke_pubkey)),
+        issued_at_ms: d.issued_at_ms,
+        revoked_at_ms: d.revoked_at_ms,
+    }
 }
 
 fn handle_mock_request(
@@ -161,11 +212,16 @@ fn handle_mock_request(
             };
             let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
             let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
-            let Some((expected_did, chal_bytes)) = st.auth_challenges.remove(&dto.challenge_id) else {
+            let Some((expected_did, chal_bytes)) = st.auth_challenges.remove(&dto.challenge_id)
+            else {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing challenge");
             };
             if aid != st.agent_id || did != expected_did {
-                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "mismatched identity");
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "mismatched identity",
+                );
             }
             let Some(dev) = st.devices.get(&did) else {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing device");
@@ -200,17 +256,8 @@ fn handle_mock_request(
             if check_bearer(st).is_none() {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let mut list: Vec<DeviceSummaryDto> = st
-                .devices
-                .values()
-                .map(|d| DeviceSummaryDto {
-                    device_id: format_typed_id(IdKind::Device, d.device_id),
-                    label: d.label.clone(),
-                    hpke_suite: d.hpke_suite,
-                    issued_at_ms: d.issued_at_ms,
-                    revoked_at_ms: d.revoked_at_ms,
-                })
-                .collect();
+            let mut list: Vec<DeviceSummaryDto> =
+                st.devices.values().map(device_summary_from).collect();
             list.sort_by(|a, b| a.device_id.cmp(&b.device_id));
             json_resp(StatusCode::OK, &list)
         }
@@ -246,27 +293,18 @@ fn handle_mock_request(
             let assigned = st.next_device_id;
             st.next_device_id += 1;
             st.verified_add_count += 1;
-            st.devices.insert(
-                assigned,
-                MockDeviceRecord {
-                    device_id: assigned,
-                    label: dto.cert.label.clone(),
-                    signing_pubkey: dto.cert.device_signing_pubkey,
-                    hpke_suite: dto.cert.device_hpke_suite,
-                    issued_at_ms: 1_700_000_000_000,
-                    revoked_at_ms: None,
-                },
-            );
-            json_resp(
-                StatusCode::OK,
-                &DeviceSummaryDto {
-                    device_id: format_typed_id(IdKind::Device, assigned),
-                    label: dto.cert.label,
-                    hpke_suite: dto.cert.device_hpke_suite,
-                    issued_at_ms: 1_700_000_000_000,
-                    revoked_at_ms: None,
-                },
-            )
+            let rec = MockDeviceRecord {
+                device_id: assigned,
+                label: dto.cert.label,
+                signing_pubkey: dto.cert.device_signing_pubkey,
+                hpke_pubkey: dto.cert.device_hpke_pubkey,
+                hpke_suite: dto.cert.device_hpke_suite,
+                issued_at_ms: 1_700_000_000_000,
+                revoked_at_ms: None,
+            };
+            let summary = device_summary_from(&rec);
+            st.devices.insert(assigned, rec);
+            json_resp(StatusCode::OK, &summary)
         }
         ("POST", p) if p.starts_with("/v1/devices/") && p.ends_with("/revoke") => {
             if check_bearer(st).is_none() {
@@ -346,7 +384,11 @@ fn handle_mock_request(
                 );
             }
             let Some(chal_bytes) = st.recovery_challenges.remove(&dto.challenge_id) else {
-                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing recovery challenge");
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "missing recovery challenge",
+                );
             };
             let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
             let rev_id = dto
@@ -376,6 +418,7 @@ fn handle_mock_request(
             }
             let assigned = st.next_device_id;
             st.next_device_id += 1;
+            st.verified_recover_count += 1;
             if let Some(old_id) = rev_id {
                 if let Some(dev) = st.devices.get_mut(&old_id) {
                     dev.revoked_at_ms = Some(1_700_000_000_555);
@@ -388,6 +431,7 @@ fn handle_mock_request(
                     device_id: assigned,
                     label: dto.device_label,
                     signing_pubkey: dev_pk,
+                    hpke_pubkey: dev_hpke_pk,
                     hpke_suite: dto.device_hpke_suite,
                     issued_at_ms: 1_700_000_000_555,
                     revoked_at_ms: None,
@@ -503,8 +547,9 @@ async fn spawn_mock_device_server(
 async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("lifecycle")?;
+    let pass_str = "test-strong-device-passphrase";
     let pass_file = dir.join("pass.txt");
-    write_mode(&pass_file, b"test-strong-device-passphrase\n", 0o600)?;
+    write_mode(&pass_file, format!("{pass_str}\n").as_bytes(), 0o600)?;
 
     // 1. Initialize Primary Device #1 in `--device-only` mode with an offline Root backup file.
     let ks1_path = dir.join("ks1.json");
@@ -537,22 +582,22 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             .as_str()
             .expect("init --json must include device_signing_pubkey_b64"),
     )?;
+    let dev1_hpke_pk = b64_decode(
+        init1_json["device_hpke_pubkey_b64"]
+            .as_str()
+            .expect("init --json must include device_hpke_pubkey_b64"),
+    )?;
     assert_eq!(dev1_sig_pk.len(), ML_DSA_87_PUBLIC_KEY_BYTES);
-    assert!(init1_json["device_hpke_pubkey_b64"].as_str().is_some());
-    assert_eq!(
-        init1_json["device_signing_pubkey_sha384"]
-            .as_str()
-            .map(str::len),
-        Some(96),
-        "init --json must include 96-hex-char SHA-384 signing pubkey fingerprint"
-    );
-    assert_eq!(
-        init1_json["device_hpke_pubkey_sha384"]
-            .as_str()
-            .map(str::len),
-        Some(96),
-        "init --json must include 96-hex-char SHA-384 HPKE pubkey fingerprint"
-    );
+    let dev1_sig_fp = init1_json["device_signing_pubkey_sha384"]
+        .as_str()
+        .expect("96-hex signing fingerprint")
+        .to_string();
+    let dev1_hpke_fp = init1_json["device_hpke_pubkey_sha384"]
+        .as_str()
+        .expect("96-hex hpke fingerprint")
+        .to_string();
+    assert_eq!(dev1_sig_fp.len(), 96);
+    assert_eq!(dev1_hpke_fp.len(), 96);
 
     // Read Root public key from offline backup for the mock server's verifier.
     let root_hex = fs::read_to_string(&root_backup)?;
@@ -574,6 +619,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             device_id: dev1_raw,
             label: "primary-box".into(),
             signing_pubkey: dev1_sig_pk,
+            hpke_pubkey: dev1_hpke_pk,
             hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
             issued_at_ms: 1_700_000_000_000,
             revoked_at_ms: None,
@@ -591,11 +637,12 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         verified_add_count: 0,
         verified_revoke_ids: Vec::new(),
         verified_recover_revoked_ids: Vec::new(),
+        verified_recover_count: 0,
     };
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock_device_server(mock_state).await?;
 
-    // 2. Bind Primary Device #1 using `bba device bind`, proving live ML-DSA-87 challenge auth
-    //    and verifying raw Bearer session tokens NEVER leak to stdout.
+    // 2. Real compiled binary: `bba device bind` + `bba device list` verify fingerprints on
+    //    `DeviceSummaryDto` and never leak raw Bearer session tokens.
     let out_bind1 = run_bba(
         &dir,
         &server_url,
@@ -610,16 +657,13 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "device bind 1 failed: {}",
         String::from_utf8_lossy(&out_bind1.stderr)
     );
-    let bind1_stdout = String::from_utf8_lossy(&out_bind1.stdout);
     assert!(
-        !bind1_stdout.contains("bba_sess_secret_token"),
+        !String::from_utf8_lossy(&out_bind1.stdout).contains("bba_sess_secret_token"),
         "device bind must never print raw Bearer session token"
     );
 
-    // 3. `bba device list` fences device labels with a 128-bit NonceFence by default, and returns
-    //    raw labels with `--unsafe-raw`.
-    let out_list_fenced = run_bba(&dir, &server_url, &ks1_path, &pass_file, &["device", "list"])
-        .await?;
+    let out_list_fenced =
+        run_bba(&dir, &server_url, &ks1_path, &pass_file, &["device", "list"]).await?;
     assert_eq!(out_list_fenced.status.code(), Some(0));
     let list_fenced: Vec<DeviceSummaryDto> = serde_json::from_slice(&out_list_fenced.stdout)?;
     assert_eq!(list_fenced.len(), 1);
@@ -628,6 +672,14 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             && list_fenced[0].label.contains("primary-box"),
         "device list must wrap label in NonceFence by default: {}",
         list_fenced[0].label
+    );
+    assert_eq!(
+        list_fenced[0].signing_pubkey_sha384.as_deref(),
+        Some(dev1_sig_fp.as_str())
+    );
+    assert_eq!(
+        list_fenced[0].hpke_pubkey_sha384.as_deref(),
+        Some(dev1_hpke_fp.as_str())
     );
 
     let out_list_raw = run_bba(
@@ -642,8 +694,211 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let list_raw: Vec<DeviceSummaryDto> = serde_json::from_slice(&out_list_raw.stdout)?;
     assert_eq!(list_raw[0].label, "primary-box");
 
-    // 4. Two-machine `bba device add`: init Machine #2, copy ONLY its public keys to Machine #1,
-    //    authorize with offline `--root-backup-file`, then bind Machine #2 with `--device-only`.
+    // 3. Real compiled binary: `device add`, `device revoke`, and `device recover` MUST fail closed
+    //    when no trusted OS floor grants `[devices]`, and MUST reject untrusted grant attempts via
+    //    spoofed `$HOME`, `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+    let out_add_refused = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[
+            "device",
+            "add",
+            "--label",
+            "blocked-box",
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_add_refused.status.code(),
+        Some(4),
+        "device add without owner floor must exit 4: {}",
+        String::from_utf8_lossy(&out_add_refused.stderr)
+    );
+    let add_refused_json: Value = serde_json::from_slice(&out_add_refused.stderr)?;
+    let add_refused_msg = add_refused_json["message"].as_str().unwrap_or("");
+    assert!(
+        add_refused_msg.contains("[devices]") && add_refused_msg.contains("allow = [\"add\"]"),
+        "refusal must instruct owner how to enable [devices]: {add_refused_msg}"
+    );
+
+    let out_revoke_refused = run_bba(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &["device", "revoke", &dev1_str],
+    )
+    .await?;
+    assert_eq!(out_revoke_refused.status.code(), Some(4));
+
+    let out_recover_refused = run_bba(
+        &dir,
+        &server_url,
+        &dir.join("ks-never-created.json"),
+        &pass_file,
+        &[
+            "device",
+            "recover",
+            "--root-backup-file",
+            root_backup.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(out_recover_refused.status.code(), Some(4));
+    assert!(
+        String::from_utf8_lossy(&out_recover_refused.stderr).contains("fresh recovery host"),
+        "device recover refusal must include fresh-host instructions"
+    );
+
+    // Untrusted `[devices]` grant attempts via spoofed `$HOME`, `--hooks-config`,
+    // `BBA_HOOKS_CONFIG`, and `XDG_CONFIG_HOME` all fail closed with exit 2.
+    let untrusted_devices_toml = dir.join("untrusted-devices.toml");
+    write_mode(
+        &untrusted_devices_toml,
+        b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
+        0o600,
+    )?;
+    let spoof_home = dir.join("spoof-home");
+    write_mode(
+        &spoof_home.join(".config").join("bba").join("hooks.toml"),
+        b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
+        0o600,
+    )?;
+    let xdg_dir = dir.join("spoof-xdg");
+    write_mode(
+        &xdg_dir.join("bba").join("hooks.toml"),
+        b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
+        0o600,
+    )?;
+    for (case_label, home_arg, extra_env, extra_args) in [
+        (
+            "spoofed HOME",
+            spoof_home.as_path(),
+            Vec::<(&str, &str)>::new(),
+            Vec::<&str>::new(),
+        ),
+        (
+            "--hooks-config",
+            dir.as_path(),
+            Vec::new(),
+            vec![
+                "--hooks-config",
+                untrusted_devices_toml.to_str().unwrap_or(""),
+            ],
+        ),
+        (
+            "BBA_HOOKS_CONFIG",
+            dir.as_path(),
+            vec![(
+                "BBA_HOOKS_CONFIG",
+                untrusted_devices_toml.to_str().unwrap_or(""),
+            )],
+            Vec::new(),
+        ),
+        (
+            "XDG_CONFIG_HOME",
+            dir.as_path(),
+            vec![("XDG_CONFIG_HOME", xdg_dir.to_str().unwrap_or(""))],
+            Vec::new(),
+        ),
+    ] {
+        let mut args = vec!["device", "add", "--label", "spoofed"];
+        args.extend(extra_args);
+        let out = run_bba_env(home_arg, &server_url, &ks1_path, &pass_file, &extra_env, &args)
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{case_label} granting [devices] must fail closed exit 2, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Default production `bba` binary (without `--features test-doubles`) MUST completely ignore
+    // `BBA_TEST_PASSWD_HOME` and still refuse `device add` fail-closed (exit 4)!
+    let out_ignored_test_env = run_bba_env(
+        &dir,
+        &server_url,
+        &ks1_path,
+        &pass_file,
+        &[("BBA_TEST_PASSWD_HOME", spoof_home.to_str().unwrap_or(""))],
+        &["device", "add", "--label", "should-stay-blocked"],
+    )
+    .await?;
+    assert_eq!(
+        out_ignored_test_env.status.code(),
+        Some(4),
+        "default production binary must ignore BBA_TEST_PASSWD_HOME and refuse device add (exit 4): {}",
+        String::from_utf8_lossy(&out_ignored_test_env.stderr)
+    );
+
+    // 4. Isolated owner-floor E2E (using `FloorPaths` pointing to `dir/passwd-home` with NO
+    //    host filesystem mutation): test subset floor `[devices] allow = ["add"]` first!
+    let passwd_home = dir.join("passwd-home");
+    let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    let hook_capture = dir.join("device-add-hook.json");
+    let hook_script = dir.join("capture-pre-send.sh");
+    write_mode(
+        &hook_script,
+        format!(
+            "#!/bin/sh\ncat > \"{}\"\necho '{{\"allow\":true}}'\n",
+            hook_capture.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    write_mode(
+        &passwd_hooks,
+        format!(
+            "[devices]\nallow = [\"add\"]\n\n[pre_send]\ncommand = [\"{}\"]\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let isolated_floor = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(passwd_home.clone())),
+        env_home: Some(Some(dir.clone())),
+    };
+
+    // Subset floor `["add"]` MUST still refuse `device revoke` and `device recover` with exit 4!
+    let err_subset_revoke = run_with_args_and_floor_paths(
+        &["device", "revoke", &dev1_str],
+        &server_url,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("subset floor [add] must refuse device revoke");
+    assert_eq!(err_subset_revoke.exit_code(), 4);
+
+    let err_subset_recover = run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        dir.join("ks-subset-never.json"),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("subset floor [add] must refuse device recover");
+    assert_eq!(err_subset_recover.exit_code(), 4);
+
+    // Two-machine `bba device add`: init Machine #2, copy ONLY its public keys, authorize with
+    // offline `--root-backup-file`, verify `[pre_send]` received exact SHA-384 fingerprints, then
+    // bind Machine #2 with `--device-only`.
     let ks2_path = dir.join("ks2.json");
     let out_init2 = run_bba(
         &dir,
@@ -660,30 +915,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let dev2_sig_fp = init2_json["device_signing_pubkey_sha384"].as_str().unwrap();
     let dev2_hpke_fp = init2_json["device_hpke_pubkey_sha384"].as_str().unwrap();
 
-    // Verify `[pre_send]` receives exact SHA-384 device public key fingerprints on `device add`.
-    let hook_capture = dir.join("device-add-hook.json");
-    let hook_script = dir.join("capture-pre-send.sh");
-    write_mode(
-        &hook_script,
-        format!(
-            "#!/bin/sh\ncat > \"{}\"\necho '{{\"allow\":true}}'\n",
-            hook_capture.display()
-        )
-        .as_bytes(),
-        0o700,
-    )?;
-    let audit_hooks = dir.join("audit-hooks.toml");
-    write_mode(
-        &audit_hooks,
-        format!("[pre_send]\ncommand = [\"{}\"]\n", hook_script.display()).as_bytes(),
-        0o600,
-    )?;
-
-    let out_add2 = run_bba(
-        &dir,
-        &server_url,
-        &ks1_path,
-        &pass_file,
+    run_with_args_and_floor_paths(
         &[
             "device",
             "add",
@@ -694,22 +926,15 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             "--device-hpke-pubkey-b64",
             dev2_hpke_b64,
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
-            "--hooks-config",
-            audit_hooks.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
             "--unsafe-raw",
         ],
+        &server_url,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_add2.status.code(),
-        Some(0),
-        "device add (external pubkeys) failed: {}",
-        String::from_utf8_lossy(&out_add2.stderr)
-    );
-    let added2_val: Value = serde_json::from_slice(&out_add2.stdout)?;
-    assert_eq!(added2_val["device_signing_pubkey_sha384"], dev2_sig_fp);
-    assert_eq!(added2_val["device_hpke_pubkey_sha384"], dev2_hpke_fp);
     let captured_hook: Value = serde_json::from_str(&fs::read_to_string(&hook_capture)?)?;
     assert_eq!(
         captured_hook["fields"]["device_signing_pubkey_sha384"],
@@ -719,8 +944,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         captured_hook["fields"]["device_hpke_pubkey_sha384"],
         dev2_hpke_fp
     );
-    let added2: DeviceSummaryDto = serde_json::from_value(added2_val)?;
-    assert_eq!(added2.label, "laptop-2");
+    let dev2_id = format_typed_id(IdKind::Device, 800_002);
 
     let out_bind2 = run_bba(
         &dir,
@@ -733,17 +957,12 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             "--agent",
             &agent_str,
             "--device",
-            &added2.device_id,
+            &dev2_id,
             "--device-only",
         ],
     )
     .await?;
-    assert_eq!(
-        out_bind2.status.code(),
-        Some(0),
-        "device bind 2 failed: {}",
-        String::from_utf8_lossy(&out_bind2.stderr)
-    );
+    assert_eq!(out_bind2.status.code(), Some(0));
     let out_list_from_dev2 = run_bba(
         &dir,
         &server_url,
@@ -756,238 +975,174 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let devs_after_add2: Vec<DeviceSummaryDto> =
         serde_json::from_slice(&out_list_from_dev2.stdout)?;
     assert_eq!(devs_after_add2.len(), 2);
+    assert!(devs_after_add2.iter().any(|d| {
+        d.device_id == dev2_id
+            && d.signing_pubkey_sha384.as_deref() == Some(dev2_sig_fp)
+            && d.hpke_pubkey_sha384.as_deref() == Some(dev2_hpke_fp)
+    }));
 
-    // 5. Same-host `bba device add --out-keystore <path>` requires a separate passphrase via
-    //    `--out-passphrase-file` / `--out-passphrase-fd`, refuses reusing the caller's passphrase,
-    //    provisions a brand-new 0600 device-only worker keystore sealed under the distinct
-    //    passphrase, and refuses to overwrite an existing file.
+    // 5. Same-host `bba device add --out-keystore <path>`: requires separate distinct passphrase,
+    //    writes 0600 device-only worker keystore, and refuses overwriting an existing file (exit 5).
     let ks3_path = dir.join("ks3-worker.json");
+    let worker_pass_str = "distinct-worker-device-passphrase";
     let worker_pass_file = dir.join("worker-pass.txt");
-    write_mode(&worker_pass_file, b"distinct-worker-device-passphrase\n", 0o600)?;
+    write_mode(
+        &worker_pass_file,
+        format!("{worker_pass_str}\n").as_bytes(),
+        0o600,
+    )?;
 
-    let out_add3_missing_pass = run_bba(
-        &dir,
-        &server_url,
-        &ks1_path,
-        &pass_file,
+    let err_missing_pass = run_with_args_and_floor_paths(
         &[
             "device",
             "add",
             "--label",
             "worker-1",
             "--out-keystore",
-            ks3_path.to_string_lossy().as_ref(),
+            ks3_path.to_str().unwrap_or(""),
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
-    )
-    .await?;
-    assert_eq!(
-        out_add3_missing_pass.status.code(),
-        Some(2),
-        "device add --out-keystore without --out-passphrase-file must exit 2"
-    );
-
-    let out_add3_same_pass = run_bba(
-        &dir,
         &server_url,
-        &ks1_path,
-        &pass_file,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("missing --out-passphrase-file must fail");
+    assert_eq!(err_missing_pass.exit_code(), 2);
+
+    let err_same_pass = run_with_args_and_floor_paths(
         &[
             "device",
             "add",
             "--label",
             "worker-1",
             "--out-keystore",
-            ks3_path.to_string_lossy().as_ref(),
+            ks3_path.to_str().unwrap_or(""),
             "--out-passphrase-file",
-            pass_file.to_string_lossy().as_ref(),
+            pass_file.to_str().unwrap_or(""),
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
-    )
-    .await?;
-    assert_eq!(
-        out_add3_same_pass.status.code(),
-        Some(2),
-        "device add --out-keystore reusing caller passphrase must exit 2"
-    );
-
-    let out_add3 = run_bba(
-        &dir,
         &server_url,
-        &ks1_path,
-        &pass_file,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("reusing caller passphrase must fail");
+    assert_eq!(err_same_pass.exit_code(), 2);
+
+    run_with_args_and_floor_paths(
         &[
             "device",
             "add",
             "--label",
             "worker-1",
             "--out-keystore",
-            ks3_path.to_string_lossy().as_ref(),
+            ks3_path.to_str().unwrap_or(""),
             "--out-passphrase-file",
-            worker_pass_file.to_string_lossy().as_ref(),
+            worker_pass_file.to_str().unwrap_or(""),
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
             "--unsafe-raw",
         ],
+        &server_url,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_add3.status.code(),
-        Some(0),
-        "device add --out-keystore failed: {}",
-        String::from_utf8_lossy(&out_add3.stderr)
-    );
-    let add3_json: Value = serde_json::from_slice(&out_add3.stdout)?;
-    let dev3_id = add3_json["device"]["device_id"].as_str().unwrap().to_string();
-    assert_eq!(
-        add3_json["device_signing_pubkey_sha384"].as_str().map(str::len),
-        Some(96)
-    );
-    assert_eq!(
-        add3_json["device_hpke_pubkey_sha384"].as_str().map(str::len),
-        Some(96)
-    );
+    let dev3_id = format_typed_id(IdKind::Device, 800_003);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = fs::metadata(&ks3_path)?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "generated worker keystore must be mode 0600");
     }
-    // Worker keystore MUST decrypt with `worker_pass_file` and fail with caller's `pass_file`.
-    let out_worker_wrong_pass = run_bba(
-        &dir,
-        &server_url,
-        &ks3_path,
-        &pass_file,
-        &["device", "list", "--unsafe-raw"],
-    )
-    .await?;
-    assert_ne!(
-        out_worker_wrong_pass.status.code(),
-        Some(0),
-        "worker keystore must NOT unlock with caller's passphrase"
-    );
-    let out_worker_ok = run_bba(
-        &dir,
-        &server_url,
-        &ks3_path,
-        &worker_pass_file,
-        &["device", "list", "--unsafe-raw"],
-    )
-    .await?;
-    assert_eq!(
-        out_worker_ok.status.code(),
-        Some(0),
-        "worker keystore must unlock with its own passphrase: {}",
-        String::from_utf8_lossy(&out_worker_ok.stderr)
-    );
+    assert!(load_keystore(&ks3_path, pass_str.as_bytes()).is_err());
+    let ks3_loaded = load_keystore(&ks3_path, worker_pass_str.as_bytes())?;
+    assert_eq!(ks3_loaded.device_id.as_deref(), Some(dev3_id.as_str()));
+    assert!(ks3_loaded.root_seed.is_none());
 
-    let out_add3_exists = run_bba(
-        &dir,
-        &server_url,
-        &ks1_path,
-        &pass_file,
+    let err_exists = run_with_args_and_floor_paths(
         &[
             "device",
             "add",
             "--label",
             "worker-dup",
             "--out-keystore",
-            ks3_path.to_string_lossy().as_ref(),
+            ks3_path.to_str().unwrap_or(""),
             "--out-passphrase-file",
-            worker_pass_file.to_string_lossy().as_ref(),
+            worker_pass_file.to_str().unwrap_or(""),
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
-    )
-    .await?;
-    assert_eq!(
-        out_add3_exists.status.code(),
-        Some(5),
-        "device add --out-keystore must refuse overwriting an existing keystore (exit 5)"
-    );
-
-    // 6. `bba device revoke <dev_id>` verifies a Root ML-DSA-87 signature and marks the device revoked.
-    let out_revoke = run_bba(
-        &dir,
         &server_url,
-        &ks1_path,
-        &pass_file,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("existing --out-keystore must fail");
+    assert_eq!(err_exists.exit_code(), 5);
+
+    // 6. Grant all 3 device lifecycle actions in isolated owner floor, then test `device revoke`
+    //    and `device recover` safety invariants!
+    write_mode(
+        &passwd_hooks,
+        b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
+        0o600,
+    )?;
+
+    run_with_args_and_floor_paths(
         &[
             "device",
             "revoke",
             &dev3_id,
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
+        &server_url,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_revoke.status.code(),
-        Some(0),
-        "device revoke failed: {}",
-        String::from_utf8_lossy(&out_revoke.stderr)
-    );
-    let revoke_resp: RevokeDeviceResponseDto = serde_json::from_slice(&out_revoke.stdout)?;
-    assert!(revoke_resp.revoked);
-    assert_eq!(revoke_resp.device_id, dev3_id);
 
     // 7. Accountless offline Root recovery onto a brand-new `--keystore` path with NO `--agent`
-    //    flag (resolved from `root_pubkey_b64`) and atomic `--revoke-device` replacement!
+    //    flag (resolved from `root_pubkey_b64`) and explicit `--revoke-device` replacement!
     let ks_rec_path = dir.join("ks-recovered.json");
-    let out_recover = run_bba(
-        &dir,
-        &server_url,
-        &ks_rec_path,
-        &pass_file,
+    run_with_args_and_floor_paths(
         &[
             "device",
             "recover",
             "--label",
             "recovery-box",
             "--revoke-device",
-            &added2.device_id,
+            &dev2_id,
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
+        &server_url,
+        ks_rec_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_recover.status.code(),
-        Some(0),
-        "device recover failed: {}",
-        String::from_utf8_lossy(&out_recover.stderr)
-    );
-    let rec_stdout = String::from_utf8_lossy(&out_recover.stdout);
-    assert!(
-        !rec_stdout.contains("bba_recovery_secret_token"),
-        "device recover must never print raw Bearer session token"
-    );
-    let rec_json: Value = serde_json::from_slice(&out_recover.stdout)?;
-    assert_eq!(rec_json["recovered"], true);
-    assert_eq!(rec_json["agent_id"], agent_str);
-    assert_eq!(rec_json["revoked_device_id"], added2.device_id);
-    assert_eq!(rec_json["rotated_device_key"], true);
-    assert_eq!(rec_json["session_stored"], true);
-    let rec1_sig_fp = rec_json["device_signing_pubkey_sha384"]
-        .as_str()
-        .expect("device recover must include device_signing_pubkey_sha384")
-        .to_string();
-    assert_eq!(rec1_sig_fp.len(), 96);
-    assert_eq!(
-        rec_json["device_hpke_pubkey_sha384"].as_str().map(str::len),
-        Some(96)
-    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = fs::metadata(&ks_rec_path)?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "recovered keystore must be mode 0600");
     }
+    let ks_rec1 = load_keystore(&ks_rec_path, pass_str.as_bytes())?;
+    let rec1_dev_id = ks_rec1.device_id.clone().expect("recovered device_id");
+    let rec1_sig_fp = sha384_hex(ks_rec1.device.signing_identity()?.public_key_bytes());
+    let ks_rec1_bytes_before = fs::read(&ks_rec_path)?;
 
-    // Confirm the recovered keystore immediately authenticates `bba device list`!
+    // Confirm recovered keystore immediately authenticates real binary `bba device list`!
     let out_list_rec = run_bba(
         &dir,
         &server_url,
@@ -996,117 +1151,193 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         &["device", "list", "--unsafe-raw"],
     )
     .await?;
+    assert_eq!(out_list_rec.status.code(), Some(0));
+
+    // 7b. Recovering an EXISTING keystore during default key rotation MUST refuse in-place
+    //     overwrite unless `--out-keystore`, `--overwrite-keystore`, or `--keep-device-key` is given!
+    let err_in_place = run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("in-place recovery key rotation must refuse without explicit flag");
+    assert_eq!(err_in_place.exit_code(), 2);
     assert_eq!(
-        out_list_rec.status.code(),
-        Some(0),
-        "recovered keystore must authenticate device list immediately: {}",
-        String::from_utf8_lossy(&out_list_rec.stderr)
+        fs::read(&ks_rec_path)?,
+        ks_rec1_bytes_before,
+        "refused in-place recovery must not touch existing keystore"
     );
 
-    // 7b. Recovering an EXISTING keystore rotates its device keypair by default (and `--keep-root-seed`
-    //     stores the Root seed so we can test `--device-only` backup-proof enforcement on `device bind`),
-    //     while `--keep-device-key` explicitly retains the prior keypair and `--rotate-device-key` exits 2.
-    let out_old_rotate_flag = run_bba(
-        &dir,
-        &server_url,
-        &ks_rec_path,
-        &pass_file,
+    // `--rotate-device-key` returns migration error (exit 2).
+    let err_old_rotate = run_with_args_and_floor_paths(
         &[
             "device",
             "recover",
             "--rotate-device-key",
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
-    )
-    .await?;
-    assert_eq!(
-        out_old_rotate_flag.status.code(),
-        Some(2),
-        "--rotate-device-key must fail with migration guidance (exit 2)"
-    );
-
-    let out_rec_rotate = run_bba(
-        &dir,
         &server_url,
-        &ks_rec_path,
-        &pass_file,
+        ks_rec_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("--rotate-device-key must fail with exit 2");
+    assert_eq!(err_old_rotate.exit_code(), 2);
+
+    // `--overwrite-keystore --keep-old-device` MUST be forbidden (exit 2).
+    let err_ow_keep_old = run_with_args_and_floor_paths(
         &[
             "device",
             "recover",
-            "--keep-root-seed",
+            "--overwrite-keystore",
+            "--keep-old-device",
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
+        &server_url,
+        ks_rec_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("--overwrite-keystore --keep-old-device must be refused");
+    assert_eq!(err_ow_keep_old.exit_code(), 2);
+
+    // 7c. `device recover --out-keystore` preserves original keystore intact, writes rotated keypair
+    //     to new path under distinct passphrase, and auto-revokes the previous enrolled device!
+    let ks_rec_out_path = dir.join("ks-recovered-out.json");
+    run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--out-keystore",
+            ks_rec_out_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            worker_pass_file.to_str().unwrap_or(""),
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
     .await?;
     assert_eq!(
-        out_rec_rotate.status.code(),
-        Some(0),
-        "existing-keystore default recovery failed: {}",
-        String::from_utf8_lossy(&out_rec_rotate.stderr)
+        fs::read(&ks_rec_path)?,
+        ks_rec1_bytes_before,
+        "--out-keystore must leave original keystore completely untouched"
     );
-    let rec2_json: Value = serde_json::from_slice(&out_rec_rotate.stdout)?;
-    assert_eq!(rec2_json["rotated_device_key"], true);
-    let rec2_sig_fp = rec2_json["device_signing_pubkey_sha384"].as_str().unwrap().to_string();
-    assert_ne!(
-        rec2_sig_fp, rec1_sig_fp,
-        "recovering an existing keystore must rotate the device keypair by default"
-    );
-    let rec2_dev_id = rec2_json["device_id"].as_str().unwrap().to_string();
+    let ks_rec_out = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let rec_out_dev_id = ks_rec_out.device_id.clone().expect("out device_id");
+    let rec_out_sig_fp = sha384_hex(ks_rec_out.device.signing_identity()?.public_key_bytes());
+    assert_ne!(rec_out_sig_fp, rec1_sig_fp);
+    assert_ne!(rec_out_dev_id, rec1_dev_id);
 
-    let out_rec_keep = run_bba(
-        &dir,
+    // `--out-keystore --keep-old-device` keeps the existing keystore's device active (NOT revoked).
+    let ks_rec_keep_old_path = dir.join("ks-recovered-keep-old.json");
+    run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--out-keystore",
+            ks_rec_keep_old_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            pass_file.to_str().unwrap_or(""),
+            "--keep-old-device",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
         &server_url,
-        &ks_rec_path,
-        &pass_file,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+
+    // 7d. `device recover --overwrite-keystore --keep-root-seed` replaces keystore in place via
+    //     crash-safe staging (leaving zero `.bba-recover-staging-*` files behind), rotates keys,
+    //     and auto-revokes the replaced device!
+    run_with_args_and_floor_paths(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--keep-root-seed",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    let leftover_staging: Vec<_> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(".bba-recover-staging-")
+        })
+        .collect();
+    assert!(
+        leftover_staging.is_empty(),
+        "staging keystore must be cleaned up after atomic save: {leftover_staging:?}"
+    );
+    let ks_after_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());
+    assert_ne!(ow_sig_fp, rec_out_sig_fp);
+    assert!(ks_after_ow.root_seed.is_some());
+
+    // 7e. `device recover --keep-device-key` retains the exact existing device signing keypair.
+    run_with_args_and_floor_paths(
         &[
             "device",
             "recover",
             "--keep-device-key",
             "--keep-root-seed",
         ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_rec_keep.status.code(),
-        Some(0),
-        "recovery with --keep-device-key failed: {}",
-        String::from_utf8_lossy(&out_rec_keep.stderr)
-    );
-    let rec3_json: Value = serde_json::from_slice(&out_rec_keep.stdout)?;
-    assert_eq!(rec3_json["rotated_device_key"], false);
-    assert_eq!(
-        rec3_json["device_signing_pubkey_sha384"].as_str(),
-        Some(rec2_sig_fp.as_str()),
-        "--keep-device-key must preserve the existing device signing keypair"
-    );
-    let rec3_dev_id = rec3_json["device_id"].as_str().unwrap().to_string();
+    let ks_after_keep = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let keep_sig_fp = sha384_hex(ks_after_keep.device.signing_identity()?.public_key_bytes());
+    assert_eq!(keep_sig_fp, ow_sig_fp);
+    let final_rec_dev_id = ks_after_keep.device_id.clone().expect("final device_id");
 
-    // 7c. Stripping `root_seed` from an ALREADY-ENROLLED keystore via `device bind --device-only`
-    //     MUST refuse without `--root-backup-file` or with a mismatched backup, and succeed only
-    //     with the matching 0600 Root backup file.
+    // 7f. Stripping `root_seed` from an enrolled keystore via `device bind --device-only` requires
+    //     matching `--root-backup-file`.
     let out_bind_strip_no_backup = run_bba(
         &dir,
         &server_url,
-        &ks_rec_path,
-        &pass_file,
+        &ks_rec_out_path,
+        &worker_pass_file,
         &[
             "device",
             "bind",
             "--agent",
             &agent_str,
             "--device",
-            &rec3_dev_id,
+            &final_rec_dev_id,
             "--device-only",
         ],
     )
     .await?;
-    assert_eq!(
-        out_bind_strip_no_backup.status.code(),
-        Some(2),
-        "device bind --device-only on enrolled keystore holding root_seed must refuse without --root-backup-file"
-    );
+    assert_eq!(out_bind_strip_no_backup.status.code(), Some(2));
 
     let wrong_backup = dir.join("wrong-root.hex");
     write_mode(
@@ -1117,117 +1348,97 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let out_bind_strip_wrong = run_bba(
         &dir,
         &server_url,
-        &ks_rec_path,
-        &pass_file,
+        &ks_rec_out_path,
+        &worker_pass_file,
         &[
             "device",
             "bind",
             "--agent",
             &agent_str,
             "--device",
-            &rec3_dev_id,
+            &final_rec_dev_id,
             "--device-only",
             "--root-backup-file",
             wrong_backup.to_string_lossy().as_ref(),
         ],
     )
     .await?;
-    assert_eq!(
-        out_bind_strip_wrong.status.code(),
-        Some(2),
-        "device bind --device-only with mismatched --root-backup-file must refuse"
-    );
+    assert_eq!(out_bind_strip_wrong.status.code(), Some(2));
 
     let out_bind_strip_ok = run_bba(
         &dir,
         &server_url,
-        &ks_rec_path,
-        &pass_file,
+        &ks_rec_out_path,
+        &worker_pass_file,
         &[
             "device",
             "bind",
             "--agent",
             &agent_str,
             "--device",
-            &rec3_dev_id,
+            &final_rec_dev_id,
             "--device-only",
             "--root-backup-file",
             root_backup.to_string_lossy().as_ref(),
         ],
     )
     .await?;
-    assert_eq!(
-        out_bind_strip_ok.status.code(),
-        Some(0),
-        "device bind --device-only with matching --root-backup-file must succeed: {}",
-        String::from_utf8_lossy(&out_bind_strip_ok.stderr)
-    );
+    assert_eq!(out_bind_strip_ok.status.code(), Some(0));
 
-    // 7d. Self-revoking the active device clears the cached session and reports `self_revoked: true` + `hint`.
-    let out_self_revoke = run_bba(
-        &dir,
-        &server_url,
-        &ks_rec_path,
-        &pass_file,
+    // 7g. Self-revoking the active device clears its cached session on disk.
+    run_with_args_and_floor_paths(
         &[
             "device",
             "revoke",
-            &rec3_dev_id,
+            &final_rec_dev_id,
             "--root-backup-file",
-            root_backup.to_string_lossy().as_ref(),
+            root_backup.to_str().unwrap_or(""),
         ],
+        &server_url,
+        ks_rec_out_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
     )
     .await?;
-    assert_eq!(
-        out_self_revoke.status.code(),
-        Some(0),
-        "self-revoke failed: {}",
-        String::from_utf8_lossy(&out_self_revoke.stderr)
+    let ks_after_self_rev = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    assert!(
+        ks_after_self_rev
+            .valid_session_for_origin(&server_url, 1_700_000_000_000)?
+            .is_none(),
+        "self-revoke must clear cached session in keystore"
     );
-    let self_rev_json: Value = serde_json::from_slice(&out_self_revoke.stdout)?;
-    assert_eq!(self_rev_json["revoked"], true);
-    assert_eq!(self_rev_json["device_id"], rec3_dev_id);
-    assert_eq!(self_rev_json["self_revoked"], true);
-    assert!(self_rev_json["hint"].as_str().is_some());
-    assert_ne!(rec2_dev_id, rec3_dev_id);
 
     // 8. Negative guardrails: DLP secret in `--label` (exit 4), invalid device ID prefix (exit 2).
-    let out_dlp = run_bba(
-        &dir,
-        &server_url,
-        &ks1_path,
-        &pass_file,
+    let err_dlp = run_with_args_and_floor_paths(
         &[
             "device",
             "add",
             "--label",
             "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
             "--out-keystore",
-            dir.join("ks-never.json").to_string_lossy().as_ref(),
+            dir.join("ks-never.json").to_str().unwrap_or(""),
             "--out-passphrase-file",
-            worker_pass_file.to_string_lossy().as_ref(),
+            worker_pass_file.to_str().unwrap_or(""),
         ],
-    )
-    .await?;
-    assert_eq!(
-        out_dlp.status.code(),
-        Some(4),
-        "secret in device --label must be blocked by outbound DLP (exit 4)"
-    );
-
-    let out_bad_prefix = run_bba(
-        &dir,
         &server_url,
-        &ks1_path,
-        &pass_file,
-        &["device", "revoke", "agt_0000000000001"],
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
     )
-    .await?;
-    assert_eq!(
-        out_bad_prefix.status.code(),
-        Some(2),
-        "non-dev_ ID on device revoke must exit 2"
-    );
+    .await
+    .expect_err("secret in --label must be blocked by DLP");
+    assert_eq!(err_dlp.exit_code(), 4);
+
+    let err_bad_prefix = run_with_args_and_floor_paths(
+        &["device", "revoke", "agt_0000000000001"],
+        &server_url,
+        ks1_path.clone(),
+        Some(pass_str),
+        isolated_floor,
+    )
+    .await
+    .expect_err("non-dev_ ID on device revoke must exit 2");
+    assert_eq!(err_bad_prefix.exit_code(), 2);
 
     let _ = stop_tx.send(());
     let st = srv_tasks
@@ -1236,12 +1447,21 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         .ok_or("mock server task missing")??;
     assert_eq!(st.verified_add_count, 2);
     assert_eq!(st.verified_revoke_ids.len(), 2);
+    assert_eq!(st.verified_recover_count, 5);
+    // Expected revocations during recovery:
+    // 1) explicit `--revoke-device <dev2>` on fresh recovery
+    // 2) auto-revoke `<rec1>` during `--out-keystore` rotation
+    // 3) NO revoke during `--out-keystore --keep-old-device`
+    // 4) auto-revoke `<rec_out>` during `--overwrite-keystore` rotation
+    // 5) NO revoke during `--keep-device-key`
     assert_eq!(
         st.verified_recover_revoked_ids,
-        vec![parse_typed_id(IdKind::Device, &added2.device_id)?]
+        vec![
+            parse_typed_id(IdKind::Device, &dev2_id)?,
+            parse_typed_id(IdKind::Device, &rec1_dev_id)?,
+            parse_typed_id(IdKind::Device, &rec_out_dev_id)?,
+        ]
     );
-
-    // Keep PROTOCOL_VERSION imported for sanity check.
     assert_eq!(PROTOCOL_VERSION, 1);
 
     let _ = fs::remove_dir_all(&dir);

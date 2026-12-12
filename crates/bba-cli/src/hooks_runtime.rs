@@ -5,7 +5,8 @@
 use crate::GlobalOpts;
 use crate::client::CliError;
 use crate::hooks_config::{
-    PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget, load_hooks_config,
+    DeviceLifecycleAction, HooksConfig, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
+    load_hooks_config_with_paths,
 };
 pub use crate::hooks_state::{
     PrePayLedgerReceipt, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entries,
@@ -50,6 +51,40 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
     format!("{year:04}-{m:02}")
 }
 
+/// Load the active layered `hooks.toml` configuration using `opts.floor_paths`.
+pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
+    load_hooks_config_with_paths(opts.hooks_config.as_deref(), &opts.floor_paths)
+}
+
+/// Fail-closed owner floor check gating privileged device lifecycle commands
+/// (`bba device add`, `bba device revoke`, `bba device recover`).
+///
+/// Refuses with exit code `4` (`ErrorCode::PureTextViolation`) unless the trusted owner floor
+/// (`/etc/bba/hooks.toml` or real OS passwd-home `~/.config/bba/hooks.toml`) explicitly grants
+/// `action` under `[devices].allow`. Never grantable via `--hooks-config`, `BBA_HOOKS_CONFIG`,
+/// `XDG_CONFIG_HOME`, or spoofed `HOME`.
+pub fn enforce_device_lifecycle_floor(
+    opts: &GlobalOpts,
+    action: DeviceLifecycleAction,
+) -> Result<(), CliError> {
+    let cfg = load_hooks_config_for_opts(opts)?;
+    if cfg.as_ref().is_some_and(|c| c.allows_device_action(action)) {
+        return Ok(());
+    }
+    let name = action.as_str();
+    let fresh_host_note = if action == DeviceLifecycleAction::Recover {
+        " On a fresh recovery host, create `~/.config/bba/hooks.toml` (chmod 600) or root-owned `/etc/bba/hooks.toml` containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then remove or narrow it once enrolled."
+    } else {
+        ""
+    };
+    Err(CliError::local(
+        ErrorCode::PureTextViolation,
+        format!(
+            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` or real OS passwd-home `~/.config/bba/hooks.toml`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
+        ),
+    ))
+}
+
 /// Fail-closed `[pre_send]` guardrail executed strictly AFTER local Stage-0 + `scan_outbound_dlp`
 /// and BEFORE signing or transmitting any outbound bytes.
 pub async fn enforce_pre_send_hook(
@@ -58,7 +93,7 @@ pub async fn enforce_pre_send_hook(
     target: &str,
     fields: Value,
 ) -> Result<(), CliError> {
-    let Some(cfg) = load_hooks_config(opts.hooks_config.as_deref())? else {
+    let Some(cfg) = load_hooks_config_for_opts(opts)? else {
         return Ok(());
     };
     if cfg.pre_send.is_empty() {
@@ -484,7 +519,7 @@ pub async fn check_pre_pay_guardrail(
     pay_to: &str,
     auth_key: &str,
 ) -> Result<Option<PrePayLedgerReceipt>, CliError> {
-    let Some(cfg) = load_hooks_config(opts.hooks_config.as_deref())? else {
+    let Some(cfg) = load_hooks_config_for_opts(opts)? else {
         return Ok(None);
     };
     let Some(pp) = cfg.pre_pay else {
@@ -614,7 +649,7 @@ pub async fn check_pre_pay_guardrail(
 pub fn load_post_decrypt_config(
     opts: &GlobalOpts,
 ) -> Result<Option<PostDecryptHookConfig>, CliError> {
-    Ok(load_hooks_config(opts.hooks_config.as_deref())?.and_then(|c| c.post_decrypt))
+    Ok(load_hooks_config_for_opts(opts)?.and_then(|c| c.post_decrypt))
 }
 
 #[derive(Debug, Clone)]

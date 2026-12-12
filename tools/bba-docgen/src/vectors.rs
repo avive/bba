@@ -1599,6 +1599,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "channel_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_version": null,
+                        "expected_head_sha384_b64": null,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -1609,6 +1610,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "channel_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_version": 3,
+                        "expected_head_sha384_b64": commitment,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -3989,12 +3991,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         }
         "bba-living-doc-delete-v2" => {
             let suite = f.require_v2()?;
+            let expected_head = opt_arr48(&f, "expected_head_sha384_b64")?;
             canonical_living_doc_delete_v2_bytes(&LivingDocDeleteV2SignInput {
                 protocol_version: 2,
                 signature_suite: suite,
                 channel_id: f.id("channel_id", IdKind::Channel)?,
                 doc_name: f.s("doc_name")?,
                 expected_version: f.opt_u("expected_version")?,
+                expected_head_sha384: expected_head.as_ref(),
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &f.bytes("client_nonce_b64")?,
             })

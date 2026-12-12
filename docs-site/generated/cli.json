@@ -593,7 +593,7 @@
         "device",
         "add"
       ],
-      "summary": "Authorize an additional device keypair using a Root-signed DeviceAuthCert.",
+      "summary": "Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor).",
       "account": "session",
       "args": [],
       "flags": [
@@ -746,7 +746,7 @@
         "device",
         "revoke"
       ],
-      "summary": "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature.",
+      "summary": "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature (requires [devices] allow in the owner hooks.toml floor).",
       "account": "session",
       "args": [
         {
@@ -779,7 +779,7 @@
         "device",
         "recover"
       ],
-      "summary": "Recover account access offline with your Root key, enrolling a replacement device and optionally revoking an existing slot.",
+      "summary": "Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor).",
       "account": "keystore",
       "args": [],
       "flags": [
@@ -821,7 +821,7 @@
           "default": null,
           "env": null,
           "example": "dev_01hq3k5m7n9p2",
-          "description": "Atomically revoke and replace this active device (unblocks recovery when all 16 active slots are occupied)."
+          "description": "Atomically revoke and replace this active device (defaults to the existing enrolled keystore's device_id during key rotation unless --keep-old-device is set)."
         },
         {
           "name": "--root-backup-file",
@@ -832,6 +832,56 @@
           "env": null,
           "example": "/tmp/bba-root-backup",
           "description": "Offline Root seed backup (required when recovering onto a new or --device-only keystore)."
+        },
+        {
+          "name": "--out-keystore",
+          "value": "<path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-recovered-keystore.json",
+          "description": "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists)."
+        },
+        {
+          "name": "--out-passphrase-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/bba-recovered-passphrase",
+          "description": "Separate 0600 passphrase file for sealing --out-keystore (must differ from existing --keystore passphrase)."
+        },
+        {
+          "name": "--out-passphrase-fd",
+          "value": "<fd>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "3",
+          "description": "Separate inherited file descriptor for sealing --out-keystore (must differ from existing --keystore passphrase)."
+        },
+        {
+          "name": "--overwrite-keystore",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Explicitly allow replacing an existing --keystore file in place during default key rotation (stages the new keypair to a 0600 sibling file first and atomically revokes the replaced device)."
+        },
+        {
+          "name": "--keep-old-device",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Keep the existing enrolled keystore's previous device active on the server instead of auto-revoking it during key rotation (cannot be combined with --overwrite-keystore or --revoke-device)."
         },
         {
           "name": "--keep-root-seed",
@@ -5736,7 +5786,17 @@
           "default": null,
           "env": null,
           "example": "3",
-          "description": "Optional optimistic CAS guard on the current doc version (omit for unconditional admin delete)."
+          "description": "Optional optimistic CAS guard on the current doc version (automatically paired with the head SHA-384 digest from local mls-state or GET unless --expected-head-sha384 is given; omit for unconditional admin delete)."
+        },
+        {
+          "name": "--expected-head-sha384",
+          "value": "<base64>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "description": "Optional Base64 48-byte SHA-384 head ciphertext digest pinning --expected-version to a specific doc incarnation."
         }
       ],
       "api": [

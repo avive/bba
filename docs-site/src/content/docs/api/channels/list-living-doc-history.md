@@ -122,5 +122,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Private channels and living docs](/guides/channels-and-living-docs/)
+- Guide: [Living docs in a private channel](/guides/living-docs/)
 - [REST API overview](/api/)

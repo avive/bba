@@ -16,7 +16,8 @@ source: generated
 As sent by the client:
 
 - `client_nonce_b64` (string or null, optional)
-- `expected_version` (integer or null, optional) — Optional optimistic CAS guard on the current living doc version (`None` = unconditional admin delete).
+- `expected_head_sha384_b64` (string or null, optional) — Optional Base64-encoded 48-byte SHA-384 digest (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext incarnation being deleted; required if and only if `expected_version` is set so a guarded delete cannot match a recreated document restarting at the same version number.
+- `expected_version` (integer or null, optional) — Optional optimistic CAS guard on the current living doc version (`None` = unconditional admin delete; when `Some`, must be `>= 1` and paired with `expected_head_sha384_b64`).
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

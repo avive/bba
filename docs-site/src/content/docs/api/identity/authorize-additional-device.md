@@ -60,10 +60,12 @@ No CLI equivalent. The CLI keystore holds one device, and running `bba init` on 
 `200 OK` — [`DeviceSummaryDto`](/api/schemas/device-summary-dto/)
 
 - `device_id` (string, always present)
+- `hpke_pubkey_sha384` (string or null, may be omitted) — Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's PQ-HPKE public key.
 - `hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `issued_at_ms` (integer, always present)
 - `label` (string, always present)
 - `revoked_at_ms` (integer or null, always present)
+- `signing_pubkey_sha384` (string or null, may be omitted) — Lowercase hex SHA-384 fingerprint (96 hex chars) of the device's ML-DSA-87 signing public key.
 
 Example:
 
@@ -113,5 +115,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Create an account and add devices](/guides/account-and-devices/)
+- Guide: [Add, revoke and recover devices](/guides/devices/)
 - [REST API overview](/api/)

@@ -2,9 +2,8 @@
 //! and shared `[watch.routes.*]` dispatch pipeline for `bba inbox --run-hooks`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::hooks_config::{
-    AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig, load_hooks_config,
-};
+use crate::hooks_config::{AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig};
+use crate::hooks_runtime::load_hooks_config_for_opts;
 use crate::hooks_runtime::{
     WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry, claim_watch_dlq_batch,
     commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id, normalize_origin_key,
@@ -450,7 +449,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
     }
 
-    let hooks_cfg_opt = load_hooks_config(opts.hooks_config.as_deref())?;
+    let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
 
     // Always load the selected keystore BEFORE replaying any DLQ or connecting to SSE so DLQ
     // replay is strictly bound to this keystore's `(server_url, agent_id, device_id)`.

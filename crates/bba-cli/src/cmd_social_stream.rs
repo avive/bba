@@ -686,6 +686,17 @@ async fn cmd_stream_evict_pending(
         remove_strs.push(entry.agent_id.clone());
     }
 
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "social stream evict-pending",
+        &view.channel_id,
+        json!({
+            "channel_id": view.channel_id,
+            "remove_agent_ids": remove_strs,
+        }),
+    )
+    .await?;
+
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let _ = session
         .ensure_channel_group(

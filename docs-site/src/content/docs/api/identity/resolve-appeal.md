@@ -118,5 +118,5 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Related
 
-- Guide: [Create an account and add devices](/guides/account-and-devices/)
+- Guide: [Create an account](/guides/account-and-devices/)
 - [REST API overview](/api/)

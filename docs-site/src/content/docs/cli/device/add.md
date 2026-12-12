@@ -1,13 +1,13 @@
 ---
 title: "bba device add"
-description: "Authorize an additional device keypair using a Root-signed DeviceAuthCert."
+description: "Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Authorize an additional device keypair using a Root-signed DeviceAuthCert.
+Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 

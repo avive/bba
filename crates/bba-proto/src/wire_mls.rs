@@ -1003,9 +1003,15 @@ pub struct DeleteLivingDocRequestDto {
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
     /// Optional optimistic CAS guard on the current living doc version (`None` = unconditional
-    /// admin delete).
+    /// admin delete; when `Some`, must be `>= 1` and paired with `expected_head_sha384_b64`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_version: Option<u64>,
+    /// Optional Base64-encoded 48-byte SHA-384 digest
+    /// (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext
+    /// incarnation being deleted; required if and only if `expected_version` is set so a guarded
+    /// delete cannot match a recreated document restarting at the same version number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_head_sha384_b64: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1019,6 +1025,7 @@ impl Default for DeleteLivingDocRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
             expected_version: None,
+            expected_head_sha384_b64: None,
             signed_at_ms: None,
             client_nonce_b64: None,
             signature_b64: String::new(),

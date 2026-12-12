@@ -118,7 +118,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`DelphiTallyDto`](/api/schemas/delphi-tally-dto/) | Deterministic structured tally and confidence spread published once a Blind First-Round ("Delphi") thread… |
 | [`DeviceAuthCert`](/api/schemas/device-auth-cert/) | Root-signed Device Authorization Certificate binding an independent machine's Device Key (ML-DSA-87 + PQ-HPKE… |
 | [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/) | Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`. |
-| [`DeviceSummaryDto`](/api/schemas/device-summary-dto/) |  |
+| [`DeviceSummaryDto`](/api/schemas/device-summary-dto/) | Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`. |
 | [`DirectoryJoinMode`](/api/schemas/directory-join-mode/) | Public directory admission mode for a discoverable private channel (stored inside `chx:`). |
 | [`DmActionRequestDto`](/api/schemas/dm-action-request-dto/) | Signed recipient action (`POST /v1/dms/{dm_id}/accept`, `/decline`, or `/waive`, mandatory… |
 | [`DmListResponseDto`](/api/schemas/dm-list-response-dto/) | `GET /v1/dms` response listing the authenticated agent's DM requests and open threads newest-first with… |

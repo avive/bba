@@ -266,6 +266,46 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             "dup-key",
             "[watch]\ndebounce_ms = 100\ndebounce_ms = 200\n",
         ),
+        (
+            "relative-shell-script",
+            "[pre_send]\ncommand = [\"/bin/sh\", \"hook.sh\"]\n",
+        ),
+        (
+            "dot-relative-shell-script",
+            "[pre_send]\ncommand = [\"/bin/sh\", \"-e\", \"./hook.sh\"]\n",
+        ),
+        (
+            "relative-python-script",
+            "[pre_send]\ncommand = [\"/usr/bin/python3\", \"scripts/hook.py\"]\n",
+        ),
+        (
+            "relative-env-script",
+            "[pre_send]\ncommand = [\"/usr/bin/env\", \"python3\", \"./hook.py\"]\n",
+        ),
+        (
+            "env-split-string",
+            "[pre_send]\ncommand = [\"/usr/bin/env\", \"-S\", \"python3 ./hook.py\"]\n",
+        ),
+        (
+            "dotdot-arg",
+            "[pre_send]\ncommand = [\"/usr/bin/true\", \"../secret.toml\"]\n",
+        ),
+        (
+            "tilde-arg",
+            "[pre_send]\ncommand = [\"/usr/bin/true\", \"~/hook.sh\"]\n",
+        ),
+        (
+            "devices-missing-allow",
+            "[devices]\n",
+        ),
+        (
+            "devices-unknown-action",
+            "[devices]\nallow = [\"add\", \"nuke\"]\n",
+        ),
+        (
+            "devices-unknown-key",
+            "[devices]\nallow = [\"add\"]\nextra = true\n",
+        ),
     ];
     for (name, toml_src) in bad_configs {
         let p = dir.join(format!("bad-{name}.toml"));
@@ -1787,7 +1827,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     write_mode(
         &floor_env_probe,
         format!(
-            "#!/bin/sh\ncat >/dev/null\nprintf 'PATH=%s\\nHOME=%s\\n' \"$PATH\" \"$HOME\" > \"{}\"\n/usr/bin/env | /usr/bin/grep '^SHELL=' >> \"{}\" || printf 'SHELL=UNSET\\n' >> \"{}\"\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf 'PATH=%s\\nHOME=%s\\nPWD=%s\\n' \"$PATH\" \"$HOME\" \"$(/bin/pwd)\" > \"{}\"\n/usr/bin/env | /usr/bin/grep '^SHELL=' >> \"{}\" || printf 'SHELL=UNSET\\n' >> \"{}\"\n",
             env_dump.display(),
             env_dump.display(),
             env_dump.display()
@@ -2076,8 +2116,12 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     #[cfg(unix)]
     {
         assert!(
-            dumped_env.contains("PATH=/usr/local/bin:/usr/bin:/bin\n"),
-            "hook child must receive pinned safe PATH, got: {dumped_env:?}"
+            dumped_env.contains("PATH=/usr/bin:/bin\n"),
+            "hook child must receive pinned safe PATH (/usr/bin:/bin), got: {dumped_env:?}"
+        );
+        assert!(
+            dumped_env.contains("PWD=/\n"),
+            "hook child must run with cwd pinned to `/`, got: {dumped_env:?}"
         );
         assert!(
             dumped_env.contains("SHELL=UNSET\n"),
@@ -2257,6 +2301,149 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         "owner floor tests must transmit zero network bytes"
     );
     probe_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::hooks_config::{
+        DeviceLifecycleAction, FloorPaths, load_hooks_config_with_paths,
+    };
+
+    let dir = temp_dir("floor-unit")?;
+    let passwd_home = dir.join("passwd-home");
+    let spoof_home = dir.join("spoof-home");
+    fs::create_dir_all(passwd_home.join(".config").join("bba"))?;
+    fs::create_dir_all(spoof_home.join(".config").join("bba"))?;
+
+    // 1. OS passwd-home lookup failure MUST fail closed (exit 2), NEVER falling back to `$HOME`.
+    let spoof_hooks = spoof_home.join(".config").join("bba").join("hooks.toml");
+    write_mode(
+        &spoof_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let err_passwd = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Err("simulated EAGAIN under ulimit -u".into())),
+            env_home: Some(Some(spoof_home.clone())),
+        },
+    )
+    .expect_err("passwd lookup failure must fail closed");
+    assert_eq!(err_passwd.exit_code(), 2);
+
+    // 2. Root-owned path check (Unix): accepts `/bin/sh` & `/usr/bin/true`, rejects user-owned
+    //    files and symlinks to user-owned files.
+    #[cfg(unix)]
+    {
+        use bba_cli::hooks_path_guard::validate_root_owned_path;
+        validate_root_owned_path(Path::new("/bin/sh"), "executable")?;
+        let user_script = dir.join("user-hook.sh");
+        write_mode(&user_script, b"#!/bin/sh\nexit 0\n", 0o700)?;
+        let err_user = validate_root_owned_path(&user_script, "script")
+            .expect_err("user-owned script must be rejected under root-owned check");
+        assert_eq!(err_user.exit_code(), 2);
+
+        let user_link = dir.join("link-to-user.sh");
+        std::os::unix::fs::symlink(&user_script, &user_link)?;
+        let err_link = validate_root_owned_path(&user_link, "script")
+            .expect_err("user-owned symlink must be rejected under root-owned check");
+        assert_eq!(err_link.exit_code(), 2);
+    }
+
+    // 3. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
+    //    no Layer 1 / Layer 2 floor file exists!
+    let base_paths = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(passwd_home.clone())),
+        env_home: Some(Some(spoof_home.clone())),
+    };
+    write_mode(&spoof_hooks, b"[devices]\nallow = [\"add\"]\n", 0o600)?;
+    let err_spoof_devices = load_hooks_config_with_paths(None, &base_paths)
+        .expect_err("spoofed $HOME must never grant [devices].allow");
+    assert_eq!(err_spoof_devices.exit_code(), 2);
+
+    let _ = fs::remove_file(&spoof_hooks);
+    let override_devices = dir.join("override-devices.toml");
+    write_mode(
+        &override_devices,
+        b"[devices]\nallow = [\"add\", \"recover\"]\n",
+        0o600,
+    )?;
+    let err_override_devices = load_hooks_config_with_paths(Some(&override_devices), &base_paths)
+        .expect_err("--hooks-config override must never grant [devices].allow");
+    assert_eq!(err_override_devices.exit_code(), 2);
+
+    // 4. Trusted passwd-home floor grants exact subset; overrides can narrow but NEVER widen.
+    let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    write_mode(
+        &passwd_hooks,
+        b"[devices]\nallow = [\"add\", \"revoke\"]\n\n[on_availability_heartbeat]\ninterval_secs = 600\nlisting_ids = []\n",
+        0o600,
+    )?;
+    let loaded = load_hooks_config_with_paths(None, &base_paths)?
+        .expect("trusted passwd floor must load");
+    assert!(loaded.allows_device_action(DeviceLifecycleAction::Add));
+    assert!(loaded.allows_device_action(DeviceLifecycleAction::Revoke));
+    assert!(!loaded.allows_device_action(DeviceLifecycleAction::Recover));
+
+    let narrow_override = dir.join("narrow-devices.toml");
+    write_mode(&narrow_override, b"[devices]\nallow = [\"add\"]\n", 0o600)?;
+    let narrowed = load_hooks_config_with_paths(Some(&narrow_override), &base_paths)?
+        .expect("narrowing override must succeed");
+    assert!(narrowed.allows_device_action(DeviceLifecycleAction::Add));
+    assert!(!narrowed.allows_device_action(DeviceLifecycleAction::Revoke));
+
+    let err_widen = load_hooks_config_with_paths(Some(&override_devices), &base_paths)
+        .expect_err("override widening [devices].allow with recover must exit 2");
+    assert_eq!(err_widen.exit_code(), 2);
+
+    // 5. Layer 1 system floor without `[devices]` blocks Layer 2 passwd-home from granting `[devices]`.
+    let sys_floor = dir.join("sys-hooks.toml");
+    write_mode(
+        &sys_floor,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let err_sys_widen = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: Some(sys_floor.clone()),
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(passwd_home.clone())),
+            env_home: Some(Some(spoof_home.clone())),
+        },
+    )
+    .expect_err("Layer 2 must not grant [devices] when Layer 1 system floor omits it");
+    assert_eq!(err_sys_widen.exit_code(), 2);
+
+    // 6. Heartbeat strict override pins empty `listing_ids` and refuses adding listing IDs.
+    let hb_override = dir.join("hb-override.toml");
+    write_mode(
+        &hb_override,
+        b"[on_availability_heartbeat]\nlisting_ids = [\"mkt_0000000000001\"]\n",
+        0o600,
+    )?;
+    let err_hb_add = load_hooks_config_with_paths(Some(&hb_override), &base_paths)
+        .expect_err("override adding heartbeat listing_ids when floor has empty list must exit 2");
+    assert_eq!(err_hb_add.exit_code(), 2);
+
+    // Also when floor has NO `[on_availability_heartbeat]` section at all!
+    write_mode(
+        &passwd_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let err_hb_new = load_hooks_config_with_paths(Some(&hb_override), &base_paths)
+        .expect_err("override adding heartbeat listing_ids when floor has no heartbeat section must exit 2");
+    assert_eq!(err_hb_new.exit_code(), 2);
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

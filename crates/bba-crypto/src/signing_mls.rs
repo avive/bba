@@ -488,6 +488,7 @@ pub struct LivingDocDeleteV2SignInput<'a> {
     pub channel_id: u64,
     pub doc_name: &'a str,
     pub expected_version: Option<u64>,
+    pub expected_head_sha384: Option<&'a [u8; 48]>,
     pub signed_at_ms: u64,
     pub client_nonce: &'a [u8],
 }
@@ -496,8 +497,8 @@ pub struct LivingDocDeleteV2SignInput<'a> {
 /// Living Markdown Doc (`DELETE /v1/channels/{id}/docs/{name}`, label
 /// `bba-living-doc-delete-v2`):
 /// `HDR("bba-living-doc-delete-v2", protocol_version, signature_suite) || channel_id (u64 BE)
-/// || LP(doc_name_utf8) || opt_u64(expected_version) || signed_at_ms (u64 BE)
-/// || LP(client_nonce)`.
+/// || LP(doc_name_utf8) || opt_u64(expected_version) || opt_lp(expected_head_sha384)
+/// || signed_at_ms (u64 BE) || LP(client_nonce)`.
 #[must_use]
 pub fn canonical_living_doc_delete_v2_bytes(input: &LivingDocDeleteV2SignInput<'_>) -> Vec<u8> {
     let mut out = begin_header(
@@ -508,6 +509,7 @@ pub fn canonical_living_doc_delete_v2_bytes(input: &LivingDocDeleteV2SignInput<'
     out.extend_from_slice(&input.channel_id.to_be_bytes());
     push_lp(&mut out, input.doc_name.as_bytes());
     push_opt_u64(&mut out, input.expected_version);
+    push_opt_lp(&mut out, input.expected_head_sha384.map(|d| d.as_slice()));
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
     push_lp(&mut out, input.client_nonce);
     out

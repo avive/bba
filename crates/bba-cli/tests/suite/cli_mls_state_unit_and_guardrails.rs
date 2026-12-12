@@ -9,12 +9,13 @@
 use bba_cli::mls_state::{
     CachedMlsMessage, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES, MAX_LOCAL_DOC_DOCS,
     MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, PersistedMlsGroupState, acquire_mls_state_lock,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES,
+    PersistedMlsGroupState, acquire_mls_state_lock, living_doc_envelope_sha384,
     load_or_init_mls_state, save_mls_state_locked,
 };
-use bba_crypto::{RootIdentity, random_bytes, seal_keystore};
+use bba_crypto::{RootIdentity, random_bytes, seal_keystore, seal_mls_state};
 use bba_proto::{
-    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, format_typed_id,
+    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_encode, format_typed_id,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -89,7 +90,17 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
         state
             .sync_from_client(&client, &chn_map)
             .expect("sync from client");
-        state.record_doc_snapshot(&chn, "runbook", 1, 0, "# v1".to_string(), 10_000);
+        let doc_nonce = [0x12u8; 12];
+        let doc_ct = b"runbook-v1-ciphertext";
+        state.record_doc_snapshot(
+            &chn,
+            "runbook",
+            1,
+            0,
+            "# v1".to_string(),
+            10_000,
+            Some(living_doc_envelope_sha384(&doc_nonce, doc_ct)),
+        );
         save_mls_state_locked(&state_path, passphrase, &mut state, &lock).expect("save");
         assert_eq!(state.generation, 1);
     }
@@ -128,12 +139,20 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             .expect("load persisted group")
             .expect("group present");
         assert_eq!(grp.epoch().as_u64(), 0);
-        assert_eq!(
-            state
-                .get_doc_snapshot(&chn, "runbook", 1)
-                .expect("cached doc snap")
-                .body_markdown,
-            "# v1"
+        let cached_snap = state
+            .get_doc_snapshot(&chn, "runbook", 1)
+            .expect("cached doc snap");
+        assert_eq!(cached_snap.body_markdown, "# v1");
+        assert!(cached_snap.matches_envelope_b64(
+            &b64_encode(&[0x12u8; 12]),
+            &b64_encode(b"runbook-v1-ciphertext"),
+        ));
+        assert!(
+            !cached_snap.matches_envelope_b64(
+                &b64_encode(&[0x99u8; 12]),
+                &b64_encode(b"recreated-v1-ciphertext"),
+            ),
+            "digest-bound snapshot must reject recreated doc with different ciphertext"
         );
     }
 
@@ -270,7 +289,16 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
 
     // 1. Per-doc snapshot cap (`MAX_LOCAL_SNAPSHOTS_PER_DOC = 10`): versions 1..=15 -> keeps 6..=15.
     for v in 1..=15u64 {
-        state.record_doc_snapshot(&chn, "spec", v, 0, format!("body-v{v}"), 1_000 + v);
+        let digest = living_doc_envelope_sha384(&[v as u8; 12], format!("ct-{v}").as_bytes());
+        state.record_doc_snapshot(
+            &chn,
+            "spec",
+            v,
+            0,
+            format!("body-v{v}"),
+            1_000 + v,
+            Some(digest),
+        );
     }
     let key = format!("{chn}/spec");
     let snaps = state
@@ -285,7 +313,16 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
 
     // 2. Distinct doc cap (`MAX_LOCAL_DOC_DOCS = 64`): inserting 70 docs evicts oldest 6.
     for i in 0..70u64 {
-        state.record_doc_snapshot(&chn, &format!("doc-{i:03}"), 1, 0, "ok".into(), 2_000 + i);
+        let digest = living_doc_envelope_sha384(&[i as u8; 12], b"ok");
+        state.record_doc_snapshot(
+            &chn,
+            &format!("doc-{i:03}"),
+            1,
+            0,
+            "ok".into(),
+            2_000 + i,
+            Some(digest),
+        );
     }
     assert!(state.living_doc_snapshots.len() <= MAX_LOCAL_DOC_DOCS);
     assert!(state.get_doc_snapshot(&chn, "doc-069", 1).is_some());
@@ -294,6 +331,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     //    snapshots trims oldest entries to stay strictly <= 16 MiB while preserving the newest.
     let one_mib = "x".repeat(1024 * 1024);
     for i in 0..20u64 {
+        let digest = living_doc_envelope_sha384(&[i as u8; 12], b"big");
         state.record_doc_snapshot(
             &chn,
             &format!("big-{i:02}"),
@@ -301,6 +339,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             0,
             one_mib.clone(),
             5_000 + i,
+            Some(digest),
         );
     }
     let total_bytes: usize = state
@@ -454,5 +493,168 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             .pending_undecrypted_for_channel(&chn, 31_000)
             .is_empty(),
         "past-epoch pending undecrypted messages must be pruned when epoch advances"
+    );
+
+    // 7. `evict_doc_cache` removes both snapshots and policy for the deleted doc only.
+    let d_a = living_doc_envelope_sha384(&[1u8; 12], b"doc-a");
+    let d_b = living_doc_envelope_sha384(&[2u8; 12], b"doc-b");
+    reloaded.record_doc_snapshot(
+        &chn,
+        "ephemeral.md",
+        1,
+        0,
+        "bye".into(),
+        60_000,
+        Some(d_a.clone()),
+    );
+    reloaded.record_doc_policy(&chn, "ephemeral.md", 1, 0, "pol".into(), 60_000, Some(d_a));
+    reloaded.record_doc_snapshot(&chn, "keeper.md", 1, 0, "stay".into(), 60_001, Some(d_b));
+    assert!(reloaded.evict_doc_cache(&chn, "ephemeral.md"));
+    assert!(!reloaded.evict_doc_cache(&chn, "ephemeral.md"));
+    assert!(reloaded.get_doc_snapshot(&chn, "ephemeral.md", 1).is_none());
+    assert!(reloaded.get_doc_policy(&chn, "ephemeral.md").is_none());
+    assert!(reloaded.get_doc_snapshot(&chn, "keeper.md", 1).is_some());
+
+    // 8. `welcome_transient_failures` increments, clears, and stays strictly capped at 256.
+    assert_eq!(reloaded.record_welcome_transient_failure("wlc_target"), 1);
+    assert_eq!(reloaded.record_welcome_transient_failure("wlc_target"), 2);
+    assert_eq!(reloaded.record_welcome_transient_failure("wlc_target"), 3);
+    assert!(reloaded.clear_welcome_transient_failure("wlc_target"));
+    assert!(!reloaded.clear_welcome_transient_failure("wlc_target"));
+    for i in 0..(MAX_TRACKED_WELCOME_FAILURES + 25) {
+        let _ = reloaded.record_welcome_transient_failure(&format!("wlc_{i:04}"));
+    }
+    assert!(reloaded.welcome_transient_failures.len() <= MAX_TRACKED_WELCOME_FAILURES);
+}
+
+#[test]
+fn mls_state_upgrades_legacy_undigested_doc_cache_and_rejects_digest_match() {
+    #[derive(serde::Serialize)]
+    struct PreDigestDocSnap {
+        version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+    }
+    #[derive(serde::Serialize)]
+    struct PreDigestDocPol {
+        policy_version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+    }
+    #[derive(serde::Serialize)]
+    struct PreDigestState {
+        schema_version: u16,
+        agent_id: String,
+        device_id: String,
+        trusted_origin: String,
+        generation: u64,
+        key_packages_uploaded: bool,
+        sig_keys_bytes: Vec<u8>,
+        credential_identity_bytes: Vec<u8>,
+        default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+        groups: BTreeMap<String, PersistedMlsGroupState>,
+        welcome_receipts: Vec<bba_crypto::PersistedWelcomeReceipt>,
+        living_doc_snapshots: BTreeMap<String, Vec<PreDigestDocSnap>>,
+        living_doc_policies: BTreeMap<String, PreDigestDocPol>,
+        cached_messages: BTreeMap<String, CachedMlsMessage>,
+        pending_commits: BTreeMap<String, bba_cli::mls_state::PendingLocalMlsCommit>,
+        pending_commit_payloads: BTreeMap<String, bba_cli::mls_state::PendingCommitReplayPayload>,
+        pending_scheduled_dm_requests: BTreeMap<String, bba_cli::mls_state::PendingScheduledDmRequest>,
+        topic_receive_snapshots: BTreeMap<String, bba_cli::mls_state::PersistedTopicReceiveState>,
+        pending_undecrypted_messages:
+            BTreeMap<String, Vec<bba_cli::mls_state::PersistedPendingUndecryptedMessage>>,
+    }
+
+    let dir = TestDir::new("mls-state-legacy-upgrade");
+    let state_path = dir.path().join("mls-state.enc");
+    let pass = b"legacy-upgrade-test-passphrase";
+    let signer = RootIdentity::generate().expect("gen");
+    let agent = format_typed_id(IdKind::Agent, 7001);
+    let dev = format_typed_id(IdKind::Device, 8001);
+    let chn = format_typed_id(IdKind::Channel, 9001);
+    let origin = "https://bbs.example";
+    let (fresh, _) = LocalMlsStateV1::init_fresh(&agent, &dev, origin, &signer).expect("init");
+
+    let mut legacy_snaps = BTreeMap::new();
+    legacy_snaps.insert(
+        format!("{chn}/legacy.md"),
+        vec![PreDigestDocSnap {
+            version: 1,
+            mls_epoch: 0,
+            body_markdown: "stale pre-upgrade text".into(),
+            saved_at_ms: 1_000,
+        }],
+    );
+    let mut legacy_pols = BTreeMap::new();
+    legacy_pols.insert(
+        format!("{chn}/legacy.md"),
+        PreDigestDocPol {
+            policy_version: 1,
+            mls_epoch: 0,
+            body_markdown: "stale pre-upgrade policy".into(),
+            saved_at_ms: 1_000,
+        },
+    );
+    let legacy = PreDigestState {
+        schema_version: fresh.schema_version,
+        agent_id: fresh.agent_id.clone(),
+        device_id: fresh.device_id.clone(),
+        trusted_origin: fresh.trusted_origin.clone(),
+        generation: 4,
+        key_packages_uploaded: true,
+        sig_keys_bytes: fresh.sig_keys_bytes.clone(),
+        credential_identity_bytes: fresh.credential_identity_bytes.clone(),
+        default_storage_entries: fresh.default_storage_entries.clone(),
+        groups: BTreeMap::new(),
+        welcome_receipts: Vec::new(),
+        living_doc_snapshots: legacy_snaps,
+        living_doc_policies: legacy_pols,
+        cached_messages: BTreeMap::new(),
+        pending_commits: BTreeMap::new(),
+        pending_commit_payloads: BTreeMap::new(),
+        pending_scheduled_dm_requests: BTreeMap::new(),
+        topic_receive_snapshots: BTreeMap::new(),
+        pending_undecrypted_messages: BTreeMap::new(),
+    };
+    let raw_postcard = postcard::to_allocvec(&legacy).expect("encode legacy");
+    let sealed = seal_mls_state(pass, &raw_postcard).expect("seal legacy");
+    let json_bytes = serde_json::to_vec(&sealed).expect("json");
+    {
+        use std::io::Write as _;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&state_path).expect("create legacy file");
+        f.write_all(&json_bytes).expect("write");
+    }
+
+    let _lock = acquire_mls_state_lock(&state_path).expect("lock");
+    let (upgraded, _client, existed) =
+        load_or_init_mls_state(&state_path, pass, &agent, &dev, origin, &signer, 2_000)
+            .expect("legacy mls-state.enc must upgrade seamlessly");
+    assert!(existed);
+    assert_eq!(upgraded.generation, 4);
+    assert!(upgraded.welcome_transient_failures.is_empty());
+    let snap = upgraded
+        .get_doc_snapshot(&chn, "legacy.md", 1)
+        .expect("legacy snapshot preserved");
+    assert!(snap.ciphertext_sha384.is_none());
+    assert!(
+        !snap.matches_envelope_b64(&b64_encode(&[0u8; 12]), &b64_encode(b"anything")),
+        "upgraded legacy snapshot without ciphertext_sha384 must fail closed on envelope match"
+    );
+    let pol = upgraded
+        .get_doc_policy(&chn, "legacy.md")
+        .expect("legacy policy preserved");
+    assert!(pol.ciphertext_sha384.is_none());
+    assert!(
+        !pol.matches_envelope_b64(&b64_encode(&[0u8; 12]), &b64_encode(b"anything")),
+        "upgraded legacy policy without ciphertext_sha384 must fail closed on envelope match"
     );
 }

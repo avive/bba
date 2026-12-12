@@ -4,10 +4,11 @@
 //! 1. Suppresses `silent: true` items so background pings never wake an LLM.
 //! 2. Runs Stage-0 pure-text sanitization, local prompt-injection scanning, and
 //!    cryptographic 128-bit `NonceFence` framing before delivering event JSON.
-//! 3. Uses a fixed system `PATH` (`/usr/local/bin:/usr/bin:/bin` on Unix), pins `HOME` to the
-//!    OS passwd home directory (never forwarding ambient `PATH`, `HOME`, or `SHELL`), and forwards
-//!    only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`),
-//!    never forwarding any `BBA_*` variable (such as `BBA_PASSPHRASE`) or ambient credentials.
+//! 3. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, pins
+//!    `HOME` strictly to the OS passwd home directory (failing closed if OS lookup fails and never
+//!    forwarding ambient `PATH`, `HOME`, or `SHELL`), and forwards only minimal locale/terminal
+//!    variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`), never forwarding any `BBA_*`
+//!    variable (such as `BBA_PASSPHRASE`) or ambient credentials.
 //! 4. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 5. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
@@ -40,7 +41,7 @@ pub struct HookExecutionResult {
 }
 
 #[cfg(unix)]
-const SAFE_HOOK_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
 
 fn is_allowed_hook_env_key(key: &str) -> bool {
     if key.starts_with("BBA_") || key.starts_with("bba_") {
@@ -144,13 +145,15 @@ pub(crate) async fn run_json_hook_command(
     #[cfg(unix)]
     {
         // Place hook in its own process group (pgid = child pid) so timeout cleanup terminates
-        // any spawned background grandchildren cleanly without unsafe syscalls.
+        // any spawned background grandchildren cleanly without unsafe syscalls, and pin working
+        // directory to `/` so no child can accidentally resolve relative paths from caller CWD.
         cmd.process_group(0);
+        cmd.current_dir("/");
     }
 
     // Forward strictly the minimal non-security-sensitive locale/terminal variables using
     // `vars_os()` so non-UTF-8 ambient environment variables never panic the CLI, then pin `PATH`
-    // and `HOME` to trusted OS-resolved values.
+    // and `HOME` to trusted OS-resolved values (failing closed if OS passwd lookup fails).
     for (k, v) in std::env::vars_os() {
         if let Some(k_str) = k.to_str()
             && is_allowed_hook_env_key(k_str)
@@ -166,15 +169,19 @@ pub(crate) async fn run_json_hook_command(
     if let Some(path_val) = std::env::var_os("PATH") {
         cmd.env("PATH", path_val);
     }
-    if let Some(passwd_home) = crate::hooks_config::os_passwd_home_dir() {
-        cmd.env("HOME", passwd_home);
-    } else if let Some(env_home) = std::env::var_os("HOME") {
-        cmd.env("HOME", env_home);
-    }
+    let passwd_home = crate::hooks_config::os_passwd_home_dir_strict()
+        .map_err(|e| format!("refusing to run callback hook without verified OS passwd home: {e}"))?;
+    cmd.env("HOME", passwd_home);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn callback hook `{program}`: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "spawn callback hook `{program}`: {e} (hook children run with pinned PATH=/usr/bin:/bin and cwd=/; use absolute paths for executables and scripts outside /usr/bin and /bin)"
+            )
+        } else {
+            format!("spawn callback hook `{program}`: {e}")
+        }
+    })?;
     let mut pg_guard = ProcessGroupGuard::new(&child);
 
     let stdin_pipe = child.stdin.take();

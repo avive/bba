@@ -8,6 +8,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::LocalKeystoreState;
+use crate::mls_state::{living_doc_envelope_b64_sha384, living_doc_envelope_sha384};
 use crate::mls_sync::{MlsSession, now_unix_ms};
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -204,6 +205,7 @@ impl MlsSession {
                             pol.mls_epoch,
                             clean.clone(),
                             now,
+                            Some(living_doc_envelope_sha384(&nonce, &ct)),
                         );
                         cache_updated = true;
                         planned_pol = Some((pol.policy_version, clean));
@@ -211,6 +213,7 @@ impl MlsSession {
                         && let Some(cached) = self.state.get_doc_policy(channel_id, &doc_name)
                         && cached.policy_version == pol.policy_version
                         && cached.mls_epoch == pol.mls_epoch
+                        && cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
                     {
                         // Strictly verified exact version+epoch match in local cache — still
                         // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
@@ -400,6 +403,7 @@ impl MlsSession {
                                 doc.mls_epoch,
                                 clean.clone(),
                                 now,
+                                Some(living_doc_envelope_sha384(&nonce, &ct)),
                             );
                             cache_updated = true;
                             planned_doc = Some((doc.version, doc_pol_ver, clean));
@@ -408,6 +412,7 @@ impl MlsSession {
                                 self.state
                                     .get_doc_snapshot(channel_id, &doc_name, doc.version)
                             && cached.mls_epoch == doc.mls_epoch
+                            && cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64)
                         {
                             // Strictly verified exact version+epoch match in local cache — still
                             // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
@@ -549,6 +554,11 @@ impl MlsSession {
                 {
                     Ok(updated_pol) => {
                         active_policy_version = updated_pol.policy_version;
+                        let digest = living_doc_envelope_b64_sha384(
+                            &updated_pol.nonce_b64,
+                            &updated_pol.ciphertext_b64,
+                        )
+                        .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
                         self.state.record_doc_policy(
                             channel_id,
                             &item.doc_name,
@@ -556,6 +566,7 @@ impl MlsSession {
                             new_epoch,
                             pol_plain.clone(),
                             now_unix_ms(),
+                            digest,
                         );
                         touched = true;
                     }
@@ -612,6 +623,11 @@ impl MlsSession {
                     .await
                 {
                     Ok(updated_doc) => {
+                        let digest = living_doc_envelope_b64_sha384(
+                            &updated_doc.nonce_b64,
+                            &updated_doc.ciphertext_b64,
+                        )
+                        .or_else(|| Some(living_doc_envelope_sha384(&nonce, &ct)));
                         self.state.record_doc_snapshot(
                             channel_id,
                             &item.doc_name,
@@ -619,6 +635,7 @@ impl MlsSession {
                             new_epoch,
                             doc_plain.clone(),
                             now_unix_ms(),
+                            digest,
                         );
                         touched = true;
                     }
@@ -681,6 +698,7 @@ impl MlsSession {
                 live_pol_ver = live_pol.policy_version;
                 if live_pol.policy_version == cached_pol.policy_version
                     && live_pol.mls_epoch == cached_pol.mls_epoch
+                    && cached_pol.matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
                 {
                     planned_pol = Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
                 }
@@ -705,6 +723,7 @@ impl MlsSession {
                     .await
                 && live_doc.version == cached_doc.version
                 && live_doc.mls_epoch == cached_doc.mls_epoch
+                && cached_doc.matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
             {
                 let pol_v = live_doc
                     .policy

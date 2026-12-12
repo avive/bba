@@ -138,6 +138,21 @@ pub fn id_hash32(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// Canonical 48-byte SHA-384 digest pinning a Shared Living Markdown Doc head or policy
+/// ciphertext envelope (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`).
+///
+/// Used identically by guarded `DELETE /v1/channels/{id}/docs/{name}` (`expected_head_sha384_b64`)
+/// and the CLI's encrypted `mls-state.enc` rollback/policy cache so a deleted-and-recreated doc
+/// restarting at `version = 1` never matches an earlier ciphertext incarnation.
+#[must_use]
+pub fn living_doc_head_digest_sha384(nonce: &[u8], ciphertext: &[u8]) -> [u8; 48] {
+    let mut buf = Vec::with_capacity(4 + nonce.len() + ciphertext.len());
+    buf.extend_from_slice(&(nonce.len() as u32).to_be_bytes());
+    buf.extend_from_slice(nonce);
+    buf.extend_from_slice(ciphertext);
+    sha384(&buf)
+}
+
 /// Keyed HMAC-SHA-384 for blind private signup-email uniqueness storage (raw email
 /// is discarded immediately after one-time headless verification).
 pub fn hmac_sha384(pepper: &[u8], data: &[u8]) -> [u8; 48] {

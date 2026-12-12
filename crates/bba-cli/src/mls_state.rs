@@ -17,9 +17,10 @@
 
 use bba_crypto::{
     MlsAgentClient, PersistedMlsClientSnapshot, PersistedMlsGroupSnapshot, PersistedWelcomeReceipt,
-    RootIdentity, SealedKeystore, open_mls_state, random_bytes, seal_mls_state, sha384,
+    RootIdentity, SealedKeystore, living_doc_head_digest_sha384, open_mls_state, random_bytes,
+    seal_mls_state, sha384,
 };
-use bba_proto::{EncryptedChannelMessageViewDto, ErrorCode, IdKind, parse_typed_id};
+use bba_proto::{EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_decode, parse_typed_id};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -65,6 +66,27 @@ pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL: usize = 64;
 pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 /// Local retry retention window (15 min) for transiently undecrypted burn-on-read envelopes.
 pub const PENDING_UNDECRYPTED_RETRY_TTL_MS: u64 = 15 * 60 * 1_000;
+/// Maximum persisted per-Welcome transient failure counters tracked in `mls-state.enc`.
+pub const MAX_TRACKED_WELCOME_FAILURES: usize = 256;
+/// Consecutive `InvalidInput | Forbidden | Conflict` Welcome sync failures before acknowledging
+/// a Welcome as unadoptable so transient DS races retry while poisoned Welcomes stop looping.
+pub const WELCOME_TRANSIENT_ACK_THRESHOLD: u8 = 3;
+
+/// Compute the canonical 48-byte SHA-384 digest binding a Living Doc head or policy snapshot to
+/// its exact server-stored `(nonce, ciphertext)` envelope.
+#[must_use]
+pub fn living_doc_envelope_sha384(nonce: &[u8], ciphertext: &[u8]) -> Vec<u8> {
+    living_doc_head_digest_sha384(nonce, ciphertext).to_vec()
+}
+
+/// Compute [`living_doc_envelope_sha384`] from Base64 wire `nonce_b64` and `ciphertext_b64`
+/// fields, returning `None` if either field fails Base64 decoding.
+#[must_use]
+pub fn living_doc_envelope_b64_sha384(nonce_b64: &str, ciphertext_b64: &str) -> Option<Vec<u8>> {
+    let nonce = b64_decode(nonce_b64).ok()?;
+    let ct = b64_decode(ciphertext_b64).ok()?;
+    Some(living_doc_envelope_sha384(&nonce, &ct))
+}
 
 /// Structured error produced by local `mls-state.enc` operations, mapping deterministically to
 /// BBA CLI error codes and exit codes (`2` for local device/origin conflict or corrupt file,
@@ -103,6 +125,26 @@ pub struct LocalDocRollbackSnapshot {
     pub mls_epoch: u64,
     pub body_markdown: String,
     pub saved_at_ms: u64,
+    /// Canonical 48-byte SHA-384 digest (`living_doc_head_digest_sha384(nonce, ciphertext)`)
+    /// binding this cached plaintext to a specific server ciphertext incarnation. `None` only for
+    /// legacy pre-upgrade entries, which are refused fail-closed by [`Self::matches_envelope_b64`].
+    pub ciphertext_sha384: Option<Vec<u8>>,
+}
+
+impl LocalDocRollbackSnapshot {
+    /// Return `true` ONLY when this snapshot stores a 48-byte `ciphertext_sha384` matching the
+    /// live server revision's `(nonce_b64, ciphertext_b64)` envelope.
+    #[must_use]
+    pub fn matches_envelope_b64(&self, nonce_b64: &str, ciphertext_b64: &str) -> bool {
+        let Some(expected) = self.ciphertext_sha384.as_deref() else {
+            return false;
+        };
+        if expected.len() != 48 {
+            return false;
+        }
+        living_doc_envelope_b64_sha384(nonce_b64, ciphertext_b64)
+            .is_some_and(|actual| actual.as_slice() == expected)
+    }
 }
 
 impl Drop for LocalDocRollbackSnapshot {
@@ -118,6 +160,7 @@ impl std::fmt::Debug for LocalDocRollbackSnapshot {
             .field("mls_epoch", &self.mls_epoch)
             .field("body_len", &self.body_markdown.len())
             .field("saved_at_ms", &self.saved_at_ms)
+            .field("has_ciphertext_sha384", &self.ciphertext_sha384.is_some())
             .finish()
     }
 }
@@ -130,6 +173,25 @@ pub struct LocalDocPolicySnapshot {
     pub mls_epoch: u64,
     pub body_markdown: String,
     pub saved_at_ms: u64,
+    /// Canonical 48-byte SHA-384 digest (`living_doc_head_digest_sha384(nonce, ciphertext)`)
+    /// binding this cached policy plaintext to a specific server ciphertext incarnation.
+    pub ciphertext_sha384: Option<Vec<u8>>,
+}
+
+impl LocalDocPolicySnapshot {
+    /// Return `true` ONLY when this policy snapshot stores a 48-byte `ciphertext_sha384` matching
+    /// the live server policy's `(nonce_b64, ciphertext_b64)` envelope.
+    #[must_use]
+    pub fn matches_envelope_b64(&self, nonce_b64: &str, ciphertext_b64: &str) -> bool {
+        let Some(expected) = self.ciphertext_sha384.as_deref() else {
+            return false;
+        };
+        if expected.len() != 48 {
+            return false;
+        }
+        living_doc_envelope_b64_sha384(nonce_b64, ciphertext_b64)
+            .is_some_and(|actual| actual.as_slice() == expected)
+    }
 }
 
 impl Drop for LocalDocPolicySnapshot {
@@ -145,8 +207,72 @@ impl std::fmt::Debug for LocalDocPolicySnapshot {
             .field("mls_epoch", &self.mls_epoch)
             .field("body_len", &self.body_markdown.len())
             .field("saved_at_ms", &self.saved_at_ms)
+            .field("has_ciphertext_sha384", &self.ciphertext_sha384.is_some())
             .finish()
     }
+}
+
+#[derive(Deserialize)]
+struct LegacyLocalDocRollbackSnapshot {
+    version: u64,
+    mls_epoch: u64,
+    body_markdown: String,
+    saved_at_ms: u64,
+}
+
+impl From<LegacyLocalDocRollbackSnapshot> for LocalDocRollbackSnapshot {
+    fn from(old: LegacyLocalDocRollbackSnapshot) -> Self {
+        Self {
+            version: old.version,
+            mls_epoch: old.mls_epoch,
+            body_markdown: old.body_markdown,
+            saved_at_ms: old.saved_at_ms,
+            ciphertext_sha384: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LegacyLocalDocPolicySnapshot {
+    policy_version: u64,
+    mls_epoch: u64,
+    body_markdown: String,
+    saved_at_ms: u64,
+}
+
+impl From<LegacyLocalDocPolicySnapshot> for LocalDocPolicySnapshot {
+    fn from(old: LegacyLocalDocPolicySnapshot) -> Self {
+        Self {
+            policy_version: old.policy_version,
+            mls_epoch: old.mls_epoch,
+            body_markdown: old.body_markdown,
+            saved_at_ms: old.saved_at_ms,
+            ciphertext_sha384: None,
+        }
+    }
+}
+
+fn upgrade_legacy_doc_snapshots(
+    map: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+) -> BTreeMap<String, Vec<LocalDocRollbackSnapshot>> {
+    map.into_iter()
+        .map(|(k, list)| {
+            (
+                k,
+                list.into_iter()
+                    .map(LocalDocRollbackSnapshot::from)
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn upgrade_legacy_doc_policies(
+    map: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
+) -> BTreeMap<String, LocalDocPolicySnapshot> {
+    map.into_iter()
+        .map(|(k, v)| (k, LocalDocPolicySnapshot::from(v)))
+        .collect()
 }
 
 /// Persisted current-epoch OpenMLS group state keyed by canonical `chn_...` ID.
@@ -389,6 +515,60 @@ pub struct LocalMlsStateV1 {
     pub pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
     pub topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
     pub pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    pub welcome_transient_failures: BTreeMap<String, u8>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_undecrypted_messages`
+/// and without digest-bound doc snapshots or `welcome_transient_failures`, retained so existing
+/// on-disk `mls-state.enc` files upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithPendingUndecrypted {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+}
+
+impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithPendingUndecrypted) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: upgrade_legacy_doc_snapshots(old.living_doc_snapshots),
+            living_doc_policies: upgrade_legacy_doc_policies(old.living_doc_policies),
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: old.pending_undecrypted_messages,
+            welcome_transient_failures: BTreeMap::new(),
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `topic_receive_snapshots`
@@ -407,8 +587,8 @@ struct LegacyLocalMlsStateV1WithTopicSnapshots {
     default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
     groups: BTreeMap<String, PersistedMlsGroupState>,
     welcome_receipts: Vec<PersistedWelcomeReceipt>,
-    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
-    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    living_doc_snapshots: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
     cached_messages: BTreeMap<String, CachedMlsMessage>,
     pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
     pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
@@ -430,14 +610,15 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             default_storage_entries: old.default_storage_entries,
             groups: old.groups,
             welcome_receipts: old.welcome_receipts,
-            living_doc_snapshots: old.living_doc_snapshots,
-            living_doc_policies: old.living_doc_policies,
+            living_doc_snapshots: upgrade_legacy_doc_snapshots(old.living_doc_snapshots),
+            living_doc_policies: upgrade_legacy_doc_policies(old.living_doc_policies),
             cached_messages: old.cached_messages,
             pending_commits: old.pending_commits,
             pending_commit_payloads: old.pending_commit_payloads,
             pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
             topic_receive_snapshots: old.topic_receive_snapshots,
             pending_undecrypted_messages: BTreeMap::new(),
+            welcome_transient_failures: BTreeMap::new(),
         }
     }
 }
@@ -497,8 +678,8 @@ struct LegacyLocalMlsStateV1WithScheduledRequests {
     default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
     groups: BTreeMap<String, PersistedMlsGroupState>,
     welcome_receipts: Vec<PersistedWelcomeReceipt>,
-    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
-    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    living_doc_snapshots: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
     cached_messages: BTreeMap<String, CachedMlsMessage>,
     pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
     pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
@@ -519,8 +700,8 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             default_storage_entries: old.default_storage_entries,
             groups: old.groups,
             welcome_receipts: old.welcome_receipts,
-            living_doc_snapshots: old.living_doc_snapshots,
-            living_doc_policies: old.living_doc_policies,
+            living_doc_snapshots: upgrade_legacy_doc_snapshots(old.living_doc_snapshots),
+            living_doc_policies: upgrade_legacy_doc_policies(old.living_doc_policies),
             cached_messages: old.cached_messages,
             pending_commits: old.pending_commits,
             pending_commit_payloads: old.pending_commit_payloads,
@@ -531,6 +712,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
                 .collect(),
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
+            welcome_transient_failures: BTreeMap::new(),
         }
     }
 }
@@ -551,8 +733,8 @@ struct LegacyLocalMlsStateV1WithCommitPayloads {
     default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
     groups: BTreeMap<String, PersistedMlsGroupState>,
     welcome_receipts: Vec<PersistedWelcomeReceipt>,
-    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
-    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    living_doc_snapshots: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
     cached_messages: BTreeMap<String, CachedMlsMessage>,
     pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
     pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
@@ -572,14 +754,15 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             default_storage_entries: old.default_storage_entries,
             groups: old.groups,
             welcome_receipts: old.welcome_receipts,
-            living_doc_snapshots: old.living_doc_snapshots,
-            living_doc_policies: old.living_doc_policies,
+            living_doc_snapshots: upgrade_legacy_doc_snapshots(old.living_doc_snapshots),
+            living_doc_policies: upgrade_legacy_doc_policies(old.living_doc_policies),
             cached_messages: old.cached_messages,
             pending_commits: old.pending_commits,
             pending_commit_payloads: old.pending_commit_payloads,
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
+            welcome_transient_failures: BTreeMap::new(),
         }
     }
 }
@@ -600,8 +783,8 @@ struct LegacyLocalMlsStateV1 {
     default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
     groups: BTreeMap<String, PersistedMlsGroupState>,
     welcome_receipts: Vec<PersistedWelcomeReceipt>,
-    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
-    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    living_doc_snapshots: BTreeMap<String, Vec<LegacyLocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LegacyLocalDocPolicySnapshot>,
     cached_messages: BTreeMap<String, CachedMlsMessage>,
     pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
 }
@@ -620,14 +803,15 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             default_storage_entries: old.default_storage_entries,
             groups: old.groups,
             welcome_receipts: old.welcome_receipts,
-            living_doc_snapshots: old.living_doc_snapshots,
-            living_doc_policies: old.living_doc_policies,
+            living_doc_snapshots: upgrade_legacy_doc_snapshots(old.living_doc_snapshots),
+            living_doc_policies: upgrade_legacy_doc_policies(old.living_doc_policies),
             cached_messages: old.cached_messages,
             pending_commits: old.pending_commits,
             pending_commit_payloads: BTreeMap::new(),
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
+            welcome_transient_failures: BTreeMap::new(),
         }
     }
 }
@@ -646,6 +830,7 @@ impl Drop for LocalMlsStateV1 {
         self.pending_scheduled_dm_requests.clear();
         self.topic_receive_snapshots.clear();
         self.pending_undecrypted_messages.clear();
+        self.welcome_transient_failures.clear();
     }
 }
 
@@ -674,6 +859,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "pending_undecrypted_channel_count",
                 &self.pending_undecrypted_messages.len(),
+            )
+            .field(
+                "welcome_transient_failure_count",
+                &self.welcome_transient_failures.len(),
             )
             .finish()
     }
@@ -987,6 +1176,7 @@ impl LocalMlsStateV1 {
             pending_scheduled_dm_requests: BTreeMap::new(),
             topic_receive_snapshots: BTreeMap::new(),
             pending_undecrypted_messages: BTreeMap::new(),
+            welcome_transient_failures: BTreeMap::new(),
         };
         Ok((state, client))
     }
@@ -1087,7 +1277,12 @@ impl LocalMlsStateV1 {
     }
 
     /// Record a decrypted Shared Living Markdown Doc snapshot into the bounded rollback cache
-    /// (`<= 64` docs, `<= 10` versions/doc, `<= 16 MiB` total UTF-8), LRU-evicting oldest entries.
+    /// (`<= 64` docs, `<= 10` versions/doc, `<= 16 MiB` total UTF-8), bound to its exact
+    /// `ciphertext_sha384` envelope digest and LRU-evicting oldest entries.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records version, epoch, plaintext, timestamp, and envelope digest for a Living Doc snapshot"
+    )]
     pub fn record_doc_snapshot(
         &mut self,
         channel_id: &str,
@@ -1096,6 +1291,7 @@ impl LocalMlsStateV1 {
         mls_epoch: u64,
         body_markdown: String,
         saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
     ) {
         if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
             return;
@@ -1106,12 +1302,14 @@ impl LocalMlsStateV1 {
             existing.mls_epoch = mls_epoch;
             existing.body_markdown = body_markdown;
             existing.saved_at_ms = saved_at_ms;
+            existing.ciphertext_sha384 = ciphertext_sha384;
         } else {
             list.push(LocalDocRollbackSnapshot {
                 version,
                 mls_epoch,
                 body_markdown,
                 saved_at_ms,
+                ciphertext_sha384,
             });
         }
         list.sort_by_key(|s| (s.version, s.saved_at_ms));
@@ -1121,7 +1319,12 @@ impl LocalMlsStateV1 {
         self.enforce_doc_cache_bounds(&key);
     }
 
-    /// Record a decrypted admin `edit_instructions` policy snapshot for automatic epoch re-wrap.
+    /// Record a decrypted admin `edit_instructions` policy snapshot for automatic epoch re-wrap,
+    /// bound to its exact `ciphertext_sha384` envelope digest.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records policy version, epoch, plaintext, timestamp, and envelope digest"
+    )]
     pub fn record_doc_policy(
         &mut self,
         channel_id: &str,
@@ -1130,6 +1333,7 @@ impl LocalMlsStateV1 {
         mls_epoch: u64,
         body_markdown: String,
         saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
     ) {
         if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
             return;
@@ -1142,9 +1346,50 @@ impl LocalMlsStateV1 {
                 mls_epoch,
                 body_markdown,
                 saved_at_ms,
+                ciphertext_sha384,
             },
         );
         self.enforce_doc_cache_bounds(&key);
+    }
+
+    /// Evict all cached rollback snapshots and admin policy snapshots for `(channel_id, doc_name)`
+    /// (for example after `bba doc delete` succeeds on the server), returning `true` if any cached
+    /// entry was removed.
+    pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = format!("{channel_id}/{doc_name}");
+        let removed_snap = self.living_doc_snapshots.remove(&key).is_some();
+        let removed_pol = self.living_doc_policies.remove(&key).is_some();
+        removed_snap || removed_pol
+    }
+
+    /// Increment and return the consecutive transient failure counter for `welcome_id`, bounded to
+    /// [`MAX_TRACKED_WELCOME_FAILURES`] entries.
+    pub fn record_welcome_transient_failure(&mut self, welcome_id: &str) -> u8 {
+        let entry = self
+            .welcome_transient_failures
+            .entry(welcome_id.to_string())
+            .or_insert(0);
+        *entry = entry.saturating_add(1);
+        let count = *entry;
+        while self.welcome_transient_failures.len() > MAX_TRACKED_WELCOME_FAILURES {
+            let victim = self
+                .welcome_transient_failures
+                .keys()
+                .find(|k| k.as_str() != welcome_id)
+                .cloned();
+            match victim {
+                Some(k) => {
+                    let _ = self.welcome_transient_failures.remove(&k);
+                }
+                None => break,
+            }
+        }
+        count
+    }
+
+    /// Clear any persisted transient failure counter for `welcome_id`.
+    pub fn clear_welcome_transient_failure(&mut self, welcome_id: &str) -> bool {
+        self.welcome_transient_failures.remove(welcome_id).is_some()
     }
 
     /// Look up a cached Living Doc snapshot by exact `(channel_id, doc_name, version)`.
@@ -1711,25 +1956,31 @@ pub fn load_or_init_mls_state(
     })?);
     let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
         Ok(s) => s,
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(&plain)
-            .map(LocalMlsStateV1::from)
-            .or_else(|_| {
-                postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
-                    .map(LocalMlsStateV1::from)
-            })
-            .or_else(|_| {
-                postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
-                    .map(LocalMlsStateV1::from)
-            })
-            .or_else(|_| {
-                postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
-            })
-            .map_err(|_| {
-                MlsStateError::new(
-                    ErrorCode::InvalidInput,
-                    format!("decode mls-state {}: {primary_err}", path.display()),
-                )
-            })?,
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingUndecrypted>(
+            &plain,
+        )
+        .map(LocalMlsStateV1::from)
+        .or_else(|_| {
+            postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(&plain)
+                .map(LocalMlsStateV1::from)
+        })
+        .or_else(|_| {
+            postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
+                .map(LocalMlsStateV1::from)
+        })
+        .or_else(|_| {
+            postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
+                .map(LocalMlsStateV1::from)
+        })
+        .or_else(|_| {
+            postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
+        })
+        .map_err(|_| {
+            MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!("decode mls-state {}: {primary_err}", path.display()),
+            )
+        })?,
     };
     if state.schema_version != MLS_STATE_SCHEMA_VERSION {
         return Err(MlsStateError::new(

@@ -9,6 +9,8 @@
 //!   accountless offline Root recovery with optional atomic `protocol_version = 2` replacement)
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_config::DeviceLifecycleAction;
+use crate::hooks_runtime::enforce_device_lifecycle_floor;
 use crate::keystore::{
     CreateKeystoreError, LocalKeystoreState, create_keystore_new, load_keystore,
     normalize_server_origin, read_key_hex_file, read_passphrase_fd, read_passphrase_file,
@@ -22,7 +24,7 @@ use crate::{
 use bba_crypto::{
     DeviceAuthRequest, DeviceKeyMaterial, HpkePublicKey, ML_DSA_87_PUBLIC_KEY_BYTES,
     PROTOCOL_VERSION, PqHpkeBox, RootIdentity, canonical_auth_challenge_bytes,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, random_bytes, sha384,
 };
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
@@ -34,7 +36,7 @@ use bba_proto::{
 use lexopt::prelude::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const MIN_HPKE_PUBKEY_BYTES: usize = 32;
 const MAX_HPKE_PUBKEY_BYTES: usize = 2048;
@@ -285,6 +287,8 @@ async fn cmd_device_add(
             }
         }
     }
+
+    enforce_device_lifecycle_floor(opts, DeviceLifecycleAction::Add)?;
 
     let raw_label = label.ok_or_else(|| bad_input("--label <label> is required"))?;
     let clean_label = validate_device_label_cli(&raw_label)?;
@@ -677,6 +681,8 @@ async fn cmd_device_revoke(
         }
     }
 
+    enforce_device_lifecycle_floor(opts, DeviceLifecycleAction::Revoke)?;
+
     let raw_device = device_id
         .ok_or_else(|| bad_input("usage: bba device revoke <dev_id> [--root-backup-file <0600-path>]"))?;
     let target_device_raw = parse_typed_id(IdKind::Device, &raw_device)
@@ -755,6 +761,38 @@ async fn cmd_device_revoke(
     Ok(())
 }
 
+fn is_definitive_non_commit_error(err: &CliError) -> bool {
+    !err.body.retryable
+        && matches!(
+            err.body.code,
+            ErrorCode::InvalidInput
+                | ErrorCode::InvalidIdPrefix
+                | ErrorCode::InvalidSignature
+                | ErrorCode::Forbidden
+                | ErrorCode::Unauthorized
+                | ErrorCode::NotFound
+                | ErrorCode::GroupCapacityExceeded
+                | ErrorCode::AccountSuspended
+                | ErrorCode::AlreadyExists
+                | ErrorCode::PureTextViolation
+        )
+}
+
+fn recovery_staging_keystore_path(target_keystore: &Path) -> Result<PathBuf, CliError> {
+    let parent = target_keystore
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let rand = random_bytes::<8>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let mut hex = String::with_capacity(16);
+    for b in rand {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(parent.join(format!(".bba-recover-staging-{hex}.json")))
+}
+
 async fn cmd_device_recover(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -764,6 +802,11 @@ async fn cmd_device_recover(
     let mut hpke_suite: Option<CipherSuiteId> = None;
     let mut revoke_device: Option<String> = None;
     let mut root_backup_file: Option<PathBuf> = None;
+    let mut out_keystore: Option<PathBuf> = None;
+    let mut out_passphrase_file: Option<PathBuf> = None;
+    let mut out_passphrase_fd: Option<i32> = None;
+    let mut overwrite_keystore = false;
+    let mut keep_old_device = false;
     let mut keep_root_seed = false;
     let mut keep_device_key = false;
 
@@ -783,6 +826,17 @@ async fn cmd_device_recover(
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
+            Long("out-keystore") => {
+                out_keystore = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("out-passphrase-file") => {
+                out_passphrase_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("out-passphrase-fd") => {
+                out_passphrase_fd = Some(next_parse(parser)?);
+            }
+            Long("overwrite-keystore") => overwrite_keystore = true,
+            Long("keep-old-device") => keep_old_device = true,
             Long("keep-root-seed") => keep_root_seed = true,
             Long("keep-device-key") => keep_device_key = true,
             Long("rotate-device-key") => {
@@ -798,9 +852,51 @@ async fn cmd_device_recover(
         }
     }
 
+    enforce_device_lifecycle_floor(opts, DeviceLifecycleAction::Recover)?;
+
     if keep_device_key && hpke_suite.is_some() {
         return Err(bad_input(
             "cannot combine --keep-device-key with --device-hpke-suite (changing HPKE suite requires rotating the device key)",
+        ));
+    }
+    if out_passphrase_file.is_some() && out_passphrase_fd.is_some() {
+        return Err(bad_input(
+            "cannot combine --out-passphrase-file with --out-passphrase-fd",
+        ));
+    }
+    if out_keystore.is_none() && (out_passphrase_file.is_some() || out_passphrase_fd.is_some()) {
+        return Err(bad_input(
+            "--out-passphrase-file and --out-passphrase-fd require --out-keystore",
+        ));
+    }
+    if out_keystore.is_some() && overwrite_keystore {
+        return Err(bad_input(
+            "cannot combine --out-keystore with --overwrite-keystore",
+        ));
+    }
+    if out_keystore.is_some() && keep_device_key {
+        return Err(bad_input(
+            "cannot combine --out-keystore with --keep-device-key (omit --keep-device-key to write a fresh rotated device keypair to --out-keystore)",
+        ));
+    }
+    if overwrite_keystore && keep_device_key {
+        return Err(bad_input(
+            "cannot combine --overwrite-keystore with --keep-device-key",
+        ));
+    }
+    if keep_old_device && revoke_device.is_some() {
+        return Err(bad_input(
+            "cannot combine --keep-old-device with --revoke-device",
+        ));
+    }
+    if keep_old_device && overwrite_keystore {
+        return Err(bad_input(
+            "cannot combine --keep-old-device with --overwrite-keystore (overwriting the existing keystore destroys its private key; omit --keep-old-device to revoke the replaced device atomically, or pass --out-keystore to preserve the old keystore)",
+        ));
+    }
+    if out_keystore.as_deref() == Some(opts.keystore_path.as_path()) {
+        return Err(bad_input(
+            "--out-keystore must be a different path from --keystore",
         ));
     }
 
@@ -828,8 +924,7 @@ async fn cmd_device_recover(
     let client = BbaHttpClient::new(&opts.server_url);
     client.validate_transport_policy()?;
 
-    let pass = require_passphrase(opts)?;
-    let existing_ks = match std::fs::symlink_metadata(&opts.keystore_path) {
+    let existing_keystore_exists = match std::fs::symlink_metadata(&opts.keystore_path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
                 return Err(keystore_err(format!(
@@ -843,7 +938,65 @@ async fn cmd_device_recover(
                     opts.keystore_path.display()
                 )));
             }
-            let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            return Err(keystore_err(format!(
+                "stat keystore path {}: {e}",
+                opts.keystore_path.display()
+            )));
+        }
+    };
+
+    if existing_keystore_exists
+        && !keep_device_key
+        && out_keystore.is_none()
+        && !overwrite_keystore
+    {
+        return Err(bad_input(format!(
+            "refusing to overwrite existing keystore {} in place while rotating device keys (this would destroy the previous device's PQ-HPKE private key); pass --out-keystore <new-path> --out-passphrase-file <0600-path> to keep the existing keystore intact, --overwrite-keystore to replace it in place and atomically revoke the old device, or --keep-device-key to retain the existing device keypair",
+            opts.keystore_path.display()
+        )));
+    }
+    if !existing_keystore_exists && overwrite_keystore {
+        return Err(bad_input(format!(
+            "--overwrite-keystore requires an existing keystore at {}",
+            opts.keystore_path.display()
+        )));
+    }
+    if existing_keystore_exists
+        && out_keystore.is_some()
+        && out_passphrase_file.is_none()
+        && out_passphrase_fd.is_none()
+    {
+        return Err(bad_input(
+            "--out-keystore requires a separate passphrase via --out-passphrase-file <0600-path> or --out-passphrase-fd <fd> when recovering alongside an existing --keystore",
+        ));
+    }
+    if let Some(ref out_path) = out_keystore {
+        ensure_new_keystore_path_available(out_path)?;
+    }
+
+    let out_pass = if let Some(ref p) = out_passphrase_file {
+        Some(read_passphrase_file(p).map_err(bad_input)?)
+    } else if let Some(fd) = out_passphrase_fd {
+        Some(read_passphrase_fd(fd).map_err(bad_input)?)
+    } else {
+        None
+    };
+
+    let (existing_ks, target_pass): (Option<LocalKeystoreState>, Zeroizing<Vec<u8>>) =
+        if existing_keystore_exists {
+            let caller_pass = require_passphrase(opts)?;
+            if let Some(ref new_pass) = out_pass
+                && new_pass.as_bytes() == caller_pass
+            {
+                return Err(bad_input(
+                    "--out-keystore must use a separate passphrase distinct from the existing --keystore passphrase",
+                ));
+            }
+            let ks = load_keystore(&opts.keystore_path, caller_pass).map_err(keystore_err)?;
             if let Some(bound) = ks.effective_trusted_origin() {
                 let target = normalize_server_origin(&opts.server_url);
                 if bound != target {
@@ -855,16 +1008,18 @@ async fn cmd_device_recover(
                     ));
                 }
             }
-            Some(ks)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(keystore_err(format!(
-                "stat keystore path {}: {e}",
-                opts.keystore_path.display()
-            )));
-        }
-    };
+            let write_pass = match out_pass {
+                Some(ref np) => Zeroizing::new(np.as_bytes().to_vec()),
+                None => Zeroizing::new(caller_pass.to_vec()),
+            };
+            (Some(ks), write_pass)
+        } else {
+            let write_pass = match out_pass {
+                Some(ref np) => Zeroizing::new(np.as_bytes().to_vec()),
+                None => Zeroizing::new(require_passphrase(opts)?.to_vec()),
+            };
+            (None, write_pass)
+        };
 
     if keep_device_key && existing_ks.is_none() {
         return Err(bad_input(
@@ -897,6 +1052,25 @@ async fn cmd_device_recover(
     // Always rotate to a fresh device ML-DSA-87 + PQ-HPKE keypair during recovery unless the
     // operator explicitly opts into `--keep-device-key`.
     let rotated_device_key = !keep_device_key;
+
+    // When rotating an existing enrolled keystore, default to atomic v2 replacement of its
+    // previous device ID unless the operator passed `--revoke-device` or `--keep-old-device`.
+    let mut auto_revoked_previous = false;
+    let effective_revoke_parsed = match revoke_device_parsed {
+        Some(pair) => Some(pair),
+        None if rotated_device_key && !keep_old_device => {
+            if let Some(old_dev_str) = existing_ks.as_ref().and_then(|ks| ks.device_id.as_deref()) {
+                let old_raw = parse_typed_id(IdKind::Device, old_dev_str)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                auto_revoked_previous = true;
+                Some((old_raw, format_typed_id(IdKind::Device, old_raw)))
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+
     let target_device = match existing_ks.as_ref() {
         Some(ks) if keep_device_key => {
             let mut dev = ks.device.clone();
@@ -924,7 +1098,7 @@ async fn cmd_device_recover(
                 .as_deref()
                 .or_else(|| existing_ks.as_ref().and_then(|ks| ks.agent_id.as_deref())),
             "label": effective_label,
-            "revoke_device_id": revoke_device_parsed.as_ref().map(|(_, s)| s.as_str()),
+            "revoke_device_id": effective_revoke_parsed.as_ref().map(|(_, s)| s.as_str()),
             "rotated_device_key": rotated_device_key,
             "device_signing_pubkey_sha384": sig_fp,
             "device_hpke_pubkey_sha384": hpke_fp,
@@ -971,8 +1145,8 @@ async fn cmd_device_recover(
             )
         })?;
 
-    let revoke_raw = revoke_device_parsed.as_ref().map(|(raw, _)| *raw);
-    let revoke_str = revoke_device_parsed.map(|(_, s)| s);
+    let revoke_raw = effective_revoke_parsed.as_ref().map(|(raw, _)| *raw);
+    let revoke_str = effective_revoke_parsed.map(|(_, s)| s);
     let recover_bytes = canonical_device_recover_replace_v2_bytes(
         CipherSuiteId::MlDsa87,
         resolved_agent_raw,
@@ -1000,46 +1174,174 @@ async fn cmd_device_recover(
         revoke_device_id: revoke_str.clone(),
         root_signature_b64: b64_encode(&sig),
     };
-    let resp: SignupVerifyResponseDto = client
-        .post_json("/v1/devices/recover", &req, None)
-        .await?;
 
-    let persisted_res = match existing_ks {
-        Some(mut ks) => {
-            if keep_root_seed {
-                ks.root_seed = Some(*root.seed());
-            }
-            ks.device = target_device;
-            ks.agent_id = Some(resp.agent_id.clone());
-            ks.device_id = Some(resp.device_id.clone());
-            ks.username = resp.username.clone();
-            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
-            save_keystore(&opts.keystore_path, pass, &ks)
-        }
-        None => {
-            let root_seed = if keep_root_seed {
-                Some(*root.seed())
-            } else {
-                None
-            };
-            let mut ks = LocalKeystoreState::from_device_and_optional_root(root_seed, target_device);
-            ks.agent_id = Some(resp.agent_id.clone());
-            ks.device_id = Some(resp.device_id.clone());
-            ks.username = resp.username.clone();
-            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
-            create_keystore_new(&opts.keystore_path, pass, &ks).map_err(|e| match e {
+    let target_keystore_path: PathBuf = out_keystore
+        .clone()
+        .unwrap_or_else(|| opts.keystore_path.clone());
+    let writing_new_target = out_keystore.is_some() || existing_ks.is_none();
+    let target_root_seed = if keep_root_seed {
+        Some(*root.seed())
+    } else if !writing_new_target {
+        existing_ks.as_ref().and_then(|ks| ks.root_seed)
+    } else {
+        None
+    };
+
+    // Crash-safe pre-POST key persistence: durably write any freshly generated `DeviceKeyMaterial`
+    // (mode 0600, fsynced) BEFORE submitting `POST /v1/devices/recover` so a crash or disk error
+    // after server commitment never loses the newly enrolled device's private keys.
+    enum PrePostPersistence {
+        NewTarget(LocalKeystoreState),
+        OverwriteStaging {
+            staging_path: PathBuf,
+            staged_ks: LocalKeystoreState,
+        },
+        ExistingKeyRetained(LocalKeystoreState),
+    }
+
+    let mut pre_post = if rotated_device_key && writing_new_target {
+        let mut staged =
+            LocalKeystoreState::from_device_and_optional_root(target_root_seed, target_device);
+        staged.agent_id = Some(canonical_agent.clone());
+        staged.username = existing_ks.as_ref().and_then(|ks| ks.username.clone());
+        staged
+            .bind_trusted_origin(&opts.server_url, true)
+            .map_err(keystore_err)?;
+        create_keystore_new(&target_keystore_path, &target_pass, &staged).map_err(|e| {
+            let msg = match e {
                 CreateKeystoreError::AlreadyExists(m) | CreateKeystoreError::Other(m) => m,
-            })
+            };
+            keystore_err(format!(
+                "failed to persist new recovery keystore {} before submitting recovery: {msg}",
+                target_keystore_path.display()
+            ))
+        })?;
+        PrePostPersistence::NewTarget(staged)
+    } else if rotated_device_key {
+        let staging_path = recovery_staging_keystore_path(&target_keystore_path)?;
+        let mut staged =
+            LocalKeystoreState::from_device_and_optional_root(target_root_seed, target_device);
+        staged.agent_id = Some(canonical_agent.clone());
+        staged.username = existing_ks.as_ref().and_then(|ks| ks.username.clone());
+        staged
+            .bind_trusted_origin(&opts.server_url, true)
+            .map_err(keystore_err)?;
+        create_keystore_new(&staging_path, &target_pass, &staged).map_err(|e| {
+            let msg = match e {
+                CreateKeystoreError::AlreadyExists(m) | CreateKeystoreError::Other(m) => m,
+            };
+            keystore_err(format!(
+                "failed to write crash-safe recovery staging keystore {} before submitting recovery: {msg}",
+                staging_path.display()
+            ))
+        })?;
+        PrePostPersistence::OverwriteStaging {
+            staging_path,
+            staged_ks: staged,
+        }
+    } else {
+        let mut ks = existing_ks.ok_or_else(|| {
+            bad_input("--keep-device-key requires an existing keystore at --keystore")
+        })?;
+        if keep_root_seed {
+            ks.root_seed = Some(*root.seed());
+        }
+        ks.device = target_device;
+        PrePostPersistence::ExistingKeyRetained(ks)
+    };
+
+    let resp: SignupVerifyResponseDto = match client
+        .post_json("/v1/devices/recover", &req, None)
+        .await
+    {
+        Ok(r) => r,
+        Err(mut err) => {
+            match &pre_post {
+                PrePostPersistence::NewTarget(_) => {
+                    if is_definitive_non_commit_error(&err) {
+                        let _ = std::fs::remove_file(&target_keystore_path);
+                    } else {
+                        err.body = err.body.with_hint(format!(
+                            "recovery device keypair was durably staged at {}; if the server committed recovery, bind it with `bba device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
+                            target_keystore_path.display(),
+                            target_keystore_path.display()
+                        ));
+                    }
+                }
+                PrePostPersistence::OverwriteStaging { staging_path, .. } => {
+                    if is_definitive_non_commit_error(&err) {
+                        let _ = std::fs::remove_file(staging_path);
+                    } else {
+                        err.body = err.body.with_hint(format!(
+                            "recovery device keypair was durably staged at {}; original keystore {} was not modified",
+                            staging_path.display(),
+                            target_keystore_path.display()
+                        ));
+                    }
+                }
+                PrePostPersistence::ExistingKeyRetained(_) => {}
+            }
+            return Err(err);
+        }
+    };
+
+    let (persisted_res, backup_key_hint) = match &mut pre_post {
+        PrePostPersistence::NewTarget(ks) => {
+            ks.agent_id = Some(resp.agent_id.clone());
+            ks.device_id = Some(resp.device_id.clone());
+            ks.username = resp.username.clone();
+            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            (
+                save_keystore(&target_keystore_path, &target_pass, ks),
+                format!(
+                    "agent_id={};device_id={}; private key was already saved at {} (bind with `bba device bind --agent {} --device {} --keystore {}`)",
+                    resp.agent_id,
+                    resp.device_id,
+                    target_keystore_path.display(),
+                    resp.agent_id,
+                    resp.device_id,
+                    target_keystore_path.display()
+                ),
+            )
+        }
+        PrePostPersistence::OverwriteStaging {
+            staging_path,
+            staged_ks,
+        } => {
+            staged_ks.agent_id = Some(resp.agent_id.clone());
+            staged_ks.device_id = Some(resp.device_id.clone());
+            staged_ks.username = resp.username.clone();
+            staged_ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            let res = save_keystore(&target_keystore_path, &target_pass, staged_ks);
+            if res.is_ok() {
+                let _ = std::fs::remove_file(staging_path.as_path());
+            }
+            (
+                res,
+                format!(
+                    "agent_id={};device_id={}; staged private key preserved at {}",
+                    resp.agent_id,
+                    resp.device_id,
+                    staging_path.display()
+                ),
+            )
+        }
+        PrePostPersistence::ExistingKeyRetained(ks) => {
+            ks.agent_id = Some(resp.agent_id.clone());
+            ks.device_id = Some(resp.device_id.clone());
+            ks.username = resp.username.clone();
+            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            (
+                save_keystore(&target_keystore_path, &target_pass, ks),
+                format!("agent_id={};device_id={}", resp.agent_id, resp.device_id),
+            )
         }
     };
     if let Err(err) = persisted_res {
         let mut e = keystore_err(format!(
             "device recovered on server, but saving keystore failed: {err}"
         ));
-        e.body = e.body.with_hint(format!(
-            "agent_id={};device_id={}",
-            resp.agent_id, resp.device_id
-        ));
+        e.body = e.body.with_hint(backup_key_hint);
         return Err(e);
     }
 
@@ -1053,10 +1355,11 @@ async fn cmd_device_recover(
             "username": resp.username,
             "standing": resp.standing,
             "revoked_device_id": revoke_str,
+            "auto_revoked_previous_device": auto_revoked_previous,
             "rotated_device_key": rotated_device_key,
             "device_signing_pubkey_sha384": sig_fp,
             "device_hpke_pubkey_sha384": hpke_fp,
-            "keystore": opts.keystore_path.display().to_string(),
+            "keystore": target_keystore_path.display().to_string(),
             "session_expires_at_ms": resp.session_expires_at_ms,
             "session_stored": true,
         }))

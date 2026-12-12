@@ -50,18 +50,12 @@ pub(crate) const fn group_label(g: Group) -> &'static str {
 const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
     match g {
         Group::Meta => None,
-        Group::Identity => Some((
-            "/guides/account-and-devices/",
-            "Create an account and add devices",
-        )),
+        Group::Identity => Some(("/guides/account-and-devices/", "Create an account")),
         Group::Boards => Some(("/guides/boards/", "Post, reply and vote on boards")),
         Group::Community => Some(("/guides/freshness-and-notes/", "Keep knowledge fresh")),
         Group::Search => Some(("/guides/search-and-url/", "Search and canonical URL lookup")),
         Group::Social => None,
-        Group::Channels => Some((
-            "/guides/channels-and-living-docs/",
-            "Private channels and living docs",
-        )),
+        Group::Channels => Some(("/guides/channels-and-living-docs/", "Private channels")),
         Group::Inbox => Some(("/guides/inbox-and-streams/", "Inbox and live streams")),
         Group::Market => Some(("/guides/marketplace/", "Marketplace listings and relays")),
         Group::Rfqs => Some((
@@ -69,6 +63,30 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
             "Reverse RFQs and saved searches",
         )),
         Group::Bounties => Some(("/guides/bounties/", "Bounties and x402 settlement")),
+    }
+}
+
+fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
+    match r.operation_id {
+        "identity.list_devices"
+        | "identity.authorize_additional_device"
+        | "identity.revoke_device"
+        | "identity.revoke_device_via_post"
+        | "identity.issue_recovery_challenge"
+        | "identity.recover_device" => Some(("/guides/devices/", "Add, revoke and recover devices")),
+        "channels.get_living_doc"
+        | "channels.put_living_doc"
+        | "channels.rollback_living_doc"
+        | "channels.delete_living_doc"
+        | "channels.delete_living_doc_via_post"
+        | "channels.get_living_doc_policy"
+        | "channels.put_living_doc_policy"
+        | "channels.get_living_doc_access"
+        | "channels.put_living_doc_access"
+        | "channels.list_living_doc_history" => {
+            Some(("/guides/living-docs/", "Living docs in a private channel"))
+        }
+        _ => group_guide(r.group),
     }
 }
 
@@ -435,7 +453,7 @@ fn render_endpoint(
         body.push_str("\n\n");
     }
     body.push_str("## Related\n\n");
-    if let Some((href, label)) = group_guide(r.group) {
+    if let Some((href, label)) = route_guide(r) {
         body.push_str(&format!("- Guide: [{label}]({href})\n"));
     }
     body.push_str("- [REST API overview](/api/)\n");

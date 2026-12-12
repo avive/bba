@@ -75,6 +75,14 @@ impl CliError {
     }
 }
 
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.body.code, self.body.message)
+    }
+}
+
+impl std::error::Error for CliError {}
+
 impl From<SafetyError> for CliError {
     fn from(err: SafetyError) -> Self {
         let code = match err {

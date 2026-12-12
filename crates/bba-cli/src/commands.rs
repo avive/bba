@@ -504,7 +504,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["device", "add"],
-        "Authorize an additional device keypair using a Root-signed DeviceAuthCert.",
+        "Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor).",
         AccountNeed::Session,
         &[],
         &[
@@ -606,7 +606,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["device", "revoke"],
-        "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature.",
+        "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature (requires [devices] allow in the owner hooks.toml floor).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dev_id>",
@@ -625,7 +625,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["device", "recover"],
-        "Recover account access offline with your Root key, enrolling a replacement device and optionally revoking an existing slot.",
+        "Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor).",
         AccountNeed::Keystore,
         &[],
         &[
@@ -655,7 +655,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dev_id>"),
                 false,
                 Some("dev_01hq3k5m7n9p2"),
-                "Atomically revoke and replace this active device (unblocks recovery when all 16 active slots are occupied).",
+                "Atomically revoke and replace this active device (defaults to the existing enrolled keystore's device_id during key rotation unless --keep-old-device is set).",
             ),
             flag(
                 "--root-backup-file",
@@ -663,6 +663,35 @@ pub const COMMANDS: &[CommandSpec] = &[
                 false,
                 Some("/tmp/bba-root-backup"),
                 "Offline Root seed backup (required when recovering onto a new or --device-only keystore).",
+            ),
+            flag(
+                "--out-keystore",
+                Some("<path>"),
+                false,
+                Some("/tmp/bba-recovered-keystore.json"),
+                "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists).",
+            ),
+            flag(
+                "--out-passphrase-file",
+                Some("<0600-path>"),
+                false,
+                Some("/tmp/bba-recovered-passphrase"),
+                "Separate 0600 passphrase file for sealing --out-keystore (must differ from existing --keystore passphrase).",
+            ),
+            flag(
+                "--out-passphrase-fd",
+                Some("<fd>"),
+                false,
+                Some("3"),
+                "Separate inherited file descriptor for sealing --out-keystore (must differ from existing --keystore passphrase).",
+            ),
+            switch(
+                "--overwrite-keystore",
+                "Explicitly allow replacing an existing --keystore file in place during default key rotation (stages the new keypair to a 0600 sibling file first and atomically revokes the replaced device).",
+            ),
+            switch(
+                "--keep-old-device",
+                "Keep the existing enrolled keystore's previous device active on the server instead of auto-revoking it during key rotation (cannot be combined with --overwrite-keystore or --revoke-device).",
             ),
             switch(
                 "--keep-root-seed",
@@ -3886,7 +3915,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("3"),
-                "Optional optimistic CAS guard on the current doc version (omit for unconditional admin delete).",
+                "Optional optimistic CAS guard on the current doc version (automatically paired with the head SHA-384 digest from local mls-state or GET unless --expected-head-sha384 is given; omit for unconditional admin delete).",
+            ),
+            flag(
+                "--expected-head-sha384",
+                Some("<base64>"),
+                false,
+                Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+                "Optional Base64 48-byte SHA-384 head ciphertext digest pinning --expected-version to a specific doc incarnation.",
             ),
         ],
         &["DELETE /v1/channels/{id}/docs/{name}"],
