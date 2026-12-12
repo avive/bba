@@ -195,6 +195,30 @@ impl HookPassBreaker {
     fn record_pre_send_hang(&mut self) {
         self.pre_send_hangs = self.pre_send_hangs.saturating_add(1);
     }
+
+    /// Attach any `skipped_capture_docs` recorded during earlier retired epochs onto an error's
+    /// structured `hint` so callers never lose machine-visible visibility of skipped docs on
+    /// post-catch-up failure paths (such as `404 NotFound` when a co-admin already removed a target).
+    pub(crate) fn attach_skipped_capture_hint(&self, mut err: CliError) -> CliError {
+        if self.skipped_capture_docs.is_empty() {
+            return err;
+        }
+        let skipped: Vec<&str> = self
+            .skipped_capture_docs
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let note = format!(
+            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `bba doc put`",
+            skipped.join(", ")
+        );
+        let merged = match err.body.hint.take() {
+            Some(existing) if !existing.is_empty() => format!("{existing}; {note}"),
+            _ => note,
+        };
+        err.body = err.body.with_hint(merged);
+        err
+    }
 }
 
 /// Return `true` strictly when `GET /v1/channels/{id}/docs` failed because an older server does
@@ -385,6 +409,11 @@ impl MlsSession {
                     DocsListPageCache::RouteMissingFallback
                 }
                 Err(err) if is_non_retryable_structured_client_skip(&err) => {
+                    if matches!(err.server_http_status, Some(403 | 404))
+                        && self.state.clear_channel_pending_doc_rewraps(channel_id)
+                    {
+                        let _ = self.save(passphrase);
+                    }
                     eprintln!(
                         "bba doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
                         err.body.code.wire_name(),
@@ -416,21 +445,25 @@ impl MlsSession {
 
         if let Some(summaries) = summaries_slice {
             for s in summaries {
-                pinned_doc_names.insert(s.doc_name.clone());
                 let doc_needs = s.head_mls_epoch == Some(cur_epoch) && s.head_version.is_some();
                 let pol_needs =
                     s.policy_mls_epoch == Some(cur_epoch) && s.policy_version.is_some();
                 if doc_needs || pol_needs {
+                    pinned_doc_names.insert(s.doc_name.clone());
                     pending.push((s.doc_name.clone(), doc_needs, pol_needs));
                 }
-                // Touch and pin already-cached live docs/policies from older epochs awaiting
-                // re-wrap so capturing a new doc in `cur_epoch` cannot evict them.
+                // Touch and pin already-cached live docs/policies strictly from OLDER epochs
+                // (`ep < cur_epoch`, never heads already re-sealed at `ep > cur_epoch`) awaiting
+                // re-wrap so capturing a new doc in `cur_epoch` cannot evict them or trigger
+                // false refusals from already-re-sealed newer-epoch heads.
                 if !doc_needs
                     && let (Some(ver), Some(ep)) = (s.head_version, s.head_mls_epoch)
+                    && ep < cur_epoch
                     && let Some(c) = self.state.get_doc_snapshot(channel_id, &s.doc_name, ver)
                     && c.mls_epoch == ep
                     && let Some(dig) = c.ciphertext_sha384.clone()
                 {
+                    pinned_doc_names.insert(s.doc_name.clone());
                     cache_updated |=
                         self.state
                             .touch_doc_snapshot_saved_at(channel_id, &s.doc_name, ver, now);
@@ -441,11 +474,13 @@ impl MlsSession {
                 }
                 if !pol_needs
                     && let (Some(pv), Some(ep)) = (s.policy_version, s.policy_mls_epoch)
+                    && ep < cur_epoch
                     && let Some(c) = self.state.get_doc_policy(channel_id, &s.doc_name)
                     && c.policy_version == pv
                     && c.mls_epoch == ep
                     && let Some(dig) = c.ciphertext_sha384.clone()
                 {
+                    pinned_doc_names.insert(s.doc_name.clone());
                     cache_updated |=
                         self.state
                             .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
@@ -482,6 +517,10 @@ impl MlsSession {
         };
         let mut required_doc_digests: Vec<(String, u64, Vec<u8>)> = Vec::new();
         let mut required_policy_digests: Vec<(String, u64, Vec<u8>)> = Vec::new();
+        // Stage `cur_epoch` awaiting-rewrap marks and apply them strictly AFTER completeness and
+        // overflow checks pass so a refused or transiently failed capture never leaves `cur_epoch`
+        // docs pinned in `pending_doc_rewrap_keys` starving other channels.
+        let mut staged_cur_epoch_pending_marks: Vec<(String, bool)> = Vec::new();
         let mut uncached_overflow_docs: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
 
@@ -520,9 +559,7 @@ impl MlsSession {
                             cache_updated |=
                                 self.state
                                     .touch_doc_policy_saved_at(channel_id, &doc_name, now);
-                            cache_updated |=
-                                self.state
-                                    .mark_doc_pending_rewrap(channel_id, &doc_name, true);
+                            staged_cur_epoch_pending_marks.push((doc_name.clone(), true));
                             if let Some(dig) = live_digest {
                                 required_policy_digests.push((
                                     doc_name.clone(),
@@ -558,9 +595,8 @@ impl MlsSession {
                                         Some(digest.clone()),
                                         &pinned_doc_names,
                                     ) {
-                                        self.state.mark_doc_pending_rewrap(
-                                            channel_id, &doc_name, true,
-                                        );
+                                        staged_cur_epoch_pending_marks
+                                            .push((doc_name.clone(), true));
                                         required_policy_digests.push((
                                             doc_name.clone(),
                                             pol.policy_version,
@@ -593,9 +629,8 @@ impl MlsSession {
                                         Some(digest.clone()),
                                         &pinned_doc_names,
                                     ) {
-                                        self.state.mark_doc_pending_rewrap(
-                                            channel_id, &doc_name, true,
-                                        );
+                                        staged_cur_epoch_pending_marks
+                                            .push((doc_name.clone(), true));
                                         required_policy_digests.push((
                                             doc_name.clone(),
                                             pol.policy_version,
@@ -688,9 +723,7 @@ impl MlsSession {
                                 cache_updated |= self.state.touch_doc_policy_saved_at(
                                     channel_id, &doc_name, now,
                                 );
-                                cache_updated |= self.state.mark_doc_pending_rewrap(
-                                    channel_id, &doc_name, true,
-                                );
+                                staged_cur_epoch_pending_marks.push((doc_name.clone(), true));
                                 if let Some(dig) = live_pol_digest {
                                     required_policy_digests.push((
                                         doc_name.clone(),
@@ -726,9 +759,8 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            self.state.mark_doc_pending_rewrap(
-                                                channel_id, &doc_name, true,
-                                            );
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), true));
                                             required_policy_digests.push((
                                                 doc_name.clone(),
                                                 pol.policy_version,
@@ -761,9 +793,8 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            self.state.mark_doc_pending_rewrap(
-                                                channel_id, &doc_name, true,
-                                            );
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), true));
                                             required_policy_digests.push((
                                                 doc_name.clone(),
                                                 pol.policy_version,
@@ -822,9 +853,7 @@ impl MlsSession {
                                     doc.version,
                                     now,
                                 );
-                                cache_updated |= self.state.mark_doc_pending_rewrap(
-                                    channel_id, &doc_name, false,
-                                );
+                                staged_cur_epoch_pending_marks.push((doc_name.clone(), false));
                                 if let Some(dig) = live_digest {
                                     required_doc_digests.push((doc_name.clone(), doc.version, dig));
                                 }
@@ -856,9 +885,8 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            self.state.mark_doc_pending_rewrap(
-                                                channel_id, &doc_name, false,
-                                            );
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), false));
                                             required_doc_digests.push((
                                                 doc_name.clone(),
                                                 doc.version,
@@ -891,9 +919,8 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            self.state.mark_doc_pending_rewrap(
-                                                channel_id, &doc_name, false,
-                                            );
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), false));
                                             required_doc_digests.push((
                                                 doc_name.clone(),
                                                 doc.version,
@@ -1043,14 +1070,24 @@ impl MlsSession {
                         other_pending.join(", ")
                     )
                 };
-                return Err(CliError::local(
+                let mut err = CliError::local(
                     ErrorCode::PayloadTooLarge,
                     format!(
-                        "local 12 MiB living-doc cache could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — export overflow docs via `bba doc get --channel {channel_id} --name <doc>`, or pass `bba channel sync-mls {channel_id} --skip-unread` to advance without caching them",
+                        "local 12 MiB living-doc cache could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch or export them via `bba doc get --channel {channel_id} --name <doc>`, or pass `bba channel sync-mls {channel_id} --skip-unread` to advance without caching them",
                         skipped_list.join(", ")
                     ),
-                ));
+                );
+                err.body.retryable = true;
+                return Err(err);
             }
+        }
+        // Commit `cur_epoch` awaiting-rewrap marks strictly on the success path right before
+        // retiring outgoing epoch `cur_epoch` so refused/failed captures never pin `cur_epoch`
+        // docs and starve other channels.
+        for (doc_name, is_policy) in staged_cur_epoch_pending_marks {
+            cache_updated |=
+                self.state
+                    .mark_doc_pending_rewrap(channel_id, &doc_name, is_policy);
         }
         // Trim any residual unpinned doc cache entries (e.g., from a legacy state loaded above
         // 12 MiB) without wedging catch-up when pre-existing awaiting-rewrap docs alone exceed
@@ -2503,8 +2540,17 @@ impl MlsSession {
         ignore_settled: bool,
     ) -> Result<Vec<String>, CliError> {
         let Some(group) = self.load_channel_group(channel_id)? else {
+            if self.state.clear_channel_pending_doc_rewraps(channel_id) {
+                let _ = self.save(passphrase);
+            }
             return Ok(Vec::new());
         };
+        if !group.is_active() {
+            if self.state.clear_channel_pending_doc_rewraps(channel_id) {
+                let _ = self.save(passphrase);
+            }
+            return Ok(Vec::new());
+        }
         let cur_epoch = group.epoch().as_u64();
         let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let doc_names = match self
@@ -2513,6 +2559,11 @@ impl MlsSession {
         {
             Ok(names) => names,
             Err(err) if is_non_retryable_structured_client_skip(&err) => {
+                if matches!(err.server_http_status, Some(403 | 404))
+                    && self.state.clear_channel_pending_doc_rewraps(channel_id)
+                {
+                    let _ = self.save(passphrase);
+                }
                 eprintln!(
                     "bba doc: skipping pending living-doc re-seal check on {channel_id} ({}: {}); local cached docs preserved",
                     err.body.code.wire_name(),

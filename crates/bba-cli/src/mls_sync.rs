@@ -2920,6 +2920,13 @@ impl MlsSession {
                             });
                         }
                         Err(rejoin_err) => {
+                            if matches!(
+                                rejoin_err.body.code,
+                                ErrorCode::Forbidden | ErrorCode::NotFound
+                            ) && self.state.clear_channel_pending_doc_rewraps(channel_id)
+                            {
+                                let _ = self.save(passphrase);
+                            }
                             return Err(CliError::local(
                                 rejoin_err.body.code,
                                 format!(

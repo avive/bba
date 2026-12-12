@@ -798,7 +798,8 @@ async fn cmd_stream_evict_pending(
             false,
             Some(&mut hook_breaker),
         )
-        .await?;
+        .await
+        .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
     let outcome = session
         .commit_remove_agents_with_breaker(
             &client,

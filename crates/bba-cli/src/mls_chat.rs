@@ -627,9 +627,10 @@ pub(crate) async fn run_mls_read(
     let capacity_exhausted_pre = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
     // Allow a bounded unfiltered recovery probe (`limit <= 8`) ONLY when this channel itself has
     // already saturated its per-channel irreplaceable cap (e.g., an upgraded pre-watermark state
-    // holding 256 rows or ~8 MiB) with zero locally drainable rows, and has NOT already spilled
-    // into temporary probe headroom (preventing repeated headroom stacking and never bypassing
-    // global pressure caused by other channels).
+    // holding 256 rows or ~8 MiB) with zero locally drainable rows, has NOT already spilled into
+    // temporary probe headroom, and the +3 MiB probe headroom still fits strictly within the
+    // 24 MiB global budget (every pre-watermark state was capped at <= 16 MiB globally, so
+    // upgraded states always fit while preventing probes from pushing global bytes past 24 MiB).
     let legacy_unwatermarked_probe = capacity_exhausted_pre
         && !topic_filtered_pre
         && !has_drainable_local_pending
@@ -641,7 +642,9 @@ pub(crate) async fn run_mls_read(
             <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL
         && pending_usage_pre.used_channel_bytes
             <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
-        && pending_usage_pre.used_global_bytes
+        && pending_usage_pre
+            .used_global_bytes
+            .saturating_add(crate::mls_state::LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES)
             <= crate::mls_state::MAX_PENDING_UNDECRYPTED_TOTAL_BYTES;
     let drain_local_pending_only = capacity_exhausted_pre && !legacy_unwatermarked_probe;
     if legacy_unwatermarked_probe {
@@ -1343,10 +1346,13 @@ pub(crate) async fn run_mls_read(
         // unfiltered `GET /messages` watermark (`unfiltered_wm.max_epoch`) — NEVER by higher
         // epochs observed solely via `--topic` reads — so an epoch whose unfiltered server pages
         // have not finished is never retired prematurely.
-        let has_current_or_older_undecrypted = wire_msgs.iter().enumerate().any(|(idx, m)| {
-            decrypted_by_idx[idx].is_none() && m.mls_epoch <= local_epoch_before_sync
+        let has_blocking_current_or_older_undecrypted = wire_msgs.iter().enumerate().any(|(idx, m)| {
+            decrypted_by_idx[idx].is_none()
+                && m.mls_epoch <= local_epoch_before_sync
+                && (unresolved_scheduled_dm_indices.contains(&idx)
+                    || key_lookup_errors.contains_key(&idx))
         });
-        if has_current_or_older_undecrypted {
+        if has_blocking_current_or_older_undecrypted {
             None
         } else {
             unfiltered_wm
@@ -1579,13 +1585,16 @@ pub(crate) async fn run_mls_read(
             }
             // Retain undecrypted rows ONLY when there is a recoverable deferral reason (future
             // epoch awaiting catch-up, sync error, transient key-lookup failure, scheduled DM
-            // requiring `bba dm read`, or authenticated sender-data `TooDistantInTheFuture` when
-            // unseen earlier same-epoch rows may still exist on a topic-filtered or non-empty
-            // page), never retaining permanent plain decrypt failures at the current epoch even
-            // when `delete_after_read_ms` is set (preventing hostile garbage messages from
-            // exhausting pending capacity). Purge any previously retained row that permanently
-            // failed decryption once its epoch was reached.
-            let allow_ratchet_distance_retention = topic_filtered || !server_page_empty;
+            // requiring `bba dm read`, or `TooDistantInTheFuture` strictly during `--topic`-filtered
+            // reads). Because OpenMLS opens `sender_data` using the epoch-wide `sender_data_secret`
+            // shared by all group members before inner content AEAD or signature verification runs,
+            // forward-distance deferral is NEVER retained on unfiltered or `drain_local_pending_only`
+            // reads (where every earlier same-epoch server row has already been processed in
+            // ascending `event_id` order), preventing any member crafting high generations from
+            // exhausting pending capacity or wedging epoch advancement while keeping `--topic` reads
+            // strictly inside `TOPIC_READ_RESERVED_*` bounds. Purge any previously retained row that
+            // permanently failed decryption once its epoch was reached.
+            let allow_ratchet_distance_retention = topic_filtered;
             let recoverable_future_epoch = row.wire.mls_epoch > group_epoch_after;
             let recoverable_current_epoch = row.wire.mls_epoch == group_epoch_after
                 && (sync_error.is_some()
@@ -1668,7 +1677,7 @@ pub(crate) async fn run_mls_read(
     let mut entries: Vec<DecodedEntry> = Vec::with_capacity(decrypted_rows.len());
     let mut topic_epoch_advance_deferred = false;
     let mut ratchet_distance_deferred_count: usize = 0;
-    let allow_ratchet_distance_retention = topic_filtered || !server_page_empty;
+    let allow_ratchet_distance_retention = topic_filtered;
     for DecryptedRow {
         idx,
         wire,

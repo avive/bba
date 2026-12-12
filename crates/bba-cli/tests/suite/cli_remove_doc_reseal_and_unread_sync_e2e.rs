@@ -6362,6 +6362,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let chn_doccap = 960_006u64;
     let chn_nohook = 960_007u64;
     let chn_budget = 960_008u64;
+    let chn_holder = 960_999u64;
 
     let chn_gap_s = format_typed_id(IdKind::Channel, chn_gap);
     let chn_upg_mix_s = format_typed_id(IdKind::Channel, chn_upg_mix);
@@ -6371,6 +6372,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let chn_doccap_s = format_typed_id(IdKind::Channel, chn_doccap);
     let chn_nohook_s = format_typed_id(IdKind::Channel, chn_nohook);
     let chn_budget_s = format_typed_id(IdKind::Channel, chn_budget);
+    let chn_holder_s = format_typed_id(IdKind::Channel, chn_holder);
 
     let (alice_aid, alice_did1, alice_did2) = (960_101u64, 960_201u64, 960_202u64);
     let (bob_aid, bob_did) = (960_102u64, 960_203u64);
@@ -6386,6 +6388,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         chn_doccap,
         chn_nohook,
         chn_budget,
+        chn_holder,
     ] {
         let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]);
         ch.allow_external_commit = true;
@@ -6717,6 +6720,183 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         alpha_hits, 1,
         "retained burned alpha message past 1,000-generation gap must decrypt EXACTLY ONCE"
     );
+
+    // -------------------------------------------------------------------------
+    // 1b) Member-forged high-generation (`TooDistantInTheFuture`) DoS defense:
+    //     Alice locally advances her sender ratchet >1,050 steps past Bob's
+    //     receive ratchet without publishing intervening rows, flips the final
+    //     ciphertext byte of 25 rows (so `sender_data` still decrypts under
+    //     the shared epoch `sender_data_secret` and triggers OpenMLS
+    //     `TooDistantInTheFuture` before inner AEAD/signature runs), and sets
+    //     `delete_after_read_ms = 86_400_000`.
+    //     - `--topic forged` retains only within its bounded topic allowance.
+    //     - Unfiltered `channel read` MUST purge ALL 25 forged rows immediately
+    //       (0 retained in `pending_undecrypted`, reporting `decryption_failed`).
+    // -------------------------------------------------------------------------
+    {
+        let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+        let a_signer = a_ks.device_signer()?;
+        let (a_st, _, _) = load_or_init_mls_state(
+            &resolve_mls_state_path(None, &alice.ks_path),
+            pass.as_bytes(),
+            &alice.aid_str,
+            &format_typed_id(IdKind::Device, alice_did1),
+            &server_url,
+            &a_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did1,
+            &a_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let gid = &a_st.groups[&chn_gap_s].group_id;
+        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice forged-gen group")?;
+        // Advance Alice's sender ratchet past Bob's 1,051 + 1,050 (>1,000 gap).
+        for _ in 0..2_110 {
+            let _ = a_mls.encrypt_application_bytes(&mut grp, b"discarded-unposted")?;
+        }
+        let mut forged_msgs = Vec::with_capacity(25);
+        for i in 0..25u64 {
+            let mut ct = a_mls.encrypt_application_bytes(&mut grp, b"forged-high-gen")?;
+            if let Some(last) = ct.last_mut() {
+                *last ^= 0xFF;
+            }
+            let ts = now_ms + 2_500 + i;
+            let mut nonce = [0x79u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let topic = (i == 0).then_some("forged");
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_gap,
+                mls_epoch: 1,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(86_400_000),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic,
+            });
+            let sig = a_signer.sign_bytes(&sign_bytes)?;
+            forged_msgs.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 991_100 + i),
+                mls_epoch: 1,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(86_400_000),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: topic.map(str::to_string),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        // Prove the forged ciphertext genuinely triggers `MlsGenerationTooDistantInFuture` on Bob.
+        {
+            let (bob_st, _, _) = load_or_init_mls_state(
+                &bob_mls_path,
+                pass.as_bytes(),
+                &bob.aid_str,
+                &bob_dev_s,
+                &server_url,
+                &bob_signer,
+                now_ms + 5_000,
+            )?;
+            let bob_mls = MlsAgentClient::from_bound_snapshot(
+                bob_aid,
+                bob_did,
+                &bob_signer,
+                &bob_st.to_client_snapshot(),
+            )?;
+            let mut bob_grp = bob_mls
+                .load_group(&bob_st.groups[&chn_gap_s].group_id)?
+                .ok_or("missing bob gap group")?;
+            let probe_ct = b64_decode(&forged_msgs[0].ciphertext_b64)?;
+            let probe_err = bob_mls.decrypt_application_with_sender_bytes(&mut bob_grp, &probe_ct);
+            assert!(
+                matches!(probe_err, Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture)),
+                "forged high-generation row must trigger MlsGenerationTooDistantInFuture, got {probe_err:?}"
+            );
+        }
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_gap) {
+                        ch.messages.clear();
+                        ch.messages.extend(forged_msgs);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    // Topic read sees the single `--topic forged` row and temporarily retains it within topic cap.
+    let forged_topic = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_gap_s, "--topic", "forged"],
+    )
+    .await?;
+    assert!(forged_topic.status.success());
+    // Unfiltered read processes all 25 forged high-generation rows and MUST purge EVERY single one!
+    let forged_unfilt = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_gap_s, "--limit", "50"],
+    )
+    .await?;
+    assert!(
+        forged_unfilt.status.success(),
+        "unfiltered read over forged high-gen rows must succeed cleanly: {}",
+        String::from_utf8_lossy(&forged_unfilt.stderr)
+    );
+    let forged_json: Value = serde_json::from_slice(&forged_unfilt.stdout)?;
+    let forged_arr = forged_json["messages"]
+        .as_array()
+        .ok_or("missing forged unfiltered messages")?;
+    assert_eq!(forged_arr.len(), 25);
+    for m in forged_arr {
+        assert_eq!(
+            m["decrypt_status"].as_str(),
+            Some("decryption_failed"),
+            "unfiltered read must NOT mark forged high-gen rows as deferred: {m}"
+        );
+    }
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 6_000,
+        )?;
+        assert_eq!(
+            bob_st
+                .pending_undecrypted_for_channel(&chn_gap_s, now_ms + 6_000)
+                .len(),
+            0,
+            "unfiltered read must purge ALL member-forged high-generation rows (zero pending-store DoS)"
+        );
+    }
 
     // -------------------------------------------------------------------------
     // 2a) Pre-watermark upgrade with FULL 256-row mixed buffer (`100 E2 beta +
@@ -7371,7 +7551,9 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_doccap_s]).await?.status.success());
     assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "add-member", &chn_doccap_s, "--agent", &bob.aid_str]).await?.status.success());
     assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_doccap_s]).await?.status.success());
-    let chn_holder_s = format_typed_id(IdKind::Channel, 960_999);
+    // Give Bob a real active MLS group on `chn_holder_s` so its awaiting-rewrap docs stay pinned.
+    assert!(run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_holder_s]).await?.status.success());
+    assert!(run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_holder_s]).await?.status.success());
     {
         // Pre-fill Bob's local state with 11.9 MiB of awaiting-rewrap docs on `chn_holder_s` so
         // only ~100 KiB of the 12 MiB local doc cache remains free.
@@ -7504,6 +7686,11 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         Some("PAYLOAD_TOO_LARGE"),
         "sync_error must report PAYLOAD_TOO_LARGE: {doccap_fail_json}"
     );
+    assert_eq!(
+        doccap_fail_json["sync_error"]["retryable"].as_bool(),
+        Some(true),
+        "capture overflow sync_error must be marked retryable: {doccap_fail_json}"
+    );
     assert!(
         doccap_fail_json["sync_error"]["message"]
             .as_str()
@@ -7512,8 +7699,27 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
                 && m.contains(&chn_holder_s)),
         "sync_error must name uncached doc(s) and holder channel {chn_holder_s}: {doccap_fail_json}"
     );
+    // Refused capture on `chn_doccap_s` MUST NOT leave `cur_epoch` docs pinned in
+    // `pending_doc_rewrap_keys` (so a wedged channel never starves other channels!).
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 9_500,
+        )?;
+        assert_eq!(
+            bob_st.channels_with_pending_doc_rewraps(),
+            vec![chn_holder_s.clone()],
+            "refused capture must not pin cur_epoch docs on {chn_doccap_s}"
+        );
+    }
     // Explicit `bba channel sync-mls <chn> --skip-unread` advances to epoch 2, reports
-    // `skipped_capture_docs` in JSON, AND preserves every awaiting-rewrap doc on `chn_holder_s`!
+    // `skipped_capture_docs` in canonical `<chn>/<doc>` format, AND preserves every awaiting-rewrap
+    // doc on `chn_holder_s`!
     let doccap_skip = run_bba(
         &bob.dir,
         &server_url,
@@ -7532,8 +7738,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     assert!(
         doccap_skip_json["skipped_capture_docs"]
             .as_array()
-            .is_some_and(|a| a.len() >= 2),
-        "--skip-unread JSON must surface skipped_capture_docs: {doccap_skip_json}"
+            .is_some_and(|a| a.len() >= 2
+                && a.iter()
+                    .all(|v| v.as_str().is_some_and(|s| s.starts_with(&format!("{chn_doccap_s}/"))))),
+        "--skip-unread JSON must surface canonical <chn>/<doc> skipped_capture_docs: {doccap_skip_json}"
     );
     {
         let (bob_st, _, _) = load_or_init_mls_state(

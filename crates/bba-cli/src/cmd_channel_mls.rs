@@ -675,8 +675,13 @@ pub(crate) async fn cmd_channel_sync_mls(
                     true,
                     Some(&mut skip_breaker),
                 )
-                .await?;
-            r.skipped_capture_docs = skip_breaker.skipped_capture_docs.into_iter().collect();
+                .await
+                .map_err(|e| skip_breaker.attach_skipped_capture_hint(e))?;
+            r.skipped_capture_docs = skip_breaker
+                .skipped_capture_docs
+                .into_iter()
+                .map(|name| format!("{chn}/{name}"))
+                .collect();
             (g, r)
         } else {
             session
@@ -705,7 +710,22 @@ pub(crate) async fn cmd_channel_sync_mls(
                 {
                     Vec::new()
                 }
-                Err(err) => return Err(err),
+                Err(err) => {
+                    if !rep.skipped_capture_docs.is_empty() {
+                        let mut skipped_err = err;
+                        let note = format!(
+                            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `bba doc put`",
+                            rep.skipped_capture_docs.join(", ")
+                        );
+                        let merged = match skipped_err.body.hint.take() {
+                            Some(existing) if !existing.is_empty() => format!("{existing}; {note}"),
+                            _ => note,
+                        };
+                        skipped_err.body = skipped_err.body.with_hint(merged);
+                        return Err(skipped_err);
+                    }
+                    return Err(err);
+                }
             };
             let _ = rewrapped_docs;
         }
@@ -1069,7 +1089,8 @@ pub(crate) async fn run_stateful_channel_remove_member(
             false,
             Some(&mut hook_breaker),
         )
-        .await?;
+        .await
+        .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
     let outcome = session
         .commit_remove_agents_with_breaker(
             &client,

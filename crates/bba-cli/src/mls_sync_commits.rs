@@ -793,14 +793,15 @@ impl MlsSession {
                 true,
                 Some(hook_breaker),
             )
-            .await?;
+            .await
+            .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
         let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-            CliError::local(
+            hook_breaker.attach_skipped_capture_hint(CliError::local(
                 ErrorCode::NotFound,
                 format!(
                     "no local MLS group for {channel_id}; run `bba channel sync-mls {channel_id}` first"
                 ),
-            )
+            ))
         })?;
         for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
             let mut total_leaves = 0u32;
@@ -815,10 +816,10 @@ impl MlsSession {
                 }
             }
             if targets.is_empty() {
-                return Err(CliError::local(
+                return Err(hook_breaker.attach_skipped_capture_hint(CliError::local(
                     ErrorCode::NotFound,
                     "none of the specified agents hold active device leaves in this MLS group",
-                ));
+                )));
             }
             let expected_epoch = group.epoch().as_u64();
             let prepared_rewraps = self
@@ -832,7 +833,8 @@ impl MlsSession {
                     true,
                     Some(hook_breaker),
                 )
-                .await?;
+                .await
+                .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
             let verified_rewraps = prepared_rewraps.plan;
             let skipped_docs = prepared_rewraps.skipped_docs;
             let new_leaves = total_leaves.saturating_sub(targets.len() as u32);
@@ -1020,9 +1022,13 @@ impl MlsSession {
                             true,
                             Some(hook_breaker),
                         )
-                        .await?;
+                        .await
+                        .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
                     group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-                        CliError::local(ErrorCode::InternalError, "missing group after catch-up")
+                        hook_breaker.attach_skipped_capture_hint(CliError::local(
+                            ErrorCode::InternalError,
+                            "missing group after catch-up",
+                        ))
                     })?;
                     continue;
                 }
@@ -1032,7 +1038,7 @@ impl MlsSession {
                         self.state.pending_commits.remove(channel_id);
                         self.state.pending_commit_payloads.remove(channel_id);
                         self.save(passphrase)?;
-                        return Err(err);
+                        return Err(hook_breaker.attach_skipped_capture_hint(err));
                     }
                     // Ambiguous transport/5xx failure: reconcile against the server (replaying if
                     // target_epoch is still empty); if unreachable, staged state stays on disk.
@@ -1073,13 +1079,13 @@ impl MlsSession {
                             rewrap_error: rewrap_err,
                         });
                     }
-                    return Err(err);
+                    return Err(hook_breaker.attach_skipped_capture_hint(err));
                 }
             }
         }
-        Err(CliError::local(
+        Err(hook_breaker.attach_skipped_capture_hint(CliError::local(
             ErrorCode::Conflict,
             "exceeded maximum MLS Remove commit conflict retries",
-        ))
+        )))
     }
 }

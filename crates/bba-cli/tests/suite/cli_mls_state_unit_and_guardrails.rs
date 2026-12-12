@@ -541,7 +541,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         let sat_dir = TestDir::new("mls-state-all-caps-saturated");
         let sat_path = sat_dir.path().join("mls-state.enc");
         let sat_lock = acquire_mls_state_lock(&sat_path).expect("sat lock");
-        let (mut sat_state, _, _) = load_or_init_mls_state(
+        let (mut sat_state, mut sat_client, _) = load_or_init_mls_state(
             &sat_path,
             b"strong-pass",
             &agent,
@@ -551,6 +551,13 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             100_000,
         )
         .expect("init sat state");
+        // Register an active MLS group for `chn` so its awaiting-rewrap docs stay pinned on load.
+        let sat_grp = sat_client.create_group_for_ds().expect("create sat group");
+        let mut sat_chns = BTreeMap::new();
+        sat_chns.insert(chn.clone(), sat_grp.group_id().as_slice().to_vec());
+        sat_state
+            .sync_from_client(&sat_client, &sat_chns)
+            .expect("sync sat group");
         // 8 MiB awaiting-rewrap docs + 4 MiB unpinned docs = 12 MiB total docs
         for i in 0..12u64 {
             let dig = living_doc_envelope_sha384(&[i as u8; 12], b"sat-doc");
@@ -732,18 +739,29 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
 
     // 3d. Upgrade from previous-format on-disk `mls-state.enc` (encoded WITHOUT trailing
     //     `unfiltered_read_watermarks`):
-    //     (i)  > 7 MiB (~7.8 MiB) single-channel burned pending rows MUST decode cleanly with
-    //          ZERO live rows pruned on load.
-    //     (ii) > 12 MiB (15 MiB unpinned + 2 MiB awaiting-rewrap) legacy doc cache MUST trim
-    //          unpinned docs on load to stay within 12 MiB while preserving all awaiting-rewrap
-    //          docs so catch-up never wedges!
+    //     (i)   > 7 MiB (~7.8 MiB) single-channel burned pending rows MUST decode cleanly with
+    //           ZERO live rows pruned on load.
+    //     (ii)  > 12 MiB (15 MiB unpinned + 2 MiB active awaiting-rewrap + 4 MiB stale
+    //           awaiting-rewrap for a left/removed channel with no active group) MUST clear the
+    //           inactive channel's awaiting-rewrap marks, trim unpinned docs to <= 12 MiB, and
+    //           preserve all active awaiting-rewrap docs.
+    //     (iii) A legacy active channel carrying >12 MiB of awaiting-rewrap docs still allows
+    //           non-growing in-place updates while refusing new growth.
     {
         let upg_dir = TestDir::new("mls-state-legacy-upgrade");
         let upg_path = upg_dir.path().join("mls-state.enc");
-        let (mut upg_state, _) =
+        let (mut upg_state, mut upg_client) =
             LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer)
                 .expect("init legacy upgrade state");
         let chn_upg = format_typed_id(IdKind::Channel, 44_001);
+        let chn_gone = format_typed_id(IdKind::Channel, 44_002);
+        // Active group for `chn_upg`; NO active group for `chn_gone` (simulating left/kicked).
+        let upg_grp = upg_client.create_group_for_ds().expect("create upg group");
+        let mut upg_chns = BTreeMap::new();
+        upg_chns.insert(chn_upg.clone(), upg_grp.group_id().as_slice().to_vec());
+        upg_state
+            .sync_from_client(&upg_client, &upg_chns)
+            .expect("sync upg group");
         let big_ct_b64 = "B".repeat(250 * 1024);
         for m_idx in 0..31u64 {
             let dto = EncryptedChannelMessageViewDto {
@@ -778,7 +796,8 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             "fixture must sit strictly between 7 MiB and 8 MiB: {pending_bytes_before}"
         );
         // Simulate a legacy state file saved under an older >12 MiB doc cache ceiling (15 MiB
-        // unpinned + 2 MiB awaiting-rewrap = 17 MiB).
+        // unpinned + 2 MiB active awaiting-rewrap on `chn_upg` + 4 MiB stale awaiting-rewrap on
+        // removed `chn_gone` = 21 MiB).
         for i in 0..17u64 {
             let k = format!("{chn_upg}/legacy-doc-{i:02}.md");
             upg_state.living_doc_snapshots.insert(
@@ -794,6 +813,20 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             if i < 2 {
                 upg_state.pending_doc_rewrap_keys.insert(k);
             }
+        }
+        for i in 0..4u64 {
+            let k = format!("{chn_gone}/gone-doc-{i:02}.md");
+            upg_state.living_doc_snapshots.insert(
+                k.clone(),
+                vec![bba_cli::mls_state::LocalDocRollbackSnapshot {
+                    version: 1,
+                    mls_epoch: 1,
+                    body_markdown: one_mib.clone(),
+                    saved_at_ms: 40_000 + i,
+                    ciphertext_sha384: Some(living_doc_envelope_sha384(&[i as u8; 12], b"gone")),
+                }],
+            );
+            upg_state.pending_doc_rewrap_keys.insert(k);
         }
         assert!(upg_state.unfiltered_read_watermarks.is_empty());
         // Strip the trailing `0u8` empty `unfiltered_read_watermarks` Postcard map length so the
@@ -831,16 +864,68 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         );
         assert!(
             reloaded_upg.doc_cache_within_bounds(),
-            "legacy >12 MiB unpinned doc cache must be trimmed within bounds on load"
+            "legacy >12 MiB unpinned + inactive-channel doc cache must be trimmed within bounds on load"
+        );
+        assert_eq!(
+            reloaded_upg.channels_with_pending_doc_rewraps(),
+            vec![chn_upg.clone()],
+            "inactive/removed channel awaiting-rewrap marks must be cleared on load while active channel marks survive"
         );
         for i in 0..2u64 {
             assert!(
                 reloaded_upg
                     .get_doc_snapshot(&chn_upg, &format!("legacy-doc-{i:02}.md"), 1)
                     .is_some(),
-                "awaiting-rewrap legacy-doc-{i:02}.md must survive load-time unpinned trimming"
+                "active awaiting-rewrap legacy-doc-{i:02}.md must survive load-time unpinned trimming"
             );
         }
+
+        // Legacy active awaiting-rewrap excess (>12 MiB) still allows non-growing in-place
+        // updates while refusing new growth.
+        let mut legacy_excess = reloaded_upg;
+        for i in 0..13u64 {
+            let k = format!("{chn_upg}/excess-{i:02}.md");
+            legacy_excess.living_doc_snapshots.insert(
+                k.clone(),
+                vec![bba_cli::mls_state::LocalDocRollbackSnapshot {
+                    version: 1,
+                    mls_epoch: 1,
+                    body_markdown: one_mib.clone(),
+                    saved_at_ms: 60_000 + i,
+                    ciphertext_sha384: Some(living_doc_envelope_sha384(&[i as u8; 12], b"exc")),
+                }],
+            );
+            legacy_excess.pending_doc_rewrap_keys.insert(k);
+        }
+        let mut exc_pin = std::collections::BTreeSet::new();
+        exc_pin.insert("excess-00.md".to_string());
+        assert!(
+            legacy_excess.record_doc_snapshot_pinned(
+                &chn_upg,
+                "excess-00.md",
+                1,
+                1,
+                "s".repeat(512 * 1024),
+                70_000,
+                Some(living_doc_envelope_sha384(&[0x99u8; 12], b"shrink")),
+                &exc_pin,
+            ),
+            "non-growing in-place refresh of legacy >12 MiB active awaiting-rewrap doc must succeed"
+        );
+        exc_pin.insert("brand-new.md".to_string());
+        assert!(
+            !legacy_excess.record_doc_snapshot_pinned(
+                &chn_upg,
+                "brand-new.md",
+                1,
+                1,
+                "n".repeat(128 * 1024),
+                70_001,
+                Some(living_doc_envelope_sha384(&[0x98u8; 12], b"new")),
+                &exc_pin,
+            ),
+            "growing past legacy >12 MiB active awaiting-rewrap excess must still refuse"
+        );
     }
 
     // 4. Cached decrypted application message expiry & count bounds (`<= 512`).
