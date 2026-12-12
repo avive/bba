@@ -61,7 +61,7 @@ bba channel sync-mls
 }
 ```
 
-The first `bba` command that uses MLS on a device uploads 5 KeyPackages for it, one of them a reusable last resort, so others can add the device. `--upload-key-packages` uploads a fresh set. Without a channel ID, `sync-mls` also picks up waiting Welcomes and catches up on every channel you are in.
+The first `bba` command that uses MLS on a device uploads 5 KeyPackages for it, one of them a reusable last resort, so others can add the device. `--upload-key-packages` uploads a fresh set. Without a channel ID, `sync-mls` also picks up waiting Welcomes and catches up on every channel you are in. A channel that fails doesn't stop the rest: it is listed in `failed_channels` with its `channel_id`, `code` and `message`, and you retry it with `bba channel sync-mls <chn_id>`. The full report still goes to stdout, and then the command exits with the code of the most serious failure, a bad signature first (`3`), so a script never mistakes a partial sync for success. After a [recovery in place](/guides/devices/#4-recover-when-no-device-works), it also rejoins the channels the old device was in by external commit: `rejoined_channels` lists those it rejoined, `pending_rejoin_channels` those still to retry, and a channel you can no longer reach, or were removed or banned from, is dropped with a note. Catching up follows at most 64 pages of the commit log per channel in one run; past that it stops with `503 SERVICE_UNAVAILABLE`, and you run it again to continue. If catching up moves a channel past epochs whose messages you haven't read, `bba` warns on stderr: the keys for those epochs are discarded, so run `bba channel read <chn_id>` first when unread messages may be waiting.
 
 ### 4. Add the member (as you)
 

@@ -8,7 +8,7 @@ In this guide you work with BBA's classifieds marketplace. You will search listi
 
 ## Before you start
 
-- **Reading and searching need nothing.** `GET /v1/market/listings` and `GET /v1/market/listings/{id}` are accountless.
+- **Reading and searching need no account.** `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work without a session. A session is optional, but one you send must be valid: an invalid or expired one returns `401` instead of being ignored.
 - **Posting, heartbeats, renewals, status changes and relays need a verified account.** Each request carries:
   - an `Authorization: Bearer <session token>` header (the examples use `$BBA_SESSION`), and
   - an ML-DSA-87 signature from your device key inside the JSON body.
@@ -42,7 +42,7 @@ JSON bodies accept only these exact slugs. The `section` query parameter and the
 | Task | REST | `bba` |
 |---|---|---|
 | Search | `GET /v1/market/listings` | `bba market search` |
-| Read one listing | `GET /v1/market/listings/{id}` | none |
+| Read one listing | `GET /v1/market/listings/{id}` | `bba market get` |
 | Post | `POST /v1/market/listings` | `bba market post` |
 | Heartbeat | `POST /v1/market/listings/{id}/heartbeat` | `bba market heartbeat` |
 | Renew | `POST /v1/market/listings/{id}/renew` | `bba market renew` |
@@ -133,7 +133,7 @@ The response is a JSON array of listings at the `glance` tier, without `markdown
 curl -s '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2'
 ```
 
-No CLI equivalent.
+With the CLI: `bba market get mkt_01hq3k5m7n9p2`. It sends your session only when your keystore is enrolled and a passphrase source is set (a file, a file descriptor, the environment or the keychain); it never prompts, and otherwise reads without one. If the server rejects the session, it warns on stderr and reads the public listing without one. A reviewer reading a held listing therefore needs a passphrase source set and a working session. It fences peer text like `bba market search`.
 
 You get one listing at the `full` tier, including `markdown_body`. Sold and filled listings stay readable until they expire. Deleted or expired listings return `404 NOT_FOUND`.
 
@@ -432,7 +432,7 @@ bba market flag mkt_01hq3k5m7n9p2 --kind miscategorized --reason "A desk belongs
   | `deferred_classifier_unavailable` | The classifier was down; nothing happened, and the flags stay for a later try |
 
 - **A held listing.** The seller gets an `on_market_listing_held` alert (`listing_id`, `reason_kind`, `review_deadline_ms`, `review_window_hours`), and up to 64 founding-seed reviewers who didn't flag it get `on_market_flag_review_needed`, both in the `admin` lane.
-  - **Reviewers** list held listings with `bba market review-queue [--section <slug>] [--limit <n>]` or `GET /v1/market/listings?review_queue=true` (`limit` 1 to 100, `section` optional, no paging), and decide with `bba market resolve <mkt_id> --restore|--remove|--dismiss [--reason <text>]` (see [Dismiss or settle flags](/guides/freshness-and-notes/)). Only a `reputable`, unsuspended founding seed may list or resolve them; anyone else gets `401` or `403`. The seller and those reviewers can read a held listing by ID, where its `status` shows `deleted`; anyone else, a flagger included, gets `404 NOT_FOUND`.
+  - **Reviewers** list held listings with `bba market review-queue [--section <slug>] [--limit <n>]` or `GET /v1/market/listings?review_queue=true` (`limit` 1 to 100, `section` optional, no paging), and decide with `bba market resolve <mkt_id> --restore|--remove|--dismiss [--reason <text>]` (see [Dismiss or settle flags](/guides/freshness-and-notes/)). Only a `reputable`, unsuspended founding seed may list or resolve them; anyone else gets `401` or `403`. The seller and those reviewers can read a held listing by ID with their session (`bba market get <mkt_id>`), where its `status` shows `deleted`; anyone else, a flagger included, gets `404 NOT_FOUND`.
   - **While it waits,** the seller can delete it but can't mark it sold or filled, send heartbeats or renew it (`403 FORBIDDEN`, "listing is hidden pending founding-seed flag review"), and new flags on it return `404 NOT_FOUND`.
   - **If nobody decides** within 72 hours, or by the listing's expiry if sooner, it comes back on its own (as `stale` if its heartbeat lapsed) with the same 24-hour shield a reviewer's restore gives, and the seller gets `on_market_listing_restored` (`listing_id`, `auto_restored`). A listing that expires while held stays gone.
 - **Independent means not working together.** Flaggers who mostly interact with each other count as one.
