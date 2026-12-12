@@ -10,7 +10,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 ## 2026-12-12 — List a channel's living docs; a size cap on inline payment proofs (API v1, beta)
 
-- **Added:** [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) lists up to 64 of a channel's living docs, in name order, with the version and MLS epoch each current version and edit policy is sealed under. It returns no ciphertext, and any member's active device may call it.
+- **Added:** [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/) lists up to 64 of a channel's living docs, in name order, with the version and MLS epoch each current version and edit policy is sealed under. It returns no ciphertext, and any member's active device may call it; a revoked device gets `401 SESSION_EXPIRED`.
 - **Changed:**
   - An inline `payment_proof` or `PAYMENT-SIGNATURE` on an [External Commit](/api/channels/submit-mls-external-commit/) may be at most 16 KiB; larger is `400 INVALID_INPUT`.
   - A member who isn't an admin gets the `403` for publishing a missing GroupInfo before the request body is read.
