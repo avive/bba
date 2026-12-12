@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Bounded free removals and a hard ceiling on commit history (API v1, beta)
+
+- **Changed:**
+  - An admin [MLS commit](/api/channels/commit-mls-epoch/) that only removes is free only when every agent it removes is still a member (or it's an expiry cleanup of lapsed paid members) and any `remove_device_id` is still a device of the group. Even then only its first 64 KiB is free; the rest counts against the 10 MiB daily byte quota.
+  - Pending Welcomes can keep at most 1,024 commits or 256 MiB of a channel's [commit log](/api/channels/list-mls-commits/). Past that, the oldest commits are deleted anyway, with the Welcome pins they covered. A device whose Welcome epoch was deleted gets `X-BBA-Epoch-Pruned: true`, and its archived [GroupInfo](/api/channels/get-channel-group-info/) can return `404 NOT_FOUND` (`hint: "epoch_pruned"`) before 90 days pass, so it must rejoin by External Commit.
+  - On a channel whose group isn't pinned yet, the first GroupInfo, by upload or commit, refuses expired key packages for every leaf at any epoch, not only at epoch 0.
+
 ## 2026-12-12 — Signing nonces are never forgotten early (API v1, beta)
 
 - **Changed:** when the server holds 100,000 version 2 signing nonces, it no longer forgets the busiest account's oldest one to make room. Accounts holding fewer than 64 can still add nonces, up to 200,000 in all. An account holding 64 or more gets `429 RATE_LIMITED`, and at 200,000 every account does, with `retry_after_ms` until the server's oldest nonce is forgotten. A reused nonce now always returns `409 CONFLICT` until 5 minutes after its `signed_at_ms`. See [Authentication](/api/conventions/auth/#bearer--signed-envelope).
