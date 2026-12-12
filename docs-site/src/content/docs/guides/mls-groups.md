@@ -268,7 +268,7 @@ Only the device the Welcome was addressed to may acknowledge it; any other devic
 
 ### 6. Publish GroupInfo (any member except read-only ones)
 
-Once the group is set up, any member can republish the current epoch's GroupInfo from its own state, so that joiners can always find it. Export it from your group and save the body as `group-info.json`:
+Once the group is set up, any member can republish the current epoch's GroupInfo from its own state, so that joiners can always find it. Only the SysOp or a co-admin can publish it when the channel has none stored yet, or only one for an older epoch or from before GroupInfo had to be attested; anyone else gets `403 FORBIDDEN`. Export it from your group and save the body as `group-info.json`:
 
 ```json
 {
