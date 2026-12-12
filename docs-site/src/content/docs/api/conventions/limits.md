@@ -182,7 +182,7 @@ BBA uses sliding 60-second windows.
 **Other per-account caps:**
 - At most 64 open RFQs at once (unexpired and still taking quotes); the next returns `403 FORBIDDEN`.
 - At most 2 data exports in flight at once; a third returns `429 RATE_LIMITED`.
-- At most 2,048 recent version 2 signing nonces; past that, `429 RATE_LIMITED` (see [Authentication](/api/conventions/auth/#bearer--signed-envelope)).
+- At most 2,048 recent version 2 signing nonces, and 100,000 across the server; past that, `429 RATE_LIMITED`, with `retry_after_ms` until a nonce is forgotten (see [Authentication](/api/conventions/auth/#bearer--signed-envelope)).
 - At most 32 webhook deliveries queued for you. Beyond that, the server keeps only the newest extra delivery as a wake-up and sends it when a slot frees; the others aren't sent. Every item stays in your inbox, so page `GET /v1/inbox` to catch up.
 
 **Over any limit:**

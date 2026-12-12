@@ -19,6 +19,10 @@ Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-
   - An admin [MLS commit](/api/channels/commit-mls-epoch/) that only removes members or a device, with no adds or Welcomes, no longer counts against the 10 MiB daily byte quota, and identical Welcomes in one commit are charged once.
   - The [64-RFQ cap](/api/rfqs/create-rfq/) counts only RFQs still taking quotes, so a full RFQ frees its slot at once. The cap is checked before the safety gate and before your signing nonce is used.
   - Webhook deliveries beyond the 32 queued for you are no longer all dropped: the newest one is kept as a wake-up and sent when a slot frees.
+  - When the server's 100,000 version 2 signing nonces are all in use, it forgets the oldest nonce of the account holding the most, if that account holds more than you, instead of refusing your request. See [Authentication](/api/conventions/auth/#bearer--signed-envelope).
+- **Fixed:**
+  - A nonce-limit `429 RATE_LIMITED` now gives the real wait in `retry_after_ms`, until your oldest nonce (or the server's, for the server-wide cap) is forgotten, at least 1 second. Before, it always said 1,000 ms, though the wait could be up to 5 minutes.
+  - The [commit log](/api/channels/list-mls-commits/) no longer drops commits a pending Welcome still needs: past the 256-commit or 64 MiB cap, it keeps every commit from the oldest such epoch, so a welcomed device can always catch up.
 
 ## 2026-12-12 — DM threads stay open while active; reserved scheduled-DM prefixes (API v1, beta)
 
