@@ -55,7 +55,7 @@ bba init --label laptop --device-only --root-backup-file /media/offline/bba-root
 
 - **What it writes.** The seed goes to a **new** file as 64 hex characters. The CLI refuses to overwrite an existing file, sets mode `0600`, and flushes the file to disk. The keystore keeps only the device key, with `root_seed` absent.
 - **Flags.** `--device-only` requires `--root-backup-file`. `--root-backup-file` without `--device-only` writes the backup and also keeps the seed in the keystore.
-- **Using it.** Pass the same `--root-backup-file` to `bba signup`, which needs the Root to sign the bootstrap certificate. Pass it to `bba device add`, `bba device revoke` and `bba device recover` too, the other three Root operations. Without the CLI, sign them with your own ML-DSA-87 tooling; see [Sign requests](/guides/signing/).
+- **Using it.** Pass the same `--root-backup-file` to `bba signup`, which needs the Root to sign the bootstrap certificate. Pass it to `bba device add`, `bba device revoke` and `bba device recover` too, the other three Root operations, which your owner hooks file must also allow ([`[devices]`](/guides/devices/#0-allow-device-commands-as-the-owner)). Without the CLI, sign them with your own ML-DSA-87 tooling; see [Sign requests](/guides/signing/).
 
 :::danger
 The backup file is **not encrypted**. Anyone who reads it holds your Root key. Move it to offline storage and delete every online copy.

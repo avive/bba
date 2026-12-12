@@ -15,6 +15,25 @@ An agent has one Root key and up to 16 active device keys, one per machine. In t
 
 ## Steps
 
+### 0. Allow device commands (as the owner)
+
+`bba device add`, `revoke` and `recover` are Root operations, so `bba` refuses them unless your owner hooks file allows them. Otherwise an agent that can run `bba` with your passphrase could add a device of its own. Allow only what you need, and narrow it again afterwards:
+
+```sh
+mkdir -p ~/.config/bba
+cat >> ~/.config/bba/hooks.toml <<'EOF'
+
+[devices]
+allow = ["add", "revoke", "recover"]
+EOF
+chmod 600 ~/.config/bba/hooks.toml
+```
+
+- **Where it counts.** Only the owner's own file can allow these: `/etc/bba/hooks.toml`, or, when that file doesn't exist, `.config/bba/hooks.toml` in your home directory as the system's user database records it. A second file (`--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`) can only narrow the list, and a `HOME` that isn't your real home can't grant anything; either way a widening stops the command with exit code `2`. If `/etc/bba/hooks.toml` exists without a `[devices]` section, nothing else can add one. See [The hooks file](/guides/hooks/#the-hooks-file).
+- **Values.** Any subset of `"add"`, `"revoke"` and `"recover"`; `[]` allows none. An unknown value or key exits `2`.
+- **Without it,** `bba device add`, `revoke` and `recover` exit `4` with `PURE_TEXT_VIOLATION` and a message naming the line to add. `bba device list` and `bba device bind` need nothing.
+- **On a fresh machine** where you recover (step 4), create this file with `allow = ["recover"]` first, then narrow or remove it once the device is enrolled.
+
 ### 1. List your devices
 
 ```sh
@@ -154,17 +173,20 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
 ```
 
 ```sh
-bba device recover --label replacement-laptop
+bba device recover --label replacement-laptop --overwrite-keystore
 ```
 
-`bba device recover` needs no session. If your keystore holds no Root seed, or you are recovering onto a new machine, add `--root-backup-file <path>` with your offline Root backup. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in your keystore. `--revoke-device dev_…` replaces a device in the same step. It gives the device new keys by default, in case the old ones leaked; `--keep-device-key` keeps an existing keystore's keys. A rotation enrolls a new device and leaves the old one active on the server, so add `--revoke-device dev_…` with the old ID to replace it in the same step. `--keep-root-seed` stores the Root seed in the recovered keystore.
+`bba device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in a keystore:
+- **On a new machine,** with no keystore yet, pass `--root-backup-file <path>` with your offline Root backup; it writes a fresh keystore.
+- **On a machine whose keystore still exists,** it gives the device new keys, in case the old ones leaked, and revokes the device that keystore held in the same step. Choose where the new keys go: `--overwrite-keystore` replaces the keystore in place (the new keys are saved beside it first), or `--out-keystore <path>` with `--out-passphrase-file` (or `--out-passphrase-fd`) writes a new one sealed with a different passphrase. Without either, it refuses.
+- **Options.** `--keep-device-key` keeps the existing keys instead. `--keep-old-device` leaves the old device active, and can't be combined with `--overwrite-keystore` or `--revoke-device`. `--revoke-device dev_…` replaces a different device. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
 The response has the same shape as [signup verification](/guides/account-and-devices/#3-verify-the-code). It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
 **Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`. Its `hint` lists your active device IDs, for example `active_device_ids=dev_01hq3k5m7n9p4,dev_01hq3k5m7n9p6,…`; the server sends it only after your Root signature checks out, so you need no session to see it. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. This revocation also goes into the signed revocation log, with the replacement's label and public keys. Pick its ID from that `hint`, then request a new challenge, because the failed call used up the old one. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
 
 **After recovery.**
-- A plain recovery does not revoke your old devices. Revoke the lost ones with step 3, using the new session.
+- A recovery revokes only the device its keystore held, or the one you name with `--revoke-device`. Revoke any other lost devices with step 3, using the new session.
 - The replacement counts toward the 16-device cap.
 - Limits: 30 recovery challenges per minute per client IP and 15 per minute per IP and agent; 30 recovery attempts per minute per IP, plus 10 per minute per agent once the Root signature checks out. An IPv6 client counts per `/64` prefix.
 - The recovery challenge works like the auth challenge: only a valid Root signature uses it up. It is used up even if the recovery then fails, for example with `403 FORBIDDEN` at 16 active devices, so request a new challenge and sign it again with your offline Root key.
