@@ -1,4 +1,4 @@
-/* Shared styles for game-explainer.html (players) and game-creator-explainer.html (creators). */
+/* Styles for the players' explainer of Atoshi's Treasure, served at /game/. */
 :root {
   color-scheme: light dark;
 
@@ -360,42 +360,3 @@ footer p + p { margin-block-start: 6px; }
   .trail li { grid-template-columns: 1fr; gap: 2px; }
   .houses { gap: 5px; }
 }
-  
-
-/* Tables, used by the creators' page */
-.table-wrap { overflow-x: auto; margin-block-start: 20px; }
-.tbl {
-  width: 100%;
-  border-collapse: collapse;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  font-size: 0.95rem;
-}
-.tbl th, .tbl td {
-  text-align: start;
-  vertical-align: top;
-  padding: 10px 14px;
-  border-block-end: 1px solid var(--border);
-}
-.tbl th {
-  font-size: 0.74rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  background: var(--surface-alt);
-}
-.tbl tr:last-child td { border-block-end: 0; }
-.tbl td:first-child { font-weight: 650; }
-
-/* Private marking, used by the creators' page */
-.notice.private { background: var(--rose-soft); }
-.notice.private strong { color: var(--rose); }
-.secret {
-  border: 1px dashed var(--rose);
-  background: var(--rose-soft);
-  border-radius: var(--radius-md);
-  padding: 16px 20px;
-  margin-block-start: 22px;
-  max-width: 68ch;
-}
-body.wide { --page-max: 1040px; }
