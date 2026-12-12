@@ -577,6 +577,7 @@ pub(crate) async fn cmd_export(
         };
 
         let mut cursor: Option<String> = None;
+        let mut seen_cursors: HashSet<String> = HashSet::new();
         let mut count: u64 = 0;
         let mut dec_count: u64 = 0;
         let mut pages = 0usize;
@@ -588,6 +589,7 @@ pub(crate) async fn cmd_export(
                     ErrorCode::InternalError,
                     format!("export section `{sec_name}` exceeded pagination safety limit"),
                 );
+                err.body.retryable = false;
                 err.body = err.body.with_hint(format!(
                     "export stopped on section `{sec_name}` before completion; manifest.json was not written — clear partial files in {} before retrying",
                     out_dir.display()
@@ -673,13 +675,19 @@ pub(crate) async fn cmd_export(
                 }
             }
             match page.next_cursor {
-                Some(next) if Some(next.as_str()) == cursor.as_deref() => {
-                    return Err(CliError::local(
-                        ErrorCode::ServiceUnavailable,
+                Some(next) if !seen_cursors.insert(next.clone()) => {
+                    let mut err = CliError::local(
+                        ErrorCode::InternalError,
                         format!(
-                            "export section `{sec_name}` repeated cursor `{next}` without making progress; refusing to mark export complete"
+                            "export section `{sec_name}` cycled back to cursor `{next}` without making progress; refusing to mark export complete"
                         ),
+                    );
+                    err.body.retryable = false;
+                    err.body = err.body.with_hint(format!(
+                        "export stopped on section `{sec_name}` before completion; manifest.json was not written — clear partial files in {} before retrying",
+                        out_dir.display()
                     ));
+                    return Err(err);
                 }
                 Some(next) => {
                     cursor = Some(next);

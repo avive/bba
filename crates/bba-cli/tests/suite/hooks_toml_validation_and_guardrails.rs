@@ -2625,6 +2625,34 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         .expect_err("--hooks-config override must never grant [devices].allow");
     assert_eq!(err_override_devices.exit_code(), 2);
 
+    // 2b. When ONLY Layer 3 (`$HOME` fallback) and Layer 4 (`--hooks-config`) are active (no
+    //     Layer 1/Layer 2 owner floor), Layer 4 strict-merge errors MUST describe the base as
+    //     "a higher-precedence hooks config" rather than falsely claiming "an owner floor"!
+    write_mode(
+        &spoof_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
+        0o600,
+    )?;
+    let l4_new_cmd = dir.join("l4-new-cmd.toml");
+    write_mode(
+        &l4_new_cmd,
+        b"[pre_send]\ncommand = [\"/bin/echo\"]\n",
+        0o600,
+    )?;
+    let err_l3_l4 = load_hooks_config_with_paths(Some(&l4_new_cmd), &base_paths)
+        .expect_err("Layer 4 adding a command over Layer 3 $HOME fallback must exit 2");
+    assert_eq!(err_l3_l4.exit_code(), 2);
+    assert!(
+        err_l3_l4
+            .body
+            .message
+            .contains("a higher-precedence hooks config")
+            && !err_l3_l4.body.message.contains("owner floor"),
+        "Layer 3 + Layer 4 merge error must not falsely claim an owner floor is active: {}",
+        err_l3_l4.body.message
+    );
+    let _ = fs::remove_file(&spoof_hooks);
+
     // 3. Trusted passwd-home floor grants exact subset; overrides can narrow but NEVER widen.
     let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
     write_mode(
@@ -2648,6 +2676,11 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let err_widen = load_hooks_config_with_paths(Some(&override_devices), &base_paths)
         .expect_err("override widening [devices].allow with recover must exit 2");
     assert_eq!(err_widen.exit_code(), 2);
+    assert!(
+        err_widen.body.message.contains("the active owner floor"),
+        "Layer 2 + Layer 4 widen error should reference the active owner floor: {}",
+        err_widen.body.message
+    );
 
     // 4. Layer 1 system floor without `[devices]` blocks Layer 2 passwd-home from granting `[devices]`.
     let sys_floor = dir.join("sys-hooks.toml");

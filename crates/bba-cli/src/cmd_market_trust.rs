@@ -450,24 +450,43 @@ pub(crate) async fn cmd_market_ratings(
     Ok(())
 }
 
-/// Full-tier Marketplace listing inspection (`GET /v1/market/listings/{id}`), sending Bearer
-/// authentication automatically when an enrolled keystore is available so founding-seed reviewers
 /// Resolve a keystore passphrase for `bba market get` when a keystore file exists on disk:
-/// checks CLI/env/explicit keychain AND automatic OS keychain fallback non-interactively first,
-/// and falls back to an interactive TTY prompt when stdin is a terminal (matching `review-queue`)
-/// so reviewers who saved their passphrase in the OS keychain or type it interactively inspect
-/// held listing bodies without silently falling back to an anonymous `404`.
+/// - If the caller explicitly provided a passphrase source (`--passphrase-file`, `--passphrase-fd`,
+///   `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`) or `--keychain` / `BBA_USE_KEYCHAIN`, resolve it
+///   strictly and surface any error (never silently falling back to an anonymous read).
+/// - Otherwise, attempt automatic OS keychain lookup silently first; if unavailable and running
+///   interactively on a TTY (neither `--non-interactive` nor `--json`), prompt for the passphrase
+///   while treating an empty line as opting into an anonymous public read.
 fn resolve_market_get_passphrase_with(
     opts: &GlobalOpts,
     backend: &dyn crate::keychain::KeychainBackend,
     tty: &dyn crate::keychain::TtyPassphrasePrompt,
 ) -> Result<Option<zeroize::Zeroizing<String>>, CliError> {
-    if let Some(pass) = crate::try_non_interactive_passphrase_with(opts, backend) {
-        return Ok(Some(pass));
+    if let Some(cached) = opts.resolved_passphrase.get() {
+        return Ok(Some(cached.clone()));
     }
-    if !opts.non_interactive && tty.is_tty() {
+    if opts.has_explicit_passphrase_or_keychain() {
         let input = opts.resolve_passphrase_input()?;
         let (secret, _) = crate::keychain::resolve_passphrase_with(&input, backend, tty)
+            .map_err(|e| bad_input(e.to_string()))?;
+        let cached = opts.resolved_passphrase.get_or_init(|| secret);
+        return Ok(Some(cached.clone()));
+    }
+    if let Ok(mut input) = opts.resolve_passphrase_input() {
+        input.non_interactive = true;
+        if let Ok((secret, _)) = crate::keychain::resolve_passphrase_with(&input, backend, tty) {
+            let cached = opts.resolved_passphrase.get_or_init(|| secret);
+            return Ok(Some(cached.clone()));
+        }
+    }
+    if !opts.non_interactive && !opts.json_output && tty.is_tty() {
+        let secret = tty
+            .prompt("Keystore passphrase (press Enter to read anonymously): ")
+            .map_err(|e| bad_input(e.to_string()))?;
+        if secret.trim().is_empty() {
+            return Ok(None);
+        }
+        crate::keychain::validate_keychain_passphrase(&secret)
             .map_err(|e| bad_input(e.to_string()))?;
         let cached = opts.resolved_passphrase.get_or_init(|| secret);
         return Ok(Some(cached.clone()));
@@ -500,7 +519,7 @@ pub async fn run_market_get_with_keychain_for_test(
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
         floor_paths: crate::hooks_config::FloorPaths::production(),
-        json_output: true,
+        json_output: false,
         unsafe_raw: false,
     };
     fetch_market_listing_with_backend(&opts, listing_id, backend, tty).await
@@ -574,6 +593,8 @@ async fn fetch_market_listing_with_backend(
     }
 }
 
+/// Full-tier Marketplace listing inspection (`GET /v1/market/listings/{id}`), sending Bearer
+/// authentication automatically when an enrolled keystore is available so founding-seed reviewers
 /// (and listing authors) can read held listings including `markdown_body`, while keeping public
 /// active listings readable without a keystore. Wraps all peer-authored text in 128-bit
 /// `NonceFence` boundaries unless `--unsafe-raw` is passed.

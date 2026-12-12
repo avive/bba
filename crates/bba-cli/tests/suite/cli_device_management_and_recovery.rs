@@ -181,7 +181,7 @@ struct MockDeviceServerState {
     #[cfg(feature = "test-doubles")]
     group_infos: HashMap<u64, GroupInfoViewDto>,
     #[cfg(feature = "test-doubles")]
-    group_info_error_status: HashMap<u64, (StatusCode, &'static str, &'static str)>,
+    group_info_error_status: HashMap<u64, (StatusCode, &'static str, &'static str, bool)>,
     #[cfg(feature = "test-doubles")]
     group_info_rx: Option<mpsc::Receiver<(u64, GroupInfoViewDto)>>,
     #[cfg(feature = "test-doubles")]
@@ -641,6 +641,14 @@ fn handle_mock_request(
             err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "device key missing")
         }
         #[cfg(feature = "test-doubles")]
+        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commits") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            }
+            let empty: Vec<bba_proto::MlsCommitViewDto> = Vec::new();
+            json_resp(StatusCode::OK, &empty)
+        }
+        #[cfg(feature = "test-doubles")]
         ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
             if check_bearer(st).is_none() {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
@@ -649,8 +657,11 @@ fn handle_mock_request(
                 .trim_start_matches("/v1/channels/")
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
-            if let Some(&(status, code, msg)) = st.group_info_error_status.get(&chn_raw) {
-                return err_resp(status, code, msg);
+            if let Some(&(status, code, msg, retryable)) = st.group_info_error_status.get(&chn_raw) {
+                return json_resp(
+                    status,
+                    &json!({ "code": code, "message": msg, "retryable": retryable }),
+                );
             }
             if let Some(gi) = st.group_infos.get(&chn_raw).cloned() {
                 json_resp(StatusCode::OK, &gi)
@@ -934,6 +945,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         inactive_chn_raw,
         lapsed_paid_chn_raw,
         leaf_404_chn_raw,
+        conflict_409_chn_raw,
+        suspended_403_chn_raw,
         group_info_tx,
         group_info_rx,
         extra_agent_keys,
@@ -959,6 +972,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             },
         );
         let lapsed_paid_chn_raw = 930_779u64;
+        let conflict_409_chn_raw = 930_781u64;
+        let suspended_403_chn_raw = 930_782u64;
         let mut gi_errors = HashMap::new();
         gi_errors.insert(
             lapsed_paid_chn_raw,
@@ -966,6 +981,25 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
                 StatusCode::PAYMENT_REQUIRED,
                 "PAYMENT_REQUIRED",
                 "paid channel subscription has lapsed",
+                false,
+            ),
+        );
+        gi_errors.insert(
+            conflict_409_chn_raw,
+            (
+                StatusCode::CONFLICT,
+                "CONFLICT",
+                "epoch conflict during rejoin",
+                true,
+            ),
+        );
+        gi_errors.insert(
+            suspended_403_chn_raw,
+            (
+                StatusCode::FORBIDDEN,
+                "ACCOUNT_SUSPENDED",
+                "account is temporarily suspended",
+                false,
             ),
         );
         let (gi_tx, gi_rx) = mpsc::channel(8);
@@ -977,6 +1011,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             930_778u64,
             lapsed_paid_chn_raw,
             930_780u64,
+            conflict_409_chn_raw,
+            suspended_403_chn_raw,
             gi_tx,
             gi_rx,
             extra,
@@ -1818,22 +1854,20 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             "old device's evicted local group must be inactive before rotation"
         );
 
-        // Two additional active prior channels:
-        // - `lapsed_paid_chn`: mock `GET /mls/group-info` returns HTTP 402 PaymentRequired ->
-        //   dropped into `skipped_prior_channels` without failing exit status!
-        // - `leaf_404_chn`: mock `GET /mls/group-info` succeeds with a publisher device whose
-        //   key lookup returns HTTP 404 -> wrapped as `InvalidSignature` (not channel 404) so
-        //   `leaf_404_chn` stays in `pending_rejoin_channels` instead of being permanently dropped!
+        // Seed active `lapsed_paid_chn` alongside `rejoin_chn` and evicted `inactive_chn`:
+        // - `lapsed_paid_chn` returns non-retryable HTTP 402 `PAYMENT_REQUIRED` -> permanently
+        //   dropped into `skipped_prior_channels` without failing bare `sync-mls` exit status!
+        // - `leaf_404_chn` is published on the mock server for Pass 2 below (together with
+        //   retryable `409 CONFLICT` and time-bounded `403 ACCOUNT_SUSPENDED`) so we verify both
+        //   clean exit-0 permanent skips AND non-zero exit + `failed_channels` reporting when
+        //   transient/suspended/verification failures remain pending!
         let lapsed_grp = old_client.create_group_for_ds()?;
         let lapsed_gid = lapsed_grp.group_id().as_slice().to_vec();
-        let leaf404_grp = old_client.create_group_for_ds()?;
-        let leaf404_gid = leaf404_grp.group_id().as_slice().to_vec();
 
         let mut chn_map = std::collections::BTreeMap::new();
         chn_map.insert(rejoin_chn_str.clone(), rejoin_gid);
         chn_map.insert(inactive_chn_str, inactive_gid);
         chn_map.insert(lapsed_paid_chn_str, lapsed_gid);
-        chn_map.insert(leaf_404_chn_str.clone(), leaf404_gid);
         old_mls.sync_from_client(&old_client, &chn_map)?;
         bba_cli::mls_state::save_mls_state_locked(
             &mls_sibling,
@@ -1901,6 +1935,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let inactive_chn_str = format_typed_id(IdKind::Channel, inactive_chn_raw);
     let lapsed_paid_chn_str = format_typed_id(IdKind::Channel, lapsed_paid_chn_raw);
     let leaf_404_chn_str = format_typed_id(IdKind::Channel, leaf_404_chn_raw);
+    let conflict_409_chn_str = format_typed_id(IdKind::Channel, conflict_409_chn_raw);
+    let suspended_403_chn_str = format_typed_id(IdKind::Channel, suspended_403_chn_raw);
 
     run_cli(
         &[
@@ -1969,8 +2005,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     );
     assert!(
         fresh_mls.pending_rejoin_channels.contains(&rejoin_chn_str)
-            && fresh_mls.pending_rejoin_channels.contains(&lapsed_paid_chn_str)
-            && fresh_mls.pending_rejoin_channels.contains(&leaf_404_chn_str),
+            && fresh_mls.pending_rejoin_channels.contains(&lapsed_paid_chn_str),
         "fresh rotated mls-state.enc must preserve active prior channels for bare sync-mls rejoin: {:?}",
         fresh_mls.pending_rejoin_channels
     );
@@ -1980,11 +2015,11 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         fresh_mls.pending_rejoin_channels
     );
 
-    // Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST:
+    // Pass 1: Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST:
     // - automatically rejoin `rejoin_chn` via RFC 9420 External Commit,
-    // - drop `lapsed_paid_chn` (HTTP 402) into `skipped_prior_channels` without failing exit status,
-    // - retain `leaf_404_chn` in `pending_rejoin_channels` (leaf key-lookup 404 is NOT a channel 404),
-    // - and exit 0 with empty `failed_channels`!
+    // - drop permanent `lapsed_paid_chn` (HTTP 402 `PAYMENT_REQUIRED`) into
+    //   `skipped_prior_channels` without failing exit status,
+    // - and exit 0 with empty `failed_channels` and empty `pending_rejoin_channels`!
     let out_sync_rejoin = run_bba(
         &dir,
         &server_url,
@@ -1996,7 +2031,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(
         out_sync_rejoin.status.code(),
         Some(0),
-        "bare `bba channel sync-mls` after in-place rotation must exit 0 even when a prior channel is 402/deferred: {}",
+        "bare `bba channel sync-mls` after in-place rotation must exit 0 when only permanent skips occurred: {}",
         String::from_utf8_lossy(&out_sync_rejoin.stderr)
     );
     let sync_rejoin_json: Value = serde_json::from_slice(&out_sync_rejoin.stdout)?;
@@ -2012,23 +2047,26 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     );
     assert!(
         sync_rejoin_json.get("failed_channels").is_none(),
-        "skipped/deferred prior channels must never populate failed_channels: {sync_rejoin_json}"
+        "permanent skipped prior channels must never populate failed_channels: {sync_rejoin_json}"
     );
     let skipped = sync_rejoin_json["skipped_prior_channels"]
         .as_array()
         .expect("lapsed paid prior channel must appear in skipped_prior_channels");
-    assert_eq!(skipped.len(), 1, "unexpected skipped_prior_channels: {sync_rejoin_json}");
+    assert_eq!(
+        skipped.len(),
+        1,
+        "unexpected skipped_prior_channels: {sync_rejoin_json}"
+    );
     assert_eq!(
         skipped[0]["channel_id"].as_str(),
         Some(lapsed_paid_chn_str.as_str())
     );
     assert_eq!(skipped[0]["code"].as_str(), Some("PAYMENT_REQUIRED"));
-    assert_eq!(
-        sync_rejoin_json["pending_rejoin_channels"],
-        json!([leaf_404_chn_str]),
-        "leaf key-lookup 404 must retain channel in pending_rejoin_channels instead of dropping it: {sync_rejoin_json}"
+    assert!(
+        sync_rejoin_json.get("pending_rejoin_channels").is_none(),
+        "pending_rejoin_channels should be empty after Pass 1: {sync_rejoin_json}"
     );
-    let (post_sync_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
+    let (mut post_sync_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
         &mls_sibling_after,
         worker_pass_str.as_bytes(),
         &agent_str,
@@ -2039,17 +2077,117 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )?;
     assert!(
         post_sync_mls.groups.contains_key(&rejoin_chn_str)
-            && !post_sync_mls
+            && post_sync_mls.pending_rejoin_channels.is_empty(),
+        "post-sync mls-state must contain active group for {rejoin_chn_str} and clear pending rejoins: {:?}",
+        post_sync_mls.pending_rejoin_channels
+    );
+
+    // Pass 2: Re-queue three non-permanent failure modes into `pending_rejoin_channels`:
+    // - `conflict_409_chn` (retryable 409 `CONFLICT`),
+    // - `suspended_403_chn` (403 `ACCOUNT_SUSPENDED`),
+    // - `leaf_404_chn` (publisher device key lookup 404 -> `INVALID_SIGNATURE`).
+    // Bare `sync-mls` MUST retain ALL THREE in `pending_rejoin_channels` (never dropping them into
+    // `skipped_prior_channels`), report ALL THREE in `failed_channels`, and exit 3 (highest
+    // severity: `INVALID_SIGNATURE`)!
+    {
+        let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        post_sync_mls
+            .pending_rejoin_channels
+            .insert(conflict_409_chn_str.clone());
+        post_sync_mls
+            .pending_rejoin_channels
+            .insert(suspended_403_chn_str.clone());
+        post_sync_mls
+            .pending_rejoin_channels
+            .insert(leaf_404_chn_str.clone());
+        bba_cli::mls_state::save_mls_state_locked(
+            &mls_sibling_after,
+            worker_pass_str.as_bytes(),
+            &mut post_sync_mls,
+            &lock,
+        )?;
+    }
+    let out_sync_deferred = run_bba(
+        &dir,
+        &server_url,
+        &ks_rec_out_path,
+        &worker_pass_file,
+        &["--json", "channel", "sync-mls"],
+    )
+    .await?;
+    assert_eq!(
+        out_sync_deferred.status.code(),
+        Some(3),
+        "bare `bba channel sync-mls` with unresolved prior-channel InvalidSignature/Conflict/Suspended failures must exit 3: {}",
+        String::from_utf8_lossy(&out_sync_deferred.stderr)
+    );
+    let sync_def_json: Value = serde_json::from_slice(&out_sync_deferred.stdout)?;
+    assert!(
+        sync_def_json.get("skipped_prior_channels").is_none(),
+        "Conflict, AccountSuspended, and leaf-lookup InvalidSignature must NEVER be permanently skipped: {sync_def_json}"
+    );
+    let pending_after_def = sync_def_json["pending_rejoin_channels"]
+        .as_array()
+        .expect("non-skipped prior channels must remain pending");
+    assert_eq!(
+        pending_after_def.len(),
+        3,
+        "all 3 non-skipped prior channels must remain in pending_rejoin_channels: {sync_def_json}"
+    );
+    for chn in [
+        &conflict_409_chn_str,
+        &suspended_403_chn_str,
+        &leaf_404_chn_str,
+    ] {
+        assert!(
+            pending_after_def
+                .iter()
+                .any(|v| v.as_str() == Some(chn.as_str())),
+            "missing retained pending channel {chn}: {sync_def_json}"
+        );
+    }
+    let failed_after_def = sync_def_json["failed_channels"]
+        .as_array()
+        .expect("non-skipped prior-channel rejoin failures must appear in failed_channels");
+    assert_eq!(
+        failed_after_def.len(),
+        3,
+        "expected all 3 non-skipped prior channels in failed_channels: {sync_def_json}"
+    );
+    for (chn, expected_code) in [
+        (&conflict_409_chn_str, "CONFLICT"),
+        (&suspended_403_chn_str, "ACCOUNT_SUSPENDED"),
+        (&leaf_404_chn_str, "INVALID_SIGNATURE"),
+    ] {
+        assert!(
+            failed_after_def.iter().any(|entry| {
+                entry["channel_id"].as_str() == Some(chn.as_str())
+                    && entry["code"].as_str() == Some(expected_code)
+            }),
+            "expected failed_channels entry ({chn}, {expected_code}): {sync_def_json}"
+        );
+    }
+    let (post_def_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
+        &mls_sibling_after,
+        worker_pass_str.as_bytes(),
+        &agent_str,
+        &new_ow_dev_id,
+        &server_url,
+        &new_ow_signer,
+        1_770_000_000_000,
+    )?;
+    assert!(
+        post_def_mls
+            .pending_rejoin_channels
+            .contains(&conflict_409_chn_str)
+            && post_def_mls
                 .pending_rejoin_channels
-                .contains(&rejoin_chn_str)
-            && !post_sync_mls
-                .pending_rejoin_channels
-                .contains(&lapsed_paid_chn_str)
-            && post_sync_mls
+                .contains(&suspended_403_chn_str)
+            && post_def_mls
                 .pending_rejoin_channels
                 .contains(&leaf_404_chn_str),
-        "post-sync mls-state must contain active group for {rejoin_chn_str}, drop {lapsed_paid_chn_str}, and retain {leaf_404_chn_str}: {:?}",
-        post_sync_mls.pending_rejoin_channels
+        "mls-state.enc must retain all 3 non-skipped prior channels on disk: {:?}",
+        post_def_mls.pending_rejoin_channels
     );
     let mls_fresh_bytes = fs::read(&mls_sibling_after)?;
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());

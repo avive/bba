@@ -105,6 +105,9 @@ pub(crate) fn ensure_mixed_plaintext_policy(
     if group.configuration().wire_format_policy() == BBA_MLS_WIRE_FORMAT_POLICY {
         return Ok(());
     }
+    // OpenMLS 0.10 exposes `padding_size()` and `sender_ratchet_configuration()` as public
+    // getters on `MlsGroupJoinConfig`; the remaining settings (`use_ratchet_tree_extension(false)`,
+    // `max_past_epochs(0)`, default resumption PSK count) match BBA's fixed group configuration.
     let upgraded = MlsGroupJoinConfig::builder()
         .wire_format_policy(BBA_MLS_WIRE_FORMAT_POLICY)
         .padding_size(group.configuration().padding_size())

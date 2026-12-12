@@ -1933,7 +1933,14 @@ impl MlsSession {
                 // 120+ fake `Add` proposals cannot exhaust `/devices` into a permanent `429` stall;
                 // fall straight through to `merge_verified_commit_bytes_at` which rejects the
                 // commit locally and steps over it via External Commit resync.
-                const MAX_PER_DEVICE_LOOKUPS_PER_COMMIT: usize = 32;
+                //
+                // Note on lookup bounds: agents not yet in `self.fetched_agents` are resolved once
+                // via the batched `GET /v1/agents/{aid}/devices` endpoint (already bounded by the
+                // outer signed `add_agent_ids` allowlist and channel membership); once an agent is
+                // in `self.fetched_agents`, any still-missing `(aid, did)` falls back to a
+                // per-device lookup, capped at `MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT`
+                // and aborted on the first HTTP `404`.
+                const MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT: usize = 32;
                 let mut fetched_any_agent = false;
                 if let Ok(referenced) = self.mls.inspect_commit_referenced_devices_at(
                     &group,
@@ -1968,7 +1975,9 @@ impl MlsSession {
                                 }
                                 let already_fetched_agent = self.fetched_agents.contains(&aid);
                                 if already_fetched_agent {
-                                    if per_device_attempts >= MAX_PER_DEVICE_LOOKUPS_PER_COMMIT {
+                                    if per_device_attempts
+                                        >= MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT
+                                    {
                                         break;
                                     }
                                     per_device_attempts += 1;

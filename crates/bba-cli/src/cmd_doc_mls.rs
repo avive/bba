@@ -251,7 +251,8 @@ pub(crate) async fn execute_doc_rollback(
     };
 
     // 2. Accept a locally cached forward-secret snapshot ONLY when both `mls_epoch` AND the
-    //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision.
+    //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision and
+    //    the cached body is not a pre-upgrade pure-text quarantine placeholder.
     let cached_plain: Option<String> = resolved
         .session
         .as_ref()
@@ -262,6 +263,7 @@ pub(crate) async fn execute_doc_rollback(
         .filter(|snap| {
             snap.mls_epoch == found.mls_epoch
                 && snap.matches_envelope_b64(&found.nonce_b64, &found.ciphertext_b64)
+                && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown)
         })
         .map(|snap| snap.body_markdown.clone());
 

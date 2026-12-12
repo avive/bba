@@ -670,22 +670,6 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
     }
 }
 
-/// Resolve a keystore passphrase strictly without interactive TTY prompting (including automatic
-/// OS keychain fallback when no explicit CLI or env passphrase was provided).
-pub(crate) fn try_non_interactive_passphrase_with(
-    opts: &GlobalOpts,
-    backend: &dyn crate::keychain::KeychainBackend,
-) -> Option<Zeroizing<String>> {
-    if let Some(cached) = opts.resolved_passphrase.get() {
-        return Some(cached.clone());
-    }
-    let mut input = opts.resolve_passphrase_input().ok()?;
-    input.non_interactive = true;
-    let (secret, _) = resolve_passphrase_with(&input, backend, &StdioTtyPrompt).ok()?;
-    let cached = opts.resolved_passphrase.get_or_init(|| secret);
-    Some(cached.clone())
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum GlobalFlag {
     Server,

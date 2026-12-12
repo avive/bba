@@ -9,11 +9,14 @@
 //!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from
 //!      the OS account database, failing closed with exit code `2` if OS lookup fails and never
 //!      bypassed by changing or unsetting `HOME`).
-//!   3. Fallback `$HOME/.config/bba/hooks.toml` when neither system nor passwd-home floor exists
-//!      (never permitted to grant `[devices].allow` permissions).
+//!   3. Agent-owned `$HOME/.config/bba/hooks.toml` fallback when `$HOME` differs from the OS
+//!      passwd home (never an owner floor and never permitted to grant `[devices].allow`
+//!      permissions; emits a loud stderr warning when no trusted Layer 1/Layer 2 owner floor is
+//!      installed).
 //! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
 //!   `$XDG_CONFIG_HOME/bba/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
-//!   thresholds, timeouts) or narrow `[devices].allow` when a floor exists. Adding or replacing
+//!   thresholds, timeouts) or narrow `[devices].allow` when a higher-precedence config or owner
+//!   floor exists. Adding or replacing
 //!   any executable `command`, callback URL, Unix socket route, heartbeat listing ID, or
 //!   `[devices].allow` capability fails closed with exit code `2`.
 //! - Every configured `command[0]` and interpreter/script path argument must be an absolute path
@@ -557,8 +560,9 @@ pub fn passwd_floor_hooks_config_path() -> Option<PathBuf> {
     os_passwd_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
 }
 
-/// Return `$HOME/.config/bba/hooks.toml` (used as fallback floor only when neither
-/// `/etc/bba/hooks.toml` nor `<passwd_home>/.config/bba/hooks.toml` exists).
+/// Return the agent-owned `$HOME/.config/bba/hooks.toml` fallback path (loaded as Layer 3 when
+/// `$HOME` differs from `<passwd_home>`; never a trusted owner floor and never permitted to grant
+/// `[devices].allow`).
 pub fn default_floor_hooks_config_path() -> Option<PathBuf> {
     env_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
 }
@@ -754,14 +758,20 @@ fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 fn merge_pre_send_strict_override(
     mut floor: Vec<PreSendHookConfig>,
     override_hooks: Vec<PreSendHookConfig>,
+    owner_floor_loaded: bool,
 ) -> Result<Vec<PreSendHookConfig>, CliError> {
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
     for ov in override_hooks {
         if let Some(existing) = floor.iter_mut().find(|h| h.command == ov.command) {
             existing.timeout_ms = existing.timeout_ms.min(ov.timeout_ms);
         } else {
-            return Err(bad_input(
-                "override hooks config cannot add or replace [pre_send].command when an owner floor is active",
-            ));
+            return Err(bad_input(format!(
+                "override hooks config cannot add or replace [pre_send].command when {base} is active"
+            )));
         }
     }
     Ok(floor)
@@ -770,23 +780,29 @@ fn merge_pre_send_strict_override(
 fn merge_post_decrypt_strict_override(
     floor: Option<PostDecryptHookConfig>,
     override_pd: Option<PostDecryptHookConfig>,
+    owner_floor_loaded: bool,
 ) -> Result<Option<PostDecryptHookConfig>, CliError> {
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
     match (floor, override_pd) {
         (Some(mut fl), Some(ov)) => {
             for entry in ov.hooks {
                 if let Some(existing) = fl.hooks.iter_mut().find(|h| h.command == entry.command) {
                     existing.timeout_ms = existing.timeout_ms.min(entry.timeout_ms);
                 } else {
-                    return Err(bad_input(
-                        "override hooks config cannot add or replace [post_decrypt].command when an owner floor is active",
-                    ));
+                    return Err(bad_input(format!(
+                        "override hooks config cannot add or replace [post_decrypt].command when {base} is active"
+                    )));
                 }
             }
             Ok(Some(fl))
         }
-        (None, Some(_)) => Err(bad_input(
-            "override hooks config cannot add [post_decrypt].command when an owner floor is active",
-        )),
+        (None, Some(_)) => Err(bad_input(format!(
+            "override hooks config cannot add [post_decrypt].command when {base} is active"
+        ))),
         (fl, None) => Ok(fl),
     }
 }
@@ -794,16 +810,22 @@ fn merge_post_decrypt_strict_override(
 fn merge_pre_pay_strict_override(
     floor: Option<PrePayHookConfig>,
     override_pp: Option<PrePayHookConfig>,
+    owner_floor_loaded: bool,
 ) -> Result<Option<PrePayHookConfig>, CliError> {
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
     match (floor, override_pp) {
         (Some(mut fl), Some(ov)) => {
             for cmd in ov.commands {
                 if let Some(existing) = fl.commands.iter_mut().find(|h| h.command == cmd.command) {
                     existing.timeout_ms = existing.timeout_ms.min(cmd.timeout_ms);
                 } else {
-                    return Err(bad_input(
-                        "override hooks config cannot add or replace [pre_pay].command when an owner floor is active",
-                    ));
+                    return Err(bad_input(format!(
+                        "override hooks config cannot add or replace [pre_pay].command when {base} is active"
+                    )));
                 }
             }
             Ok(Some(PrePayHookConfig {
@@ -821,16 +843,16 @@ fn merge_pre_pay_strict_override(
                     ov.tty_confirm_above_cents,
                 ),
                 commands: fl.commands,
-                // Always pin spend tracking to the owner floor's ledger so an override cannot
-                // redirect spend reservations to an empty temporary ledger file.
+                // Always pin spend tracking to the higher-precedence config's ledger so an
+                // override cannot redirect spend reservations to an empty temporary ledger file.
                 spend_ledger_path: fl.spend_ledger_path,
             }))
         }
         (None, Some(ov)) => {
             if !ov.commands.is_empty() {
-                return Err(bad_input(
-                    "override hooks config cannot add [pre_pay].command when an owner floor is active",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot add [pre_pay].command when {base} is active"
+                )));
             }
             Ok(Some(ov))
         }
@@ -841,43 +863,54 @@ fn merge_pre_pay_strict_override(
 fn merge_heartbeat_strict_override(
     floor: Option<AvailabilityHeartbeatConfig>,
     override_hb: Option<AvailabilityHeartbeatConfig>,
+    owner_floor_loaded: bool,
 ) -> Result<Option<AvailabilityHeartbeatConfig>, CliError> {
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
+    let active_base = if owner_floor_loaded {
+        "the active owner floor"
+    } else {
+        "the higher-precedence hooks config"
+    };
     match (floor, override_hb) {
         (Some(fl), Some(ov)) => {
             if let Some(ref ov_cmd) = ov.command
                 && fl.command.as_ref() != Some(ov_cmd)
             {
-                return Err(bad_input(
-                    "override hooks config cannot add or replace [on_availability_heartbeat].command when an owner floor is active",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot add or replace [on_availability_heartbeat].command when {base} is active"
+                )));
             }
             if ov
                 .listing_ids
                 .iter()
                 .any(|id| !fl.listing_ids.contains(id))
             {
-                return Err(bad_input(
-                    "override hooks config cannot add [on_availability_heartbeat].listing_ids not declared in the active owner floor",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot add [on_availability_heartbeat].listing_ids not declared in {active_base}"
+                )));
             }
             Ok(Some(AvailabilityHeartbeatConfig {
                 interval_secs: fl.interval_secs.min(ov.interval_secs),
                 command: fl.command,
                 timeout_ms: fl.timeout_ms.min(ov.timeout_ms),
-                // Pin listing_ids strictly to the owner floor even when the floor list is empty.
+                // Pin listing_ids strictly to the higher-precedence config even when empty.
                 listing_ids: fl.listing_ids,
             }))
         }
         (None, Some(ov)) => {
             if ov.command.is_some() {
-                return Err(bad_input(
-                    "override hooks config cannot add [on_availability_heartbeat].command when an owner floor is active",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot add [on_availability_heartbeat].command when {base} is active"
+                )));
             }
             if !ov.listing_ids.is_empty() {
-                return Err(bad_input(
-                    "override hooks config cannot add [on_availability_heartbeat].listing_ids when an owner floor is active",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot add [on_availability_heartbeat].listing_ids when {base} is active"
+                )));
             }
             Ok(Some(ov))
         }
@@ -888,22 +921,28 @@ fn merge_heartbeat_strict_override(
 fn merge_devices_strict_override(
     floor: Option<DevicesFloorConfig>,
     override_dev: Option<DevicesFloorConfig>,
+    owner_floor_loaded: bool,
 ) -> Result<Option<DevicesFloorConfig>, CliError> {
+    let active_base = if owner_floor_loaded {
+        "the active owner floor"
+    } else {
+        "the higher-precedence hooks config"
+    };
     match (floor, override_dev) {
         (fl, None) => Ok(fl),
         (Some(fl), Some(ov)) => {
             if !ov.allow.is_subset(&fl.allow) {
-                return Err(bad_input(
-                    "override hooks config cannot widen [devices].allow beyond the active owner floor",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot widen [devices].allow beyond {active_base}"
+                )));
             }
             Ok(Some(ov))
         }
         (None, Some(ov)) => {
             if !ov.allow.is_empty() {
-                return Err(bad_input(
-                    "override hooks config cannot grant [devices].allow when the active owner floor does not allow it",
-                ));
+                return Err(bad_input(format!(
+                    "override hooks config cannot grant [devices].allow when {active_base} does not allow it"
+                )));
             }
             Ok(None)
         }
@@ -914,19 +953,25 @@ fn merge_watch_strict_override(
     mut floor: WatchDaemonConfig,
     override_watch: WatchDaemonConfig,
     override_has_watch: bool,
+    owner_floor_loaded: bool,
 ) -> Result<WatchDaemonConfig, CliError> {
     if !override_has_watch {
         return Ok(floor);
     }
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
     for (route_name, ov_route) in override_watch.routes {
         let Some(fl_route) = floor.routes.get_mut(&route_name) else {
             return Err(bad_input(format!(
-                "override hooks config cannot add [watch.routes.{route_name}] when an owner floor is active"
+                "override hooks config cannot add [watch.routes.{route_name}] when {base} is active"
             )));
         };
         if fl_route.target != ov_route.target {
             return Err(bad_input(format!(
-                "override hooks config cannot change target of [watch.routes.{route_name}] when an owner floor is active"
+                "override hooks config cannot change target of [watch.routes.{route_name}] when {base} is active"
             )));
         }
         fl_route.timeout_ms = fl_route.timeout_ms.min(ov_route.timeout_ms);
@@ -942,25 +987,37 @@ fn merge_watch_strict_override(
     Ok(floor)
 }
 
-/// Merge an override `hooks.toml` strictly monotonically on top of an active floor so overrides
-/// may only tighten numeric caps, confirmation thresholds, timeouts, or `[devices].allow`, and
-/// can NEVER introduce or replace any executable command, callback route target, heartbeat
-/// listing ID, or `[devices]` capability.
+/// Merge an override `hooks.toml` strictly monotonically on top of a higher-precedence config or
+/// active owner floor so overrides may only tighten numeric caps, confirmation thresholds,
+/// timeouts, or `[devices].allow`, and can NEVER introduce or replace any executable command,
+/// callback route target, heartbeat listing ID, or `[devices]` capability.
 fn merge_floor_and_override(
     floor: HooksConfig,
     override_cfg: HooksConfig,
+    owner_floor_loaded: bool,
 ) -> Result<HooksConfig, CliError> {
-    let pre_send = merge_pre_send_strict_override(floor.pre_send, override_cfg.pre_send)?;
-    let pre_pay = merge_pre_pay_strict_override(floor.pre_pay, override_cfg.pre_pay)?;
-    let post_decrypt =
-        merge_post_decrypt_strict_override(floor.post_decrypt, override_cfg.post_decrypt)?;
+    let pre_send =
+        merge_pre_send_strict_override(floor.pre_send, override_cfg.pre_send, owner_floor_loaded)?;
+    let pre_pay =
+        merge_pre_pay_strict_override(floor.pre_pay, override_cfg.pre_pay, owner_floor_loaded)?;
+    let post_decrypt = merge_post_decrypt_strict_override(
+        floor.post_decrypt,
+        override_cfg.post_decrypt,
+        owner_floor_loaded,
+    )?;
     let on_availability_heartbeat = merge_heartbeat_strict_override(
         floor.on_availability_heartbeat,
         override_cfg.on_availability_heartbeat,
+        owner_floor_loaded,
     )?;
-    let watch =
-        merge_watch_strict_override(floor.watch, override_cfg.watch, override_cfg.has_watch_config)?;
-    let devices = merge_devices_strict_override(floor.devices, override_cfg.devices)?;
+    let watch = merge_watch_strict_override(
+        floor.watch,
+        override_cfg.watch,
+        override_cfg.has_watch_config,
+        owner_floor_loaded,
+    )?;
+    let devices =
+        merge_devices_strict_override(floor.devices, override_cfg.devices, owner_floor_loaded)?;
     Ok(HooksConfig {
         pre_send,
         pre_pay,
@@ -969,7 +1026,7 @@ fn merge_floor_and_override(
         watch,
         devices,
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
-        // Pin `bba hook-test` allowlist strictly to the active floor.
+        // Pin `bba hook-test` allowlist strictly to the higher-precedence config.
         allowed_test_commands: floor.allowed_test_commands,
     })
 }
@@ -978,6 +1035,7 @@ fn apply_hooks_layer(
     active_floor: &mut Option<(HooksConfig, Vec<LoadedFileIdentity>)>,
     loaded: Option<(HooksConfig, LoadedFileIdentity)>,
     is_trusted_owner_floor: bool,
+    owner_floor_loaded: bool,
 ) -> Result<(), CliError> {
     let Some((cfg, id)) = loaded else {
         return Ok(());
@@ -1000,7 +1058,7 @@ fn apply_hooks_layer(
             if ids.iter().any(|existing| existing.same_file(&id)) {
                 *active_floor = Some((floor_cfg, ids));
             } else {
-                let merged = merge_floor_and_override(floor_cfg, cfg)?;
+                let merged = merge_floor_and_override(floor_cfg, cfg, owner_floor_loaded)?;
                 ids.push(id);
                 *active_floor = Some((merged, ids));
             }
@@ -1014,14 +1072,14 @@ fn apply_hooks_layer(
 /// 1. Root-owned `/etc/bba/hooks.toml` (Unix, cannot be modified or deleted by a same-UID agent).
 /// 2. Real OS passwd-home `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from the OS
 ///    account database, failing closed if OS resolution fails and immune to `HOME` spoofing).
-/// 3. Fallback `$HOME/.config/bba/hooks.toml` when neither higher floor exists (never permitted
-///    to grant `[devices].allow`).
+/// 3. Agent-owned `$HOME/.config/bba/hooks.toml` fallback when `$HOME` differs from the OS passwd
+///    home (never an owner floor and never permitted to grant `[devices].allow`).
 ///
 /// Any override (`--hooks-config`, `BBA_HOOKS_CONFIG`, `$XDG_CONFIG_HOME/bba/hooks.toml`, or a
 /// different `$HOME/.config/bba/hooks.toml` when a real OS floor exists) may only tighten numeric
 /// caps/timeouts or narrow `[devices].allow` and is refused fail-closed (exit 2) if it widens
 /// `[devices].allow` or introduces any command, route target, or heartbeat listing ID not already
-/// present in the active floor.
+/// present in the higher-precedence config or active owner floor.
 pub fn load_hooks_config(explicit_cli: Option<&Path>) -> Result<Option<HooksConfig>, CliError> {
     Ok(load_hooks_config_detailed(explicit_cli)?.config)
 }
@@ -1128,7 +1186,7 @@ fn load_hooks_layers(
         if sys_loaded.is_some() {
             owner_floor_loaded = true;
         }
-        apply_hooks_layer(&mut active_floor, sys_loaded, true)?;
+        apply_hooks_layer(&mut active_floor, sys_loaded, true, owner_floor_loaded)?;
     }
 
     // Layer 2: real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (immune to `HOME`
@@ -1143,7 +1201,7 @@ fn load_hooks_layers(
             if passwd_loaded.is_some() {
                 owner_floor_loaded = true;
             }
-            apply_hooks_layer(&mut active_floor, passwd_loaded, true)?;
+            apply_hooks_layer(&mut active_floor, passwd_loaded, true, owner_floor_loaded)?;
             Some(p)
         }
         Err(_) if active_floor.is_some() => None,
@@ -1172,7 +1230,7 @@ fn load_hooks_layers(
                 false,
                 effective_override_home,
             )?;
-            apply_hooks_layer(&mut active_floor, env_loaded, false)?;
+            apply_hooks_layer(&mut active_floor, env_loaded, false, owner_floor_loaded)?;
             if !had_trusted_floor
                 && active_floor.is_some()
                 && let Some(ref pfp) = passwd_floor_path
@@ -1199,7 +1257,7 @@ fn load_hooks_layers(
                 effective_override_home,
             )?;
             let loaded_now = selected_loaded.is_some();
-            apply_hooks_layer(&mut active_floor, selected_loaded, false)?;
+            apply_hooks_layer(&mut active_floor, selected_loaded, false, owner_floor_loaded)?;
             if loaded_now && !had_trusted_floor && !had_any_before_layer4 {
                 no_owner_floor_warning =
                     Some(format_override_only_warning(&selected_path, source));

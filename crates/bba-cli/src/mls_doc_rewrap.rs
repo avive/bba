@@ -516,30 +516,36 @@ impl MlsSession {
                         && cached.policy_version == pol.policy_version
                         && cached.mls_epoch == pol.mls_epoch
                     {
-                        if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
-                            && !is_quarantined_doc_placeholder(&cached.body_markdown)
-                        {
-                            // Strictly verified exact version+epoch match in local cache — still
-                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                            let pol_src = living_doc_policy_post_decrypt_source(
-                                channel_id,
-                                &doc_name,
-                                pol.policy_version,
-                            );
-                            if let Err(err) = screen_cached_rewrap_post_decrypt(
-                                post_decrypt_cfg.as_ref(),
-                                &pol_src,
-                                &cached.body_markdown,
-                                &format!("cached policy on `{doc_name}` pv{}", pol.policy_version),
-                            )
-                            .await
-                            {
-                                if cache_updated {
-                                    let _ = self.save(passphrase);
+                        if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64) {
+                            if is_quarantined_doc_placeholder(&cached.body_markdown) {
+                                eprintln!(
+                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
+                                    pol.policy_version, pol.mls_epoch
+                                );
+                            } else {
+                                // Strictly verified exact version+epoch match in local cache — still
+                                // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                let pol_src = living_doc_policy_post_decrypt_source(
+                                    channel_id,
+                                    &doc_name,
+                                    pol.policy_version,
+                                );
+                                if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                    post_decrypt_cfg.as_ref(),
+                                    &pol_src,
+                                    &cached.body_markdown,
+                                    &format!("cached policy on `{doc_name}` pv{}", pol.policy_version),
+                                )
+                                .await
+                                {
+                                    if cache_updated {
+                                        let _ = self.save(passphrase);
+                                    }
+                                    return Err(err);
                                 }
-                                return Err(err);
+                                planned_pol =
+                                    Some((pol.policy_version, cached.body_markdown.clone()));
                             }
-                            planned_pol = Some((pol.policy_version, cached.body_markdown.clone()));
                         } else if cached.ciphertext_sha384.is_none() {
                             eprintln!(
                                 "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
@@ -623,28 +629,39 @@ impl MlsSession {
                                     .get_doc_snapshot(channel_id, &doc_name, doc.version)
                             && cached.mls_epoch == doc.mls_epoch
                         {
-                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64)
-                                && !is_quarantined_doc_placeholder(&cached.body_markdown)
-                            {
-                                // Strictly verified exact version+epoch match in local cache — still
-                                // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                                let doc_src =
-                                    living_doc_post_decrypt_source(channel_id, &doc_name, doc.version);
-                                if let Err(err) = screen_cached_rewrap_post_decrypt(
-                                    post_decrypt_cfg.as_ref(),
-                                    &doc_src,
-                                    &cached.body_markdown,
-                                    &format!("cached doc `{doc_name}` v{}", doc.version),
-                                )
-                                .await
-                                {
-                                    if cache_updated {
-                                        let _ = self.save(passphrase);
+                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
+                                if is_quarantined_doc_placeholder(&cached.body_markdown) {
+                                    eprintln!(
+                                        "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
+                                        doc.version, doc.mls_epoch
+                                    );
+                                } else {
+                                    // Strictly verified exact version+epoch match in local cache — still
+                                    // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                    let doc_src = living_doc_post_decrypt_source(
+                                        channel_id,
+                                        &doc_name,
+                                        doc.version,
+                                    );
+                                    if let Err(err) = screen_cached_rewrap_post_decrypt(
+                                        post_decrypt_cfg.as_ref(),
+                                        &doc_src,
+                                        &cached.body_markdown,
+                                        &format!("cached doc `{doc_name}` v{}", doc.version),
+                                    )
+                                    .await
+                                    {
+                                        if cache_updated {
+                                            let _ = self.save(passphrase);
+                                        }
+                                        return Err(err);
                                     }
-                                    return Err(err);
+                                    planned_doc = Some((
+                                        doc.version,
+                                        doc_pol_ver,
+                                        cached.body_markdown.clone(),
+                                    ));
                                 }
-                                planned_doc =
-                                    Some((doc.version, doc_pol_ver, cached.body_markdown.clone()));
                             } else if cached.ciphertext_sha384.is_none() {
                                 eprintln!(
                                     "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
@@ -925,10 +942,18 @@ impl MlsSession {
                         {
                             if cached_pol
                                 .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
-                                && !is_quarantined_doc_placeholder(&cached_pol.body_markdown)
                             {
-                                planned_pol =
-                                    Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
+                                if is_quarantined_doc_placeholder(&cached_pol.body_markdown) {
+                                    eprintln!(
+                                        "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
+                                        live_pol.policy_version, live_pol.mls_epoch
+                                    );
+                                } else {
+                                    planned_pol = Some((
+                                        live_pol.policy_version,
+                                        cached_pol.body_markdown.clone(),
+                                    ));
+                                }
                             } else if cached_pol.ciphertext_sha384.is_none() {
                                 eprintln!(
                                     "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
@@ -983,18 +1008,24 @@ impl MlsSession {
                         {
                             if cached_doc
                                 .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
-                                && !is_quarantined_doc_placeholder(&cached_doc.body_markdown)
                             {
-                                let pol_v = live_doc
-                                    .policy
-                                    .as_ref()
-                                    .map(|p| p.policy_version)
-                                    .unwrap_or(live_pol_ver);
-                                planned_doc = Some((
-                                    live_doc.version,
-                                    pol_v,
-                                    cached_doc.body_markdown.clone(),
-                                ));
+                                if is_quarantined_doc_placeholder(&cached_doc.body_markdown) {
+                                    eprintln!(
+                                        "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
+                                        live_doc.version, live_doc.mls_epoch
+                                    );
+                                } else {
+                                    let pol_v = live_doc
+                                        .policy
+                                        .as_ref()
+                                        .map(|p| p.policy_version)
+                                        .unwrap_or(live_pol_ver);
+                                    planned_doc = Some((
+                                        live_doc.version,
+                                        pol_v,
+                                        cached_doc.body_markdown.clone(),
+                                    ));
+                                }
                             } else if cached_doc.ciphertext_sha384.is_none() {
                                 eprintln!(
                                     "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
@@ -1100,7 +1131,7 @@ impl MlsSession {
 
 /// Returns `true` if `body` is a pure-text quarantine placeholder string so pre-upgrade caches
 /// containing quarantined placeholders are never republished as authoritative doc or policy heads.
-fn is_quarantined_doc_placeholder(body: &str) -> bool {
+pub(crate) fn is_quarantined_doc_placeholder(body: &str) -> bool {
     matches!(
         body.trim(),
         "[quarantined: living doc failed pure-text validation]"

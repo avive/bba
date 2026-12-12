@@ -55,9 +55,10 @@ pub struct CommitReferencedDevices {
 }
 
 /// Inspect each persisted group snapshot inside [`crate::PersistedMlsClientSnapshot`] without
-/// requiring any signing key and return the set of `group_id`s whose local `MlsGroup` is still
-/// active (`group.is_active() == true`). Used during device recovery rotation so inactive groups
-/// the device was previously removed from are never auto-rejoined.
+/// requiring any signing key and return the set of `group_id`s that should remain eligible for
+/// recovery auto-rejoin (omitting only groups positively confirmed inactive via
+/// `group.is_active() == false`, while failing conservative on any storage/load error so the
+/// server decides eligibility rather than silently dropping a channel).
 #[must_use]
 pub fn active_group_ids_in_snapshot(
     snapshot: &crate::PersistedMlsClientSnapshot,
@@ -65,13 +66,15 @@ pub fn active_group_ids_in_snapshot(
     let mut active = HashSet::new();
     for grp in &snapshot.groups {
         let Ok(prov) = BbaMlsProvider::from_entries(grp.entries.clone()) else {
+            active.insert(grp.group_id.clone());
             continue;
         };
         let gid = GroupId::from_slice(&grp.group_id);
-        if let Ok(Some(group)) = MlsGroup::load(prov.storage(), &gid)
-            && group.is_active()
-        {
-            active.insert(grp.group_id.clone());
+        match MlsGroup::load(prov.storage(), &gid) {
+            Ok(Some(group)) if !group.is_active() => {}
+            _ => {
+                active.insert(grp.group_id.clone());
+            }
         }
     }
     active

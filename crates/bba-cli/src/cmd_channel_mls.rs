@@ -459,6 +459,28 @@ pub(crate) async fn cmd_channel_join(
     Ok(())
 }
 
+/// Return `true` strictly when a prior-channel recovery rejoin failed with a non-retryable,
+/// channel-level HTTP `4xx` response whose [`ErrorCode`] indicates permanent ineligibility
+/// (channel deleted, permanently denied/evicted, lapsed paid subscription, or group full).
+///
+/// Transient or time-bounded rejections (`409 Conflict` after epoch-race retries, `403
+/// AccountSuspended`, `429 RateLimited`, `SlowModeActive`, `401 Unauthorized`, `5xx`, transport
+/// errors, and local `InvalidSignature` / key-lookup failures) return `false` so the channel stays
+/// in `pending_rejoin_channels` AND is surfaced in `failed_channels`.
+fn is_permanent_prior_channel_skip(err: &CliError) -> bool {
+    err.server_http_status
+        .is_some_and(|status| (400..500).contains(&status))
+        && !err.body.retryable
+        && matches!(
+            err.body.code,
+            ErrorCode::NotFound
+                | ErrorCode::Forbidden
+                | ErrorCode::PaymentRequired
+                | ErrorCode::InvalidPaymentReceipt
+                | ErrorCode::GroupCapacityExceeded
+        )
+}
+
 pub(crate) async fn cmd_channel_sync_mls(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -552,10 +574,14 @@ pub(crate) async fn cmd_channel_sync_mls(
             }
         }
         // Automatically rejoin prior active memberships carried forward across an in-place rotating
-        // `bba device recover` even when no new Welcomes exist. Drop channels that return any
-        // non-retryable channel-level 4xx (except 401/408/429 — for example 402 lapsed paid
-        // subscription, 403 approval-required/removed/banned, or 404 channel/group-info missing)
-        // into `skipped_prior_channels` rather than looping forever or failing exit status.
+        // `bba device recover` even when no new Welcomes exist. Drop channels that return a
+        // permanent non-retryable ineligibility 4xx (`NotFound`, `Forbidden`, `PaymentRequired`,
+        // `InvalidPaymentReceipt`, `GroupCapacityExceeded`) into `skipped_prior_channels` rather
+        // than looping forever or failing exit status. Keep retryable, time-bounded, or
+        // cryptographic-verification failures (`Conflict`, `AccountSuspended`, `RateLimited`,
+        // `SlowModeActive`, `InvalidSignature`, `5xx`, transport errors) in
+        // `pending_rejoin_channels` AND record them in `failed_channels` so callers and scripts
+        // observe the exact error code and non-zero exit status.
         let prior_to_rejoin: Vec<String> =
             session.state.pending_rejoin_channels.iter().cloned().collect();
         let mut rejoined_channels: Vec<String> = Vec::new();
@@ -577,12 +603,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     joined_via_external_commit |= rep.joined_via_external_commit;
                     rejoined_channels.push(chn);
                 }
-                Err(err)
-                    if matches!(
-                        err.server_http_status,
-                        Some(code) if (400..500).contains(&code) && !matches!(code, 401 | 408 | 429)
-                    ) =>
-                {
+                Err(err) if is_permanent_prior_channel_skip(&err) => {
                     session.state.pending_rejoin_channels.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
@@ -597,9 +618,14 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}); retry later with `bba channel sync-mls {chn}`",
-                        err.body.message
+                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({:?}: {}); retry later with `bba channel sync-mls {chn}`",
+                        err.body.code, err.body.message
                     );
+                    failed_channels.push(SyncChannelFailure {
+                        channel_id: chn,
+                        code: err.body.code,
+                        message: err.body.message,
+                    });
                 }
             }
         }

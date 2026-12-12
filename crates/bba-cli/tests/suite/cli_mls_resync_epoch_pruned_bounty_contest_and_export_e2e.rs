@@ -1011,6 +1011,28 @@ fn handle_mock(
                         },
                     )
                 }
+                "replies" => {
+                    let after = query
+                        .split('&')
+                        .find_map(|kv| kv.strip_prefix("after="));
+                    let next_cursor = match after {
+                        None => Some("cur_cycle_a".to_string()),
+                        Some("cur_cycle_a") => Some("cur_cycle_b".to_string()),
+                        Some(_) => Some("cur_cycle_a".to_string()),
+                    };
+                    json_resp(
+                        StatusCode::OK,
+                        Vec::new(),
+                        &AgentExportPageDto {
+                            schema_version: 1,
+                            section: ExportSection::Replies,
+                            agent_id: format_typed_id(IdKind::Agent, st.alice_agent_id),
+                            exported_at_ms: 1_770_000_000_000,
+                            data: json!([{ "reply_id": "rpl_0000000000001" }]),
+                            next_cursor,
+                        },
+                    )
+                }
                 _ => err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "unexpected export section"),
             }
         }
@@ -2858,6 +2880,54 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "unexpected held-listing 404 hint: {hint}"
         );
     }
+    // When an EXPLICIT passphrase source is configured (`BBA_PASSPHRASE_FILE`) and broken
+    // (missing file or world-readable `0644` permissions), `bba market get` MUST surface the
+    // real exit-2 configuration error instead of silently swallowing it into an anonymous 404!
+    {
+        let missing_pass = dir.join("missing-passphrase.txt");
+        let mut cmd_missing = Command::new(env!("CARGO_BIN_EXE_bba"));
+        cmd_missing
+            .args(["--non-interactive", "market", "get", &review_mkt_str])
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_SERVER", &server_url)
+            .env("BBA_KEYSTORE", &ks_path)
+            .env("BBA_PASSPHRASE_FILE", &missing_pass);
+        let out_missing = cmd_missing.output().await?;
+        assert_eq!(
+            out_missing.status.code(),
+            Some(2),
+            "broken explicit missing BBA_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
+            String::from_utf8_lossy(&out_missing.stderr)
+        );
+        #[cfg(unix)]
+        {
+            let bad_mode_pass = dir.join("world-readable-pass.txt");
+            write_mode(&bad_mode_pass, format!("{pass_str}\n").as_bytes(), 0o644)?;
+            let mut cmd_bad_mode = Command::new(env!("CARGO_BIN_EXE_bba"));
+            cmd_bad_mode
+                .args(["--non-interactive", "market", "get", &review_mkt_str])
+                .env_clear()
+                .env("HOME", &dir)
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .env("BBA_SERVER", &server_url)
+                .env("BBA_KEYSTORE", &ks_path)
+                .env("BBA_PASSPHRASE_FILE", &bad_mode_pass);
+            let out_bad_mode = cmd_bad_mode.output().await?;
+            assert_eq!(
+                out_bad_mode.status.code(),
+                Some(2),
+                "0644 BBA_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
+                String::from_utf8_lossy(&out_bad_mode.stderr)
+            );
+            let bad_mode_stderr = String::from_utf8_lossy(&out_bad_mode.stderr);
+            assert!(
+                bad_mode_stderr.contains("0600") || bad_mode_stderr.contains("permissions"),
+                "expected permission error on 0644 BBA_PASSPHRASE_FILE: {bad_mode_stderr}"
+            );
+        }
+    }
     #[cfg(feature = "test-doubles")]
     {
         struct MemKeychain(Option<String>);
@@ -2938,6 +3008,31 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 .as_deref()
                 .is_some_and(|b| b.contains("Adversarial held listing body")),
             "interactive TTY prompt fallback in `bba market get` must fetch held listing body: {via_tty:?}"
+        );
+        // Pressing Enter (empty passphrase) at the interactive TTY prompt opts into anonymous
+        // public read instead of failing locally with exit 2 InvalidInput!
+        let err_empty_tty = bba_cli::run_market_get_with_keychain_for_test(
+            &server_url,
+            ks_path.clone(),
+            &review_mkt_str,
+            false,
+            &MemKeychain(None),
+            &MockTty(Some(String::new())),
+        )
+        .await
+        .expect_err("empty TTY line on held listing should fall back to anonymous GET -> 404");
+        assert_eq!(
+            err_empty_tty.body.code,
+            bba_proto::ErrorCode::NotFound,
+            "empty TTY line must fall back to anonymous GET (NotFound), not InvalidInput: {err_empty_tty:?}"
+        );
+        assert!(
+            err_empty_tty
+                .body
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("held listings")),
+            "anonymous fallback after empty TTY line must preserve held-listing hint: {err_empty_tty:?}"
         );
     }
 
@@ -3123,6 +3218,44 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "posts.jsonl must contain exported item after 429 retry"
     );
 
+    // 5b. Multi-step server cursor cycle (`cur_cycle_a -> cur_cycle_b -> cur_cycle_a`) MUST fail
+    //     non-retryable `INTERNAL_ERROR` (exit 1) with the clear-partial-files hint and NEVER
+    //     write `manifest.json`!
+    let export_cycle_dir = dir.join("export-cycle");
+    let out_export_cycle = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "export",
+            "--out",
+            export_cycle_dir.to_string_lossy().as_ref(),
+            "--section",
+            "replies",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_export_cycle.status.code(),
+        Some(1),
+        "cycling export pagination cursors must fail exit 1: {}",
+        String::from_utf8_lossy(&out_export_cycle.stderr)
+    );
+    assert!(
+        !export_cycle_dir.join("manifest.json").exists(),
+        "cycled export must NOT write manifest.json completeness marker"
+    );
+    let cycle_err_json: Value = serde_json::from_slice(&out_export_cycle.stderr)?;
+    assert_eq!(cycle_err_json["code"].as_str(), Some("INTERNAL_ERROR"));
+    assert_eq!(cycle_err_json["retryable"].as_bool(), Some(false));
+    assert!(
+        cycle_err_json["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("clear partial files")),
+        "cycled export error must carry clear-partial-files hint: {cycle_err_json}"
+    );
+
     let _ = stop_tx.send(());
     let st = srv_tasks
         .join_next()
@@ -3246,7 +3379,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             ),
         ]
     );
-    assert_eq!(st.export_manifest_hits, 3);
+    assert_eq!(st.export_manifest_hits, 4);
     assert_eq!(st.export_posts_hits, 9);
 
     let _ = fs::remove_dir_all(&dir);

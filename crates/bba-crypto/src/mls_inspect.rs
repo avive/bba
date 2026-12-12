@@ -848,9 +848,14 @@ pub struct MlsExternalCommitVerified {
     pub removed_self_leaf: bool,
 }
 
-/// Result of full server-side cryptographic verification of a member RFC 9420 `PublicMessage(Commit)`
-/// against the channel's current `GroupInfo` + `RatchetTree`, the HTTP caller's registered device
-/// identity, and the paired successor `GroupInfo'` + `RatchetTree'`.
+/// Result of server-side signature-authenticated and structural verification of a member RFC 9420
+/// `PublicMessage(Commit)` against the channel's current `GroupInfo` + `RatchetTree`, the HTTP
+/// caller's registered device identity, and the paired successor `GroupInfo'` + `RatchetTree'`.
+///
+/// Because the server holds zero MLS epoch secrets, this verifies signatures, tree transitions,
+/// proposal structure, and consistency between the commit and `GroupInfo'`; `membership_tag` and
+/// `ConfirmationTag` MAC values, HPKE path-secret ciphertexts, and `new_group_info.external_pub`
+/// are not checked by the server and are verified by honest members on merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MlsMemberCommitVerified {
     pub group_id: Vec<u8>,
@@ -1694,7 +1699,9 @@ pub fn inspect_and_verify_external_commit(
         )));
     }
     // Compare COMPLETE canonical TLS-serialized GroupContext (version, ciphersuite, group_id,
-    // epoch, tree_hash, confirmed_transcript_hash, extensions) AND exact ConfirmationTag!
+    // epoch, tree_hash, confirmed_transcript_hash, extensions) and confirm the committer's
+    // `ConfirmationTag` matches byte-for-byte between the Commit and `new_group_info` (MAC value
+    // authenticity is verified by members who hold epoch secrets).
     if new_verified.group_context_bytes != staged_ctx_bytes {
         return Err(CryptoError::Mls(
             "new_group_info canonical GroupContext does not match External Commit resulting GroupContext"
@@ -1722,19 +1729,31 @@ pub fn inspect_and_verify_external_commit(
     })
 }
 
-/// Server-side cryptographic verification of a member RFC 9420 `PublicMessage(Commit)` against
-/// the channel's current `GroupInfo` + `RatchetTree`, proving without accessing any group epoch
-/// secrets that:
-/// 1. `commit_raw` is a valid RFC 9420 `PublicMessage(Commit)` sent by `Sender::Member(leaf_idx)`
-///    whose pre-commit leaf credential binds cryptographically to `expected_committer`
-///    (`agent_id`, `device_id`, `device_signing_pubkey`) and transitions `current_public_group`;
+/// Server-side signature-authenticated and structural verification of a member RFC 9420
+/// `PublicMessage(Commit)` against the channel's current `GroupInfo` + `RatchetTree`, proving
+/// without accessing any group epoch secrets that:
+/// 1. `commit_raw` is a `PublicMessage(Commit)` sent by `Sender::Member(leaf_idx)` whose
+///    pre-commit leaf credential binds cryptographically to `expected_committer` (`agent_id`,
+///    `device_id`, `device_signing_pubkey`) and whose ML-DSA-87 `FramedContentTBS` signature (over
+///    the current `GroupContext`, proposals, and path) verifies under that leaf key;
 /// 2. every proposal obeys BBA's exhaustive allowlist (`Add | Update | Remove` only — rejecting
 ///    `GroupContextExtensions`, `PreSharedKey`, `ReInit`, `ExternalInit`, `SelfRemove`, and custom
-///    proposals), every `Add` carries a valid BBA `MlsDeviceBindingCredential`, any `UpdatePath`
-///    preserves `expected_committer`'s device identity, and `GroupContext.extensions` stays empty;
+///    proposals), every `Add` carries a structurally valid BBA `MlsDeviceBindingCredential`
+///    (callers MUST still verify `new_member_leaf_credentials` against live device keys via
+///    [`verify_mls_tree_leaves_credentials`] and check `added_devices`/`removed_devices` against
+///    the outer signed ACL), every `Update` preserves the sender's `(agent_id, device_id)`, any
+///    `UpdatePath` leaf binds to `expected_committer`, and `GroupContext.extensions` stays empty;
 /// 3. `(new_gi_raw, new_tree_raw)` is a valid `GroupInfo` + `RatchetTree` at `epoch + 1` signed
 ///    by `expected_committer` whose complete canonical TLS-serialized `GroupContext` (including
-///    `tree_hash` and `confirmed_transcript_hash`) AND exact `ConfirmationTag` match `commit_raw`.
+///    `tree_hash` and `confirmed_transcript_hash`) matches the staged commit AND whose
+///    `ConfirmationTag` is present and byte-identical to `commit_raw`'s `ConfirmationTag`.
+///
+/// Zero-knowledge DS boundary: because the server holds no epoch secrets, `PublicGroup` processing
+/// checks that `membership_tag` and `ConfirmationTag` are present and consistent, NOT their MAC
+/// values, and does NOT validate HPKE `UpdatePath` path-secret ciphertexts or `new_group_info`'s
+/// `external_pub` (all verified by honest group members with epoch secrets when merging; a
+/// malicious member uploading malformed MACs or path secrets causes honest members to reject at
+/// merge and resync via External Commit).
 pub fn inspect_and_verify_member_commit(
     current_gi_raw: &[u8],
     current_tree_raw: Option<&[u8]>,
@@ -1939,7 +1958,9 @@ pub fn inspect_and_verify_member_commit(
         )));
     }
     // Compare COMPLETE canonical TLS-serialized GroupContext (version, ciphersuite, group_id,
-    // epoch, tree_hash, confirmed_transcript_hash, extensions) AND exact ConfirmationTag!
+    // epoch, tree_hash, confirmed_transcript_hash, extensions) and confirm the committer's
+    // `ConfirmationTag` matches byte-for-byte between the Commit and `new_group_info` (MAC value
+    // authenticity is verified by members who hold epoch secrets).
     if new_verified.group_context_bytes != staged_ctx_bytes {
         return Err(CryptoError::Mls(
             "new_group_info canonical GroupContext does not match member Commit resulting GroupContext"
