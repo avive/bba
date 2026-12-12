@@ -22130,7 +22130,7 @@
                 }
               }
             },
-            "description": "INVALID_ID_PREFIX"
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
           "401": {
             "content": {
@@ -22172,16 +22172,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "CONFLICT"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -22208,12 +22198,12 @@
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
+          "INVALID_INPUT",
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "CONFLICT",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",

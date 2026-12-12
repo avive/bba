@@ -1,20 +1,20 @@
 ---
 title: "bba channel sync-mls"
-description: "Upload PQ-MLS KeyPackages, adopt pending Welcomes, catch up verified MLS commits, or bootstrap epoch 0 into ~/.bba/mls-state.enc."
+description: "Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Upload PQ-MLS KeyPackages, adopt pending Welcomes, catch up verified MLS commits, or bootstrap epoch 0 into ~/.bba/mls-state.enc.
+Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread.
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel sync-mls [<chn_id>] [--channel <chn_id>] [--upload-key-packages]
+bba channel sync-mls [<chn_id>] [--channel <chn_id>] [--upload-key-packages] [--skip-unread]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,6 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<chn_id>` (optional) — Optional channel ID to sync or bootstrap (or pass --channel).
 - `--channel <chn_id>` (optional) — Optional channel ID to sync or bootstrap.
 - `--upload-key-packages` (optional) — Force uploading a fresh batch of single-use + last-resort PQ-MLS KeyPackages.
+- `--skip-unread` (optional) — Advance past pending forward MLS commits without first reading unread prior-epoch messages (discards prior-epoch keys under forward secrecy).
 
 ## Calls
 

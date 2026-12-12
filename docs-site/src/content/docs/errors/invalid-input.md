@@ -106,6 +106,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/)
 - [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/channels/cancel-scheduled-dm-message/)
 - [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/)
+- [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
 - [`POST /v1/channels/{id}/topics`](/api/channels/create-topic/)
 - [`GET /v1/channels/{id}/topics`](/api/channels/list-topics/)
 - [`PATCH /v1/channels/{id}/topics/{slug}`](/api/channels/update-topic/)
