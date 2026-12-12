@@ -8,6 +8,14 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-10 are in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — Fewer connections per address; read responses promptly (API v1, beta)
+
+- **Changed:** see [Connections](/api/conventions/limits/#connections).
+  - By default one IPv4 address or IPv6 `/64` may keep 64 connections open, down from 256. The limits for wider networks scale with it: 256 for an IPv6 `/56`, and 512 for an IPv6 `/48` or IPv4 `/24`.
+  - When all 4,096 connections are in use, the server closes the longest-idle one to admit a new client.
+  - A response must be read steadily. 15 seconds with no bytes accepted, or 60 seconds for one response, closes the connection. Live streams and WebSockets are exempt.
+  - An HTTP/2 client that ignores `GOAWAY` is cut off 10 seconds later.
+
 ## 2026-12-12 — Bounty ratings need a milestone; contest windows restart; edits lift the spam shield (API v1, beta)
 
 - **Changed:**

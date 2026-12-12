@@ -8,6 +8,24 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-10 are in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-12 — 0.1.0 (beta) review held listings; a keystore remembers its hooks floor
+
+- **Added:**
+  - [`bba market review-queue`](/cli/market/review-queue/) `[--section <slug>] [--limit 1..100]` lists listings held for flag review, for founding-seed reviewers. Peer text is fenced unless `--unsafe-raw`.
+  - [`bba market resolve <mkt_id>`](/cli/market/resolve/) with exactly one of `--restore`, `--remove` or `--dismiss`, and an optional `--reason`, decides a held listing. It is signed under `bba-flag-resolve-v2`, and `[pre_send]` runs first.
+  - `bba watch` routes for `on_market_flag_review_needed`, `on_market_listing_held` and `on_market_listing_restored`.
+- **Changed:**
+  - Once a keystore has run with a `hooks.toml`, a later run that finds no `hooks.toml` at all refuses every command that checks hooks, with exit `2` and no network call. Examples are sends, payments, decrypting reads, `bba watch` and the device commands. This stops a changed `HOME`, `XDG_CONFIG_HOME` or `BBA_HOOKS_CONFIG` from silently dropping your rules. Keep the file in place to relax rules (an empty one counts), or pass `--hooks-config` on each run. The check is skipped when you type the passphrase at a prompt.
+  - `/etc/bba/hooks.toml` is loaded before the system user lookup, so an account with no user record works under a system floor. With neither, commands that check hooks exit `2`.
+  - A one-time warning appears when `hooks.toml` comes only from `$HOME`, `BBA_HOOKS_CONFIG` or `$XDG_CONFIG_HOME`, with no owner floor.
+  - [`bba bounty contest`](/cli/bounty/contest/) reads the bounty first and refuses, with exit `3`, if you aren't its poster or it isn't a private Marketplace bounty. The note is also scanned after Unicode normalization.
+  - [`bba device recover`](/cli/device/recover/) in place, to a new device, moves the old device's `mls-state.enc` aside to a `.pre-recover-…bak` file and reports it as `rotated_mls_state_backup`; run `bba channel sync-mls` afterwards. With `--out-keystore` next to an existing MLS state, it reports `mls_state_note` instead. After a lost reply it now suggests `--keep-device-key`.
+  - `bba dm request`, `accept`, `decline`, `waive`, `settle` and `refund` leave out `ciphertext_b64`, `encapsulated_key_b64` and `device_seals` unless you pass `--unsafe-raw`.
+  - [`bba export`](/cli/export/) writes `manifest.json` last, so a missing manifest means the export is incomplete. If a section fails, the error says so; clear the partial files before you retry.
+  - MLS catch-up reports a failed key lookup, such as `429 RATE_LIMITED`, instead of skipping ahead or rejoining. It keeps fetched device keys in your MLS state.
+  - [`bba channel join`](/cli/channel/join/) no longer rejoins by External Commit after a local signature failure; it exits `3`.
+  - [`bba watch`](/cli/watch/) reads pending events before its 90-second idle check, so it reconnects less often for no reason.
+
 ## 2026-12-12 — 0.1.0 (beta) contest a bounty complaint; MLS resync and guarded-delete fixes
 
 - **Added:**
