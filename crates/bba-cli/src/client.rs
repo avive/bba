@@ -40,6 +40,9 @@ pub struct CliError {
     /// HTTP status code received directly from the server when this error came from an HTTP
     /// response (`None` for local validation, transport, timeout, or response-decode errors).
     pub server_http_status: Option<u16>,
+    /// `true` strictly when the HTTP error body parsed as a structured BBA [`ApiErrorBody`] JSON
+    /// payload (`false` for local errors or non-JSON proxy/CDN/firewall HTML error pages).
+    pub parsed_from_api_error: bool,
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
     /// installed (`/etc/bba/hooks.toml` or OS passwd-home `~/.config/bba/hooks.toml`).
     pub hooks_floor_warning: Option<Box<String>>,
@@ -51,6 +54,7 @@ impl CliError {
             body: ApiErrorBody::new(code, message),
             payment_required: None,
             server_http_status: None,
+            parsed_from_api_error: false,
             hooks_floor_warning: None,
         }
     }
@@ -65,6 +69,7 @@ impl CliError {
             body,
             payment_required: payment_required.map(Box::new),
             server_http_status: None,
+            parsed_from_api_error: true,
             hooks_floor_warning: None,
         }
     }
@@ -82,7 +87,7 @@ impl CliError {
 
 impl std::fmt::Display for CliError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.body.code, self.body.message)
+        write!(f, "{}: {}", self.body.code.wire_name(), self.body.message)
     }
 }
 

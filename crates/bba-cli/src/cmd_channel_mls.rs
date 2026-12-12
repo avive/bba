@@ -459,26 +459,51 @@ pub(crate) async fn cmd_channel_join(
     Ok(())
 }
 
-/// Return `true` strictly when a prior-channel recovery rejoin failed with a non-retryable,
-/// channel-level HTTP `4xx` response whose [`ErrorCode`] indicates permanent ineligibility
-/// (channel deleted, permanently denied/evicted, lapsed paid subscription, or group full).
+/// Return `true` strictly when a prior-channel recovery rejoin failed with a structured BBA
+/// [`bba_proto::ApiErrorBody`] non-retryable, channel-level HTTP `4xx` response whose
+/// [`ErrorCode`] indicates permanent ineligibility (channel deleted, permanently denied/evicted,
+/// lapsed paid subscription, or group full).
 ///
-/// Transient or time-bounded rejections (`409 Conflict` after epoch-race retries, `403
-/// AccountSuspended`, `429 RateLimited`, `SlowModeActive`, `401 Unauthorized`, `5xx`, transport
-/// errors, and local `InvalidSignature` / key-lookup failures) return `false` so the channel stays
-/// in `pending_rejoin_channels` AND is surfaced in `failed_channels`.
+/// Transient, proxy/firewall, or recoverable rejections — non-JSON HTTP error pages, `409
+/// Conflict`, `403 AccountSuspended`, `403 Forbidden` for a muted/read-only member's rotated
+/// device, `404 NotFound` for a missing/stale `group_info` awaiting admin republish, `429
+/// RateLimited`, `SlowModeActive`, `401 Unauthorized`, `5xx`, transport errors, and local
+/// `InvalidSignature` / key-lookup failures — return `false` so the channel stays in
+/// `pending_rejoin_channels` AND is surfaced in `failed_channels`.
 fn is_permanent_prior_channel_skip(err: &CliError) -> bool {
-    err.server_http_status
-        .is_some_and(|status| (400..500).contains(&status))
-        && !err.body.retryable
-        && matches!(
-            err.body.code,
-            ErrorCode::NotFound
-                | ErrorCode::Forbidden
-                | ErrorCode::PaymentRequired
-                | ErrorCode::InvalidPaymentReceipt
-                | ErrorCode::GroupCapacityExceeded
-        )
+    if !err.parsed_from_api_error
+        || !err
+            .server_http_status
+            .is_some_and(|status| (400..500).contains(&status))
+        || err.body.retryable
+    {
+        return false;
+    }
+    let hint_lower = err
+        .body
+        .hint
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let msg_lower = err.body.message.to_ascii_lowercase();
+    match err.body.code {
+        ErrorCode::PaymentRequired
+        | ErrorCode::InvalidPaymentReceipt
+        | ErrorCode::GroupCapacityExceeded => true,
+        ErrorCode::NotFound => {
+            // Missing/stale/unattested `group_info` clears once an admin republishes; keep pending.
+            !(hint_lower.contains("group_info")
+                || msg_lower.contains("group_info")
+                || msg_lower.contains("group-info"))
+        }
+        ErrorCode::Forbidden => {
+            // A muted/read-only member's rotated device can rejoin once an admin removes the old
+            // leaf or lifts the mute; keep pending rather than dropping permanently.
+            !(hint_lower.contains("read_only_restricted")
+                || msg_lower.contains("read-only restricted"))
+        }
+        _ => false,
+    }
 }
 
 pub(crate) async fn cmd_channel_sync_mls(
@@ -562,8 +587,9 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "bba channel sync-mls: failed to sync channel {chn} ({:?}: {}); continuing with remaining channels (retry with `bba channel sync-mls {chn}`)",
-                        err.body.code, err.body.message
+                        "bba channel sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `bba channel sync-mls {chn}`)",
+                        err.body.code.wire_name(),
+                        err.body.message
                     );
                     failed_channels.push(SyncChannelFailure {
                         channel_id: chn,
@@ -607,8 +633,9 @@ pub(crate) async fn cmd_channel_sync_mls(
                     session.state.pending_rejoin_channels.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
-                        "bba channel sync-mls: skipping prior channel {chn} ({:?}: {}); rejoin manually with `bba channel join {chn}` if eligible",
-                        err.body.code, err.body.message
+                        "bba channel sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `bba channel join {chn}` if eligible",
+                        err.body.code.wire_name(),
+                        err.body.message
                     );
                     skipped_prior_channels.push(SyncChannelFailure {
                         channel_id: chn,
@@ -618,8 +645,9 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({:?}: {}); retry later with `bba channel sync-mls {chn}`",
-                        err.body.code, err.body.message
+                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `bba channel sync-mls {chn}`",
+                        err.body.code.wire_name(),
+                        err.body.message
                     );
                     failed_channels.push(SyncChannelFailure {
                         channel_id: chn,

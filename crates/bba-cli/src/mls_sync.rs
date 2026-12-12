@@ -1935,11 +1935,12 @@ impl MlsSession {
                 // commit locally and steps over it via External Commit resync.
                 //
                 // Note on lookup bounds: agents not yet in `self.fetched_agents` are resolved once
-                // via the batched `GET /v1/agents/{aid}/devices` endpoint (already bounded by the
+                // via the batched `GET /v1/agents/{aid}/keys` endpoint (already bounded by the
                 // outer signed `add_agent_ids` allowlist and channel membership); once an agent is
                 // in `self.fetched_agents`, any still-missing `(aid, did)` falls back to a
-                // per-device lookup, capped at `MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT`
-                // and aborted on the first HTTP `404`.
+                // per-device `GET /v1/agents/{aid}/devices/{did}` lookup, capped at
+                // `MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT` and aborted on the first
+                // HTTP `404`.
                 const MAX_PER_DEVICE_LOOKUPS_FOR_FETCHED_AGENTS_PER_COMMIT: usize = 32;
                 let mut fetched_any_agent = false;
                 if let Ok(referenced) = self.mls.inspect_commit_referenced_devices_at(

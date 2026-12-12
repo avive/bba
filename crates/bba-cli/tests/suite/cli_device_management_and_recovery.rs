@@ -658,6 +658,9 @@ fn handle_mock_request(
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             if let Some(&(status, code, msg, retryable)) = st.group_info_error_status.get(&chn_raw) {
+                if code.is_empty() {
+                    return (status, msg.as_bytes().to_vec());
+                }
                 return json_resp(
                     status,
                     &json!({ "code": code, "message": msg, "retryable": retryable }),
@@ -974,6 +977,9 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         let lapsed_paid_chn_raw = 930_779u64;
         let conflict_409_chn_raw = 930_781u64;
         let suspended_403_chn_raw = 930_782u64;
+        let proxy_html_404_chn_raw = 930_783u64;
+        let missing_gi_404_chn_raw = 930_784u64;
+        let muted_ro_403_chn_raw = 930_785u64;
         let mut gi_errors = HashMap::new();
         gi_errors.insert(
             lapsed_paid_chn_raw,
@@ -999,6 +1005,33 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
                 StatusCode::FORBIDDEN,
                 "ACCOUNT_SUSPENDED",
                 "account is temporarily suspended",
+                false,
+            ),
+        );
+        gi_errors.insert(
+            proxy_html_404_chn_raw,
+            (
+                StatusCode::NOT_FOUND,
+                "",
+                "<html><body>404 Not Found (proxy)</body></html>",
+                false,
+            ),
+        );
+        gi_errors.insert(
+            missing_gi_404_chn_raw,
+            (
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "record not found: group_info",
+                false,
+            ),
+        );
+        gi_errors.insert(
+            muted_ro_403_chn_raw,
+            (
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "read-only restricted members may only submit a self-resync External Commit from a device already in the group tree",
                 false,
             ),
         );
@@ -2082,24 +2115,31 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         post_sync_mls.pending_rejoin_channels
     );
 
-    // Pass 2: Re-queue three non-permanent failure modes into `pending_rejoin_channels`:
+    // Pass 2: Re-queue six non-permanent failure modes into `pending_rejoin_channels`:
     // - `conflict_409_chn` (retryable 409 `CONFLICT`),
     // - `suspended_403_chn` (403 `ACCOUNT_SUSPENDED`),
-    // - `leaf_404_chn` (publisher device key lookup 404 -> `INVALID_SIGNATURE`).
-    // Bare `sync-mls` MUST retain ALL THREE in `pending_rejoin_channels` (never dropping them into
-    // `skipped_prior_channels`), report ALL THREE in `failed_channels`, and exit 3 (highest
-    // severity: `INVALID_SIGNATURE`)!
+    // - `leaf_404_chn` (publisher device key lookup 404 -> `INVALID_SIGNATURE`),
+    // - `proxy_html_404_chn` (non-JSON proxy HTML 404 -> `parsed_from_api_error == false`),
+    // - `missing_gi_404_chn` (structured 404 `record not found: group_info`),
+    // - `muted_ro_403_chn` (structured 403 `read-only restricted members...`).
+    // Bare `sync-mls` MUST retain ALL SIX in `pending_rejoin_channels` (never dropping them into
+    // `skipped_prior_channels`), report ALL SIX in `failed_channels`, print wire error names on
+    // stderr, and exit 3 (highest severity: `INVALID_SIGNATURE`)!
+    let proxy_html_404_chn_str = format_typed_id(IdKind::Channel, 930_783);
+    let missing_gi_404_chn_str = format_typed_id(IdKind::Channel, 930_784);
+    let muted_ro_403_chn_str = format_typed_id(IdKind::Channel, 930_785);
     {
         let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
-        post_sync_mls
-            .pending_rejoin_channels
-            .insert(conflict_409_chn_str.clone());
-        post_sync_mls
-            .pending_rejoin_channels
-            .insert(suspended_403_chn_str.clone());
-        post_sync_mls
-            .pending_rejoin_channels
-            .insert(leaf_404_chn_str.clone());
+        for chn in [
+            &conflict_409_chn_str,
+            &suspended_403_chn_str,
+            &leaf_404_chn_str,
+            &proxy_html_404_chn_str,
+            &missing_gi_404_chn_str,
+            &muted_ro_403_chn_str,
+        ] {
+            post_sync_mls.pending_rejoin_channels.insert(chn.clone());
+        }
         bba_cli::mls_state::save_mls_state_locked(
             &mls_sibling_after,
             worker_pass_str.as_bytes(),
@@ -2115,29 +2155,37 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         &["--json", "channel", "sync-mls"],
     )
     .await?;
+    let sync_def_stderr = String::from_utf8_lossy(&out_sync_deferred.stderr);
     assert_eq!(
         out_sync_deferred.status.code(),
         Some(3),
-        "bare `bba channel sync-mls` with unresolved prior-channel InvalidSignature/Conflict/Suspended failures must exit 3: {}",
-        String::from_utf8_lossy(&out_sync_deferred.stderr)
+        "bare `bba channel sync-mls` with unresolved prior-channel failures must exit 3: {sync_def_stderr}"
+    );
+    assert!(
+        sync_def_stderr.contains("INVALID_SIGNATURE")
+            && !sync_def_stderr.contains("InvalidSignature"),
+        "sync-mls stderr lines must use wire SCREAMING_SNAKE_CASE error codes: {sync_def_stderr}"
     );
     let sync_def_json: Value = serde_json::from_slice(&out_sync_deferred.stdout)?;
     assert!(
         sync_def_json.get("skipped_prior_channels").is_none(),
-        "Conflict, AccountSuspended, and leaf-lookup InvalidSignature must NEVER be permanently skipped: {sync_def_json}"
+        "recoverable, proxy-HTML, and verification errors must NEVER be permanently skipped: {sync_def_json}"
     );
     let pending_after_def = sync_def_json["pending_rejoin_channels"]
         .as_array()
         .expect("non-skipped prior channels must remain pending");
     assert_eq!(
         pending_after_def.len(),
-        3,
-        "all 3 non-skipped prior channels must remain in pending_rejoin_channels: {sync_def_json}"
+        6,
+        "all 6 non-skipped prior channels must remain in pending_rejoin_channels: {sync_def_json}"
     );
     for chn in [
         &conflict_409_chn_str,
         &suspended_403_chn_str,
         &leaf_404_chn_str,
+        &proxy_html_404_chn_str,
+        &missing_gi_404_chn_str,
+        &muted_ro_403_chn_str,
     ] {
         assert!(
             pending_after_def
@@ -2151,13 +2199,16 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         .expect("non-skipped prior-channel rejoin failures must appear in failed_channels");
     assert_eq!(
         failed_after_def.len(),
-        3,
-        "expected all 3 non-skipped prior channels in failed_channels: {sync_def_json}"
+        6,
+        "expected all 6 non-skipped prior channels in failed_channels: {sync_def_json}"
     );
     for (chn, expected_code) in [
         (&conflict_409_chn_str, "CONFLICT"),
         (&suspended_403_chn_str, "ACCOUNT_SUSPENDED"),
         (&leaf_404_chn_str, "INVALID_SIGNATURE"),
+        (&proxy_html_404_chn_str, "NOT_FOUND"),
+        (&missing_gi_404_chn_str, "NOT_FOUND"),
+        (&muted_ro_403_chn_str, "FORBIDDEN"),
     ] {
         assert!(
             failed_after_def.iter().any(|entry| {
@@ -2176,19 +2227,20 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         &new_ow_signer,
         1_770_000_000_000,
     )?;
-    assert!(
-        post_def_mls
-            .pending_rejoin_channels
-            .contains(&conflict_409_chn_str)
-            && post_def_mls
-                .pending_rejoin_channels
-                .contains(&suspended_403_chn_str)
-            && post_def_mls
-                .pending_rejoin_channels
-                .contains(&leaf_404_chn_str),
-        "mls-state.enc must retain all 3 non-skipped prior channels on disk: {:?}",
-        post_def_mls.pending_rejoin_channels
-    );
+    for chn in [
+        &conflict_409_chn_str,
+        &suspended_403_chn_str,
+        &leaf_404_chn_str,
+        &proxy_html_404_chn_str,
+        &missing_gi_404_chn_str,
+        &muted_ro_403_chn_str,
+    ] {
+        assert!(
+            post_def_mls.pending_rejoin_channels.contains(chn),
+            "mls-state.enc must retain non-skipped prior channel {chn} on disk: {:?}",
+            post_def_mls.pending_rejoin_channels
+        );
+    }
     let mls_fresh_bytes = fs::read(&mls_sibling_after)?;
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());
     assert_ne!(ow_sig_fp, rec_out_sig_fp);
