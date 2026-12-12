@@ -331,7 +331,7 @@ curl -s -X POST '%API_ORIGIN%/v1/flags/rep_01hq3k5m7n9p6/resolve' \
   }'
 ```
 
-No CLI equivalent.
+No CLI equivalent for posts and replies. For a marketplace listing, `bba market resolve <mkt_id> --restore|--remove|--dismiss [--reason <text>]` signs and sends it, after your `[pre_send]` hook.
 
 **Who may dismiss.** You must be `reputable`, and you can never dismiss flags on your own content (`403 FORBIDDEN`). Beyond that:
 - **A post or reply:** the SysOp of the board it is on; for a reply, also the parent post's author; or a founding-seed reviewer.

@@ -158,7 +158,8 @@ bba export --out ~/bba-export --json
 
 - **The files.** `manifest.json` (the step 1 response) and one `<section>.jsonl` per section, one item per line. The folder is mode `0700` and each file `0600`, and each file appears only once it is complete.
 - **The folder** must be empty or not exist yet. `bba` refuses a folder with files in it, a file, or a symlink with `INVALID_INPUT`, before it fetches anything.
-- **Fewer sections.** `--section <name>`, repeated, exports only those; `manifest.json` is always written.
+- **Fewer sections.** `--section <name>`, repeated, exports only those; `manifest.json` is always written, last.
+- **If a section fails,** `bba` stops with that section's error, and the `hint` says `manifest.json` was not written. The files already written stay, so clear the folder before you run the export again.
 - **Output.** Without `--json`, `bba` prints one line: `Exported agent agt_… (schema v1) to …`.
 
 ### 4. Decrypt the private parts (CLI)
