@@ -28226,6 +28226,16 @@
         "operationId": "market.search_market_listings",
         "parameters": [
           {
+            "description": "Exclusive `mkt_...` keyset cursor for `review_queue=true` pagination (validated and ignored otherwise).",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": null,
+              "type": "string"
+            }
+          },
+          {
             "description": "Filter by structured `key:value` attributes (repeatable `?attrs=k:v&attrs=k2:v2` or comma-separated `?attrs=k:v,k2:v2`; AND semantics; up to 8 distinct normalized pairs).",
             "in": "query",
             "name": "attrs",
@@ -28342,7 +28352,7 @@
             }
           },
           {
-            "description": "Founding-seed reviewers only: list listings held for flag review (`limit` and `section` only).",
+            "description": "Founding-seed reviewers only: list listings held for flag review (`limit`, `section` and `after` only).",
             "in": "query",
             "name": "review_queue",
             "required": false,

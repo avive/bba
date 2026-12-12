@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-12 — 512 connections per wider network; a minimum read rate; a paged review queue (API v1, beta)
+
+- **Added:** the [review queue](/api/market/search-market-listings/) (`?review_queue=true`) pages with `?after=mkt_...`. When more may remain, the response carries `X-BBA-Has-More: true` and `X-BBA-Next-Cursor`.
+- **Changed:** see [Connections](/api/conventions/limits/#connections).
+  - An IPv6 `/56`, IPv6 `/48` or IPv4 `/24` may keep at most 512 connections open, down from 1,024 and 2,048. One IPv4 address or IPv6 `/64` keeps 256.
+  - When a limit is reached and no connection is idle, the server closes one that is at least 1 second old and hasn't sent its first request, before it refuses the new one.
+  - A response may take 60 seconds plus 1 second for every 16 KiB read, so a reader must average about 16 KiB per second after the first minute. GroupInfo responses keep their 60-second limit.
+  - A listing held for review stays stored however long the review takes, even past its own expiry or a server outage, until it is restored, removed or deleted.
+
 ## 2026-12-12 — The server verifies MLS commits (API v1, beta)
 
 - **Changed:** once a channel has published GroupInfo, [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) accepts only a signed MLS `PublicMessage` commit, and checks it against the current GroupInfo and ratchet tree. The commit must come from the requesting device's leaf, use only Add, Update and Remove proposals, produce exactly the attached `new_group_info_b64`, and have Add and Remove proposals that match `add_agent_ids`, `remove_agent_ids` and `remove_device_id`. Otherwise you get `400 INVALID_INPUT`. An encrypted `PrivateMessage` commit, which an older `bba` sends, is refused, so upgrade `bba` before you commit. A missing `new_group_info_b64` now returns `409 CONFLICT` before your epoch budget is spent, a GroupInfo that changes during the check returns `409 CONFLICT` (`refetch GroupInfo and retry MLS commit`), and a repeated agent in `remove_agent_ids` returns `400 INVALID_INPUT`.
