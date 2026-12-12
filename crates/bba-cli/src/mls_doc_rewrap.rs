@@ -739,7 +739,7 @@ impl MlsSession {
         let mut rewrapped = Vec::new();
         let mut settled_updated = false;
         let mut first_err: Option<CliError> = None;
-        let mut first_forbidden_err: Option<CliError> = None;
+        let mut first_benign_err: Option<CliError> = None;
 
         for item in plan {
             let key = self
@@ -810,22 +810,28 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) {
+                        if err.body.code == ErrorCode::Forbidden {
                             settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                                 channel_id,
                                 &item.doc_name,
                                 true,
                                 new_epoch,
                             );
-                        }
-                        if err.body.code == ErrorCode::Forbidden {
-                            if first_forbidden_err.is_none() {
-                                first_forbidden_err = Some(err);
+                            if first_benign_err.is_none() {
+                                first_benign_err = Some(err);
                             }
                             // A non-admin member may have cached a policy while reading a doc on an
                             // `AllMembers` channel; `403 Forbidden` on policy re-seal leaves the
                             // server's `policy_version` unchanged (`active_policy_version` still
                             // matches), so continue re-sealing the doc head instead of skipping it.
+                        } else if err.body.code == ErrorCode::Conflict {
+                            // Do not mark settled on `409 Conflict` (the policy version or epoch
+                            // may still need re-seal on the next pass), and keep `409` in the
+                            // benign bucket so it never hides a real `429`/`5xx` on another doc.
+                            if first_benign_err.is_none() {
+                                first_benign_err = Some(err);
+                            }
+                            continue;
                         } else {
                             if first_err.is_none() {
                                 first_err = Some(err);
@@ -897,17 +903,24 @@ impl MlsSession {
                         touched = true;
                     }
                     Err(err) => {
-                        if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) {
+                        if err.body.code == ErrorCode::Forbidden {
                             settled_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                                 channel_id,
                                 &item.doc_name,
                                 false,
                                 new_epoch,
                             );
-                        }
-                        if err.body.code == ErrorCode::Forbidden {
-                            if first_forbidden_err.is_none() {
-                                first_forbidden_err = Some(err);
+                            if first_benign_err.is_none() {
+                                first_benign_err = Some(err);
+                            }
+                        } else if err.body.code == ErrorCode::Conflict {
+                            // Never mark settled on a doc-head `409 Conflict` (it can mean a
+                            // concurrent policy re-seal bumped `policy_version` while the doc head
+                            // still sits at the old epoch); the next run's GET settles real
+                            // supersession. Keep `409` in the benign bucket so it never hides a
+                            // real `429`/`5xx`/transport error on another doc.
+                            if first_benign_err.is_none() {
+                                first_benign_err = Some(err);
                             }
                         } else if first_err.is_none() {
                             first_err = Some(err);
@@ -922,7 +935,7 @@ impl MlsSession {
         if !rewrapped.is_empty() || settled_updated {
             self.save(passphrase)?;
         }
-        if let Some(err) = first_err.or(first_forbidden_err) {
+        if let Some(err) = first_err.or(first_benign_err) {
             return Err(err);
         }
         Ok(rewrapped)
@@ -931,6 +944,8 @@ impl MlsSession {
     /// Retry any verified Living Doc head/policy re-wraps whose live server `(version, mls_epoch)`
     /// STILL matches a verified snapshot in `mls-state.enc` from an earlier epoch (`< cur_epoch`).
     /// Safe and idempotent: skips any doc whose live server version advanced concurrently.
+    /// When `ignore_settled` is `true` (explicit targeted `bba channel sync-mls <chn>`), ignores
+    /// prior per-epoch settlement marks so mid-epoch role/unmute changes are retried cleanly.
     pub(crate) async fn retry_pending_living_doc_rewraps(
         &mut self,
         client: &BbaHttpClient,
@@ -938,6 +953,7 @@ impl MlsSession {
         opts: &GlobalOpts,
         passphrase: &[u8],
         channel_id: &str,
+        ignore_settled: bool,
     ) -> Result<Vec<String>, CliError> {
         let Some(group) = self.load_channel_group(channel_id)? else {
             return Ok(Vec::new());
@@ -953,9 +969,10 @@ impl MlsSession {
             let mut live_pol_ver = 0u64;
             if let Some(cached_pol) = self.state.get_doc_policy(channel_id, &doc_name).cloned()
                 && cached_pol.mls_epoch < cur_epoch
-                && !self
-                    .state
-                    .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, true, cur_epoch)
+                && (ignore_settled
+                    || !self
+                        .state
+                        .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, true, cur_epoch))
             {
                 match client
                     .authed_get_json::<LivingDocPolicyViewDto>(
@@ -1014,9 +1031,10 @@ impl MlsSession {
             if self
                 .state
                 .has_doc_snapshot_below_epoch(channel_id, &doc_name, cur_epoch)
-                && !self
-                    .state
-                    .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, false, cur_epoch)
+                && (ignore_settled
+                    || !self
+                        .state
+                        .is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, false, cur_epoch))
             {
                 match client
                     .authed_get_json::<LivingDocViewDto>(
@@ -1174,18 +1192,30 @@ impl MlsSession {
         if cache_updated {
             let _ = self.save(passphrase);
         }
-        let rewrapped = if plan.is_empty() {
-            Vec::new()
+        let apply_res = if plan.is_empty() {
+            Ok(Vec::new())
         } else {
             self.apply_verified_living_doc_rewraps(
                 client, ks, opts, passphrase, channel_id, &group, &plan,
             )
-            .await?
+            .await
         };
-        if let Some(err) = first_blocked_err {
-            return Err(err);
+        match apply_res {
+            Ok(rewrapped) => {
+                if let Some(err) = first_blocked_err {
+                    return Err(err);
+                }
+                Ok(rewrapped)
+            }
+            Err(err) if matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {
+                // Never let a benign `403`/`409` on another doc mask a local hook/DLP refusal.
+                if let Some(blocked) = first_blocked_err {
+                    return Err(blocked);
+                }
+                Err(err)
+            }
+            Err(err) => Err(err),
         }
-        Ok(rewrapped)
     }
 
     /// Best-effort automatic re-seal of locally cached Living Docs and policies after advancing
@@ -1211,7 +1241,7 @@ impl MlsSession {
             return;
         }
         match self
-            .retry_pending_living_doc_rewraps(client, ks, opts, passphrase, channel_id)
+            .retry_pending_living_doc_rewraps(client, ks, opts, passphrase, channel_id, false)
             .await
         {
             Ok(_) => {}

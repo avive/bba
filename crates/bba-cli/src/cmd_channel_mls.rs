@@ -555,7 +555,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             .ensure_channel_group(&client, &mut ks, opts, pass, chn, None, true, true)
             .await?;
         let rewrapped_docs = match session
-            .retry_pending_living_doc_rewraps(&client, &mut ks, opts, pass, chn)
+            .retry_pending_living_doc_rewraps(&client, &mut ks, opts, pass, chn, true)
             .await
         {
             Ok(docs) => docs,

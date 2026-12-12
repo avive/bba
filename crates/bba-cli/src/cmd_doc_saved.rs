@@ -468,16 +468,18 @@ pub(crate) async fn cmd_doc(
                 Err(err) => return Err(err),
             };
             if resolved.session.is_some() && view.mls_epoch != resolved.mls_epoch {
-                let has_own_verified_cache = resolved.session.as_ref().is_some_and(|s| {
-                    s.state
-                        .get_doc_snapshot(&channel, &name, view.version)
-                        .is_some_and(|snap| {
-                            snap.mls_epoch == view.mls_epoch
-                                && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
-                                && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
-                                    &snap.body_markdown,
-                                )
-                        })
+                let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
+                    !s.state
+                        .is_doc_rewrap_settled_at_epoch(&channel, &name, false, resolved.mls_epoch)
+                        && s.state
+                            .get_doc_snapshot(&channel, &name, view.version)
+                            .is_some_and(|snap| {
+                                snap.mls_epoch == view.mls_epoch
+                                    && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
+                                    && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
+                                        &snap.body_markdown,
+                                    )
+                            })
                 });
                 let mut err = if view.mls_epoch < resolved.mls_epoch {
                     CliError::local(
@@ -500,9 +502,14 @@ pub(crate) async fn cmd_doc(
                         ),
                     )
                 };
-                let hint = if view.mls_epoch < resolved.mls_epoch && has_own_verified_cache {
+                let hint = if view.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc get`",
+                        "your local MLS state is behind the channel; run `bba channel sync-mls --channel {channel}` to catch up to epoch {} and retry `bba doc get`",
+                        view.mls_epoch
+                    )
+                } else if has_own_retryable_cache {
+                    format!(
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc get`",
                         view.version, view.mls_epoch, resolved.mls_epoch
                     )
                 } else {
@@ -998,15 +1005,17 @@ pub(crate) async fn cmd_doc(
                 Err(err) => return Err(err),
             };
             if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
-                let has_own_verified_cache = resolved.session.as_ref().is_some_and(|s| {
-                    s.state.get_doc_policy(&channel, &name).is_some_and(|snap| {
-                        snap.policy_version == pol.policy_version
-                            && snap.mls_epoch == pol.mls_epoch
-                            && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
-                            && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
-                                &snap.body_markdown,
-                            )
-                    })
+                let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
+                    !s.state
+                        .is_doc_rewrap_settled_at_epoch(&channel, &name, true, resolved.mls_epoch)
+                        && s.state.get_doc_policy(&channel, &name).is_some_and(|snap| {
+                            snap.policy_version == pol.policy_version
+                                && snap.mls_epoch == pol.mls_epoch
+                                && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
+                                && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
+                                    &snap.body_markdown,
+                                )
+                        })
                 });
                 let mut err = if pol.mls_epoch < resolved.mls_epoch {
                     CliError::local(
@@ -1029,9 +1038,14 @@ pub(crate) async fn cmd_doc(
                         ),
                     )
                 };
-                let hint = if pol.mls_epoch < resolved.mls_epoch && has_own_verified_cache {
+                let hint = if pol.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc policy-get`",
+                        "your local MLS state is behind the channel; run `bba channel sync-mls --channel {channel}` to catch up to epoch {} and retry `bba doc policy-get`",
+                        pol.mls_epoch
+                    )
+                } else if has_own_retryable_cache {
+                    format!(
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `bba channel sync-mls --channel {channel}` to re-seal it to epoch {} and retry `bba doc policy-get`",
                         pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                     )
                 } else {
