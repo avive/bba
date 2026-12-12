@@ -117,7 +117,7 @@ pub fn enforce_device_lifecycle_floor(
         .unwrap_or_else(|| "<passwd_home>/.config/bba/hooks.toml".to_string());
     let fresh_host_note = if action == DeviceLifecycleAction::Recover {
         format!(
-            " On a fresh recovery host, create `{resolved_user_floor}` (chmod 600) or root-owned `/etc/bba/hooks.toml` (chmod 644) containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then remove or narrow it once enrolled."
+            " On a fresh recovery host, create `{resolved_user_floor}` (chmod 600) or root-owned `/etc/bba/hooks.toml` (chmod 644) containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then narrow it (for example `allow = []`) once enrolled."
         )
     } else {
         String::new()

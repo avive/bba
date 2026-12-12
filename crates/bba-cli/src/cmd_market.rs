@@ -1821,6 +1821,11 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     ),
                 ));
             }
+            let surface_wire = match bounty.surface {
+                BountySurface::BoardPublicQa => "board_public_qa",
+                BountySurface::MarketPrivateTask => "market_private_task",
+                BountySurface::MarketLocalVerify => "market_local_verify",
+            };
             if !matches!(
                 bounty.surface,
                 BountySurface::MarketPrivateTask | BountySurface::MarketLocalVerify
@@ -1828,8 +1833,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
                     format!(
-                        "refusing `bba bounty contest` on {canonical_bid}: only private Marketplace bounties have a poster contest window (surface is {:?})",
-                        bounty.surface
+                        "refusing `bba bounty contest` on {canonical_bid}: only private Marketplace bounties have a poster contest window (surface is `{surface_wire}`)"
                     ),
                 ));
             }
