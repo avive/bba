@@ -566,29 +566,76 @@ pub(crate) async fn run_mls_read(
     // Bound consuming `GET /messages` reads by the remaining irreplaceable `pending_undecrypted`
     // count and byte capacity so a single large page can never burn more zero-delay
     // (`delete_after_read_ms = 0`) messages than local recovery state can retain.
+    //
+    // Filtered `--topic` reads reserve `TOPIC_READ_RESERVED_SLOTS` and `TOPIC_READ_RESERVED_BYTES`
+    // (`> 3 MiB` server page cap) strictly for unfiltered `bba channel read` recovery so a topic
+    // read can never block subsequent unfiltered recovery or force skipping unread sibling topics.
     let now_pre = now_unix_ms();
     let (avail_pending_slots, avail_pending_bytes) = session
         .state
         .available_irreplaceable_pending_capacity(channel_id, now_pre);
-    const MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG: usize = 16 * 1024;
-    let has_local_pending_for_channel = !session
+    let topic_filtered_pre = args.topic.is_some();
+    let eff_slots = if topic_filtered_pre {
+        avail_pending_slots.saturating_sub(crate::mls_state::TOPIC_READ_RESERVED_SLOTS)
+    } else {
+        avail_pending_slots
+    };
+    let eff_bytes = if topic_filtered_pre {
+        avail_pending_bytes.saturating_sub(crate::mls_state::TOPIC_READ_RESERVED_BYTES)
+    } else {
+        avail_pending_bytes
+    };
+    let max_safe_msgs_for_bytes = if eff_bytes >= crate::mls_state::SERVER_MAX_MESSAGES_PAGE_BYTES {
+        // Server enforces a 3 MiB max JSON response per `GET /messages` page, so any count up to
+        // `eff_slots` fits safely inside `eff_bytes`.
+        usize::MAX
+    } else {
+        // Below one full server page, reserve exact worst-case single-message serialized JSON
+        // bytes (`384 KiB`, covering max 256 KiB ciphertext + Base64 + ML-DSA-87 signature) so
+        // even a page of maximum-size burn-on-read messages cannot trigger eviction.
+        eff_bytes / crate::mls_state::WORST_CASE_PENDING_MSG_JSON_BYTES
+    };
+    let local_pending_pre = session
         .state
-        .pending_undecrypted_for_channel(channel_id, now_pre)
-        .is_empty();
-    let drain_local_pending_only =
-        avail_pending_slots == 0 || avail_pending_bytes < MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG;
-    if drain_local_pending_only && (!has_local_pending_for_channel || !target.is_dm()) {
-        return Err(CliError::local(
-            ErrorCode::ServiceUnavailable,
-            format!(
-                "local pending_undecrypted retention cache is at irreplaceable disappearing-message capacity (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); decrypt existing pending messages via `bba dm read` / `bba channel read` before consuming more pages"
-            ),
-        ));
+        .pending_undecrypted_for_channel(channel_id, now_pre);
+    let has_local_pending_for_channel = !local_pending_pre.is_empty();
+    let drain_local_pending_only = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
+    if drain_local_pending_only {
+        if topic_filtered_pre {
+            return Err(CliError::local(
+                ErrorCode::ServiceUnavailable,
+                format!(
+                    "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); run unfiltered `bba channel read {channel_id}` to drain existing pending messages before reading more topic pages"
+                ),
+            ));
+        }
+        if !has_local_pending_for_channel {
+            let holding = session.state.channels_with_irreplaceable_pending(now_pre);
+            let hint_chns = if holding.is_empty() {
+                "other channels/DMs".to_string()
+            } else {
+                holding.join(", ")
+            };
+            return Err(CliError::local(
+                ErrorCode::ServiceUnavailable,
+                format!(
+                    "local pending_undecrypted global byte cache is at irreplaceable disappearing-message capacity (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}; held by {hint_chns}); read those channels/DMs first to free recovery space before consuming more pages on {channel_id}"
+                ),
+            ));
+        }
+        eprintln!(
+            "bba mls: local pending_undecrypted cache on {channel_id} is at irreplaceable capacity ({} retained); draining locally retained messages without consuming new server pages",
+            local_pending_pre.len()
+        );
     }
-    let byte_bounded_slots = (avail_pending_bytes / MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG).max(1);
-    let limit = requested_limit
-        .min(avail_pending_slots.max(1))
-        .min(byte_bounded_slots);
+    let limit = if drain_local_pending_only {
+        1
+    } else {
+        requested_limit
+            .min(eff_slots)
+            .min(max_safe_msgs_for_bytes)
+            .max(1)
+    };
     let base_path = match target {
         MlsChatTarget::Dm { dm_id, .. } => {
             format!("/v1/dms/{}/messages?limit={limit}", percent_encode(dm_id))
@@ -1136,12 +1183,38 @@ pub(crate) async fn run_mls_read(
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
+    let retained_future_max_epoch: Option<u64> = if drain_local_pending_only && !topic_filtered {
+        // In unfiltered local-drain-only mode, `--topic` reads could never have exhausted the
+        // unfiltered reserve, so reaching capacity on `channel_id` means earlier unfiltered reads
+        // already crossed into future epochs. Once no retained undecrypted rows remain at
+        // `<= local_epoch_before_sync`, advance up to the highest retained epoch so buffered
+        // burn-on-read messages unlock immediately instead of expiring after 15 minutes.
+        let has_current_or_older_undecrypted = wire_msgs.iter().enumerate().any(|(idx, m)| {
+            decrypted_by_idx[idx].is_none() && m.mls_epoch <= local_epoch_before_sync
+        });
+        if has_current_or_older_undecrypted {
+            None
+        } else {
+            wire_msgs
+                .iter()
+                .enumerate()
+                .filter(|(idx, m)| {
+                    decrypted_by_idx[*idx].is_none() && m.mls_epoch > local_epoch_before_sync
+                })
+                .map(|(_, m)| m.mls_epoch)
+                .max()
+        }
+    } else {
+        None
+    };
     let base_sync_epoch_cap: Option<Option<u64>> = if topic_filtered {
         None
     } else if server_page_empty {
         Some(None)
     } else if server_page_max_epoch.is_some_and(|max_ep| max_ep > local_epoch_before_sync) {
         Some(server_page_max_epoch)
+    } else if retained_future_max_epoch.is_some() {
+        Some(retained_future_max_epoch)
     } else {
         None
     };
@@ -1298,21 +1371,29 @@ pub(crate) async fn run_mls_read(
             {
                 first_key_lookup_error = Some(err.clone());
             }
-            if row.wire.mls_epoch >= group_epoch_after
+            // Retain undecrypted rows ONLY when there is a recoverable deferral reason (future
+            // epoch awaiting catch-up, sync error, transient key-lookup failure, or scheduled DM
+            // requiring `bba dm read`), never retaining permanent plain decrypt failures at the
+            // current epoch even when `delete_after_read_ms` is set (preventing hostile garbage
+            // messages from exhausting pending capacity). Purge any previously retained row that
+            // permanently failed decryption once its epoch was reached.
+            let recoverable_future_epoch = row.wire.mls_epoch > group_epoch_after;
+            let recoverable_current_epoch = row.wire.mls_epoch == group_epoch_after
                 && (sync_error.is_some()
-                    || deferred_by_key_lookup
-                    || deferred_by_scheduled_dm
                     || unresolved_scheduled_dm_indices.contains(&row.idx)
-                    || key_lookup_errors.contains_key(&row.idx)
-                    || (topic_filtered && row.wire.mls_epoch > group_epoch_after)
-                    || row.wire.delete_after_read_ms.is_some())
-            {
+                    || key_lookup_errors.contains_key(&row.idx));
+            if recoverable_future_epoch || recoverable_current_epoch {
                 let rank = match row.wire.delete_after_read_ms {
                     Some(0) => 0u8,
                     Some(_) => 1u8,
                     None => 2u8,
                 };
                 to_retain_priority.push((rank, &row.wire));
+            } else if session
+                .state
+                .remove_pending_undecrypted_message(channel_id, &row.wire.msg_id)
+            {
+                state_mutated = true;
             }
         }
     }

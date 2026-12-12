@@ -781,6 +781,256 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     assert_eq!(ht_watch_json["kind"].as_str(), Some("watch"));
     assert_eq!(ht_watch_json["verdict"].as_str(), Some("allow"));
 
+    // 2d. `hook-test` parity & safety checks:
+    //     - Dual-section argv (`[pre_send]` + `[watch.routes.default]`) MUST fail closed exit `2`
+    //       when `--kind` is omitted;
+    //     - `--kind watch` mirrors `dispatch_watch_route` (accepting exit 0 even with >64 KiB
+    //       truncated or non-UTF-8 stdout), passes `"test": true` + `"route": "default"` without
+    //       `"silent"`, and `--silent` emits `"exit_code": null` without spawning;
+    //     - `[watch.heartbeat]` exit `10` emits `"verdict": "stop"` + exit `0`;
+    //     - `--kind pre_send` runs `sanitize_pure_text` and outbound DLP before spawning, and
+    //       passes `"test": true`;
+    //     - `--kind post_decrypt` rejects `{"allow": true}` lacking boolean `quarantine` as
+    //       `fail_closed` (exit `4`).
+    let dual_stdin_dump = dir.join("dual-stdin.json");
+    let dual_script = dir.join("dual-hook.sh");
+    write_mode(
+        &dual_script,
+        format!(
+            "#!/bin/sh\ncat > '{}'\necho '{{\"allow\":true}}'\nexit 0\n",
+            dual_stdin_dump.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hb_stop_script = dir.join("hb-stop.sh");
+    write_mode(&hb_stop_script, b"#!/bin/sh\ncat >/dev/null\nexit 10\n", 0o700)?;
+    let pd_allow_only_script = dir.join("pd-allow-only.sh");
+    write_mode(
+        &pd_allow_only_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\nexit 0\n",
+        0o700,
+    )?;
+    let dual_cfg = dir.join("hooks-dual.toml");
+    write_mode(
+        &dual_cfg,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\n\n[post_decrypt]\ncommand = [\"{}\"]\n\n[watch.routes.default]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_request]\ncommand = [\"{}\"]\n\n[on_availability_heartbeat]\ncommand = [\"{}\"]\ninterval_secs = 300\n",
+            dual_script.display(),
+            pd_allow_only_script.display(),
+            dual_script.display(),
+            oversized_exit0_script.display(),
+            bad_utf8_script.display(),
+            hb_stop_script.display(),
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let dual_cfg_s = dual_cfg.to_string_lossy().to_string();
+
+    // Ambiguous dual-section argv without `--kind` -> exit 2!
+    let ht_ambig = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            dual_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_ambig.status.code(),
+        Some(2),
+        "ambiguous multi-section hook-test without --kind must exit 2: {}",
+        String::from_utf8_lossy(&ht_ambig.stderr)
+    );
+
+    // Explicit `--kind watch` sends `"test": true`, `"route": "default"`, NO `"silent"`.
+    let ht_watch_payload = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "watch",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            dual_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_watch_payload.status.code(), Some(0));
+    let watch_in: serde_json::Value = serde_json::from_str(&fs::read_to_string(&dual_stdin_dump)?)?;
+    assert_eq!(watch_in["test"].as_bool(), Some(true));
+    assert_eq!(watch_in["route"].as_str(), Some("default"));
+    assert!(
+        watch_in.get("silent").is_none(),
+        "watch hook-test payload must mirror dispatch_watch_route and omit `silent`: {watch_in}"
+    );
+
+    // Watch routes exiting 0 with >64 KiB truncated stdout or non-UTF-8 stdout still return allow (exit 0).
+    for (wlabel, wscript) in [
+        ("truncated-watch", &oversized_exit0_script),
+        ("non-utf8-watch", &bad_utf8_script),
+    ] {
+        let ht_w = run_bba(
+            &dir,
+            &probe_url,
+            &[],
+            &[
+                "--json",
+                "hook-test",
+                "--hooks-config",
+                &dual_cfg_s,
+                "--program",
+                wscript.to_string_lossy().as_ref(),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            ht_w.status.code(),
+            Some(0),
+            "{wlabel} must succeed like runtime dispatch_watch_route: {}",
+            String::from_utf8_lossy(&ht_w.stderr)
+        );
+        let ht_w_json: serde_json::Value = serde_json::from_slice(&ht_w.stdout)?;
+        assert_eq!(ht_w_json["kind"].as_str(), Some("watch"));
+        assert_eq!(ht_w_json["verdict"].as_str(), Some("allow"));
+    }
+
+    // `--silent` with `--kind watch` emits `"exit_code": null` and skips spawning.
+    let _ = fs::remove_file(&dual_stdin_dump);
+    let ht_silent = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "watch",
+            "--silent",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            dual_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_silent.status.code(), Some(0));
+    let ht_silent_json: serde_json::Value = serde_json::from_slice(&ht_silent.stdout)?;
+    assert_eq!(ht_silent_json["verdict"].as_str(), Some("allow"));
+    assert_eq!(ht_silent_json["suppressed_silent"].as_bool(), Some(true));
+    assert!(
+        ht_silent_json["exit_code"].is_null(),
+        "silent hook-test must emit exit_code: null: {ht_silent_json}"
+    );
+    assert!(!dual_stdin_dump.exists(), "silent hook-test must not spawn hook");
+
+    // Heartbeat exit 10 emits `"verdict": "stop"` + exit 0!
+    let ht_hb = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            hb_stop_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_hb.status.code(),
+        Some(0),
+        "heartbeat exit 10 must return exit 0 with verdict stop: {}",
+        String::from_utf8_lossy(&ht_hb.stderr)
+    );
+    let ht_hb_json: serde_json::Value = serde_json::from_slice(&ht_hb.stdout)?;
+    assert_eq!(ht_hb_json["kind"].as_str(), Some("watch"));
+    assert_eq!(ht_hb_json["verdict"].as_str(), Some("stop"));
+    assert_eq!(ht_hb_json["exit_code"].as_i64(), Some(10));
+
+    // `--kind pre_send` runs outbound DLP before spawning AND sanitizes `--body` + sets `"test": true`.
+    let ht_dlp = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "pre_send",
+            "--body",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            dual_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_dlp.status.code(),
+        Some(4),
+        "hook-test --kind pre_send must block DLP secret with exit 4 before spawning hook: {}",
+        String::from_utf8_lossy(&ht_dlp.stderr)
+    );
+    assert!(!dual_stdin_dump.exists(), "DLP-blocked pre_send hook-test must not spawn hook");
+
+    let ht_ps_san = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "pre_send",
+            "--body",
+            "clean\u{200B}text",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            dual_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_ps_san.status.code(), Some(0));
+    let ps_in: serde_json::Value = serde_json::from_str(&fs::read_to_string(&dual_stdin_dump)?)?;
+    assert_eq!(ps_in["test"].as_bool(), Some(true));
+    assert_eq!(ps_in["fields"]["body"].as_str(), Some("cleantext"));
+
+    // `[post_decrypt]` returning `{"allow": true}` without boolean `quarantine` fails closed (exit 4).
+    let ht_pd_missing_q = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            &dual_cfg_s,
+            "--program",
+            pd_allow_only_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_pd_missing_q.status.code(), Some(4));
+    let ht_pd_mq_json: serde_json::Value = serde_json::from_slice(&ht_pd_missing_q.stdout)?;
+    assert_eq!(ht_pd_mq_json["kind"].as_str(), Some("post_decrypt"));
+    assert_eq!(ht_pd_mq_json["verdict"].as_str(), Some("fail_closed"));
+
     // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
     let grandchild_pid_file = dir.join("grandchild.pid");
     let timeout_script = dir.join("pre-send-timeout.sh");

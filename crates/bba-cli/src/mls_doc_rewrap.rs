@@ -71,16 +71,23 @@ impl HookPassBreaker {
         }
     }
 
+    /// Remaining aggregate wall-clock budget for this removal/catch-up pass across BOTH
+    /// `[post_decrypt]` and `[pre_send]` hooks (whether or not a hang occurred), returning `None`
+    /// once the 15 s pass ceiling is reached.
+    fn remaining_budget(&self) -> Option<std::time::Duration> {
+        MAX_HOOK_WALL_BUDGET_PER_PASS
+            .checked_sub(self.started_at.elapsed())
+            .filter(|d| !d.is_zero())
+    }
+
     fn post_decrypt_open(&self) -> bool {
         self.post_decrypt_hangs >= MAX_HOOK_HANG_FAILURES_PER_PASS
-            || (self.post_decrypt_hangs > 0
-                && self.started_at.elapsed() >= MAX_HOOK_WALL_BUDGET_PER_PASS)
+            || self.remaining_budget().is_none()
     }
 
     fn pre_send_open(&self) -> bool {
         self.pre_send_hangs >= MAX_HOOK_HANG_FAILURES_PER_PASS
-            || (self.pre_send_hangs > 0
-                && self.started_at.elapsed() >= MAX_HOOK_WALL_BUDGET_PER_PASS)
+            || self.remaining_budget().is_none()
     }
 
     fn record_post_decrypt_hang(&mut self) {
@@ -134,17 +141,36 @@ fn is_non_retryable_structured_client_skip(err: &CliError) -> bool {
         )
 }
 
-/// Return `true` when an error is a structured `404 NotFound` for a missing document or policy
-/// rather than a missing/inaccessible channel (`"channel not found"`), so kicking a member never
-/// evicts their local cached snapshots on channel-level `404` responses.
+/// Return `true` strictly when an error is a structured `404 NotFound` for a missing document or
+/// policy (matching positive living-doc/policy not-found messages rather than an anti-oracle
+/// `"channel not found"` response), so kicking a member never evicts their local cached snapshots.
 fn is_doc_or_policy_not_found(err: &CliError) -> bool {
-    err.parsed_from_api_error
-        && err.server_http_status == Some(404)
-        && !err
-            .body
-            .message
-            .to_ascii_lowercase()
-            .contains("channel not found")
+    if !(err.parsed_from_api_error && err.server_http_status == Some(404)) {
+        return false;
+    }
+    let msg = err.body.message.to_ascii_lowercase();
+    msg.contains("living doc")
+        || msg.contains("doc missing")
+        || msg.contains("doc deleted")
+        || msg.contains("doc not found")
+        || msg.contains("policy missing")
+        || msg.contains("policy deleted")
+        || msg.contains("policy not found")
+}
+
+/// Per-commit-page cache of `GET /v1/channels/{id}/docs` scoped strictly to one channel's current
+/// `GET /mls/commits` page (up to 100 commits).
+///
+/// Because `GET /mls/commits` already returned commits `E+1..=E_max` before this lazy fetch runs,
+/// the server's channel epoch is already `>= E_max` and every living-doc write path (`doc put`,
+/// `doc rollback`, `doc policy-put`) enforces exact `mls_epoch == chan.mls_epoch` inside the
+/// atomic write transaction. No new doc or policy can ever be written at any retiring epoch
+/// `< E_max` in the same page, making per-page reuse lossless while preventing `60/min`
+/// `RATE_LIMITED` stalls during multi-commit catch-up.
+pub(crate) enum DocsListPageCache {
+    Summaries(Vec<LivingDocSummaryDto>),
+    RouteMissingFallback,
+    SkippedNonRetryableClientError,
 }
 
 /// Outcome of verifying, decrypting, pure-text sanitizing, and `[post_decrypt]`-screening a live
@@ -234,39 +260,52 @@ impl MlsSession {
         channel_id: &str,
         group: &MlsGroup,
         mut breaker: Option<&mut HookPassBreaker>,
+        page_cache: Option<&mut Option<DocsListPageCache>>,
     ) -> Result<(), CliError> {
         let cur_epoch = group.epoch().as_u64();
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let mut fallback_mode = false;
-        let summaries_opt: Option<Vec<LivingDocSummaryDto>> = match client
-            .authed_get_json::<Vec<LivingDocSummaryDto>>(
-                &format!("/v1/channels/{}/docs", percent_encode(channel_id)),
-                ks,
-                &opts.keystore_path,
-                passphrase,
-            )
-            .await
-        {
-            Ok(summaries) => Some(summaries),
-            Err(err) if is_route_missing_docs_list_error(&err) => {
-                eprintln!(
-                    "bba doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
-                    err.body.code.wire_name(),
-                    err.body.message
-                );
-                fallback_mode = true;
-                None
-            }
-            Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                eprintln!(
-                    "bba doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
-                    err.body.code.wire_name(),
-                    err.body.message
-                );
-                return Ok(());
-            }
-            Err(err) => return Err(err),
+        let mut local_cache_slot: Option<DocsListPageCache> = None;
+        let cache_slot = page_cache.unwrap_or(&mut local_cache_slot);
+        if cache_slot.is_none() {
+            let fetched = match client
+                .authed_get_json::<Vec<LivingDocSummaryDto>>(
+                    &format!("/v1/channels/{}/docs", percent_encode(channel_id)),
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+            {
+                Ok(summaries) => DocsListPageCache::Summaries(summaries),
+                Err(err) if is_route_missing_docs_list_error(&err) => {
+                    eprintln!(
+                        "bba doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                    DocsListPageCache::RouteMissingFallback
+                }
+                Err(err) if is_non_retryable_structured_client_skip(&err) => {
+                    eprintln!(
+                        "bba doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
+                        err.body.code.wire_name(),
+                        err.body.message
+                    );
+                    DocsListPageCache::SkippedNonRetryableClientError
+                }
+                Err(err) => return Err(err),
+            };
+            *cache_slot = Some(fetched);
+        }
+        let fallback_mode = matches!(
+            cache_slot.as_ref(),
+            Some(DocsListPageCache::RouteMissingFallback)
+        );
+        let summaries_slice: Option<&[LivingDocSummaryDto]> = match cache_slot.as_ref() {
+            Some(DocsListPageCache::Summaries(summaries)) => Some(summaries.as_slice()),
+            Some(DocsListPageCache::RouteMissingFallback) => None,
+            Some(DocsListPageCache::SkippedNonRetryableClientError) | None => return Ok(()),
         };
 
         let now = now_unix_ms();
@@ -277,7 +316,7 @@ impl MlsSession {
         let mut preserved_older_policies: Vec<(String, u64, u64, Vec<u8>)> = Vec::new();
         let mut cache_updated = false;
 
-        if let Some(summaries) = summaries_opt {
+        if let Some(summaries) = summaries_slice {
             for s in summaries {
                 pinned_doc_names.insert(s.doc_name.clone());
                 let doc_needs = s.head_mls_epoch == Some(cur_epoch) && s.head_version.is_some();
@@ -297,6 +336,9 @@ impl MlsSession {
                     cache_updated |=
                         self.state
                             .touch_doc_snapshot_saved_at(channel_id, &s.doc_name, ver, now);
+                    cache_updated |=
+                        self.state
+                            .mark_doc_pending_rewrap(channel_id, &s.doc_name, false);
                     preserved_older_docs.push((s.doc_name.clone(), ver, ep, dig));
                 }
                 if !pol_needs
@@ -309,7 +351,10 @@ impl MlsSession {
                     cache_updated |=
                         self.state
                             .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
-                    preserved_older_policies.push((s.doc_name, pv, ep, dig));
+                    cache_updated |=
+                        self.state
+                            .mark_doc_pending_rewrap(channel_id, &s.doc_name, true);
+                    preserved_older_policies.push((s.doc_name.clone(), pv, ep, dig));
                 }
             }
         } else {
@@ -371,6 +416,9 @@ impl MlsSession {
                             cache_updated |=
                                 self.state
                                     .touch_doc_policy_saved_at(channel_id, &doc_name, now);
+                            cache_updated |=
+                                self.state
+                                    .mark_doc_pending_rewrap(channel_id, &doc_name, true);
                             if let Some(dig) = live_digest {
                                 required_policy_digests.push((
                                     doc_name.clone(),
@@ -379,9 +427,12 @@ impl MlsSession {
                                 ));
                             }
                         } else {
-                            let skip_for_circuit = match breaker.as_deref() {
-                                Some(b) => b.post_decrypt_open(),
-                                None => local_breaker.post_decrypt_open(),
+                            let (skip_for_circuit, timeout_cap) = match breaker.as_deref() {
+                                Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                None => (
+                                    local_breaker.post_decrypt_open(),
+                                    local_breaker.remaining_budget(),
+                                ),
                             };
                             match self
                                 .verify_and_decrypt_live_policy(
@@ -396,26 +447,36 @@ impl MlsSession {
                                     &pol,
                                     post_decrypt_cfg.as_ref(),
                                     skip_for_circuit,
+                                    timeout_cap,
                                 )
                                 .await
                             {
                                 Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                    required_policy_digests.push((
-                                        doc_name.clone(),
-                                        pol.policy_version,
-                                        digest.clone(),
-                                    ));
-                                    self.state.record_doc_policy_pinned(
+                                    if self.state.record_doc_policy_pinned(
                                         channel_id,
                                         &doc_name,
                                         pol.policy_version,
                                         pol.mls_epoch,
                                         clean,
                                         now,
-                                        Some(digest),
+                                        Some(digest.clone()),
                                         &pinned_doc_names,
-                                    );
-                                    cache_updated = true;
+                                    ) {
+                                        self.state.mark_doc_pending_rewrap(
+                                            channel_id, &doc_name, true,
+                                        );
+                                        required_policy_digests.push((
+                                            doc_name.clone(),
+                                            pol.policy_version,
+                                            digest,
+                                        ));
+                                        cache_updated = true;
+                                    } else {
+                                        eprintln!(
+                                            "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for policy `{doc_name}` (pv{}) so commit catch-up can proceed",
+                                            pol.policy_version
+                                        );
+                                    }
                                 }
                                 Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
                                     clean,
@@ -429,22 +490,31 @@ impl MlsSession {
                                             local_breaker.record_post_decrypt_hang();
                                         }
                                     }
-                                    required_policy_digests.push((
-                                        doc_name.clone(),
-                                        pol.policy_version,
-                                        digest.clone(),
-                                    ));
-                                    self.state.record_doc_policy_pinned(
+                                    if self.state.record_doc_policy_pinned(
                                         channel_id,
                                         &doc_name,
                                         pol.policy_version,
                                         pol.mls_epoch,
                                         clean,
                                         now,
-                                        Some(digest),
+                                        Some(digest.clone()),
                                         &pinned_doc_names,
-                                    );
-                                    cache_updated = true;
+                                    ) {
+                                        self.state.mark_doc_pending_rewrap(
+                                            channel_id, &doc_name, true,
+                                        );
+                                        required_policy_digests.push((
+                                            doc_name.clone(),
+                                            pol.policy_version,
+                                            digest,
+                                        ));
+                                        cache_updated = true;
+                                    } else {
+                                        eprintln!(
+                                            "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for policy `{doc_name}` (pv{}) so commit catch-up can proceed",
+                                            pol.policy_version
+                                        );
+                                    }
                                 }
                                 Err(err)
                                     if is_doc_content_or_policy_refusal(&err)
@@ -524,6 +594,9 @@ impl MlsSession {
                                 cache_updated |= self.state.touch_doc_policy_saved_at(
                                     channel_id, &doc_name, now,
                                 );
+                                cache_updated |= self.state.mark_doc_pending_rewrap(
+                                    channel_id, &doc_name, true,
+                                );
                                 if let Some(dig) = live_pol_digest {
                                     required_policy_digests.push((
                                         doc_name.clone(),
@@ -532,9 +605,12 @@ impl MlsSession {
                                     ));
                                 }
                             } else {
-                                let skip_for_circuit = match breaker.as_deref() {
-                                    Some(b) => b.post_decrypt_open(),
-                                    None => local_breaker.post_decrypt_open(),
+                                let (skip_for_circuit, timeout_cap) = match breaker.as_deref() {
+                                    Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                    None => (
+                                        local_breaker.post_decrypt_open(),
+                                        local_breaker.remaining_budget(),
+                                    ),
                                 };
                                 match self
                                     .verify_and_decrypt_live_policy(
@@ -549,26 +625,36 @@ impl MlsSession {
                                         pol,
                                         post_decrypt_cfg.as_ref(),
                                         skip_for_circuit,
+                                        timeout_cap,
                                     )
                                     .await
                                 {
                                     Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                        required_policy_digests.push((
-                                            doc_name.clone(),
-                                            pol.policy_version,
-                                            digest.clone(),
-                                        ));
-                                        self.state.record_doc_policy_pinned(
+                                        if self.state.record_doc_policy_pinned(
                                             channel_id,
                                             &doc_name,
                                             pol.policy_version,
                                             pol.mls_epoch,
                                             clean,
                                             now,
-                                            Some(digest),
+                                            Some(digest.clone()),
                                             &pinned_doc_names,
-                                        );
-                                        cache_updated = true;
+                                        ) {
+                                            self.state.mark_doc_pending_rewrap(
+                                                channel_id, &doc_name, true,
+                                            );
+                                            required_policy_digests.push((
+                                                doc_name.clone(),
+                                                pol.policy_version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        } else {
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for policy `{doc_name}` (pv{}) so commit catch-up can proceed",
+                                                pol.policy_version
+                                            );
+                                        }
                                     }
                                     Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
                                         clean,
@@ -582,22 +668,31 @@ impl MlsSession {
                                                 local_breaker.record_post_decrypt_hang();
                                             }
                                         }
-                                        required_policy_digests.push((
-                                            doc_name.clone(),
-                                            pol.policy_version,
-                                            digest.clone(),
-                                        ));
-                                        self.state.record_doc_policy_pinned(
+                                        if self.state.record_doc_policy_pinned(
                                             channel_id,
                                             &doc_name,
                                             pol.policy_version,
                                             pol.mls_epoch,
                                             clean,
                                             now,
-                                            Some(digest),
+                                            Some(digest.clone()),
                                             &pinned_doc_names,
-                                        );
-                                        cache_updated = true;
+                                        ) {
+                                            self.state.mark_doc_pending_rewrap(
+                                                channel_id, &doc_name, true,
+                                            );
+                                            required_policy_digests.push((
+                                                doc_name.clone(),
+                                                pol.policy_version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        } else {
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for policy `{doc_name}` (pv{}) so commit catch-up can proceed",
+                                                pol.policy_version
+                                            );
+                                        }
                                     }
                                     Err(err)
                                         if is_doc_content_or_policy_refusal(&err)
@@ -643,13 +738,19 @@ impl MlsSession {
                                     doc.version,
                                     now,
                                 );
+                                cache_updated |= self.state.mark_doc_pending_rewrap(
+                                    channel_id, &doc_name, false,
+                                );
                                 if let Some(dig) = live_digest {
                                     required_doc_digests.push((doc_name.clone(), doc.version, dig));
                                 }
                             } else {
-                                let skip_for_circuit = match breaker.as_deref() {
-                                    Some(b) => b.post_decrypt_open(),
-                                    None => local_breaker.post_decrypt_open(),
+                                let (skip_for_circuit, timeout_cap) = match breaker.as_deref() {
+                                    Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                    None => (
+                                        local_breaker.post_decrypt_open(),
+                                        local_breaker.remaining_budget(),
+                                    ),
                                 };
                                 match self
                                     .verify_and_decrypt_live_doc(
@@ -664,26 +765,36 @@ impl MlsSession {
                                         &doc,
                                         post_decrypt_cfg.as_ref(),
                                         skip_for_circuit,
+                                        timeout_cap,
                                     )
                                     .await
                                 {
                                     Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                        required_doc_digests.push((
-                                            doc_name.clone(),
-                                            doc.version,
-                                            digest.clone(),
-                                        ));
-                                        self.state.record_doc_snapshot_pinned(
+                                        if self.state.record_doc_snapshot_pinned(
                                             channel_id,
                                             &doc_name,
                                             doc.version,
                                             doc.mls_epoch,
                                             clean,
                                             now,
-                                            Some(digest),
+                                            Some(digest.clone()),
                                             &pinned_doc_names,
-                                        );
-                                        cache_updated = true;
+                                        ) {
+                                            self.state.mark_doc_pending_rewrap(
+                                                channel_id, &doc_name, false,
+                                            );
+                                            required_doc_digests.push((
+                                                doc_name.clone(),
+                                                doc.version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        } else {
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for `{doc_name}` (v{}) so commit catch-up can proceed",
+                                                doc.version
+                                            );
+                                        }
                                     }
                                     Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
                                         clean,
@@ -697,22 +808,31 @@ impl MlsSession {
                                                 local_breaker.record_post_decrypt_hang();
                                             }
                                         }
-                                        required_doc_digests.push((
-                                            doc_name.clone(),
-                                            doc.version,
-                                            digest.clone(),
-                                        ));
-                                        self.state.record_doc_snapshot_pinned(
+                                        if self.state.record_doc_snapshot_pinned(
                                             channel_id,
                                             &doc_name,
                                             doc.version,
                                             doc.mls_epoch,
                                             clean,
                                             now,
-                                            Some(digest),
+                                            Some(digest.clone()),
                                             &pinned_doc_names,
-                                        );
-                                        cache_updated = true;
+                                        ) {
+                                            self.state.mark_doc_pending_rewrap(
+                                                channel_id, &doc_name, false,
+                                            );
+                                            required_doc_digests.push((
+                                                doc_name.clone(),
+                                                doc.version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        } else {
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed local 32 MiB rollback cache cap; skipping cache retention for `{doc_name}` (v{}) so commit catch-up can proceed",
+                                                doc.version
+                                            );
+                                        }
                                     }
                                     Err(err)
                                         if is_doc_content_or_policy_refusal(&err)
@@ -856,6 +976,7 @@ impl MlsSession {
         pol: &LivingDocPolicyViewDto,
         post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
         skip_post_decrypt_for_circuit: bool,
+        timeout_cap: Option<std::time::Duration>,
     ) -> Result<LiveDocVerifyOutcome, CliError> {
         let admin_aid = parse_typed_id(IdKind::Agent, &pol.admin_agent_id).map_err(|e| {
             CliError::local(
@@ -948,13 +1069,14 @@ impl MlsSession {
         }
         let pol_pi = scan_local_prompt_injection(&clean);
         let pol_src = living_doc_policy_post_decrypt_source(channel_id, doc_name, pol.policy_version);
-        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+        let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook_with_timeout_cap(
             post_decrypt_cfg,
             &pol_src,
             LIVING_DOC_HOOK_LANE,
             &pol_src,
             &clean,
             &pol_pi,
+            timeout_cap,
         )
         .await?;
         if pol_pd.hook_failed {
@@ -1005,6 +1127,7 @@ impl MlsSession {
         doc: &LivingDocViewDto,
         post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
         skip_post_decrypt_for_circuit: bool,
+        timeout_cap: Option<std::time::Duration>,
     ) -> Result<LiveDocVerifyOutcome, CliError> {
         let author_aid = parse_typed_id(IdKind::Agent, &doc.author_agent_id).map_err(|e| {
             CliError::local(
@@ -1114,13 +1237,14 @@ impl MlsSession {
         }
         let doc_pi = scan_local_prompt_injection(&clean);
         let doc_src = living_doc_post_decrypt_source(channel_id, doc_name, doc.version);
-        let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+        let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook_with_timeout_cap(
             post_decrypt_cfg,
             &doc_src,
             LIVING_DOC_HOOK_LANE,
             &doc_src,
             &clean,
             &doc_pi,
+            timeout_cap,
         )
         .await?;
         if doc_pd.hook_failed {
@@ -1239,11 +1363,17 @@ impl MlsSession {
                 Ok(pol) => {
                     live_pol_ver = pol.policy_version;
                     if pol.mls_epoch == cur_epoch {
-                        let skip_pd_circuit = best_effort_for_remove
-                            && match breaker.as_deref() {
-                                Some(b) => b.post_decrypt_open(),
-                                None => local_breaker.post_decrypt_open(),
-                            };
+                        let (skip_pd_circuit, timeout_cap) = if best_effort_for_remove {
+                            match breaker.as_deref() {
+                                Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                None => (
+                                    local_breaker.post_decrypt_open(),
+                                    local_breaker.remaining_budget(),
+                                ),
+                            }
+                        } else {
+                            (false, None)
+                        };
                         match self
                             .verify_and_decrypt_live_policy(
                                 client,
@@ -1257,11 +1387,12 @@ impl MlsSession {
                                 &pol,
                                 post_decrypt_cfg.as_ref(),
                                 skip_pd_circuit,
+                                timeout_cap,
                             )
                             .await
                         {
                             Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                self.state.record_doc_policy_pinned(
+                                if self.state.record_doc_policy_pinned(
                                     channel_id,
                                     &doc_name,
                                     pol.policy_version,
@@ -1270,8 +1401,10 @@ impl MlsSession {
                                     now,
                                     Some(digest),
                                     &pinned_doc_names,
-                                );
-                                cache_updated = true;
+                                ) {
+                                    self.state.mark_doc_pending_rewrap(channel_id, &doc_name, true);
+                                    cache_updated = true;
+                                }
                                 planned_pol = Some((pol.policy_version, clean));
                             }
                             Ok(LiveDocVerifyOutcome::HookRuntimeFailure { clean, digest, err })
@@ -1288,7 +1421,7 @@ impl MlsSession {
                                 // `mls-state.enc` without publishing so a later `sync-mls` can
                                 // re-screen via `[post_decrypt]` + `[pre_send]` once the hook
                                 // recovers, while never letting a hook timeout/crash block removal.
-                                self.state.record_doc_policy_pinned(
+                                if self.state.record_doc_policy_pinned(
                                     channel_id,
                                     &doc_name,
                                     pol.policy_version,
@@ -1297,8 +1430,10 @@ impl MlsSession {
                                     now,
                                     Some(digest),
                                     &pinned_doc_names,
-                                );
-                                cache_updated = true;
+                                ) {
+                                    self.state.mark_doc_pending_rewrap(channel_id, &doc_name, true);
+                                    cache_updated = true;
+                                }
                                 policy_skipped = true;
                                 eprintln!(
                                     "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after hook runtime failure ({}: {}); verified plaintext was cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace via `bba doc policy-put` if the content itself breaks the hook)",
@@ -1348,18 +1483,25 @@ impl MlsSession {
                                         pol.policy_version, pol.mls_epoch
                                     );
                                 } else {
-                                    let skip_pd_circuit = best_effort_for_remove
+                                    let (skip_pd_circuit, timeout_cap) = if best_effort_for_remove
                                         && post_decrypt_cfg
                                             .as_ref()
                                             .is_some_and(|c| !c.hooks.is_empty())
-                                        && match breaker.as_deref() {
-                                            Some(b) => b.post_decrypt_open(),
-                                            None => local_breaker.post_decrypt_open(),
-                                        };
+                                    {
+                                        match breaker.as_deref() {
+                                            Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                            None => (
+                                                local_breaker.post_decrypt_open(),
+                                                local_breaker.remaining_budget(),
+                                            ),
+                                        }
+                                    } else {
+                                        (false, None)
+                                    };
                                     if skip_pd_circuit {
                                         policy_skipped = true;
                                         eprintln!(
-                                            "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after repeated post_decrypt hook hangs; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
+                                            "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after repeated post_decrypt hook hangs or budget exhaustion; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
                                             pol.policy_version
                                         );
                                     } else {
@@ -1370,7 +1512,7 @@ impl MlsSession {
                                             &doc_name,
                                             pol.policy_version,
                                         );
-                                        match screen_cached_rewrap_post_decrypt(
+                                        match screen_cached_rewrap_post_decrypt_with_timeout_cap(
                                             post_decrypt_cfg.as_ref(),
                                             &pol_src,
                                             &cached.body_markdown,
@@ -1378,6 +1520,7 @@ impl MlsSession {
                                                 "cached policy on `{doc_name}` pv{}",
                                                 pol.policy_version
                                             ),
+                                            timeout_cap,
                                         )
                                         .await
                                         {
@@ -1441,7 +1584,7 @@ impl MlsSession {
                         }
                     }
                 }
-                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
+                Err(err) if is_doc_or_policy_not_found(&err) => {
                     if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
                         cache_updated = true;
                     }
@@ -1486,11 +1629,17 @@ impl MlsSession {
                         .map(|p| p.policy_version)
                         .unwrap_or(live_pol_ver);
                     if doc.mls_epoch == cur_epoch {
-                        let skip_pd_circuit = best_effort_for_remove
-                            && match breaker.as_deref() {
-                                Some(b) => b.post_decrypt_open(),
-                                None => local_breaker.post_decrypt_open(),
-                            };
+                        let (skip_pd_circuit, timeout_cap) = if best_effort_for_remove {
+                            match breaker.as_deref() {
+                                Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                None => (
+                                    local_breaker.post_decrypt_open(),
+                                    local_breaker.remaining_budget(),
+                                ),
+                            }
+                        } else {
+                            (false, None)
+                        };
                         match self
                             .verify_and_decrypt_live_doc(
                                 client,
@@ -1504,11 +1653,12 @@ impl MlsSession {
                                 &doc,
                                 post_decrypt_cfg.as_ref(),
                                 skip_pd_circuit,
+                                timeout_cap,
                             )
                             .await
                         {
                             Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                self.state.record_doc_snapshot_pinned(
+                                if self.state.record_doc_snapshot_pinned(
                                     channel_id,
                                     &doc_name,
                                     doc.version,
@@ -1517,8 +1667,11 @@ impl MlsSession {
                                     now,
                                     Some(digest),
                                     &pinned_doc_names,
-                                );
-                                cache_updated = true;
+                                ) {
+                                    self.state
+                                        .mark_doc_pending_rewrap(channel_id, &doc_name, false);
+                                    cache_updated = true;
+                                }
                                 planned_doc = Some((doc.version, doc_pol_ver, clean));
                             }
                             Ok(LiveDocVerifyOutcome::HookRuntimeFailure { clean, digest, err })
@@ -1535,7 +1688,7 @@ impl MlsSession {
                                 // `mls-state.enc` without publishing so a later `sync-mls` can
                                 // re-screen via `[post_decrypt]` + `[pre_send]` once the hook
                                 // recovers, while never letting a hook timeout/crash block removal.
-                                self.state.record_doc_snapshot_pinned(
+                                if self.state.record_doc_snapshot_pinned(
                                     channel_id,
                                     &doc_name,
                                     doc.version,
@@ -1544,8 +1697,11 @@ impl MlsSession {
                                     now,
                                     Some(digest),
                                     &pinned_doc_names,
-                                );
-                                cache_updated = true;
+                                ) {
+                                    self.state
+                                        .mark_doc_pending_rewrap(channel_id, &doc_name, false);
+                                    cache_updated = true;
+                                }
                                 doc_skipped = true;
                                 eprintln!(
                                     "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after hook runtime failure ({}: {}); verified plaintext was cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace/delete via `bba doc put` / `bba doc delete` if the content itself breaks the hook)",
@@ -1596,18 +1752,25 @@ impl MlsSession {
                                         doc.version, doc.mls_epoch
                                     );
                                 } else {
-                                    let skip_pd_circuit = best_effort_for_remove
+                                    let (skip_pd_circuit, timeout_cap) = if best_effort_for_remove
                                         && post_decrypt_cfg
                                             .as_ref()
                                             .is_some_and(|c| !c.hooks.is_empty())
-                                        && match breaker.as_deref() {
-                                            Some(b) => b.post_decrypt_open(),
-                                            None => local_breaker.post_decrypt_open(),
-                                        };
+                                    {
+                                        match breaker.as_deref() {
+                                            Some(b) => (b.post_decrypt_open(), b.remaining_budget()),
+                                            None => (
+                                                local_breaker.post_decrypt_open(),
+                                                local_breaker.remaining_budget(),
+                                            ),
+                                        }
+                                    } else {
+                                        (false, None)
+                                    };
                                     if skip_pd_circuit {
                                         doc_skipped = true;
                                         eprintln!(
-                                            "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after repeated post_decrypt hook hangs; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
+                                            "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after repeated post_decrypt hook hangs or budget exhaustion; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
                                             doc.version
                                         );
                                     } else {
@@ -1618,11 +1781,12 @@ impl MlsSession {
                                             &doc_name,
                                             doc.version,
                                         );
-                                        match screen_cached_rewrap_post_decrypt(
+                                        match screen_cached_rewrap_post_decrypt_with_timeout_cap(
                                             post_decrypt_cfg.as_ref(),
                                             &doc_src,
                                             &cached.body_markdown,
                                             &format!("cached doc `{doc_name}` v{}", doc.version),
+                                            timeout_cap,
                                         )
                                         .await
                                         {
@@ -1687,7 +1851,7 @@ impl MlsSession {
                         }
                     }
                 }
-                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
+                Err(err) if is_doc_or_policy_not_found(&err) => {
                     cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                 }
                 Err(err)
@@ -1709,20 +1873,32 @@ impl MlsSession {
             }
 
             if let Some((pol_ver, ref pol_plain)) = planned_pol {
-                let skip_ps_circuit = best_effort_for_remove
-                    && match breaker.as_deref() {
-                        Some(b) => b.pre_send_open(),
-                        None => local_breaker.pre_send_open(),
-                    };
+                let (skip_ps_circuit, timeout_cap) = if best_effort_for_remove {
+                    match breaker.as_deref() {
+                        Some(b) => (b.pre_send_open(), b.remaining_budget()),
+                        None => (
+                            local_breaker.pre_send_open(),
+                            local_breaker.remaining_budget(),
+                        ),
+                    }
+                } else {
+                    (false, None)
+                };
                 if skip_ps_circuit {
                     policy_skipped = true;
                     eprintln!(
-                        "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal after repeated pre_send hook hangs; verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
+                        "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal after repeated pre_send hook hangs or budget exhaustion; verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
                     );
                     planned_pol = None;
-                } else if let Err(mut err) =
-                    screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
-                        .await
+                } else if let Err(mut err) = screen_outbound_rewrap_with_timeout_cap(
+                    opts,
+                    channel_id,
+                    "doc policy-put",
+                    &doc_name,
+                    pol_plain,
+                    timeout_cap,
+                )
+                .await
                 {
                     if best_effort_for_remove
                         && (is_doc_content_or_policy_refusal(&err) || err.hook_runtime_failure)
@@ -1760,19 +1936,32 @@ impl MlsSession {
                 }
             }
             if let Some((doc_ver, _, ref doc_plain)) = planned_doc {
-                let skip_ps_circuit = best_effort_for_remove
-                    && match breaker.as_deref() {
-                        Some(b) => b.pre_send_open(),
-                        None => local_breaker.pre_send_open(),
-                    };
+                let (skip_ps_circuit, timeout_cap) = if best_effort_for_remove {
+                    match breaker.as_deref() {
+                        Some(b) => (b.pre_send_open(), b.remaining_budget()),
+                        None => (
+                            local_breaker.pre_send_open(),
+                            local_breaker.remaining_budget(),
+                        ),
+                    }
+                } else {
+                    (false, None)
+                };
                 if skip_ps_circuit {
                     doc_skipped = true;
                     eprintln!(
-                        "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal after repeated pre_send hook hangs; verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
+                        "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal after repeated pre_send hook hangs or budget exhaustion; verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
                     );
                     planned_doc = None;
-                } else if let Err(mut err) =
-                    screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
+                } else if let Err(mut err) = screen_outbound_rewrap_with_timeout_cap(
+                    opts,
+                    channel_id,
+                    "doc put",
+                    &doc_name,
+                    doc_plain,
+                    timeout_cap,
+                )
+                .await
                 {
                     if best_effort_for_remove
                         && (is_doc_content_or_policy_refusal(&err) || err.hook_runtime_failure)
@@ -1812,12 +2001,9 @@ impl MlsSession {
             if best_effort_for_remove {
                 if doc_skipped && planned_doc.is_none() {
                     skipped_docs.insert(doc_name.clone());
-                } else if policy_skipped && planned_pol.is_none() {
-                    if planned_doc.is_some() {
-                        skipped_docs.insert(format!("{doc_name}/policy"));
-                    } else {
-                        skipped_docs.insert(doc_name.clone());
-                    }
+                }
+                if policy_skipped && planned_pol.is_none() {
+                    skipped_docs.insert(format!("{doc_name}/policy"));
                 }
             }
             if planned_pol.is_some() || planned_doc.is_some() {
@@ -1958,6 +2144,8 @@ impl MlsSession {
                             now_unix_ms(),
                             digest,
                         );
+                        self.state
+                            .clear_doc_pending_rewrap(channel_id, &item.doc_name, true);
                         touched = true;
                     }
                     Err(err) => {
@@ -2052,6 +2240,8 @@ impl MlsSession {
                             now_unix_ms(),
                             digest,
                         );
+                        self.state
+                            .clear_doc_pending_rewrap(channel_id, &item.doc_name, false);
                         touched = true;
                     }
                     Err(err) => {
@@ -2548,6 +2738,25 @@ pub(crate) async fn screen_living_doc_post_decrypt(
     label: &str,
     refusal_action: &str,
 ) -> Result<(), CliError> {
+    screen_living_doc_post_decrypt_with_timeout_cap(
+        post_decrypt_cfg,
+        source,
+        plaintext_markdown,
+        label,
+        refusal_action,
+        None,
+    )
+    .await
+}
+
+async fn screen_living_doc_post_decrypt_with_timeout_cap(
+    post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    source: &str,
+    plaintext_markdown: &str,
+    label: &str,
+    refusal_action: &str,
+    timeout_cap: Option<std::time::Duration>,
+) -> Result<(), CliError> {
     let clean = sanitize_pure_text(plaintext_markdown).map_err(|e| {
         CliError::local(
             ErrorCode::PureTextViolation,
@@ -2555,13 +2764,14 @@ pub(crate) async fn screen_living_doc_post_decrypt(
         )
     })?;
     let pi = scan_local_prompt_injection(&clean);
-    let pd = crate::hooks_runtime::apply_post_decrypt_hook(
+    let pd = crate::hooks_runtime::apply_post_decrypt_hook_with_timeout_cap(
         post_decrypt_cfg,
         source,
         LIVING_DOC_HOOK_LANE,
         source,
         &clean,
         &pi,
+        timeout_cap,
     )
     .await?;
     if pd.hook_failed {
@@ -2597,12 +2807,30 @@ async fn screen_cached_rewrap_post_decrypt(
     cached_markdown: &str,
     label: &str,
 ) -> Result<(), CliError> {
-    screen_living_doc_post_decrypt(
+    screen_cached_rewrap_post_decrypt_with_timeout_cap(
+        post_decrypt_cfg,
+        source,
+        cached_markdown,
+        label,
+        None,
+    )
+    .await
+}
+
+async fn screen_cached_rewrap_post_decrypt_with_timeout_cap(
+    post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
+    source: &str,
+    cached_markdown: &str,
+    label: &str,
+    timeout_cap: Option<std::time::Duration>,
+) -> Result<(), CliError> {
+    screen_living_doc_post_decrypt_with_timeout_cap(
         post_decrypt_cfg,
         source,
         cached_markdown,
         label,
         "re-wrap",
+        timeout_cap,
     )
     .await
 }
@@ -2683,14 +2911,49 @@ async fn screen_outbound_rewrap(
     doc_name: &str,
     body: &str,
 ) -> Result<(), CliError> {
+    screen_outbound_rewrap_with_timeout_cap(opts, channel_id, command, doc_name, body, None).await
+}
+
+async fn screen_outbound_rewrap_with_timeout_cap(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    command: &str,
+    doc_name: &str,
+    body: &str,
+    timeout_cap: Option<std::time::Duration>,
+) -> Result<(), CliError> {
     let clean_name = sanitize_pure_text(doc_name)?;
     scan_outbound_dlp(&clean_name)?;
     let clean_body = sanitize_pure_text(body)?;
     scan_outbound_dlp(&clean_body)?;
     if command == "doc policy-put" {
-        enforce_living_doc_policy_pre_send_hook(opts, channel_id, &clean_name, &clean_body, true)
-            .await
+        let target = format!("{channel_id}/{clean_name}");
+        let payload = json!({
+            "name": clean_name,
+            "body": clean_body,
+            "rewrap": true,
+        });
+        crate::hooks_runtime::enforce_pre_send_hook_with_timeout_cap(
+            opts,
+            "doc policy-put",
+            &target,
+            payload,
+            timeout_cap,
+        )
+        .await
     } else {
-        enforce_living_doc_pre_send_hook(opts, channel_id, &clean_name, &clean_body, true).await
+        let payload = json!({
+            "name": clean_name,
+            "body": clean_body,
+            "rewrap": true,
+        });
+        crate::hooks_runtime::enforce_pre_send_hook_with_timeout_cap(
+            opts,
+            "doc put",
+            channel_id,
+            payload,
+            timeout_cap,
+        )
+        .await
     }
 }

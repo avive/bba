@@ -757,18 +757,18 @@ impl MlsSession {
     /// Stage and submit an admin MLS `Remove` commit removing every device leaf belonging to
     /// `remove_agents`, promoting ONLY after `200 OK` (with up to 3 `409 Conflict` catch-up
     /// retries), and automatically re-wrapping verified live Living Doc heads & `edit_instructions`
-    /// policies into the successor epoch `E+1` with CAS pins.
+    /// policies into the successor epoch `E+1` with CAS pins, reusing a caller-created
+    /// [`HookPassBreaker`] already shared with pre-remove `ensure_channel_group_with_breaker`
+    /// catch-up so total hook time and hang budget span the entire removal command.
     ///
     /// Once the `Remove` commit has been accepted by the server and merged locally, any post-commit
-    /// doc re-seal failure is returned in the optional third tuple element (never as `Err`) so the
-    /// CLI emits the committed removal JSON plus `rewrap_error` and exits `0`.
-    /// Stage, sign, and submit an MLS `Remove` commit for `remove_agents` and re-seal verified
-    /// Living Docs into the successor epoch.
+    /// doc re-seal failure is returned in `RemoveCommitOutcome::rewrap_error` (never as `Err`) so
+    /// the CLI emits the committed removal JSON plus `rewrap_error` and exits `0`.
     #[allow(
         clippy::too_many_arguments,
-        reason = "handles staged Remove commit, optional expiry-only domain, 409 catch-up retry, and automatic Living Doc epoch re-wrap"
+        reason = "handles staged Remove commit, optional expiry-only domain, 409 catch-up retry, and shared Living Doc hook breaker"
     )]
-    pub async fn commit_remove_agents(
+    pub(crate) async fn commit_remove_agents_with_breaker(
         &mut self,
         client: &BbaHttpClient,
         ks: &mut LocalKeystoreState,
@@ -778,10 +778,10 @@ impl MlsSession {
         remove_agents: &[u64],
         remove_strs: &[String],
         remove_if_expired_only: bool,
+        hook_breaker: &mut crate::mls_doc_rewrap::HookPassBreaker,
     ) -> Result<RemoveCommitOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
         let _ = self
             .catch_up_commits_with_options(
                 client,
@@ -791,7 +791,7 @@ impl MlsSession {
                 channel_id,
                 None,
                 true,
-                Some(&mut hook_breaker),
+                Some(hook_breaker),
             )
             .await?;
         let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
@@ -830,7 +830,7 @@ impl MlsSession {
                     channel_id,
                     &group,
                     true,
-                    Some(&mut hook_breaker),
+                    Some(hook_breaker),
                 )
                 .await?;
             let verified_rewraps = prepared_rewraps.plan;
@@ -1012,7 +1012,7 @@ impl MlsSession {
                             channel_id,
                             None,
                             true,
-                            Some(&mut hook_breaker),
+                            Some(hook_breaker),
                         )
                         .await?;
                     group = self.load_channel_group(channel_id)?.ok_or_else(|| {

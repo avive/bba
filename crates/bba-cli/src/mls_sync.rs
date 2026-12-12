@@ -60,6 +60,15 @@ pub(crate) fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
+fn is_retryable_pre_ext_capture_err(err: &CliError) -> bool {
+    err.body.retryable
+        || !err.parsed_from_api_error
+        || matches!(
+            err.body.code,
+            ErrorCode::RateLimited | ErrorCode::ServiceUnavailable | ErrorCode::InternalError
+        )
+}
+
 fn header_indicates_epoch_pruned(headers: &http::HeaderMap) -> bool {
     headers
         .get(HEADER_EPOCH_PRUNED)
@@ -2085,12 +2094,15 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none() {
-                let _ = self
+            if dm_peer_agent_raw.is_none()
+                && let Err(cap_err) = self
                     .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None,
+                        client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
-                    .await;
+                    .await
+                && is_retryable_pre_ext_capture_err(&cap_err)
+            {
+                return Err(cap_err);
             }
             eprintln!(
                 "bba mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
@@ -2136,12 +2148,15 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none() {
-                let _ = self
+            if dm_peer_agent_raw.is_none()
+                && let Err(cap_err) = self
                     .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None,
+                        client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
-                    .await;
+                    .await
+                && is_retryable_pre_ext_capture_err(&cap_err)
+            {
+                return Err(cap_err);
             }
             eprintln!(
                 "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
@@ -2279,12 +2294,15 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none() {
-                let _ = self
+            if dm_peer_agent_raw.is_none()
+                && let Err(cap_err) = self
                     .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None,
+                        client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
-                    .await;
+                    .await
+                && is_retryable_pre_ext_capture_err(&cap_err)
+            {
+                return Err(cap_err);
             }
             eprintln!(
                 "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
@@ -2361,8 +2379,9 @@ impl MlsSession {
         .await
     }
 
-    /// Variant of [`Self::catch_up_commits`] accepting External Commit suppression and a shared
-    /// per-pass hook circuit breaker (used by `commit_remove_agents` and bare `sync-mls`).
+    /// Variant of [`Self::catch_up_commits`] accepting External Commit suppression and an optional
+    /// shared per-pass hook circuit breaker (passed by `remove-member`, `evict-pending`, and
+    /// `ensure_channel_group_with_breaker`; bare `sync-mls` passes `None`).
     #[allow(
         clippy::too_many_arguments,
         reason = "orchestrates full commit catch-up with optional External Commit suppression and shared hook circuit breaker"
@@ -2467,12 +2486,17 @@ impl MlsSession {
         dm_peer_agent_raw: Option<u64>,
         max_target_epoch: Option<u64>,
         allow_external_commit: bool,
-        mut breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+        breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
         mut on_epoch_ready: F,
     ) -> Result<CatchUpOutcome, CliError>
     where
         F: FnMut(&mut Self, &mut MlsGroup),
     {
+        let mut fallback_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
+        let active_breaker: &mut crate::mls_doc_rewrap::HookPassBreaker = match breaker {
+            Some(b) => b,
+            None => &mut fallback_breaker,
+        };
         let reconciled = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await?;
@@ -2531,7 +2555,7 @@ impl MlsSession {
         // `MAX_COMMIT_CATCHUP_PAGES` so catching up in exactly 64 non-empty pages succeeds cleanly
         // while a 65th non-empty page surfaces a clear retryable error with progress already saved.
         const MAX_COMMIT_CATCHUP_PAGES: usize = 64;
-        for page_idx in 0..=MAX_COMMIT_CATCHUP_PAGES {
+        'pages: for page_idx in 0..=MAX_COMMIT_CATCHUP_PAGES {
             let cur_epoch = group.epoch().as_u64();
             if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
                 break;
@@ -2552,8 +2576,8 @@ impl MlsSession {
                         ),
                     ));
                 }
-                if dm_peer_agent_raw.is_none() {
-                    let _ = self
+                if dm_peer_agent_raw.is_none()
+                    && let Err(cap_err) = self
                         .capture_live_doc_heads_at_current_epoch(
                             client,
                             ks,
@@ -2561,9 +2585,13 @@ impl MlsSession {
                             passphrase,
                             channel_id,
                             &group,
-                            breaker.as_deref_mut(),
+                            Some(active_breaker),
+                            None,
                         )
-                        .await;
+                        .await
+                    && is_retryable_pre_ext_capture_err(&cap_err)
+                {
+                    return Err(cap_err);
                 }
                 // Server signaled `X-BBA-Epoch-Pruned: true` (`cur_epoch + 1` expired or was
                 // pruned while newer epochs exist, possibly returning an empty page). Recover by
@@ -2610,6 +2638,7 @@ impl MlsSession {
             }
             let mut progressed = false;
             let mut hit_epoch_cap = false;
+            let mut page_docs_cache: Option<crate::mls_doc_rewrap::DocsListPageCache> = None;
             for c in commits {
                 let local_ep = group.epoch().as_u64();
                 if c.epoch <= local_ep {
@@ -2629,8 +2658,8 @@ impl MlsSession {
                             ),
                         ));
                     }
-                    if dm_peer_agent_raw.is_none() {
-                        let _ = self
+                    if dm_peer_agent_raw.is_none()
+                        && let Err(cap_err) = self
                             .capture_live_doc_heads_at_current_epoch(
                                 client,
                                 ks,
@@ -2638,9 +2667,13 @@ impl MlsSession {
                                 passphrase,
                                 channel_id,
                                 &group,
-                                breaker.as_deref_mut(),
+                                Some(active_breaker),
+                                Some(&mut page_docs_cache),
                             )
-                            .await;
+                            .await
+                        && is_retryable_pre_ext_capture_err(&cap_err)
+                    {
+                        return Err(cap_err);
                     }
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
@@ -2721,7 +2754,8 @@ impl MlsSession {
                         passphrase,
                         channel_id,
                         &group,
-                        breaker.as_deref_mut(),
+                        Some(active_breaker),
+                        Some(&mut page_docs_cache),
                     )
                     .await?;
                 }
@@ -2809,6 +2843,53 @@ impl MlsSession {
                 }
                 if !group.is_active() {
                     self.save(passphrase)?;
+                    // Check for a pending re-add Welcome for this channel BEFORE falling back to
+                    // External Commit so kicking + re-adding a device preserves Welcome-epoch mail
+                    // instead of bypassing the Welcome via External Commit!
+                    match self
+                        .sync_welcomes_detailed(client, ks, opts, passphrase, Some(channel_id))
+                        .await
+                    {
+                        Ok(mut wres) => {
+                            if wres.adopted > 0
+                                && let Some(mut adopted_grp) = self.load_channel_group(channel_id)?
+                                && adopted_grp.is_active()
+                            {
+                                on_epoch_ready(self, &mut adopted_grp);
+                                self.save(passphrase)?;
+                                merged += 1;
+                                if max_target_epoch
+                                    .is_some_and(|cap| adopted_grp.epoch().as_u64() >= cap)
+                                {
+                                    return Ok(CatchUpOutcome {
+                                        merged_commits: merged,
+                                        rejoined_via_external_commit: false,
+                                        deferred_for_unread: false,
+                                    });
+                                }
+                                group = adopted_grp;
+                                continue 'pages;
+                            }
+                            if let Some(paused_err) = wres.paused_channels.remove(channel_id) {
+                                return Err(paused_err);
+                            }
+                            if wres.stopped_early {
+                                return Err(CliError::local(
+                                    ErrorCode::ServiceUnavailable,
+                                    format!(
+                                        "deferring External Commit resync after commit epoch {} deactivated local leaf on {channel_id} while pending Welcome scan retries",
+                                        c.epoch
+                                    ),
+                                ));
+                            }
+                        }
+                        Err(err)
+                            if err.parsed_from_api_error && err.body.code == ErrorCode::NotFound =>
+                        {
+                            // Minimal/legacy endpoints without `/v1/mls/welcomes` fall through.
+                        }
+                        Err(err) => return Err(err),
+                    }
                     if !allow_external_commit {
                         return Err(CliError::local(
                             ErrorCode::ServiceUnavailable,
@@ -2997,6 +3078,71 @@ impl MlsSession {
         allow_external_join: bool,
         catch_up_mode: CommitCatchUpMode,
     ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
+        self.ensure_channel_group_with_options_and_breaker(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_id,
+            allow_bootstrap,
+            allow_external_join,
+            catch_up_mode,
+            None,
+        )
+        .await
+    }
+
+    /// Variant of [`Self::ensure_channel_group`] threading a shared [`HookPassBreaker`] through
+    /// pre-remove commit catch-up so emergency removals bound aggregate hook time from the start.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates Welcome adoption, MergeAll catch-up with shared hook breaker, and optional bootstrap/join"
+    )]
+    pub(crate) async fn ensure_channel_group_with_breaker(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_id: Option<&str>,
+        allow_bootstrap: bool,
+        allow_external_join: bool,
+        breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+    ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
+        self.ensure_channel_group_with_options_and_breaker(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_id,
+            allow_bootstrap,
+            allow_external_join,
+            CommitCatchUpMode::MergeAll,
+            breaker,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates Welcome adoption, configurable commit catch-up with optional hook breaker, epoch-0 bootstrap, and External Commit join"
+    )]
+    async fn ensure_channel_group_with_options_and_breaker(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_id: Option<&str>,
+        allow_bootstrap: bool,
+        allow_external_join: bool,
+        catch_up_mode: CommitCatchUpMode,
+        breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+    ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
         let dm_peer_raw = match dm_peer_agent_id {
             Some(s) => Some(
                 parse_typed_id(IdKind::Agent, s)
@@ -3054,7 +3200,7 @@ impl MlsSession {
                             channel_id,
                             dm_peer_raw,
                             allow_ext_for_catchup,
-                            None,
+                            breaker,
                         )
                         .await?;
                     merged_commits += catch_up.merged_commits;

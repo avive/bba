@@ -238,17 +238,23 @@ impl HooksConfig {
             .any(|configured| configured.as_slice() == argv)
     }
 
-    /// Resolve the `(HookKind, timeout_ms)` for an allowlisted `bba hook-test` command argv.
-    /// When `requested_kind` is `Some`, uses that kind and looks up its configured `timeout_ms`
-    /// (falling back to any matching configured timeout or `DEFAULT_HOOK_TIMEOUT_MS`); when
-    /// `None`, infers the kind and configured `timeout_ms` from the matching `hooks.toml` section.
-    #[must_use]
+    /// Resolve the hook kind, configured `timeout_ms`, and whether the argv targets
+    /// `[on_availability_heartbeat]` for an allowlisted `bba hook-test` invocation.
+    ///
+    /// When `requested_kind` is `None`, inspects guardrail sections (`pre_send`, `pre_pay`,
+    /// `post_decrypt`) before `watch` and fails closed with exit `2` if `argv` is configured in
+    /// more than one section so `hook-test` never silently applies a permissive `watch` verdict to
+    /// an owner guardrail command.
     pub fn resolve_test_command_spec(
         &self,
         argv: &[String],
         requested_kind: Option<crate::hooks_runtime::HookKind>,
-    ) -> (crate::hooks_runtime::HookKind, u64) {
+    ) -> Result<(crate::hooks_runtime::HookKind, u64, bool), CliError> {
         use crate::hooks_runtime::HookKind;
+        let is_heartbeat = self
+            .on_availability_heartbeat
+            .as_ref()
+            .is_some_and(|hb| hb.command.as_deref() == Some(argv));
         let find_timeout = |k: HookKind| -> Option<u64> {
             match k {
                 HookKind::PreSend => self
@@ -298,19 +304,30 @@ impl HooksConfig {
                 .or_else(|| find_timeout(HookKind::PostDecrypt))
                 .or_else(|| find_timeout(HookKind::Watch))
                 .unwrap_or_else(|| default_timeout(kind));
-            return (kind, timeout_ms);
+            return Ok((kind, timeout_ms, kind == HookKind::Watch && is_heartbeat));
         }
+        let mut matched: Vec<(HookKind, u64)> = Vec::new();
         for kind in [
-            HookKind::Watch,
             HookKind::PreSend,
             HookKind::PrePay,
             HookKind::PostDecrypt,
+            HookKind::Watch,
         ] {
             if let Some(timeout_ms) = find_timeout(kind) {
-                return (kind, timeout_ms);
+                matched.push((kind, timeout_ms));
             }
         }
-        (HookKind::Watch, DEFAULT_WATCH_ROUTE_TIMEOUT_MS)
+        if matched.len() > 1 {
+            let sections: Vec<&'static str> = matched.iter().map(|(k, _)| k.as_str()).collect();
+            return Err(bad_input(format!(
+                "hook-test command matches multiple hooks.toml sections ({}); pass `--kind <pre_send|pre_pay|post_decrypt|watch>` explicitly",
+                sections.join(", ")
+            )));
+        }
+        if let Some((kind, timeout_ms)) = matched.into_iter().next() {
+            return Ok((kind, timeout_ms, kind == HookKind::Watch && is_heartbeat));
+        }
+        Ok((HookKind::Watch, DEFAULT_WATCH_ROUTE_TIMEOUT_MS, false))
     }
 
     /// Return `true` when the active owner floor explicitly grants `action` under `[devices].allow`.

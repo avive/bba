@@ -1020,11 +1020,22 @@ pub(crate) async fn run_stateful_channel_remove_member(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut session = MlsSession::open(opts, &ks, pass)?;
+    let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
     let _ = session
-        .ensure_channel_group(&client, &mut ks, opts, pass, channel_id, None, false, false)
+        .ensure_channel_group_with_breaker(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            channel_id,
+            None,
+            false,
+            false,
+            Some(&mut hook_breaker),
+        )
         .await?;
     let outcome = session
-        .commit_remove_agents(
+        .commit_remove_agents_with_breaker(
             &client,
             &mut ks,
             opts,
@@ -1033,6 +1044,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
             remove_ids,
             remove_strs,
             remove_if_expired_only,
+            &mut hook_breaker,
         )
         .await?;
     let dto = crate::cmd_channel::frame_private_channel_dto(outcome.channel, opts.unsafe_raw)?;

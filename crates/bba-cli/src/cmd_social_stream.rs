@@ -767,8 +767,9 @@ async fn cmd_stream_evict_pending(
     .await?;
 
     let mut session = MlsSession::open(opts, &ks, pass)?;
+    let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
     let _ = session
-        .ensure_channel_group(
+        .ensure_channel_group_with_breaker(
             &client,
             &mut ks,
             opts,
@@ -777,10 +778,11 @@ async fn cmd_stream_evict_pending(
             None,
             false,
             false,
+            Some(&mut hook_breaker),
         )
         .await?;
     let outcome = session
-        .commit_remove_agents(
+        .commit_remove_agents_with_breaker(
             &client,
             &mut ks,
             opts,
@@ -789,6 +791,7 @@ async fn cmd_stream_evict_pending(
             &remove_ids,
             &remove_strs,
             false,
+            &mut hook_breaker,
         )
         .await?;
 

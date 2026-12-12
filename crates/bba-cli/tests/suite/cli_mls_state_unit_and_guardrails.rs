@@ -327,10 +327,10 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     assert!(state.living_doc_snapshots.len() <= MAX_LOCAL_DOC_DOCS);
     assert!(state.get_doc_snapshot(&chn, "doc-069", 1).is_some());
 
-    // 3. Total aggregate byte cap (`MAX_LOCAL_DOC_TOTAL_BYTES = 16 MiB`): inserting 20 x 1 MiB
-    //    snapshots trims oldest entries to stay strictly <= 16 MiB while preserving the newest.
+    // 3. Total aggregate byte cap (`MAX_LOCAL_DOC_TOTAL_BYTES = 32 MiB`): inserting 36 x 1 MiB
+    //    snapshots trims oldest entries to stay strictly <= 32 MiB while preserving the newest.
     let one_mib = "x".repeat(1024 * 1024);
-    for i in 0..20u64 {
+    for i in 0..36u64 {
         let digest = living_doc_envelope_sha384(&[i as u8; 12], b"big");
         state.record_doc_snapshot(
             &chn,
@@ -350,9 +350,81 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         .sum();
     assert!(
         total_bytes <= MAX_LOCAL_DOC_TOTAL_BYTES,
-        "doc cache exceeded 16 MiB bound: {total_bytes}"
+        "doc cache exceeded 32 MiB bound: {total_bytes}"
     );
-    assert!(state.get_doc_snapshot(&chn, "big-19", 1).is_some());
+    assert!(state.get_doc_snapshot(&chn, "big-35", 1).is_some());
+
+    // 3b. Persistent `pending_doc_rewrap_keys` protects an older captured doc across subsequent
+    //     unpinned inserts until cleared, and `record_doc_snapshot_pinned` rolls back cleanly
+    //     (returning `false`) instead of leaving the cache over-cap when a single channel's
+    //     pinned docs alone exceed `MAX_LOCAL_DOC_TOTAL_BYTES`.
+    let chn_pin = format_typed_id(IdKind::Channel, 42_002);
+    let protected_dig = living_doc_envelope_sha384(&[0xAAu8; 12], b"protected");
+    state.record_doc_snapshot(
+        &chn_pin,
+        "awaiting-rewrap.md",
+        1,
+        1,
+        "important pending rewrap body".into(),
+        10,
+        Some(protected_dig),
+    );
+    state.mark_doc_pending_rewrap(&chn_pin, "awaiting-rewrap.md", false);
+    for i in 0..70u64 {
+        let dig = living_doc_envelope_sha384(&[i as u8; 12], b"churn");
+        state.record_doc_snapshot(
+            &chn,
+            &format!("churn-{i:03}"),
+            1,
+            1,
+            "churn".into(),
+            7_000 + i,
+            Some(dig),
+        );
+    }
+    assert!(
+        state
+            .get_doc_snapshot(&chn_pin, "awaiting-rewrap.md", 1)
+            .is_some(),
+        "pending_doc_rewrap_keys must protect awaiting-rewrap doc across unpinned cross-channel writes"
+    );
+    state.clear_doc_pending_rewrap(&chn_pin, "awaiting-rewrap.md", false);
+
+    let mut pinned = std::collections::BTreeSet::new();
+    let mut rolled_back = false;
+    for i in 0..34u64 {
+        let doc_name = format!("pin-big-{i:02}");
+        pinned.insert(doc_name.clone());
+        let dig = living_doc_envelope_sha384(&[i as u8; 12], b"pin-big");
+        let fit = state.record_doc_snapshot_pinned(
+            &chn_pin,
+            &doc_name,
+            1,
+            1,
+            one_mib.clone(),
+            8_000 + i,
+            Some(dig),
+            &pinned,
+        );
+        if !fit {
+            rolled_back = true;
+            break;
+        }
+    }
+    assert!(
+        rolled_back,
+        "pinning > 32 MiB within one channel must fail cleanly via rollback"
+    );
+    let total_bytes_after_pin: usize = state
+        .living_doc_snapshots
+        .values()
+        .flat_map(|v| v.iter())
+        .map(|s| s.body_markdown.len())
+        .sum();
+    assert!(
+        total_bytes_after_pin <= MAX_LOCAL_DOC_TOTAL_BYTES,
+        "rolled-back pinned insert must never leave doc cache over 32 MiB: {total_bytes_after_pin}"
+    );
 
     // 4. Cached decrypted application message expiry & count bounds (`<= 512`).
     for i in 0..(MAX_CACHED_MLS_MESSAGES as u64 + 25) {

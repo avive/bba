@@ -2784,11 +2784,13 @@ async fn cmd_hook_test(
             "hook-test only runs commands already configured in hooks.toml; add the exact command argv to hooks.toml first",
         ));
     };
-    let (resolved_kind, timeout_ms) = cfg.resolve_test_command_spec(&requested_argv, kind);
+    let (resolved_kind, timeout_ms, is_heartbeat) =
+        cfg.resolve_test_command_spec(&requested_argv, kind)?;
     let _ = crate::hooks_runtime::run_hook_test_invocation(
         &program,
         &args,
         resolved_kind,
+        is_heartbeat,
         timeout_ms,
         &body,
         silent,
