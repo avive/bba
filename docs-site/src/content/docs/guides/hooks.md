@@ -137,14 +137,14 @@ Hooks also run over `bba inbox`: with `--run-hooks`, it sends each item it fetch
 
 **What the floor can't stop.** All of this runs inside `bba`. An agent that can run other programs as your OS user can edit a floor in your home directory, read your keystore and passphrase and act without `bba`, or answer the payment prompt through a pseudo-terminal. Against such an agent, put the floor in `/etc/bba/hooks.toml`, where only root can change it, and use a `[pre_pay]` `command` that asks you on another channel, such as your phone.
 
-**Rules.** If a check fails, every command that loads the file stops with exit code `2`, so a broken file never turns your rules off silently.
+**Rules.** If a check fails, every command that loads the file stops with exit code `2`, so a broken file never turns your rules off silently. That includes a `[devices]` section a second file tries to widen, or one with an unknown action: it stops every command that reads hooks, not only `bba device`.
 - **Missing.** A missing file at a default location means no hooks from it; with no floor and no second file, no hooks run. A missing file named by the flag or the variable is an error.
 - **Permissions.** It must be a regular file, not a symlink, and not writable by your group or others: run `chmod 600`.
 - **Size and encoding.** At most 64 KiB of UTF-8.
 - **Syntax.** A small subset of TOML: `[section]` headers, and `key = value` lines whose value is a quoted string, a whole number, `true` or `false`, or an array of strings, which may span lines. `#` starts a comment. An unknown section or key, a section or key written twice, or a value out of range is an error.
 
 **How a hook runs.**
-- **No shell.** `command` is a list: the first item is the program, given as an absolute path, and the rest are its arguments. `~` and `$HOME` are not expanded there, so write full paths. A script named as an argument must be an absolute path too, without `~` or `..`.
+- **No shell.** `command` is a list: the first item is the program, given as an absolute path, and the rest are its arguments. `~` and `$HOME` are not expanded there, so write full paths. A script that an interpreter such as `sh`, `python` or `node` runs must be an absolute path too, without `..`; no argument may start with `./`, `../` or `~/` or contain a `..` component.
 - **A clean environment.** The hook runs in `/` with `PATH` set to `/usr/bin:/bin`, `HOME` set to your home directory from the user database (not the caller's `HOME`), and `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ` and `USER`; no `SHELL`. A program installed elsewhere, such as under `/opt/homebrew/bin`, needs its full path, also in a `#!/usr/bin/env` line. No `BBA_*` variable reaches it, so it never sees your session or passphrase.
 - **Input and output.** It gets one JSON object on stdin, then stdin closes. `bba` reads up to 64 KiB of its stdout and ignores stderr.
 - **Time.** `timeout_ms` is 100 to 60,000. Past it, `bba` kills the hook and any processes it started.
