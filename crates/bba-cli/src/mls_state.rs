@@ -1338,18 +1338,10 @@ impl LocalMlsStateV1 {
         Ok((state, client))
     }
 
-    /// Reconstruct the live device-bound [`MlsAgentClient`] from this persisted state,
-    /// cryptographically verifying the stored MLS credential binds to `(agent_id, device_id)`
-    /// under `device_signer`.
-    pub fn build_client(
-        &self,
-        device_signer: &RootIdentity,
-    ) -> Result<MlsAgentClient, MlsStateError> {
-        let agent_raw = parse_typed_id(IdKind::Agent, &self.agent_id)
-            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let device_raw = parse_typed_id(IdKind::Device, &self.device_id)
-            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let snap = PersistedMlsClientSnapshot {
+    /// Construct the [`PersistedMlsClientSnapshot`] corresponding to this state's OpenMLS store.
+    #[must_use]
+    pub fn to_client_snapshot(&self) -> PersistedMlsClientSnapshot {
+        PersistedMlsClientSnapshot {
             sig_keys_bytes: self.sig_keys_bytes.clone(),
             credential_identity_bytes: self.credential_identity_bytes.clone(),
             default_storage_entries: self.default_storage_entries.clone(),
@@ -1362,7 +1354,21 @@ impl LocalMlsStateV1 {
                 })
                 .collect(),
             welcome_receipts: self.welcome_receipts.clone(),
-        };
+        }
+    }
+
+    /// Reconstruct the live device-bound [`MlsAgentClient`] from this persisted state,
+    /// cryptographically verifying the stored MLS credential binds to `(agent_id, device_id)`
+    /// under `device_signer`.
+    pub fn build_client(
+        &self,
+        device_signer: &RootIdentity,
+    ) -> Result<MlsAgentClient, MlsStateError> {
+        let agent_raw = parse_typed_id(IdKind::Agent, &self.agent_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let device_raw = parse_typed_id(IdKind::Device, &self.device_id)
+            .map_err(|e| MlsStateError::new(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let snap = self.to_client_snapshot();
         MlsAgentClient::from_bound_snapshot(agent_raw, device_raw, device_signer, &snap).map_err(
             |e| {
                 MlsStateError::new(
@@ -2401,12 +2407,21 @@ pub fn rotate_mls_state_for_device_recovery(
         });
     }
 
+    // Carry forward ONLY groups whose local OpenMLS state is still active (never auto-rejoining
+    // inactive groups the previous device had been removed from) plus any already-queued
+    // `pending_rejoin_channels` from a prior chained rotation.
+    let active_gids = bba_crypto::active_group_ids_in_snapshot(&old_state.to_client_snapshot());
     let mut prior_channels: BTreeSet<String> = BTreeSet::new();
-    for chn in old_state
-        .groups
-        .keys()
-        .chain(old_state.pending_rejoin_channels.iter())
-    {
+    for (chn, grp) in &old_state.groups {
+        if !active_gids.contains(&grp.group_id) {
+            continue;
+        }
+        if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
+            break;
+        }
+        prior_channels.insert(canonical_channel_cache_id(chn));
+    }
+    for chn in &old_state.pending_rejoin_channels {
         if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
             break;
         }

@@ -205,7 +205,7 @@ pub(crate) async fn execute_doc_rollback(
                 Ok(v) => v,
                 Err(err) if err.server_http_status == Some(404) => {
                     if let Some(ref mut session) = resolved.session
-                        && session.state.evict_doc_cache(channel, &clean_name)
+                        && session.state.evict_doc_snapshots_only(channel, &clean_name)
                     {
                         let _ = session.save(passphrase);
                     }

@@ -428,9 +428,6 @@ async fn cmd_device_add(
         new_ks.agent_id = Some(agent_id_str.clone());
         new_ks.device_id = Some(resp.device_id.clone());
         new_ks.username = ks.username.clone();
-        if let Some(latch_src) = crate::hooks_runtime::active_hooks_latch_source(opts) {
-            let _ = new_ks.mark_hooks_floor_observed_from(&latch_src);
-        }
         new_ks
             .bind_trusted_origin(&opts.server_url, true)
             .map_err(keystore_err)?;
@@ -1522,15 +1519,11 @@ async fn cmd_device_recover(
             staged_ks.device_signer().map_err(keystore_err)?
         }
     };
-    let active_latch_source = crate::hooks_runtime::active_hooks_latch_source(opts);
     let (persisted_res, backup_key_hint) = match &mut pre_post {
         PrePostPersistence::NewTarget(ks) | PrePostPersistence::ResumedStagedOutTarget(ks) => {
             ks.agent_id = Some(resp.agent_id.clone());
             ks.device_id = Some(resp.device_id.clone());
             ks.username = resp.username.clone();
-            if let Some(ref latch_src) = active_latch_source {
-                let _ = ks.mark_hooks_floor_observed_from(latch_src);
-            }
             ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
             (
                 save_keystore(&target_keystore_path, &target_pass, ks),

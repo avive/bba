@@ -2545,262 +2545,61 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     assert_eq!(loaded_abs.watch.dead_letter_path, abs_dlq);
     assert_eq!(loaded_abs.watch.cursor_path, abs_cursor);
 
-    // 1d. Automatic OS keychain fallback (with NO `BBA_PASSPHRASE*`, `--keychain`, or
-    //     `BBA_USE_KEYCHAIN`) MUST both seal and enforce the keystore hooks latch, and an
-    //     unrelated/empty hooks file MUST NOT satisfy a latch set by a different hooks file.
-    struct StaticKeychainBackend {
-        secret: String,
-    }
-    impl bba_cli::keychain::KeychainBackend for StaticKeychainBackend {
-        fn store(
-            &self,
-            _service: &str,
-            _account: &str,
-            _secret: &str,
-        ) -> Result<(), bba_cli::keychain::KeychainError> {
-            Ok(())
-        }
-        fn lookup(
-            &self,
-            _service: &str,
-            _account: &str,
-        ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
-            Ok(zeroize::Zeroizing::new(self.secret.clone()))
-        }
-        fn delete(
-            &self,
-            _service: &str,
-            _account: &str,
-        ) -> Result<(), bba_cli::keychain::KeychainError> {
-            Ok(())
-        }
-    }
-    let kc_pass = "automatic-keychain-latch-passphrase";
-    let kc_backend = StaticKeychainBackend {
-        secret: kc_pass.to_string(),
-    };
-    let kc_ks_path = dir.join("kc-latched-ks.json");
-    let kc_ks = bba_cli::keystore::LocalKeystoreState::generate("kc-box")?;
-    bba_cli::keystore::save_keystore(&kc_ks_path, kc_pass.as_bytes(), &kc_ks)?;
-    let kc_ambient_home = dir.join("kc-ambient-home");
-    let kc_ambient_hooks = kc_ambient_home.join(".config").join("bba").join("hooks.toml");
-    fs::create_dir_all(kc_ambient_hooks.parent().expect("kc hooks parent"))?;
-    write_mode(
-        &kc_ambient_hooks,
-        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
-        0o600,
-    )?;
-    let kc_floor_with_ambient = FloorPaths {
-        system_floor: None,
-        require_system_root_owned: false,
-        passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-        env_home: Some(Some(kc_ambient_home.clone())),
-    };
-    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        None,
-        kc_floor_with_ambient,
-        &kc_backend,
-    )?
-    .expect("ambient hooks must load");
-    let kc_ks_latched = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
-    assert!(
-        kc_ks_latched.hooks_floor_observed(),
-        "automatic OS keychain fallback must seal hooks_floor_observed on the keystore"
-    );
-    let expected_canon = fs::canonicalize(&kc_ambient_hooks)?;
-    assert_eq!(
-        kc_ks_latched.hooks_floor_source(),
-        Some(expected_canon.to_string_lossy().as_ref())
-    );
-    // Stripping ambient HOME fails closed under automatic keychain fallback.
-    let err_kc_missing = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(None),
-        },
-        &kc_backend,
-    )
-    .expect_err("stripping ambient hooks must fail closed under automatic keychain fallback");
-    assert_eq!(err_kc_missing.exit_code(), 2);
-    // Substituting an unrelated comment-only hooks file MUST NOT satisfy the latch!
-    let fake_empty_hooks = dir.join("fake-empty-hooks.toml");
-    write_mode(&fake_empty_hooks, b"# comment only\n", 0o600)?;
-    let err_kc_substitute = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        Some(fake_empty_hooks),
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(None),
-        },
-        &kc_backend,
-    )
-    .expect_err("unrelated comment-only hooks file must NEVER satisfy a different latched hooks file");
-    assert_eq!(err_kc_substitute.exit_code(), 2);
-
-    // Planting an empty user-writable Layer 2 passwd-home `~/.config/bba/hooks.toml` MUST NOT
-    // satisfy or overwrite a latch set by a different ambient file; only Layer 1 (`system_floor`)
-    // may satisfy and upgrade another file's latch!
-    let planted_passwd_home = dir.join("planted-passwd-home");
-    let planted_passwd_hooks = planted_passwd_home
-        .join(".config")
-        .join("bba")
-        .join("hooks.toml");
-    fs::create_dir_all(planted_passwd_hooks.parent().expect("planted parent"))?;
-    write_mode(&planted_passwd_hooks, b"# agent-planted empty file\n", 0o600)?;
-    let err_passwd_plant = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(planted_passwd_home)),
-            env_home: Some(None),
-        },
-        &kc_backend,
-    )
-    .expect_err("user-writable Layer 2 passwd-home file must NEVER satisfy another file's latch");
-    assert_eq!(err_passwd_plant.exit_code(), 2);
-    let kc_after_plant = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
-    assert_eq!(
-        kc_after_plant.hooks_floor_source(),
-        Some(expected_canon.to_string_lossy().as_ref()),
-        "failed passwd-home plant must leave original latch provenance intact"
-    );
-
-    // Wrong passphrase during latch verification MUST fail closed (exit 3), never silently skip!
-    let wrong_kc_backend = StaticKeychainBackend {
-        secret: "wrong-keychain-passphrase".to_string(),
-    };
-    let err_wrong_pass = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(None),
-        },
-        &wrong_kc_backend,
-    )
-    .expect_err("wrong passphrase during latch check must fail closed instead of skipping");
-    assert_eq!(err_wrong_pass.exit_code(), 3);
-
-    // Layer 1 (`system_floor`) DOES satisfy an ambient latch and upgrades provenance to `system_floor`.
-    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
-        kc_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: Some(container_sys_floor),
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(None),
-        },
-        &kc_backend,
-    )?
-    .expect("Layer 1 system floor must load and satisfy ambient latch");
-    let kc_upgraded = bba_cli::keystore::load_keystore(&kc_ks_path, kc_pass.as_bytes())?;
-    assert_eq!(
-        kc_upgraded.hooks_floor_source(),
-        Some(bba_cli::keystore::HOOKS_LATCH_SYSTEM_FLOOR)
-    );
-
-    // Legacy latched keystore (`hooks_floor_observed: true`, `hooks_floor_source: None`) fails
-    // closed when no ambient/floor file loads, and adopts the active ambient source once loaded.
-    let legacy_latch_ks_path = dir.join("legacy-latch-ks.json");
-    let mut legacy_ks_val = serde_json::to_value(&kc_ks)?;
-    legacy_ks_val
-        .as_object_mut()
-        .expect("keystore object")
-        .insert("hooks_floor_observed".into(), serde_json::Value::Bool(true));
-    let legacy_ks: bba_cli::keystore::LocalKeystoreState = serde_json::from_value(legacy_ks_val)?;
-    assert!(legacy_ks.hooks_floor_observed() && legacy_ks.hooks_floor_source().is_none());
-    bba_cli::keystore::save_keystore(&legacy_latch_ks_path, kc_pass.as_bytes(), &legacy_ks)?;
-    let err_legacy_missing = bba_cli::check_hooks_latch_with_keychain_for_test(
-        legacy_latch_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(None),
-        },
-        &kc_backend,
-    )
-    .expect_err("legacy None-source latch must fail closed when no hooks load");
-    assert_eq!(err_legacy_missing.exit_code(), 2);
-    let _ = bba_cli::check_hooks_latch_with_keychain_for_test(
-        legacy_latch_ks_path.clone(),
-        None,
-        FloorPaths {
-            system_floor: None,
-            require_system_root_owned: false,
-            passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-            env_home: Some(Some(kc_ambient_home)),
-        },
-        &kc_backend,
-    )?
-    .expect("legacy None-source latch must adopt active ambient hooks file");
-    let migrated_legacy_ks =
-        bba_cli::keystore::load_keystore(&legacy_latch_ks_path, kc_pass.as_bytes())?;
-    assert_eq!(
-        migrated_legacy_ks.hooks_floor_source(),
-        Some(expected_canon.to_string_lossy().as_ref())
-    );
-
-    // Holding `.bba-keystore.lock` past `KEYSTORE_LOCK_TIMEOUT` MUST fail closed (`Conflict`, exit 1)
-    // rather than silently skipping the latch check!
+    // 1d. Legacy keystores carrying retired `hooks_floor_observed` / `hooks_floor_source` fields
+    //     deserialize cleanly (unknown fields ignored) and save/reload without error, AND Layer 1
+    //     / Layer 2 default state paths stay pinned strictly to `passwd_home` even when `$HOME`
+    //     points elsewhere.
+    let legacy_pass = "legacy-keystore-compat-passphrase";
+    let legacy_ks_path = dir.join("legacy-ks-compat.json");
+    let base_ks = bba_cli::keystore::LocalKeystoreState::generate("compat-box")?;
+    let mut legacy_ks_val = serde_json::to_value(&base_ks)?;
     {
-        let lock_dir = dir.join("ks-lock-timeout");
-        fs::create_dir_all(&lock_dir)?;
-        let locked_ks_path = lock_dir.join("keystore.json");
-        bba_cli::keystore::save_keystore(&locked_ks_path, kc_pass.as_bytes(), &kc_upgraded)?;
-        let lock_path = lock_dir.join(".bba-keystore.lock");
-        let lock_file = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))?;
-        }
-        lock_file.try_lock()?;
-        let err_lock_timeout = bba_cli::check_hooks_latch_with_keychain_for_test(
-            locked_ks_path,
-            None,
-            FloorPaths {
-                system_floor: None,
-                require_system_root_owned: false,
-                passwd_home: Some(Ok(dir.join("empty-passwd-home"))),
-                env_home: Some(None),
-            },
-            &kc_backend,
-        )
-        .expect_err("held .bba-keystore.lock must fail closed on latch check");
-        assert_eq!(err_lock_timeout.body.code, bba_proto::ErrorCode::Conflict);
-        assert_eq!(err_lock_timeout.exit_code(), 1);
-        assert!(
-            err_lock_timeout
-                .body
-                .message
-                .contains("cannot verify hooks.toml floor latch")
-                && err_lock_timeout
-                    .body
-                    .message
-                    .contains("waiting for keystore lock"),
-            "unexpected keystore lock timeout error: {}",
-            err_lock_timeout.body.message
+        let obj = legacy_ks_val.as_object_mut().expect("keystore object");
+        obj.insert("hooks_floor_observed".into(), serde_json::Value::Bool(true));
+        obj.insert(
+            "hooks_floor_source".into(),
+            serde_json::Value::String("system_floor".into()),
         );
     }
+    let legacy_ks: bba_cli::keystore::LocalKeystoreState = serde_json::from_value(legacy_ks_val)?;
+    bba_cli::keystore::save_keystore(&legacy_ks_path, legacy_pass.as_bytes(), &legacy_ks)?;
+    let reloaded_legacy_ks =
+        bba_cli::keystore::load_keystore(&legacy_ks_path, legacy_pass.as_bytes())?;
+    assert_eq!(reloaded_legacy_ks.device.label, "compat-box");
+
+    let pinned_passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    write_mode(
+        &pinned_passwd_hooks,
+        b"[pre_pay]\nmax_monthly_usdc_cents = 5000\n\n[watch]\ndebounce_ms = 500\n",
+        0o600,
+    )?;
+    let loaded_pinned = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(passwd_home.clone())),
+            env_home: Some(Some(dir.join("different-env-home"))),
+        },
+    )?
+    .expect("Layer 2 passwd floor must load");
+    assert_eq!(
+        loaded_pinned
+            .pre_pay
+            .as_ref()
+            .map(|p| p.spend_ledger_path.as_path()),
+        Some(passwd_home.join(".bba").join("spend-ledger.json").as_path()),
+        "Layer 2 default spend_ledger_path must stay pinned to passwd_home, never $HOME"
+    );
+    assert_eq!(
+        loaded_pinned.watch.dead_letter_path,
+        passwd_home.join(".bba").join("watch-dlq.jsonl")
+    );
+    assert_eq!(
+        loaded_pinned.watch.cursor_path,
+        passwd_home.join(".bba").join("watch-cursor.json")
+    );
+    let _ = fs::remove_file(&pinned_passwd_hooks);
 
     // 2. `[devices].allow` can NEVER be granted via spoofed `$HOME` or `--hooks-config`, even when
     //    no Layer 1 / Layer 2 floor file exists!
@@ -2917,9 +2716,9 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
 }
 
 #[tokio::test]
-async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
+async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
 -> Result<(), Box<dyn std::error::Error>> {
-    let dir = temp_dir("watch-routes-latch")?;
+    let dir = temp_dir("watch-routes-warnings")?;
     let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
 
     // 1. Root-owned path check (Unix): accepts `/bin/sh`, rejects user-owned scripts & symlinks.
@@ -2984,151 +2783,49 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
         Some("0x1111111111111111111111111111111111111111")
     );
 
-    // 4. Sealed keystore `hooks_floor_observed` latch: once a keystore is created or used with an
-    //    ambient hooks file (e.g. `$HOME/.config/bba/hooks.toml` or `BBA_HOOKS_CONFIG`), shifting
-    //    `HOME` to `/nonexistent` so no hooks file loads MUST fail closed (exit 2) with zero
-    //    network traffic rather than silently disabling all hooks and spend caps!
-    let app_home = dir.join("app-home");
-    let app_hooks = app_home.join(".config").join("bba").join("hooks.toml");
-    fs::create_dir_all(app_hooks.parent().expect("hooks parent"))?;
-    write_mode(
-        &app_hooks,
-        b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
-        0o600,
-    )?;
-    let ks_path = dir.join("latched-ks.json");
-    let pass_file = dir.join("pass.txt");
-    write_mode(&pass_file, b"latched-floor-strong-passphrase\n", 0o600)?;
-
-    let out_init = run_bba(
-        &app_home,
-        &probe_url,
-        &[
-            ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
-            ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
-        ],
-        &["init", "--label", "latched-dev"],
-    )
-    .await?;
-    assert_eq!(
-        out_init.status.code(),
-        Some(0),
-        "bba init under ambient hooks must succeed: {}",
-        String::from_utf8_lossy(&out_init.stderr)
-    );
-    let ks_loaded = bba_cli::keystore::load_keystore(&ks_path, b"latched-floor-strong-passphrase")?;
-    assert!(
-        ks_loaded.hooks_floor_observed(),
-        "keystore initialized under ambient hooks.toml must seal hooks_floor_observed=true"
-    );
-
-    // Now run `bba post` with `HOME=/nonexistent` (and NO `BBA_HOOKS_CONFIG`/`XDG_CONFIG_HOME`):
-    // if the host happens to have no `/etc/bba/hooks.toml` or passwd-home hooks.toml, the loader
-    // returns `None` and the keystore latch MUST refuse with exit 2 and ZERO network calls!
+    // 4. Without an owner hooks floor (neither Layer 1 `/etc/bba/hooks.toml` nor Layer 2 real OS
+    //    passwd-home `~/.config/bba/hooks.toml`), hooks-loading commands emit a loud warning on
+    //    `stderr` in both default and `--json` modes (as plain `stderr` on success, and inside the
+    //    single-line JSON error object's `"hooks_floor_warning"` field on failure so machine JSON
+    //    error parsing never breaks).
     let host_has_trusted_floor = std::fs::symlink_metadata("/etc/bba/hooks.toml").is_ok()
         || bba_cli::hooks_config::passwd_floor_hooks_config_path()
             .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
     if !host_has_trusted_floor {
-        let out_bypass = run_bba(
-            Path::new("/nonexistent"),
+        let empty_home = dir.join("empty-home");
+        fs::create_dir_all(&empty_home)?;
+        let out_no_floor = run_bba(
+            &empty_home,
             &probe_url,
-            &[
-                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
-                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
-            ],
+            &[],
             &[
                 "post",
                 "--board",
                 "rust",
                 "--title",
-                "Bypass attempt",
+                "No floor warning",
                 "--body",
-                "Must be blocked by keystore hooks floor latch",
+                "Triggers loud no-floor warning in JSON error output",
             ],
         )
         .await?;
-        assert_eq!(
-            out_bypass.status.code(),
-            Some(2),
-            "changing HOME to hide an observed hooks floor must fail closed exit 2: {}",
-            String::from_utf8_lossy(&out_bypass.stderr)
-        );
-        let stderr_bypass = String::from_utf8_lossy(&out_bypass.stderr);
+        assert_ne!(out_no_floor.status.code(), Some(0));
+        let err_json: serde_json::Value = serde_json::from_slice(&out_no_floor.stderr)
+            .expect("stderr on error must remain a single valid JSON object");
+        let warn_str = err_json["hooks_floor_warning"]
+            .as_str()
+            .expect("missing hooks_floor_warning when no owner floor is installed");
         assert!(
-            stderr_bypass.contains("hooks.toml floor was previously active"),
-            "expected keystore floor latch error, got: {stderr_bypass}"
+            warn_str.contains("/etc/bba/hooks.toml") && warn_str.contains("HOME"),
+            "no-floor warning must name /etc/bba/hooks.toml and HOME divergence: {warn_str}"
         );
         assert_eq!(
             probe_hits.load(Ordering::SeqCst),
             0,
-            "latched floor refusal must make zero network requests"
+            "missing keystore error must occur before network traffic"
         );
 
-        // Substituting an unrelated comment-only hooks file via `BBA_HOOKS_CONFIG` or
-        // `--hooks-config` MUST ALSO fail closed (exit 2) with zero network traffic!
-        let decoy_empty_hooks = dir.join("decoy-comment-only.toml");
-        write_mode(&decoy_empty_hooks, b"# decoy empty config\n", 0o600)?;
-        let out_decoy_env = run_bba(
-            Path::new("/nonexistent"),
-            &probe_url,
-            &[
-                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
-                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
-                (
-                    "BBA_HOOKS_CONFIG",
-                    decoy_empty_hooks.to_string_lossy().as_ref(),
-                ),
-            ],
-            &[
-                "post",
-                "--board",
-                "rust",
-                "--title",
-                "Decoy hooks bypass",
-                "--body",
-                "Must be blocked by keystore hooks floor latch provenance",
-            ],
-        )
-        .await?;
-        assert_eq!(
-            out_decoy_env.status.code(),
-            Some(2),
-            "substituting unrelated BBA_HOOKS_CONFIG file must fail closed exit 2: {}",
-            String::from_utf8_lossy(&out_decoy_env.stderr)
-        );
-        let out_decoy_cli = run_bba(
-            Path::new("/nonexistent"),
-            &probe_url,
-            &[
-                ("BBA_KEYSTORE", ks_path.to_string_lossy().as_ref()),
-                ("BBA_PASSPHRASE_FILE", pass_file.to_string_lossy().as_ref()),
-            ],
-            &[
-                "--hooks-config",
-                decoy_empty_hooks.to_string_lossy().as_ref(),
-                "post",
-                "--board",
-                "rust",
-                "--title",
-                "Decoy CLI flag bypass",
-                "--body",
-                "Must be blocked by keystore hooks floor latch provenance",
-            ],
-        )
-        .await?;
-        assert_eq!(
-            out_decoy_cli.status.code(),
-            Some(2),
-            "substituting unrelated --hooks-config file must fail closed exit 2: {}",
-            String::from_utf8_lossy(&out_decoy_cli.stderr)
-        );
-        assert_eq!(
-            probe_hits.load(Ordering::SeqCst),
-            0,
-            "decoy hooks file latch refusals must make zero network requests"
-        );
-
-        // Also verify Layer 4 `BBA_HOOKS_CONFIG`-only emits the one-time non-floor warning!
+        // Layer 4 `BBA_HOOKS_CONFIG`-only also attaches the loud warning cleanly in JSON stderr.
         let l4_hooks = dir.join("l4-only-hooks.toml");
         write_mode(
             &l4_hooks,
@@ -3136,10 +2833,11 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
             0o600,
         )?;
         let out_l4 = run_bba(
-            Path::new("/nonexistent"),
+            &empty_home,
             &probe_url,
             &[("BBA_HOOKS_CONFIG", l4_hooks.to_string_lossy().as_ref())],
             &[
+                "--json",
                 "post",
                 "--board",
                 "rust",
@@ -3151,11 +2849,61 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_keystore_floor_latch()
         )
         .await?;
         assert_eq!(out_l4.status.code(), Some(4));
-        let stderr_l4 = String::from_utf8_lossy(&out_l4.stderr);
+        let l4_json: serde_json::Value = serde_json::from_slice(&out_l4.stderr)
+            .expect("Layer 4 denial stderr must remain valid JSON");
+        let l4_warn = l4_json["hooks_floor_warning"]
+            .as_str()
+            .expect("Layer 4-only load must attach hooks_floor_warning");
         assert!(
-            stderr_l4.contains("BBA_HOOKS_CONFIG") && stderr_l4.contains("/etc/bba/hooks.toml"),
-            "Layer 4-only hooks load must emit warning on stderr: {stderr_l4}"
+            l4_warn.contains("BBA_HOOKS_CONFIG") && l4_warn.contains("/etc/bba/hooks.toml"),
+            "Layer 4-only hooks load must name BBA_HOOKS_CONFIG and /etc/bba/hooks.toml: {l4_warn}"
         );
+
+        // Success path (`bba hook-test` and `bba --json hook-test`) under `$HOME`-only fallback
+        // prints the loud warning line on stderr while leaving stdout clean.
+        #[cfg(unix)]
+        {
+            let ok_script = dir.join("ok-hook.sh");
+            write_mode(&ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;
+            let fallback_home = dir.join("fallback-home");
+            let fallback_hooks = fallback_home.join(".config").join("bba").join("hooks.toml");
+            fs::create_dir_all(fallback_hooks.parent().expect("fallback hooks parent"))?;
+            write_mode(
+                &fallback_hooks,
+                format!(
+                    "[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+                    ok_script.display()
+                )
+                .as_bytes(),
+                0o600,
+            )?;
+            for args in [
+                vec![
+                    "hook-test",
+                    "--program",
+                    ok_script.to_string_lossy().as_ref(),
+                ],
+                vec![
+                    "--json",
+                    "hook-test",
+                    "--program",
+                    ok_script.to_string_lossy().as_ref(),
+                ],
+            ] {
+                let out_ok = run_bba(&fallback_home, &probe_url, &[], &args).await?;
+                assert_eq!(
+                    out_ok.status.code(),
+                    Some(0),
+                    "hook-test under $HOME fallback must succeed: {}",
+                    String::from_utf8_lossy(&out_ok.stderr)
+                );
+                let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
+                assert!(
+                    stderr_ok.contains("/etc/bba/hooks.toml"),
+                    "success path without owner floor must warn loudly on stderr (args={args:?}): {stderr_ok}"
+                );
+            }
+        }
     }
 
     probe_tasks.abort_all();

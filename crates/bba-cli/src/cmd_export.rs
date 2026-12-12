@@ -673,10 +673,18 @@ pub(crate) async fn cmd_export(
                 }
             }
             match page.next_cursor {
-                Some(next) if Some(next.as_str()) != cursor.as_deref() => {
+                Some(next) if Some(next.as_str()) == cursor.as_deref() => {
+                    return Err(CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "export section `{sec_name}` repeated cursor `{next}` without making progress; refusing to mark export complete"
+                        ),
+                    ));
+                }
+                Some(next) => {
                     cursor = Some(next);
                 }
-                _ => break,
+                None => break,
             }
         }
 

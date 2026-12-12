@@ -47,6 +47,7 @@ enum VerifiedPolicyEnvelope {
         text: String,
         warnings: Vec<String>,
         signer_device_revoked: bool,
+        pure_text_valid: bool,
     },
     /// Legacy pre-upgrade `ldp:` record stored without `admin_device_id`; callers must not treat
     /// it as verified until an admin re-attests the policy with `bba doc policy-put`.
@@ -215,9 +216,19 @@ async fn verify_and_decrypt_policy_envelope(
             format!("failed to decrypt verified living doc policy: {e}"),
         )
     })?;
-    let raw_text = String::from_utf8_lossy(&plain).into_owned();
-    let text = sanitize_pure_text(&raw_text)
-        .unwrap_or_else(|_| "[quarantined: living doc policy failed pure-text validation]".into());
+    let (text, pure_text_valid) = match std::str::from_utf8(&plain) {
+        Ok(utf8_text) => match sanitize_pure_text(utf8_text) {
+            Ok(clean) => (clean, true),
+            Err(_) => (
+                "[quarantined: living doc policy failed pure-text validation]".into(),
+                false,
+            ),
+        },
+        Err(_) => (
+            "[quarantined: living doc policy failed pure-text validation]".into(),
+            false,
+        ),
+    };
     let warnings = scan_local_prompt_injection(&text)
         .into_iter()
         .map(str::to_string)
@@ -226,6 +237,7 @@ async fn verify_and_decrypt_policy_envelope(
         text,
         warnings,
         signer_device_revoked,
+        pure_text_valid,
     })
 }
 
@@ -514,6 +526,7 @@ pub(crate) async fn cmd_doc(
                     text: String,
                     fenced: String,
                     quarantined: bool,
+                    pure_text_valid: bool,
                     warnings: Vec<String>,
                 },
                 LegacyNeedsReattestation {
@@ -550,6 +563,7 @@ pub(crate) async fn cmd_doc(
                             text: pol_text,
                             warnings: pol_warnings,
                             signer_device_revoked,
+                            pure_text_valid,
                         } => {
                             let pol_src =
                                 crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
@@ -576,6 +590,7 @@ pub(crate) async fn cmd_doc(
                                 text: pol_text,
                                 fenced: pol_pd.fenced_body,
                                 quarantined: pol_pd.quarantined,
+                                pure_text_valid,
                                 warnings: pol_warnings,
                             })
                         }
@@ -608,9 +623,11 @@ pub(crate) async fn cmd_doc(
                     policy_version: pv,
                     text: ref pol_text,
                     quarantined: pol_q,
+                    pure_text_valid: pol_valid,
                     ..
                 }) = policy_decoded
                     && !pol_q
+                    && pol_valid
                 {
                     let pol_ep = view
                         .policy
@@ -660,6 +677,7 @@ pub(crate) async fn cmd_doc(
                             fenced: pol_fenced,
                             quarantined: pol_quarantined,
                             warnings: pol_warnings,
+                            pure_text_valid: _,
                         } => {
                             let status = if signer_device_revoked {
                                 "verified_revoked_signer"
@@ -932,7 +950,7 @@ pub(crate) async fn cmd_doc(
                 }
                 Err(err) => return Err(err),
             };
-            let (text, pi_warnings, signer_device_revoked) =
+            let (text, pi_warnings, signer_device_revoked, policy_pure_text_valid) =
                 match verify_and_decrypt_policy_envelope(
                     &client,
                     &resolved.key,
@@ -948,7 +966,8 @@ pub(crate) async fn cmd_doc(
                         text,
                         warnings,
                         signer_device_revoked,
-                    } => (text, warnings, signer_device_revoked),
+                        pure_text_valid,
+                    } => (text, warnings, signer_device_revoked, pure_text_valid),
                     VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
                         return Err(CliError::local(
                             ErrorCode::InvalidSignature,
@@ -972,6 +991,7 @@ pub(crate) async fn cmd_doc(
             let quarantined = pd.quarantined;
             if let Some(ref mut session) = resolved.session
                 && !quarantined
+                && policy_pure_text_valid
             {
                 let pol_digest = living_doc_envelope_b64_sha384(&pol.nonce_b64, &pol.ciphertext_b64);
                 session.state.record_doc_policy(

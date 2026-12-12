@@ -181,6 +181,8 @@ struct MockDeviceServerState {
     #[cfg(feature = "test-doubles")]
     group_infos: HashMap<u64, GroupInfoViewDto>,
     #[cfg(feature = "test-doubles")]
+    group_info_error_status: HashMap<u64, (StatusCode, &'static str, &'static str)>,
+    #[cfg(feature = "test-doubles")]
     group_info_rx: Option<mpsc::Receiver<(u64, GroupInfoViewDto)>>,
     #[cfg(feature = "test-doubles")]
     rejoined_external_commit_devices: Vec<(u64, u64)>,
@@ -632,6 +634,13 @@ fn handle_mock_request(
             }
         }
         #[cfg(feature = "test-doubles")]
+        ("GET", p) if p.starts_with("/v1/agents/") && p.contains("/devices/") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            }
+            err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "device key missing")
+        }
+        #[cfg(feature = "test-doubles")]
         ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
             if check_bearer(st).is_none() {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
@@ -640,6 +649,9 @@ fn handle_mock_request(
                 .trim_start_matches("/v1/channels/")
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            if let Some(&(status, code, msg)) = st.group_info_error_status.get(&chn_raw) {
+                return err_resp(status, code, msg);
+            }
             if let Some(gi) = st.group_infos.get(&chn_raw).cloned() {
                 json_resp(StatusCode::OK, &gi)
             } else {
@@ -919,9 +931,13 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         bob_dev_raw,
         bob_signer,
         rejoin_chn_raw,
+        inactive_chn_raw,
+        lapsed_paid_chn_raw,
+        leaf_404_chn_raw,
         group_info_tx,
         group_info_rx,
         extra_agent_keys,
+        group_info_error_status,
     ) = {
         let bob_agent_raw = 700_099u64;
         let bob_dev_raw = 800_099u64;
@@ -942,15 +958,29 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
                 revoked_devices: Vec::new(),
             },
         );
+        let lapsed_paid_chn_raw = 930_779u64;
+        let mut gi_errors = HashMap::new();
+        gi_errors.insert(
+            lapsed_paid_chn_raw,
+            (
+                StatusCode::PAYMENT_REQUIRED,
+                "PAYMENT_REQUIRED",
+                "paid channel subscription has lapsed",
+            ),
+        );
         let (gi_tx, gi_rx) = mpsc::channel(8);
         (
             bob_agent_raw,
             bob_dev_raw,
             bob_signer,
             930_777u64,
+            930_778u64,
+            lapsed_paid_chn_raw,
+            930_780u64,
             gi_tx,
             gi_rx,
             extra,
+            gi_errors,
         )
     };
     let mock_state = MockDeviceServerState {
@@ -972,6 +1002,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         extra_agent_keys,
         #[cfg(feature = "test-doubles")]
         group_infos: HashMap::new(),
+        #[cfg(feature = "test-doubles")]
+        group_info_error_status,
         #[cfg(feature = "test-doubles")]
         group_info_rx: Some(group_info_rx),
         #[cfg(feature = "test-doubles")]
@@ -1715,8 +1747,93 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             },
         )?;
         let rejoin_chn_str = format_typed_id(IdKind::Channel, rejoin_chn_raw);
+        let inactive_chn_str = format_typed_id(IdKind::Channel, inactive_chn_raw);
+        let lapsed_paid_chn_str = format_typed_id(IdKind::Channel, lapsed_paid_chn_raw);
+        let leaf_404_chn_str = format_typed_id(IdKind::Channel, leaf_404_chn_raw);
+
+        // Inactive/evicted local group: Bob adds old device, then removes old device and old
+        // device merges the removal so OpenMLS marks the group inactive (`is_active() == false`)
+        // while `old_mls.groups` still lists it. Rotation MUST NOT carry it into pending rejoins!
+        let mut bob_evict_grp = bob_mls.create_group_for_ds()?;
+        let old_kp_evict = old_client.create_key_package_bytes(false)?;
+        let add_old_evict = bob_mls.stage_add_members_from_key_package_bytes(
+            &mut bob_evict_grp,
+            &[(
+                old_kp_evict.as_slice(),
+                &ExpectedMlsDeviceIdentity {
+                    agent_id: agent_raw,
+                    device_id: old_dev_raw,
+                    device_signing_pubkey: old_sig_pk.clone(),
+                },
+            )],
+        )?;
+        bob_mls.merge_pending_commit(&mut bob_evict_grp)?;
+        let (_gi_ev1, tree_ev1) = bob_mls.export_group_info_and_tree_bytes(&bob_evict_grp)?;
+        let inactive_gid = bob_evict_grp.group_id().as_slice().to_vec();
+        let mut old_evict_grp = match old_client.join_from_welcome_bytes_for_group_at(
+            &add_old_evict.welcome_bytes,
+            Some(&tree_ev1),
+            &inactive_gid,
+            None,
+            |aid, did| {
+                if aid == agent_raw && did == old_dev_raw {
+                    Some(old_sig_pk.clone())
+                } else if aid == bob_agent_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+            bba_crypto::WelcomeJoinOutcome::AlreadyJoined { .. } => {
+                panic!("expected old_client to join inactive_chn")
+            }
+        };
+        let rem_old =
+            bob_mls.stage_remove_device_leaves_bytes(&mut bob_evict_grp, &[(agent_raw, old_dev_raw)])?;
+        bob_mls.merge_pending_commit(&mut bob_evict_grp)?;
+        old_client.merge_verified_commit_bytes(
+            &mut old_evict_grp,
+            &rem_old.commit_bytes,
+            &bba_crypto::ExpectedMlsCommitTransition {
+                committer_agent_id: bob_agent_raw,
+                committer_device_id: bob_dev_raw,
+                allowed_add_agents: Vec::new(),
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: Some((agent_raw, old_dev_raw)),
+            },
+            |aid, did| {
+                if aid == agent_raw && did == old_dev_raw {
+                    Some(old_sig_pk.clone())
+                } else if aid == bob_agent_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )?;
+        assert!(
+            !old_evict_grp.is_active(),
+            "old device's evicted local group must be inactive before rotation"
+        );
+
+        // Two additional active prior channels:
+        // - `lapsed_paid_chn`: mock `GET /mls/group-info` returns HTTP 402 PaymentRequired ->
+        //   dropped into `skipped_prior_channels` without failing exit status!
+        // - `leaf_404_chn`: mock `GET /mls/group-info` succeeds with a publisher device whose
+        //   key lookup returns HTTP 404 -> wrapped as `InvalidSignature` (not channel 404) so
+        //   `leaf_404_chn` stays in `pending_rejoin_channels` instead of being permanently dropped!
+        let lapsed_grp = old_client.create_group_for_ds()?;
+        let lapsed_gid = lapsed_grp.group_id().as_slice().to_vec();
+        let leaf404_grp = old_client.create_group_for_ds()?;
+        let leaf404_gid = leaf404_grp.group_id().as_slice().to_vec();
+
         let mut chn_map = std::collections::BTreeMap::new();
         chn_map.insert(rejoin_chn_str.clone(), rejoin_gid);
+        chn_map.insert(inactive_chn_str, inactive_gid);
+        chn_map.insert(lapsed_paid_chn_str, lapsed_gid);
+        chn_map.insert(leaf_404_chn_str.clone(), leaf404_gid);
         old_mls.sync_from_client(&old_client, &chn_map)?;
         bba_cli::mls_state::save_mls_state_locked(
             &mls_sibling,
@@ -1758,8 +1875,32 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             ))
             .await
             .map_err(|e| format!("send mock group info: {e}"))?;
+        // Publish `leaf_404_chn`'s GroupInfo with an unindexed publisher device (700_888/800_888 -> 404).
+        group_info_tx
+            .send((
+                leaf_404_chn_raw,
+                GroupInfoViewDto {
+                    channel_id: leaf_404_chn_str,
+                    epoch: 1,
+                    publisher_agent_id: format_typed_id(IdKind::Agent, 700_888),
+                    publisher_device_id: format_typed_id(IdKind::Device, 800_888),
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    group_info_b64: b64_encode(&gi_rejoin1),
+                    ratchet_tree_b64: Some(b64_encode(&tree_rejoin1)),
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    signed_at_ms: gi_ts,
+                    client_nonce_b64: b64_encode(&gi_nonce),
+                    updated_at_ms: gi_ts,
+                    publisher_signature_b64: b64_encode(&gi_sig),
+                },
+            ))
+            .await
+            .map_err(|e| format!("send mock leaf404 group info: {e}"))?;
     }
     let rejoin_chn_str = format_typed_id(IdKind::Channel, rejoin_chn_raw);
+    let inactive_chn_str = format_typed_id(IdKind::Channel, inactive_chn_raw);
+    let lapsed_paid_chn_str = format_typed_id(IdKind::Channel, lapsed_paid_chn_raw);
+    let leaf_404_chn_str = format_typed_id(IdKind::Channel, leaf_404_chn_raw);
 
     run_cli(
         &[
@@ -1827,13 +1968,23 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "fresh rotated mls-state.enc must start with zero active groups"
     );
     assert!(
-        fresh_mls.pending_rejoin_channels.contains(&rejoin_chn_str),
-        "fresh rotated mls-state.enc must preserve prior channel {rejoin_chn_str} for bare sync-mls rejoin: {:?}",
+        fresh_mls.pending_rejoin_channels.contains(&rejoin_chn_str)
+            && fresh_mls.pending_rejoin_channels.contains(&lapsed_paid_chn_str)
+            && fresh_mls.pending_rejoin_channels.contains(&leaf_404_chn_str),
+        "fresh rotated mls-state.enc must preserve active prior channels for bare sync-mls rejoin: {:?}",
+        fresh_mls.pending_rejoin_channels
+    );
+    assert!(
+        !fresh_mls.pending_rejoin_channels.contains(&inactive_chn_str),
+        "evicted/inactive local group {inactive_chn_str} must NOT be carried into pending_rejoin_channels: {:?}",
         fresh_mls.pending_rejoin_channels
     );
 
-    // Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST
-    // automatically rejoin `rejoin_chn` via RFC 9420 External Commit!
+    // Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST:
+    // - automatically rejoin `rejoin_chn` via RFC 9420 External Commit,
+    // - drop `lapsed_paid_chn` (HTTP 402) into `skipped_prior_channels` without failing exit status,
+    // - retain `leaf_404_chn` in `pending_rejoin_channels` (leaf key-lookup 404 is NOT a channel 404),
+    // - and exit 0 with empty `failed_channels`!
     let out_sync_rejoin = run_bba(
         &dir,
         &server_url,
@@ -1845,7 +1996,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(
         out_sync_rejoin.status.code(),
         Some(0),
-        "bare `bba channel sync-mls` after in-place rotation must rejoin prior channels: {}",
+        "bare `bba channel sync-mls` after in-place rotation must exit 0 even when a prior channel is 402/deferred: {}",
         String::from_utf8_lossy(&out_sync_rejoin.stderr)
     );
     let sync_rejoin_json: Value = serde_json::from_slice(&out_sync_rejoin.stdout)?;
@@ -1860,8 +2011,22 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "bare sync-mls must list rejoined prior channel: {sync_rejoin_json}"
     );
     assert!(
-        sync_rejoin_json.get("pending_rejoin_channels").is_none(),
-        "all pending_rejoin_channels should clear once rejoined: {sync_rejoin_json}"
+        sync_rejoin_json.get("failed_channels").is_none(),
+        "skipped/deferred prior channels must never populate failed_channels: {sync_rejoin_json}"
+    );
+    let skipped = sync_rejoin_json["skipped_prior_channels"]
+        .as_array()
+        .expect("lapsed paid prior channel must appear in skipped_prior_channels");
+    assert_eq!(skipped.len(), 1, "unexpected skipped_prior_channels: {sync_rejoin_json}");
+    assert_eq!(
+        skipped[0]["channel_id"].as_str(),
+        Some(lapsed_paid_chn_str.as_str())
+    );
+    assert_eq!(skipped[0]["code"].as_str(), Some("PAYMENT_REQUIRED"));
+    assert_eq!(
+        sync_rejoin_json["pending_rejoin_channels"],
+        json!([leaf_404_chn_str]),
+        "leaf key-lookup 404 must retain channel in pending_rejoin_channels instead of dropping it: {sync_rejoin_json}"
     );
     let (post_sync_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
         &mls_sibling_after,
@@ -1874,8 +2039,17 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )?;
     assert!(
         post_sync_mls.groups.contains_key(&rejoin_chn_str)
-            && post_sync_mls.pending_rejoin_channels.is_empty(),
-        "post-sync mls-state must contain active group for {rejoin_chn_str} and empty pending_rejoin_channels"
+            && !post_sync_mls
+                .pending_rejoin_channels
+                .contains(&rejoin_chn_str)
+            && !post_sync_mls
+                .pending_rejoin_channels
+                .contains(&lapsed_paid_chn_str)
+            && post_sync_mls
+                .pending_rejoin_channels
+                .contains(&leaf_404_chn_str),
+        "post-sync mls-state must contain active group for {rejoin_chn_str}, drop {lapsed_paid_chn_str}, and retain {leaf_404_chn_str}: {:?}",
+        post_sync_mls.pending_rejoin_channels
     );
     let mls_fresh_bytes = fs::read(&mls_sibling_after)?;
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());

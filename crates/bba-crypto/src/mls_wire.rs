@@ -45,6 +45,38 @@ pub const SCHEDULED_DM_EXPORTER_HEADER_BYTES: usize = 8 + 8 + 8 + 8 + 8 + 8 + 12
 pub const MIN_SCHEDULED_DM_EXPORTER_BYTES: usize =
     SCHEDULED_DM_EXPORTER_HEADER_BYTES + 4 + ML_DSA_87_SIGNATURE_BYTES + 16;
 
+/// Deduplicated `(agent_id, device_id)` device identities referenced by a staged MLS commit,
+/// separating sender/update leaves from `Add` proposals so callers can reject unauthorized `Add`
+/// agents before issuing any key-lookup HTTP calls.
+#[derive(Debug, Clone, Default)]
+pub struct CommitReferencedDevices {
+    pub sender_and_updates: Vec<(u64, u64)>,
+    pub added: Vec<(u64, u64)>,
+}
+
+/// Inspect each persisted group snapshot inside [`crate::PersistedMlsClientSnapshot`] without
+/// requiring any signing key and return the set of `group_id`s whose local `MlsGroup` is still
+/// active (`group.is_active() == true`). Used during device recovery rotation so inactive groups
+/// the device was previously removed from are never auto-rejoined.
+#[must_use]
+pub fn active_group_ids_in_snapshot(
+    snapshot: &crate::PersistedMlsClientSnapshot,
+) -> HashSet<Vec<u8>> {
+    let mut active = HashSet::new();
+    for grp in &snapshot.groups {
+        let Ok(prov) = BbaMlsProvider::from_entries(grp.entries.clone()) else {
+            continue;
+        };
+        let gid = GroupId::from_slice(&grp.group_id);
+        if let Ok(Some(group)) = MlsGroup::load(prov.storage(), &gid)
+            && group.is_active()
+        {
+            active.insert(grp.group_id.clone());
+        }
+    }
+    active
+}
+
 /// Returns true when `wire_bytes` carries either the legacy `BBASDM01` or self-contained
 /// `BBASDM02` `MLS-Exporter` scheduled DM prefix.
 #[must_use]
@@ -1434,8 +1466,8 @@ impl MlsAgentClient {
 
     /// Non-mutating pre-verification probe of a TLS-serialized RFC 9420 commit (regular or
     /// External Commit) against a disposable clone of `group`'s isolated provider storage,
-    /// returning the exact deduplicated `(agent_id, device_id)` pairs whose device signing public
-    /// keys are required to verify the commit's sender, update path, `Add`, and `Update` leaves.
+    /// returning the exact deduplicated `(agent_id, device_id)` pairs referenced by the commit's
+    /// sender/update leaves and `Add` proposals.
     ///
     /// Never mutates live group or provider ratchet state, so a subsequent transient key-lookup
     /// failure (`429`/`503`/timeout) leaves the group completely untouched for clean retry, and
@@ -1445,7 +1477,7 @@ impl MlsAgentClient {
         group: &MlsGroup,
         commit_bytes: &[u8],
         accept_secs: Option<u64>,
-    ) -> Result<Vec<(u64, u64)>, CryptoError> {
+    ) -> Result<CommitReferencedDevices, CryptoError> {
         let prov = self.provider_for_group(group)?;
         validate_private_message_outer_envelope_for_group(
             group,
@@ -1477,42 +1509,52 @@ impl MlsAgentClient {
             ));
         };
         validate_allowed_commit_proposals(&sender, &staged)?;
-        let mut seen = HashSet::new();
-        let mut devices = Vec::new();
-        let mut record_cred = |cred_bytes: &[u8]| {
+        let mut seen_su = HashSet::new();
+        let mut sender_and_updates = Vec::new();
+        let mut record_su = |cred_bytes: &[u8]| {
             if let Ok(cred) = MlsDeviceBindingCredential::from_bytes(cred_bytes) {
                 let pair = (cred.agent_id, cred.device_id);
-                if seen.insert(pair) {
-                    devices.push(pair);
+                if seen_su.insert(pair) {
+                    sender_and_updates.push(pair);
                 }
             }
         };
         if let Sender::Member(leaf_idx) = &sender
             && let Some(sender_leaf) = staging_group.public_group().leaf(*leaf_idx)
         {
-            record_cred(sender_leaf.credential().serialized_content());
+            record_su(sender_leaf.credential().serialized_content());
         }
         if let Some(leaf) = staged.update_path_leaf_node() {
-            record_cred(leaf.credential().serialized_content());
-        }
-        for add in staged.add_proposals() {
-            record_cred(
-                add.add_proposal()
-                    .key_package()
-                    .leaf_node()
-                    .credential()
-                    .serialized_content(),
-            );
+            record_su(leaf.credential().serialized_content());
         }
         for upd in staged.update_proposals() {
-            record_cred(
+            record_su(
                 upd.update_proposal()
                     .leaf_node()
                     .credential()
                     .serialized_content(),
             );
         }
-        Ok(devices)
+        let mut seen_add = HashSet::new();
+        let mut added = Vec::new();
+        for add in staged.add_proposals() {
+            if let Ok(cred) = MlsDeviceBindingCredential::from_bytes(
+                add.add_proposal()
+                    .key_package()
+                    .leaf_node()
+                    .credential()
+                    .serialized_content(),
+            ) {
+                let pair = (cred.agent_id, cred.device_id);
+                if seen_add.insert(pair) {
+                    added.push(pair);
+                }
+            }
+        }
+        Ok(CommitReferencedDevices {
+            sender_and_updates,
+            added,
+        })
     }
 
     /// Process and merge a TLS-serialized RFC 9420 commit (regular or External Commit),

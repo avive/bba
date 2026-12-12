@@ -516,7 +516,9 @@ impl MlsSession {
                         && cached.policy_version == pol.policy_version
                         && cached.mls_epoch == pol.mls_epoch
                     {
-                        if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64) {
+                        if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
+                            && !is_quarantined_doc_placeholder(&cached.body_markdown)
+                        {
                             // Strictly verified exact version+epoch match in local cache — still
                             // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
                             let pol_src = living_doc_policy_post_decrypt_source(
@@ -621,7 +623,9 @@ impl MlsSession {
                                     .get_doc_snapshot(channel_id, &doc_name, doc.version)
                             && cached.mls_epoch == doc.mls_epoch
                         {
-                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
+                            if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64)
+                                && !is_quarantined_doc_placeholder(&cached.body_markdown)
+                            {
                                 // Strictly verified exact version+epoch match in local cache — still
                                 // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
                                 let doc_src =
@@ -921,6 +925,7 @@ impl MlsSession {
                         {
                             if cached_pol
                                 .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
+                                && !is_quarantined_doc_placeholder(&cached_pol.body_markdown)
                             {
                                 planned_pol =
                                     Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
@@ -978,6 +983,7 @@ impl MlsSession {
                         {
                             if cached_doc
                                 .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
+                                && !is_quarantined_doc_placeholder(&cached_doc.body_markdown)
                             {
                                 let pol_v = live_doc
                                     .policy
@@ -1090,6 +1096,16 @@ impl MlsSession {
         }
         Ok(rewrapped)
     }
+}
+
+/// Returns `true` if `body` is a pure-text quarantine placeholder string so pre-upgrade caches
+/// containing quarantined placeholders are never republished as authoritative doc or policy heads.
+fn is_quarantined_doc_placeholder(body: &str) -> bool {
+    matches!(
+        body.trim(),
+        "[quarantined: living doc failed pure-text validation]"
+            | "[quarantined: living doc policy failed pure-text validation]"
+    )
 }
 
 /// Shared `[post_decrypt]` hook lane for both Living Doc heads and admin `edit_instructions`

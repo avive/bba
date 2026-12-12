@@ -36,10 +36,13 @@ const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub struct CliError {
     pub body: ApiErrorBody,
     /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
-    pub payment_required: Option<Box<str>>,
+    pub payment_required: Option<Box<String>>,
     /// HTTP status code received directly from the server when this error came from an HTTP
     /// response (`None` for local validation, transport, timeout, or response-decode errors).
     pub server_http_status: Option<u16>,
+    /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
+    /// installed (`/etc/bba/hooks.toml` or OS passwd-home `~/.config/bba/hooks.toml`).
+    pub hooks_floor_warning: Option<Box<String>>,
 }
 
 impl CliError {
@@ -48,6 +51,7 @@ impl CliError {
             body: ApiErrorBody::new(code, message),
             payment_required: None,
             server_http_status: None,
+            hooks_floor_warning: None,
         }
     }
 
@@ -59,8 +63,9 @@ impl CliError {
         body.ensure_doc_url();
         Self {
             body,
-            payment_required: payment_required.map(String::into_boxed_str),
+            payment_required: payment_required.map(Box::new),
             server_http_status: None,
+            hooks_floor_warning: None,
         }
     }
 
@@ -927,7 +932,7 @@ impl BbaHttpClient {
                     String::from_utf8_lossy(&bytes)
                 ),
             );
-            fallback.payment_required = payment_required.map(String::into_boxed_str);
+            fallback.payment_required = payment_required.map(Box::new);
             fallback.server_http_status = Some(status.as_u16());
             return Err(fallback);
         }

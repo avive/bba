@@ -542,6 +542,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         )
     };
 
+    opts.emit_no_owner_floor_warning_once();
     let (stop_tx, stop_rx) = tokio_watch::channel(false);
     let mut hb_set: JoinSet<()> = JoinSet::new();
     if let Some(hb) = heartbeat_cfg

@@ -138,6 +138,8 @@ pub(crate) struct SyncMlsReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_rejoin_channels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_prior_channels: Vec<SyncChannelFailure>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_channels: Vec<SyncChannelFailure>,
 }
 
@@ -1100,6 +1102,20 @@ impl MlsSession {
             .await
         {
             Ok(pk) => pk,
+            Err(err) if err.server_http_status == Some(404) => {
+                if fetched_any_new {
+                    let _ = self.save(passphrase);
+                }
+                // Never surface a missing publisher device key lookup as a channel-level HTTP
+                // 404 (otherwise recovery rejoin would mistake it for a deleted channel).
+                return Err(CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "GroupInfo publisher device key not found for {channel_id}: {}",
+                        err.body.message
+                    ),
+                ));
+            }
             Err(err) => {
                 if fetched_any_new {
                     let _ = self.save(passphrase);
@@ -1171,6 +1187,20 @@ impl MlsSession {
                 {
                     Ok(_) => {
                         fetched_any_new = true;
+                    }
+                    Err(err) if err.server_http_status == Some(404) => {
+                        if fetched_any_new {
+                            let _ = self.save(passphrase);
+                        }
+                        // Never surface a missing member-leaf key lookup as a channel-level HTTP
+                        // 404 (otherwise recovery rejoin would mistake it for a deleted channel).
+                        return Err(CliError::local(
+                            ErrorCode::InvalidSignature,
+                            format!(
+                                "member device key not found while verifying GroupInfo for {channel_id}: {}",
+                                err.body.message
+                            ),
+                        ));
                     }
                     Err(err) => {
                         // Persist every device key verified so far so a subsequent run resumes
@@ -1773,14 +1803,13 @@ impl MlsSession {
         }
         // Server commit scans may return fewer than `limit=100` entries when hitting the 3 MiB
         // per-page wire cap, so never stop early on `commits.len() < 100`. Keep paging until an
-        // empty page, requested epoch cap, or non-progress, and surface a clear retryable error if
-        // the per-invocation page budget is exhausted.
+        // empty page, requested epoch cap, or non-progress; probe one final page past
+        // `MAX_COMMIT_CATCHUP_PAGES` so catching up in exactly 64 non-empty pages succeeds cleanly
+        // while a 65th non-empty page surfaces a clear retryable error with progress already saved.
         const MAX_COMMIT_CATCHUP_PAGES: usize = 64;
-        let mut completed = false;
-        for _ in 0..MAX_COMMIT_CATCHUP_PAGES {
+        for page_idx in 0..=MAX_COMMIT_CATCHUP_PAGES {
             let cur_epoch = group.epoch().as_u64();
             if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
-                completed = true;
                 break;
             }
             let path = format!(
@@ -1823,8 +1852,15 @@ impl MlsSession {
                 }
             }
             if commits.is_empty() {
-                completed = true;
                 break;
+            }
+            if page_idx == MAX_COMMIT_CATCHUP_PAGES {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel sync-mls {channel_id}` to continue"
+                    ),
+                ));
             }
             let mut progressed = false;
             let mut hit_epoch_cap = false;
@@ -1891,43 +1927,71 @@ impl MlsSession {
                 let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
                 // Inspect the commit on a non-mutating staging clone first so we fetch keys ONLY
                 // for `(agent_id, device_id)` leaves actually referenced by the commit's sender,
-                // update path, `Add`, or `Update` proposals (never stalling on bogus/oversized
-                // outer `add_agent_ids`, and falling back automatically to `/devices/{did}` on
-                // `/keys` 429 or devices revoked behind the 32-entry `/keys` cap). Propagate
-                // transient lookup errors (429/503/timeout/5xx) BEFORE merging so a failed key
-                // lookup never masquerades as a bad commit and triggers an epoch-skipping rejoin.
+                // update path, authorized `Add`, or `Update` proposals. If any `Add` proposal names
+                // an agent outside the outer signed `add_agent_ids`, or if any referenced device
+                // returns HTTP `404`, stop looking up keys immediately so a hostile commit carrying
+                // 120+ fake `Add` proposals cannot exhaust `/devices` into a permanent `429` stall;
+                // fall straight through to `merge_verified_commit_bytes_at` which rejects the
+                // commit locally and steps over it via External Commit resync.
+                const MAX_PER_DEVICE_LOOKUPS_PER_COMMIT: usize = 32;
                 let mut fetched_any_agent = false;
-                if let Ok(referenced_devices) = self.mls.inspect_commit_referenced_devices_at(
+                if let Ok(referenced) = self.mls.inspect_commit_referenced_devices_at(
                     &group,
                     &commit_bytes,
                     (accept_secs > 0).then_some(accept_secs),
                 ) {
-                    let missing_any = referenced_devices
+                    let has_unauthorized_add = referenced
+                        .added
                         .iter()
-                        .any(|k| !self.device_keys.contains_key(k));
-                    if missing_any {
-                        fetched_any_agent |= self
-                            .prefetch_channel_member_keys(
-                                client, ks, opts, passphrase, channel_id, None,
-                            )
-                            .await?;
-                        for (aid, did) in referenced_devices {
-                            if self.device_keys.contains_key(&(aid, did)) {
-                                continue;
+                        .any(|(aid, _)| !add_ids.contains(aid));
+                    if !has_unauthorized_add {
+                        let mut to_resolve: Vec<(u64, u64)> = Vec::new();
+                        for pair in referenced
+                            .sender_and_updates
+                            .into_iter()
+                            .chain(referenced.added)
+                        {
+                            if !self.device_keys.contains_key(&pair) && !to_resolve.contains(&pair) {
+                                to_resolve.push(pair);
                             }
-                            match self
-                                .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
-                                .await
-                            {
-                                Ok(_) => {
-                                    fetched_any_agent = true;
+                        }
+                        if !to_resolve.is_empty() {
+                            fetched_any_agent |= self
+                                .prefetch_channel_member_keys(
+                                    client, ks, opts, passphrase, channel_id, None,
+                                )
+                                .await?;
+                            let mut per_device_attempts = 0usize;
+                            for (aid, did) in to_resolve {
+                                if self.device_keys.contains_key(&(aid, did)) {
+                                    continue;
                                 }
-                                Err(err) if err.server_http_status == Some(404) => {}
-                                Err(err) => {
-                                    if fetched_any_agent {
-                                        let _ = self.save(passphrase);
+                                let already_fetched_agent = self.fetched_agents.contains(&aid);
+                                if already_fetched_agent {
+                                    if per_device_attempts >= MAX_PER_DEVICE_LOOKUPS_PER_COMMIT {
+                                        break;
                                     }
-                                    return Err(err);
+                                    per_device_attempts += 1;
+                                }
+                                match self
+                                    .resolve_device_pubkey(client, ks, opts, passphrase, aid, did)
+                                    .await
+                                {
+                                    Ok(_) => {
+                                        fetched_any_agent = true;
+                                    }
+                                    Err(err) if err.server_http_status == Some(404) => {
+                                        // Unknown/nonexistent device key means this commit cannot
+                                        // pass BBA verification; stop immediately so fake `Add`
+                                        // lists cannot burn the caller's `/devices` quota.
+                                        break;
+                                    }
+                                    Err(err) => {
+                                        if fetched_any_agent {
+                                            let _ = self.save(passphrase);
+                                        }
+                                        return Err(err);
+                                    }
                                 }
                             }
                         }
@@ -2050,19 +2114,7 @@ impl MlsSession {
                 progressed = true;
             }
             if hit_epoch_cap || !progressed {
-                completed = true;
                 break;
-            }
-        }
-        if !completed {
-            let cur_epoch = group.epoch().as_u64();
-            if !max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
-                return Err(CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel sync-mls {channel_id}` to continue"
-                    ),
-                ));
             }
         }
         Ok(CatchUpOutcome {
@@ -2238,6 +2290,7 @@ impl MlsSession {
                 joined_via_external_commit,
                 rejoined_channels: Vec::new(),
                 pending_rejoin_channels: Vec::new(),
+                skipped_prior_channels: Vec::new(),
                 failed_channels: Vec::new(),
             };
             return Ok((group, report));
@@ -2345,6 +2398,7 @@ impl MlsSession {
             joined_via_external_commit,
             rejoined_channels: Vec::new(),
             pending_rejoin_channels: Vec::new(),
+            skipped_prior_channels: Vec::new(),
             failed_channels: Vec::new(),
         };
         Ok((group, report))

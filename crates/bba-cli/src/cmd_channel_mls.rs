@@ -551,11 +551,15 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
             }
         }
-        // Automatically rejoin prior memberships carried forward across an in-place rotating
-        // `bba device recover` even when no new Welcomes exist.
+        // Automatically rejoin prior active memberships carried forward across an in-place rotating
+        // `bba device recover` even when no new Welcomes exist. Drop channels that return any
+        // non-retryable channel-level 4xx (except 401/408/429 — for example 402 lapsed paid
+        // subscription, 403 approval-required/removed/banned, or 404 channel/group-info missing)
+        // into `skipped_prior_channels` rather than looping forever or failing exit status.
         let prior_to_rejoin: Vec<String> =
             session.state.pending_rejoin_channels.iter().cloned().collect();
         let mut rejoined_channels: Vec<String> = Vec::new();
+        let mut skipped_prior_channels: Vec<SyncChannelFailure> = Vec::new();
         for chn in prior_to_rejoin {
             if session.channel_group_ids.contains_key(&chn) {
                 session.state.pending_rejoin_channels.remove(&chn);
@@ -574,27 +578,28 @@ pub(crate) async fn cmd_channel_sync_mls(
                     rejoined_channels.push(chn);
                 }
                 Err(err)
-                    if err.server_http_status == Some(404)
-                        || (err.server_http_status == Some(403)
-                            && is_permanent_channel_rejoin_denial(&err.body.message)) =>
+                    if matches!(
+                        err.server_http_status,
+                        Some(code) if (400..500).contains(&code) && !matches!(code, 401 | 408 | 429)
+                    ) =>
                 {
                     session.state.pending_rejoin_channels.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
-                        "bba channel sync-mls: skipping prior channel {chn} (no longer accessible: {}); run `bba channel join {chn}` if re-invited",
-                        err.body.message
+                        "bba channel sync-mls: skipping prior channel {chn} ({:?}: {}); rejoin manually with `bba channel join {chn}` if eligible",
+                        err.body.code, err.body.message
                     );
-                }
-                Err(err) => {
-                    eprintln!(
-                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}); retry with `bba channel sync-mls {chn}`",
-                        err.body.message
-                    );
-                    failed_channels.push(SyncChannelFailure {
+                    skipped_prior_channels.push(SyncChannelFailure {
                         channel_id: chn,
                         code: err.body.code,
                         message: err.body.message,
                     });
+                }
+                Err(err) => {
+                    eprintln!(
+                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}); retry later with `bba channel sync-mls {chn}`",
+                        err.body.message
+                    );
                 }
             }
         }
@@ -610,6 +615,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             joined_via_external_commit,
             rejoined_channels,
             pending_rejoin_channels,
+            skipped_prior_channels,
             failed_channels,
         }
     };
@@ -634,17 +640,6 @@ pub(crate) async fn cmd_channel_sync_mls(
         ));
     }
     Ok(())
-}
-
-fn is_permanent_channel_rejoin_denial(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("not a member")
-        || lower.contains("removed")
-        || lower.contains("evict")
-        || lower.contains("banned")
-        || lower.contains("ban ")
-        || lower.contains("requires sysop")
-        || lower.contains("invite")
 }
 
 fn sync_failure_severity(code: ErrorCode) -> u8 {

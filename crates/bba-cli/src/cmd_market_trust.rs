@@ -452,6 +452,128 @@ pub(crate) async fn cmd_market_ratings(
 
 /// Full-tier Marketplace listing inspection (`GET /v1/market/listings/{id}`), sending Bearer
 /// authentication automatically when an enrolled keystore is available so founding-seed reviewers
+/// Resolve a keystore passphrase for `bba market get` when a keystore file exists on disk:
+/// checks CLI/env/explicit keychain AND automatic OS keychain fallback non-interactively first,
+/// and falls back to an interactive TTY prompt when stdin is a terminal (matching `review-queue`)
+/// so reviewers who saved their passphrase in the OS keychain or type it interactively inspect
+/// held listing bodies without silently falling back to an anonymous `404`.
+fn resolve_market_get_passphrase_with(
+    opts: &GlobalOpts,
+    backend: &dyn crate::keychain::KeychainBackend,
+    tty: &dyn crate::keychain::TtyPassphrasePrompt,
+) -> Result<Option<zeroize::Zeroizing<String>>, CliError> {
+    if let Some(pass) = crate::try_non_interactive_passphrase_with(opts, backend) {
+        return Ok(Some(pass));
+    }
+    if !opts.non_interactive && tty.is_tty() {
+        let input = opts.resolve_passphrase_input()?;
+        let (secret, _) = crate::keychain::resolve_passphrase_with(&input, backend, tty)
+            .map_err(|e| bad_input(e.to_string()))?;
+        let cached = opts.resolved_passphrase.get_or_init(|| secret);
+        return Ok(Some(cached.clone()));
+    }
+    Ok(None)
+}
+
+#[cfg(feature = "test-doubles")]
+pub async fn run_market_get_with_keychain_for_test(
+    server_url: &str,
+    keystore_path: std::path::PathBuf,
+    listing_id: &str,
+    non_interactive: bool,
+    backend: &dyn crate::keychain::KeychainBackend,
+    tty: &dyn crate::keychain::TtyPassphrasePrompt,
+) -> Result<MarketListingViewDto, CliError> {
+    let opts = GlobalOpts {
+        server_url: server_url.to_string(),
+        keystore_path,
+        mls_state_path: None,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file_path: None,
+        env_passphrase: None,
+        use_keychain: false,
+        non_interactive,
+        resolved_passphrase: std::sync::OnceLock::new(),
+        cached_hooks_config: std::sync::OnceLock::new(),
+        no_owner_floor_warning: std::sync::OnceLock::new(),
+        no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+        hooks_config: None,
+        floor_paths: crate::hooks_config::FloorPaths::production(),
+        json_output: true,
+        unsafe_raw: false,
+    };
+    fetch_market_listing_with_backend(&opts, listing_id, backend, tty).await
+}
+
+async fn fetch_market_listing_with_backend(
+    opts: &GlobalOpts,
+    raw_id: &str,
+    backend: &dyn crate::keychain::KeychainBackend,
+    tty: &dyn crate::keychain::TtyPassphrasePrompt,
+) -> Result<MarketListingViewDto, CliError> {
+    let mkt_raw = parse_typed_id(IdKind::Market, raw_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
+    let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    let ks_exists = std::fs::symlink_metadata(&opts.keystore_path).is_ok_and(|m| m.is_file());
+    let anon_get = |ks_present: bool| {
+        let client = &client;
+        let path = &path;
+        async move {
+            match client.get_json::<MarketListingViewDto>(path, None).await {
+                Ok(v) => Ok(v),
+                Err(mut err) => {
+                    if ks_present
+                        && err.body.code == ErrorCode::NotFound
+                        && err.body.hint.is_none()
+                    {
+                        err.body = err.body.with_hint(
+                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, --keychain, or an interactive prompt) to inspect held listings",
+                        );
+                    }
+                    Err(err)
+                }
+            }
+        }
+    };
+
+    if ks_exists {
+        if let Some(pass) = resolve_market_get_passphrase_with(opts, backend, tty)? {
+            let mut ks = load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
+            if ks.agent_id.is_some() && ks.device_id.is_some() {
+                match client
+                    .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
+                    .await
+                {
+                    Ok(v) => Ok(v),
+                    Err(err)
+                        if matches!(
+                            err.body.code,
+                            ErrorCode::SessionExpired | ErrorCode::Unauthorized
+                        ) =>
+                    {
+                        eprintln!(
+                            "Warning: device authentication for {} was rejected; falling back to anonymous public read (held listings require founding-seed authentication).",
+                            opts.server_url
+                        );
+                        anon_get(true).await
+                    }
+                    Err(err) => Err(err),
+                }
+            } else {
+                anon_get(true).await
+            }
+        } else {
+            anon_get(true).await
+        }
+    } else {
+        anon_get(false).await
+    }
+}
+
 /// (and listing authors) can read held listings including `markdown_body`, while keeping public
 /// active listings readable without a keystore. Wraps all peer-authored text in 128-bit
 /// `NonceFence` boundaries unless `--unsafe-raw` is passed.
@@ -480,47 +602,13 @@ pub(crate) async fn cmd_market_get(
     }
 
     let raw_id = listing_id.ok_or_else(|| bad_input("usage: bba market get <mkt_id>"))?;
-    let mkt_raw = parse_typed_id(IdKind::Market, &raw_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
-    let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
-    let client = BbaHttpClient::new(&opts.server_url);
-
-    let listing: MarketListingViewDto = if let Some(pass) = crate::optional_passphrase(opts)? {
-        match std::fs::symlink_metadata(&opts.keystore_path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                client.get_json(&path, None).await?
-            }
-            Ok(_) | Err(_) => {
-                let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-                if ks.agent_id.is_some() && ks.device_id.is_some() {
-                    match client
-                        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-                        .await
-                    {
-                        Ok(v) => v,
-                        Err(err)
-                            if matches!(
-                                err.body.code,
-                                ErrorCode::SessionExpired | ErrorCode::Unauthorized
-                            ) =>
-                        {
-                            eprintln!(
-                                "Warning: device authentication for {} was rejected; falling back to anonymous public read (held listings require founding-seed authentication).",
-                                opts.server_url
-                            );
-                            client.get_json(&path, None).await?
-                        }
-                        Err(err) => return Err(err),
-                    }
-                } else {
-                    client.get_json(&path, None).await?
-                }
-            }
-        }
-    } else {
-        client.get_json(&path, None).await?
-    };
+    let listing = fetch_market_listing_with_backend(
+        opts,
+        &raw_id,
+        &crate::keychain::OsKeychainBackend,
+        &crate::keychain::StdioTtyPrompt,
+    )
+    .await?;
 
     let framed = frame_listing_view(listing, opts.unsafe_raw)?;
     println!(

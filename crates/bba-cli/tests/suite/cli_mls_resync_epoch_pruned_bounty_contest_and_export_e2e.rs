@@ -1148,6 +1148,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_chn = 930_004u64;
     let large_chn = 930_005u64;
     let batch_chn = 930_006u64;
+    let fake_add_chn = 930_007u64;
+    let unauth_add_chn = 930_008u64;
     let bounty_id = 940_001u64;
     let public_bounty_id = 940_002u64;
     let other_poster_bounty_id = 940_003u64;
@@ -1173,6 +1175,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_chn_str = format_typed_id(IdKind::Channel, rate_chn);
     let large_chn_str = format_typed_id(IdKind::Channel, large_chn);
     let batch_chn_str = format_typed_id(IdKind::Channel, batch_chn);
+    let fake_add_chn_str = format_typed_id(IdKind::Channel, fake_add_chn);
+    let unauth_add_chn_str = format_typed_id(IdKind::Channel, unauth_add_chn);
     let batch_invite_token = "chinv_batch_member_keys_secret_token".to_string();
     let bounty_str = format_typed_id(IdKind::Bounty, bounty_id);
     let public_bounty_str = format_typed_id(IdKind::Bounty, public_bounty_id);
@@ -1489,6 +1493,215 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &tree_batch1,
     )?;
 
+    // Channel 6 (`fake_add_chn`): Bob creates epoch 0, welcomes Alice (epoch 1), then commits
+    // adding 4 phantom devices whose keys return 404 on `/keys` and `/devices` (listed in outer
+    // `add_agent_ids` so catch-up exercises per-device lookup early-break on the first 404 ->
+    // External Commit resync to Bob's clean epoch-3 GroupInfo without burning through 4+ 404s).
+    let mut bob_fake_add_grp = bob_mls.create_group_for_ds()?;
+    let alice_kp_fake_add = alice_mls.create_key_package_bytes(false)?;
+    let add_alice_fake_add = bob_mls.stage_add_members_from_key_package_bytes(
+        &mut bob_fake_add_grp,
+        &[(alice_kp_fake_add.as_slice(), &alice_expected)],
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_fake_add_grp)?;
+    let (_gi_fa1, tree_fa1) = bob_mls.export_group_info_and_tree_bytes(&bob_fake_add_grp)?;
+    let fake_add_gid = bob_fake_add_grp.group_id().as_slice().to_vec();
+    let _alice_fake_add_grp = match alice_mls.join_from_welcome_bytes_for_group_at(
+        &add_alice_fake_add.welcome_bytes,
+        Some(&tree_fa1),
+        &fake_add_gid,
+        None,
+        resolve_all,
+    )? {
+        bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined { .. } => {
+            panic!("expected Alice to join fake_add_chn at epoch 1")
+        }
+    };
+    let mut phantom_kps: Vec<(Vec<u8>, ExpectedMlsDeviceIdentity)> = Vec::new();
+    let mut phantom_agent_ids: Vec<u64> = Vec::new();
+    let mut phantom_device_leaves: Vec<(u64, u64)> = Vec::new();
+    for idx in 1u64..=4 {
+        let p_aid = 745_000 + idx;
+        let p_did = 845_000 + idx;
+        let p_signer = RootIdentity::generate()?;
+        let p_pk = p_signer.public_key_bytes().to_vec();
+        let p_mls = MlsAgentClient::new_bound(p_aid, p_did, &p_signer)?;
+        let p_kp = p_mls.create_key_package_bytes(false)?;
+        phantom_agent_ids.push(p_aid);
+        phantom_device_leaves.push((p_aid, p_did));
+        phantom_kps.push((
+            p_kp,
+            ExpectedMlsDeviceIdentity {
+                agent_id: p_aid,
+                device_id: p_did,
+                device_signing_pubkey: p_pk,
+            },
+        ));
+    }
+    let phantom_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = phantom_kps
+        .iter()
+        .map(|(kp, exp)| (kp.as_slice(), exp))
+        .collect();
+    let add_phantoms = bob_mls.stage_add_members_from_key_package_bytes(
+        &mut bob_fake_add_grp,
+        &phantom_refs,
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_fake_add_grp)?;
+    let (gi_fa2, tree_fa2) = bob_mls.export_group_info_and_tree_bytes(&bob_fake_add_grp)?;
+    let gi_fa2_sha = mls_group_info_bundle_digest_sha384(&gi_fa2, Some(&tree_fa2));
+    let fa_nonce = [0x8Du8; 16];
+    let fa_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        channel_id: fake_add_chn,
+        expected_epoch: 1,
+        add_agent_ids: &phantom_agent_ids,
+        remove_agent_ids: &[],
+        remove_device_id: None,
+        commit_ciphertext: &add_phantoms.commit_bytes,
+        new_group_info_sha384: Some(&gi_fa2_sha),
+        welcomes_digest_sha384: None,
+        signed_at_ms: commit_ts,
+        client_nonce: &fa_nonce,
+    });
+    let fa_sig = bob_signer.sign_bytes(&fa_sign)?;
+    let phantom_add_commit = MlsCommitViewDto {
+        channel_id: fake_add_chn_str.clone(),
+        epoch: 2,
+        committer_agent_id: bob_agent_str.clone(),
+        committer_device_id: bob_dev_str.clone(),
+        created_at_ms: commit_ts,
+        commit_ciphertext_b64: b64_encode(&add_phantoms.commit_bytes),
+        signature_suite: CipherSuiteId::MlDsa87,
+        signing_domain: "bba-mls-commit-ext-v2".into(),
+        author_signature_b64: b64_encode(&fa_sig),
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        new_active_device_leaves: 6,
+        add_agent_ids: phantom_agent_ids
+            .iter()
+            .map(|&id| format_typed_id(IdKind::Agent, id))
+            .collect(),
+        remove_agent_ids: Vec::new(),
+        remove_device_id: None,
+        signed_at_ms: Some(commit_ts),
+        client_nonce_b64: Some(b64_encode(&fa_nonce)),
+        new_group_info_sha384_b64: Some(b64_encode(&gi_fa2_sha)),
+        welcomes_digest_sha384_b64: None,
+        remove_if_expired_only: false,
+    };
+    // Remove all 4 phantom devices so epoch-3 GroupInfo contains only Bob + Alice (valid for resync).
+    let _rem_phantoms = bob_mls.stage_remove_device_leaves_bytes(
+        &mut bob_fake_add_grp,
+        &phantom_device_leaves,
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_fake_add_grp)?;
+    assert_eq!(bob_fake_add_grp.epoch().as_u64(), 3);
+    let (gi_fa3, tree_fa3) = bob_mls.export_group_info_and_tree_bytes(&bob_fake_add_grp)?;
+    let bob_fake_add_ep3_gi = sign_group_info_view(
+        fake_add_chn,
+        3,
+        bob_agent_id,
+        bob_device_id,
+        &bob_signer,
+        &gi_fa3,
+        &tree_fa3,
+    )?;
+
+    // Channel 7 (`unauth_add_chn`): Bob adds phantom (745_099, 845_099) while signing
+    // `add_agent_ids = []` (unauthorized Add), then removes it so epoch-3 GroupInfo holds only
+    // Bob + Alice: catch-up MUST skip ALL key lookups (0 hits for 745_099) and resync cleanly!
+    let mut bob_unauth_grp = bob_mls.create_group_for_ds()?;
+    let alice_kp_unauth = alice_mls.create_key_package_bytes(false)?;
+    let add_alice_unauth = bob_mls.stage_add_members_from_key_package_bytes(
+        &mut bob_unauth_grp,
+        &[(alice_kp_unauth.as_slice(), &alice_expected)],
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_unauth_grp)?;
+    let (_gi_ua1, tree_ua1) = bob_mls.export_group_info_and_tree_bytes(&bob_unauth_grp)?;
+    let unauth_add_gid = bob_unauth_grp.group_id().as_slice().to_vec();
+    let _alice_unauth_grp = match alice_mls.join_from_welcome_bytes_for_group_at(
+        &add_alice_unauth.welcome_bytes,
+        Some(&tree_ua1),
+        &unauth_add_gid,
+        None,
+        resolve_all,
+    )? {
+        bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+        bba_crypto::WelcomeJoinOutcome::AlreadyJoined { .. } => {
+            panic!("expected Alice to join unauth_add_chn at epoch 1")
+        }
+    };
+    let unauth_phantom_aid = 745_099u64;
+    let unauth_phantom_did = 845_099u64;
+    let unauth_phantom_signer = RootIdentity::generate()?;
+    let unauth_phantom_pk = unauth_phantom_signer.public_key_bytes().to_vec();
+    let unauth_phantom_mls =
+        MlsAgentClient::new_bound(unauth_phantom_aid, unauth_phantom_did, &unauth_phantom_signer)?;
+    let unauth_phantom_kp = unauth_phantom_mls.create_key_package_bytes(false)?;
+    let unauth_phantom_expected = ExpectedMlsDeviceIdentity {
+        agent_id: unauth_phantom_aid,
+        device_id: unauth_phantom_did,
+        device_signing_pubkey: unauth_phantom_pk,
+    };
+    let add_unauth_phantom = bob_mls.stage_add_members_from_key_package_bytes(
+        &mut bob_unauth_grp,
+        &[(unauth_phantom_kp.as_slice(), &unauth_phantom_expected)],
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_unauth_grp)?;
+    let (gi_ua2, tree_ua2) = bob_mls.export_group_info_and_tree_bytes(&bob_unauth_grp)?;
+    let gi_ua2_sha = mls_group_info_bundle_digest_sha384(&gi_ua2, Some(&tree_ua2));
+    let ua_nonce = [0x9Eu8; 16];
+    let ua_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        channel_id: unauth_add_chn,
+        expected_epoch: 1,
+        add_agent_ids: &[],
+        remove_agent_ids: &[],
+        remove_device_id: None,
+        commit_ciphertext: &add_unauth_phantom.commit_bytes,
+        new_group_info_sha384: Some(&gi_ua2_sha),
+        welcomes_digest_sha384: None,
+        signed_at_ms: commit_ts,
+        client_nonce: &ua_nonce,
+    });
+    let ua_sig = bob_signer.sign_bytes(&ua_sign)?;
+    let unauth_add_commit = MlsCommitViewDto {
+        channel_id: unauth_add_chn_str.clone(),
+        epoch: 2,
+        committer_agent_id: bob_agent_str.clone(),
+        committer_device_id: bob_dev_str.clone(),
+        created_at_ms: commit_ts,
+        commit_ciphertext_b64: b64_encode(&add_unauth_phantom.commit_bytes),
+        signature_suite: CipherSuiteId::MlDsa87,
+        signing_domain: "bba-mls-commit-ext-v2".into(),
+        author_signature_b64: b64_encode(&ua_sig),
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        new_active_device_leaves: 3,
+        add_agent_ids: Vec::new(),
+        remove_agent_ids: Vec::new(),
+        remove_device_id: None,
+        signed_at_ms: Some(commit_ts),
+        client_nonce_b64: Some(b64_encode(&ua_nonce)),
+        new_group_info_sha384_b64: Some(b64_encode(&gi_ua2_sha)),
+        welcomes_digest_sha384_b64: None,
+        remove_if_expired_only: false,
+    };
+    let _rem_unauth = bob_mls.stage_remove_device_leaves_bytes(
+        &mut bob_unauth_grp,
+        &[(unauth_phantom_aid, unauth_phantom_did)],
+    )?;
+    bob_mls.merge_pending_commit(&mut bob_unauth_grp)?;
+    let (gi_ua3, tree_ua3) = bob_mls.export_group_info_and_tree_bytes(&bob_unauth_grp)?;
+    let bob_unauth_ep3_gi = sign_group_info_view(
+        unauth_add_chn,
+        3,
+        bob_agent_id,
+        bob_device_id,
+        &bob_signer,
+        &gi_ua3,
+        &tree_ua3,
+    )?;
+
     // Build agent key directory entries.
     let mut agent_keys = HashMap::new();
     agent_keys.insert(
@@ -1569,6 +1782,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     group_infos.insert(rate_chn, bob_rate_ep2_gi);
     group_infos.insert(large_chn, eve_large_ep0_gi);
     group_infos.insert(batch_chn, frank_batch_ep1_gi);
+    group_infos.insert(fake_add_chn, bob_fake_add_ep3_gi);
+    group_infos.insert(unauth_add_chn, bob_unauth_ep3_gi);
 
     let mut member_keys_by_chn = HashMap::new();
     member_keys_by_chn.insert(
@@ -1617,6 +1832,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let mut commits_by_chn = HashMap::new();
     commits_by_chn.insert(acl_chn, vec![bad_acl_commit]);
     commits_by_chn.insert(rate_chn, vec![valid_rate_commit]);
+    commits_by_chn.insert(fake_add_chn, vec![phantom_add_commit]);
+    commits_by_chn.insert(unauth_add_chn, vec![unauth_add_commit]);
 
     let mut min_retained_epoch_by_chn = HashMap::new();
     min_retained_epoch_by_chn.insert(pruned_chn, 1);
@@ -1938,6 +2155,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         gmap.insert(pruned_chn_str.clone(), pruned_gid);
         gmap.insert(acl_chn_str.clone(), acl_gid);
         gmap.insert(rate_chn_str.clone(), rate_gid);
+        gmap.insert(fake_add_chn_str.clone(), fake_add_gid);
+        gmap.insert(unauth_add_chn_str.clone(), unauth_add_gid);
         mls_state.key_packages_uploaded = true;
         mls_state.sync_from_client(&alice_mls, &gmap)?;
         mls_state.record_doc_snapshot(
@@ -2229,6 +2448,51 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(0),
         "channel join must prefetch keys via paginated /mls/member-keys: {}",
         String::from_utf8_lossy(&out_batch_join.stderr)
+    );
+
+    // 1d-ter. Targeted `bba channel sync-mls <fake_add_chn> --json`: commit adds 4 nonexistent
+    //         phantom devices listed in outer `add_agent_ids`; catch-up MUST abort on the VERY
+    //         FIRST 404 lookup (<= 1 per-device 404, never 4+) and step over via External Commit!
+    let out_fake_add_sync = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "channel", "sync-mls", &fake_add_chn_str],
+    )
+    .await?;
+    assert_eq!(
+        out_fake_add_sync.status.code(),
+        Some(0),
+        "fake-add 404 commit must resync via External Commit instead of stalling: {}",
+        String::from_utf8_lossy(&out_fake_add_sync.stderr)
+    );
+    let fake_add_json: Value = serde_json::from_slice(&out_fake_add_sync.stdout)?;
+    assert_eq!(fake_add_json["mls_epoch"].as_u64(), Some(4));
+    assert_eq!(
+        fake_add_json["joined_via_external_commit"].as_bool(),
+        Some(true),
+        "fake-add 404 commit must report joined_via_external_commit=true: {fake_add_json}"
+    );
+    let out_unauth_add_sync = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "channel", "sync-mls", &unauth_add_chn_str],
+    )
+    .await?;
+    assert_eq!(
+        out_unauth_add_sync.status.code(),
+        Some(0),
+        "unauthorized Add commit must skip key lookups and resync via External Commit: {}",
+        String::from_utf8_lossy(&out_unauth_add_sync.stderr)
+    );
+    let unauth_add_json: Value = serde_json::from_slice(&out_unauth_add_sync.stdout)?;
+    assert_eq!(unauth_add_json["mls_epoch"].as_u64(), Some(4));
+    assert_eq!(
+        unauth_add_json["joined_via_external_commit"].as_bool(),
+        Some(true)
     );
 
     // 1e. Channel-less `bba channel sync-mls --json` exercises:
@@ -2567,6 +2831,115 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(5),
         "anonymous `bba market get` on a held listing must receive 404 (exit 5)"
     );
+    // When keystore DOES exist on disk but `--non-interactive` is passed with NO passphrase env,
+    // `bba market get` falls back to anonymous GET -> 404 (exit 5) with an explicit hint explaining
+    // held listings require an authenticated founding-seed session!
+    {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        cmd.args(["--non-interactive", "market", "get", &review_mkt_str])
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_SERVER", &server_url)
+            .env("BBA_KEYSTORE", &ks_path);
+        let out_no_pass = cmd.output().await?;
+        assert_eq!(
+            out_no_pass.status.code(),
+            Some(5),
+            "non-interactive `bba market get` without passphrase on held listing must return 404 (exit 5): {}",
+            String::from_utf8_lossy(&out_no_pass.stderr)
+        );
+        let err_json: Value = serde_json::from_slice(&out_no_pass.stderr)?;
+        let hint = err_json["hint"]
+            .as_str()
+            .expect("404 on held listing when keystore exists must carry auth hint");
+        assert!(
+            hint.contains("held listings") && hint.contains("--passphrase-file"),
+            "unexpected held-listing 404 hint: {hint}"
+        );
+    }
+    #[cfg(feature = "test-doubles")]
+    {
+        struct MemKeychain(Option<String>);
+        impl bba_cli::keychain::KeychainBackend for MemKeychain {
+            fn store(
+                &self,
+                _service: &str,
+                _account: &str,
+                _secret: &str,
+            ) -> Result<(), bba_cli::keychain::KeychainError> {
+                Ok(())
+            }
+            fn lookup(
+                &self,
+                _service: &str,
+                _account: &str,
+            ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+                match &self.0 {
+                    Some(s) => Ok(zeroize::Zeroizing::new(s.clone())),
+                    None => Err(bba_cli::keychain::KeychainError::NotFound),
+                }
+            }
+            fn delete(
+                &self,
+                _service: &str,
+                _account: &str,
+            ) -> Result<(), bba_cli::keychain::KeychainError> {
+                Ok(())
+            }
+        }
+        struct MockTty(Option<String>);
+        impl bba_cli::keychain::TtyPassphrasePrompt for MockTty {
+            fn is_tty(&self) -> bool {
+                self.0.is_some()
+            }
+            fn prompt(
+                &self,
+                _label: &str,
+            ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+                match &self.0 {
+                    Some(s) => Ok(zeroize::Zeroizing::new(s.clone())),
+                    None => Err(bba_cli::keychain::KeychainError::Unavailable(
+                        "no tty".into(),
+                    )),
+                }
+            }
+        }
+        // Automatic OS keychain fallback (no env vars, non-interactive) reads held listing!
+        let via_kc = bba_cli::run_market_get_with_keychain_for_test(
+            &server_url,
+            ks_path.clone(),
+            &review_mkt_str,
+            true,
+            &MemKeychain(Some(pass_str.to_string())),
+            &MockTty(None),
+        )
+        .await?;
+        assert!(
+            via_kc
+                .markdown_body
+                .as_deref()
+                .is_some_and(|b| b.contains("Adversarial held listing body")),
+            "automatic keychain fallback in `bba market get` must fetch held listing body: {via_kc:?}"
+        );
+        // Interactive TTY prompt fallback (empty keychain) reads held listing!
+        let via_tty = bba_cli::run_market_get_with_keychain_for_test(
+            &server_url,
+            ks_path.clone(),
+            &review_mkt_str,
+            false,
+            &MemKeychain(None),
+            &MockTty(Some(pass_str.to_string())),
+        )
+        .await?;
+        assert!(
+            via_tty
+                .markdown_body
+                .as_deref()
+                .is_some_and(|b| b.contains("Adversarial held listing body")),
+            "interactive TTY prompt fallback in `bba market get` must fetch held listing body: {via_tty:?}"
+        );
+    }
 
     let out_resolve_denied = run_bba(
         &dir,
@@ -2759,9 +3132,37 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         st.external_commit_channels.contains(&pruned_chn)
             && st.external_commit_channels.contains(&acl_chn)
             && st.external_commit_channels.contains(&large_chn)
-            && st.external_commit_channels.contains(&batch_chn),
-        "pruned_chn, acl_chn, large_chn, and batch_chn must have resynced/joined via External Commit: {:?}",
+            && st.external_commit_channels.contains(&batch_chn)
+            && st.external_commit_channels.contains(&fake_add_chn)
+            && st.external_commit_channels.contains(&unauth_add_chn),
+        "pruned_chn, acl_chn, large_chn, batch_chn, fake_add_chn, and unauth_add_chn must have resynced/joined via External Commit: {:?}",
         st.external_commit_channels
+    );
+    assert!(
+        !st.keys_lookup_agents.contains(&unauth_phantom_aid)
+            && !st
+                .per_device_key_hits
+                .iter()
+                .any(|(a, _)| *a == unauth_phantom_aid),
+        "unauthorized MLS Add proposal not in signed add_agent_ids must skip ALL key lookups for 745_099: keys={:?} per_dev={:?}",
+        st.keys_lookup_agents,
+        st.per_device_key_hits
+    );
+    let phantom_keys_hits = st
+        .keys_lookup_agents
+        .iter()
+        .filter(|&&a| (745_001..=745_004).contains(&a))
+        .count();
+    let phantom_per_dev_hits = st
+        .per_device_key_hits
+        .iter()
+        .filter(|(a, _)| (745_001..=745_004).contains(a))
+        .count();
+    assert!(
+        phantom_keys_hits <= 1 && phantom_per_dev_hits <= 1,
+        "nonexistent phantom Add proposals must abort on the VERY FIRST 404 (<= 1 lookup, got keys={phantom_keys_hits} per_dev={phantom_per_dev_hits}): keys={:?} per_dev={:?}",
+        st.keys_lookup_agents,
+        st.per_device_key_hits
     );
     let batch_page_hits: Vec<_> = st
         .member_keys_page_hits

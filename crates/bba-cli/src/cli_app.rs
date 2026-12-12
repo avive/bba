@@ -68,6 +68,8 @@ pub(crate) struct GlobalOpts {
     pub(crate) non_interactive: bool,
     pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
     pub(crate) cached_hooks_config: std::sync::OnceLock<Option<crate::hooks_config::HooksConfig>>,
+    pub(crate) no_owner_floor_warning: std::sync::OnceLock<String>,
+    pub(crate) no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool,
     pub(crate) hooks_config: Option<PathBuf>,
     #[cfg(feature = "test-doubles")]
     pub(crate) floor_paths: FloorPaths,
@@ -121,6 +123,15 @@ impl GlobalOpts {
                 .is_some_and(|s| !s.trim().is_empty())
             || self.use_keychain
     }
+    pub(crate) fn emit_no_owner_floor_warning_once(&self) {
+        if let Some(warning) = self.no_owner_floor_warning.get()
+            && !self
+                .no_owner_floor_warning_emitted
+                .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            eprintln!("{warning}");
+        }
+    }
 }
 
 /// Production CLI entry point reading process arguments and environment variables and enforcing
@@ -129,20 +140,28 @@ pub async fn run_from_env() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = if let Some(ref pr) = err.payment_required {
+            let line = if err.payment_required.is_some() || err.hooks_floor_warning.is_some() {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
-                        "code": "PAYMENT_REQUIRED",
+                        "code": "INTERNAL_ERROR",
                         "message": err.body.message,
                         "retryable": false
                     })
                 });
                 if let Some(obj) = val.as_object_mut() {
-                    obj.insert("payment_required".into(), Value::String(pr.to_string()));
-                    if let Ok(raw) = b64_decode(pr)
-                        && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
-                    {
-                        obj.insert("payment_required_decoded".into(), decoded);
+                    if let Some(ref pr) = err.payment_required {
+                        obj.insert("payment_required".into(), Value::String(pr.to_string()));
+                        if let Ok(raw) = b64_decode(pr)
+                            && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                        {
+                            obj.insert("payment_required_decoded".into(), decoded);
+                        }
+                    }
+                    if let Some(ref warn) = err.hooks_floor_warning {
+                        obj.insert(
+                            "hooks_floor_warning".into(),
+                            Value::String(warn.to_string()),
+                        );
                     }
                 }
                 serde_json::to_string(&val).unwrap_or_default()
@@ -186,13 +205,30 @@ pub async fn run_with_args_and_floor_paths(
         non_interactive: true,
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
+        no_owner_floor_warning: std::sync::OnceLock::new(),
+        no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
         floor_paths,
         json_output: false,
         unsafe_raw: false,
     };
     let mut parser = lexopt::Parser::from_args(args.iter().copied());
-    run_parsed(&mut opts, &mut parser).await
+    match run_parsed(&mut opts, &mut parser).await {
+        Ok(()) => {
+            opts.emit_no_owner_floor_warning_once();
+            Ok(())
+        }
+        Err(mut err) => {
+            if let Some(warning) = opts.no_owner_floor_warning.get()
+                && !opts
+                    .no_owner_floor_warning_emitted
+                    .swap(true, std::sync::atomic::Ordering::AcqRel)
+            {
+                err.hooks_floor_warning = Some(Box::new(warning.clone()));
+            }
+            Err(err)
+        }
+    }
 }
 
 pub(crate) fn bad_input(msg: impl Into<String>) -> CliError {
@@ -484,6 +520,8 @@ async fn run() -> Result<(), CliError> {
         non_interactive: false,
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
+        no_owner_floor_warning: std::sync::OnceLock::new(),
+        no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
         #[cfg(feature = "test-doubles")]
         floor_paths: FloorPaths::production(),
@@ -492,7 +530,22 @@ async fn run() -> Result<(), CliError> {
     };
 
     let mut parser = lexopt::Parser::from_env();
-    run_parsed(&mut opts, &mut parser).await
+    match run_parsed(&mut opts, &mut parser).await {
+        Ok(()) => {
+            opts.emit_no_owner_floor_warning_once();
+            Ok(())
+        }
+        Err(mut err) => {
+            if let Some(warning) = opts.no_owner_floor_warning.get()
+                && !opts
+                    .no_owner_floor_warning_emitted
+                    .swap(true, std::sync::atomic::Ordering::AcqRel)
+            {
+                err.hooks_floor_warning = Some(Box::new(warning.clone()));
+            }
+            Err(err)
+        }
+    }
 }
 
 async fn run_parsed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
@@ -618,8 +671,7 @@ pub(crate) fn optional_passphrase(opts: &GlobalOpts) -> Result<Option<&[u8]>, Cl
 }
 
 /// Resolve a keystore passphrase strictly without interactive TTY prompting (including automatic
-/// OS keychain fallback when no explicit CLI or env passphrase was provided). Used for sealed
-/// keystore `hooks_floor_observed` latch enforcement before network traffic.
+/// OS keychain fallback when no explicit CLI or env passphrase was provided).
 pub(crate) fn try_non_interactive_passphrase_with(
     opts: &GlobalOpts,
     backend: &dyn crate::keychain::KeychainBackend,
@@ -777,9 +829,6 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     }
     let mut state = LocalKeystoreState::generate(&clean_label)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
-    if let Some(latch_src) = hooks_runtime::active_hooks_latch_source(opts) {
-        let _ = state.mark_hooks_floor_observed_from(&latch_src);
-    }
     let root = state
         .root_identity()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;

@@ -54,7 +54,7 @@ pub use cli_app::run_from_env;
 #[cfg(feature = "test-doubles")]
 pub use cli_app::run_with_args_and_floor_paths;
 #[cfg(feature = "test-doubles")]
-pub use hooks_runtime::check_hooks_latch_with_keychain_for_test;
+pub use cmd_market_trust::run_market_get_with_keychain_for_test;
 pub use hooks_runtime::{
     ResolvedPaymentDetails, resolve_authoritative_payment_details, resolve_watch_route_name,
 };
