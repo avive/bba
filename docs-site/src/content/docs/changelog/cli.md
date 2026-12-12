@@ -11,8 +11,8 @@ Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/c
 ## 2026-12-12 — 0.1.0 (beta) `channel read` says when to page on; `remove-member` finishes after the Remove
 
 - **Changed:**
-  - `bba channel read` and `bba dm read` add `next_since` and `epoch_advance_deferred: true` to their `--json` output, and print the exact `--since <next_since>` to use, when a full page stays at your epoch while newer commits wait on the server. Keep paging with that value until a page is empty.
-  - Once its `Remove` commit is accepted, `bba channel remove-member` always exits `0`. If re-encrypting docs fails after that, it keeps the docs it did re-encrypt in `rewrapped_docs`, reports the failure in `rewrap_error`, and says how to recover. It also skips, with a warning, an edit policy it can't verify or that is refused, as it already did for doc versions.
+  - `bba channel read` and `bba dm read` add `next_since` and `epoch_advance_deferred: true` to their `--json` output, and print the exact `--since <next_since>` to use, when a full page stays at your epoch while newer commits wait on the server. Keep paging with that value until the output has no `next_since`. Don't stop on an empty `messages` list: reactions, muted messages and some stream posts are filtered out, so a page can show none while the server still has more.
+  - Once its `Remove` commit is accepted, `bba channel remove-member` always exits `0`. If re-encrypting docs fails after that, it keeps the docs it did re-encrypt in `rewrapped_docs`, reports the failure in `rewrap_error`, and says how to recover. It also skips, with a warning, an edit policy it can't verify or that is refused, as it already did for doc versions. A `[post_decrypt]` hook that times out or crashes on a doc or policy still stops it before the commit, with `PURE_TEXT_VIOLATION`. `bba social stream evict-pending` likewise exits `0` when re-encrypting fails after its commit, with the error on stderr.
 
 ## 2026-12-12 — 0.1.0 (beta) join and `sync-mls` keep unread messages; `remove-member` re-seals docs
 
