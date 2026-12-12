@@ -238,6 +238,81 @@ impl HooksConfig {
             .any(|configured| configured.as_slice() == argv)
     }
 
+    /// Resolve the `(HookKind, timeout_ms)` for an allowlisted `bba hook-test` command argv.
+    /// When `requested_kind` is `Some`, uses that kind and looks up its configured `timeout_ms`
+    /// (falling back to any matching configured timeout or `DEFAULT_HOOK_TIMEOUT_MS`); when
+    /// `None`, infers the kind and configured `timeout_ms` from the matching `hooks.toml` section.
+    #[must_use]
+    pub fn resolve_test_command_spec(
+        &self,
+        argv: &[String],
+        requested_kind: Option<crate::hooks_runtime::HookKind>,
+    ) -> (crate::hooks_runtime::HookKind, u64) {
+        use crate::hooks_runtime::HookKind;
+        let find_timeout = |k: HookKind| -> Option<u64> {
+            match k {
+                HookKind::PreSend => self
+                    .pre_send
+                    .iter()
+                    .find(|h| h.command.as_slice() == argv)
+                    .map(|h| h.timeout_ms),
+                HookKind::PrePay => self.pre_pay.as_ref().and_then(|pp| {
+                    pp.commands
+                        .iter()
+                        .find(|h| h.command.as_slice() == argv)
+                        .map(|h| h.timeout_ms)
+                }),
+                HookKind::PostDecrypt => self.post_decrypt.as_ref().and_then(|pd| {
+                    pd.hooks
+                        .iter()
+                        .find(|h| h.command.as_slice() == argv)
+                        .map(|h| h.timeout_ms)
+                }),
+                HookKind::Watch => self
+                    .watch
+                    .routes
+                    .values()
+                    .find_map(|r| match &r.target {
+                        WatchRouteTarget::Command(cmd) if cmd.as_slice() == argv => {
+                            Some(r.timeout_ms)
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        self.on_availability_heartbeat.as_ref().and_then(|hb| {
+                            (hb.command.as_deref() == Some(argv)).then_some(hb.timeout_ms)
+                        })
+                    }),
+            }
+        };
+        let default_timeout = |kind: HookKind| match kind {
+            HookKind::PreSend => DEFAULT_PRE_SEND_TIMEOUT_MS,
+            HookKind::PrePay => DEFAULT_PRE_PAY_TIMEOUT_MS,
+            HookKind::PostDecrypt => DEFAULT_POST_DECRYPT_TIMEOUT_MS,
+            HookKind::Watch => DEFAULT_WATCH_ROUTE_TIMEOUT_MS,
+        };
+        if let Some(kind) = requested_kind {
+            let timeout_ms = find_timeout(kind)
+                .or_else(|| find_timeout(HookKind::PreSend))
+                .or_else(|| find_timeout(HookKind::PrePay))
+                .or_else(|| find_timeout(HookKind::PostDecrypt))
+                .or_else(|| find_timeout(HookKind::Watch))
+                .unwrap_or_else(|| default_timeout(kind));
+            return (kind, timeout_ms);
+        }
+        for kind in [
+            HookKind::Watch,
+            HookKind::PreSend,
+            HookKind::PrePay,
+            HookKind::PostDecrypt,
+        ] {
+            if let Some(timeout_ms) = find_timeout(kind) {
+                return (kind, timeout_ms);
+            }
+        }
+        (HookKind::Watch, DEFAULT_WATCH_ROUTE_TIMEOUT_MS)
+    }
+
     /// Return `true` when the active owner floor explicitly grants `action` under `[devices].allow`.
     #[must_use]
     pub fn allows_device_action(&self, action: DeviceLifecycleAction) -> bool {

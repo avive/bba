@@ -476,6 +476,18 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":\"false\"}'\nexit 0\n",
         0o700,
     )?;
+    let empty_obj_script = dir.join("pre-send-empty-obj.sh");
+    write_mode(
+        &empty_obj_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{}'\nexit 0\n",
+        0o700,
+    )?;
+    let wrong_case_allow_script = dir.join("pre-send-wrong-case.sh");
+    write_mode(
+        &wrong_case_allow_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"Allow\":false}'\nexit 0\n",
+        0o700,
+    )?;
     let bad_utf8_script = dir.join("pre-send-bad-utf8.sh");
     write_mode(
         &bad_utf8_script,
@@ -498,6 +510,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ("malformed-json", &bad_json_script, "valid JSON"),
         ("non-obj-json", &non_obj_script, "JSON object"),
         ("non-bool-allow", &non_bool_script, "boolean"),
+        ("empty-obj-missing-allow", &empty_obj_script, "boolean `allow`"),
+        ("wrong-case-allow", &wrong_case_allow_script, "boolean `allow`"),
         ("invalid-utf8", &bad_utf8_script, "not valid UTF-8"),
         ("truncated-64k-exit0", &oversized_exit0_script, "exceeded 64 KiB cap"),
         ("truncated-64k-exit1", &oversized_exit1_script, "exceeded 64 KiB cap"),
@@ -573,8 +587,15 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "{label} pre_pay stderr must report `{expected_err_substr}`: {pay_stderr}"
         );
     }
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "pre_send and pre_pay stdout-validation failures must make zero network connections"
+    );
 
-    // 2c. `bba --json hook-test` reports `stdout_truncated` and `stdout_invalid_utf8` faithfully.
+    // 2c. `bba --json hook-test` applies the same strict classifier as runtime hooks, reports
+    //     `kind`, `verdict`, `reason`, `timeout_ms`, `stdout_truncated`, and `stdout_invalid_utf8`,
+    //     and exits `4` on `deny` / `quarantine` / `fail_closed` / timeout!
     let trunc_cfg = dir.join("hooks-truncated-64k-exit0.toml");
     let ht_trunc = run_bba(
         &dir,
@@ -590,14 +611,23 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ],
     )
     .await?;
-    assert!(
-        ht_trunc.status.success(),
-        "hook-test truncated script must run: {}",
+    assert_eq!(
+        ht_trunc.status.code(),
+        Some(4),
+        "hook-test truncated pre_send script must exit 4 (fail_closed): {}",
         String::from_utf8_lossy(&ht_trunc.stderr)
     );
     let ht_trunc_json: serde_json::Value = serde_json::from_slice(&ht_trunc.stdout)?;
+    assert_eq!(ht_trunc_json["kind"].as_str(), Some("pre_send"));
+    assert_eq!(ht_trunc_json["verdict"].as_str(), Some("fail_closed"));
     assert_eq!(ht_trunc_json["stdout_truncated"].as_bool(), Some(true));
     assert_eq!(ht_trunc_json["stdout_invalid_utf8"].as_bool(), Some(false));
+    assert!(
+        ht_trunc_json["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("exceeded 64 KiB cap")),
+        "hook-test truncated reason must explain 64 KiB cap: {ht_trunc_json}"
+    );
 
     let utf8_cfg = dir.join("hooks-invalid-utf8.toml");
     let ht_utf8 = run_bba(
@@ -614,14 +644,142 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ],
     )
     .await?;
-    assert!(
-        ht_utf8.status.success(),
-        "hook-test invalid-utf8 script must run: {}",
+    assert_eq!(
+        ht_utf8.status.code(),
+        Some(4),
+        "hook-test invalid-utf8 pre_send script must exit 4 (fail_closed): {}",
         String::from_utf8_lossy(&ht_utf8.stderr)
     );
     let ht_utf8_json: serde_json::Value = serde_json::from_slice(&ht_utf8.stdout)?;
+    assert_eq!(ht_utf8_json["kind"].as_str(), Some("pre_send"));
+    assert_eq!(ht_utf8_json["verdict"].as_str(), Some("fail_closed"));
     assert_eq!(ht_utf8_json["stdout_truncated"].as_bool(), Some(false));
     assert_eq!(ht_utf8_json["stdout_invalid_utf8"].as_bool(), Some(true));
+
+    // Explicit `--kind pre_send` deny, `--kind post_decrypt` quarantine (`allow: false`) & allow,
+    // `--kind pre_pay` missing-key fail-closed, and `--kind watch` allow.
+    let ht_deny = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "pre_send",
+            "--hooks-config",
+            hooks_deny_json.to_string_lossy().as_ref(),
+            "--program",
+            deny_json_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_deny.status.code(), Some(4));
+    let ht_deny_json: serde_json::Value = serde_json::from_slice(&ht_deny.stdout)?;
+    assert_eq!(ht_deny_json["kind"].as_str(), Some("pre_send"));
+    assert_eq!(ht_deny_json["verdict"].as_str(), Some("deny"));
+    assert_eq!(ht_deny_json["reason"].as_str(), Some("owner denied"));
+
+    let ht_pd_quarantine = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "post_decrypt",
+            "--hooks-config",
+            hooks_deny_json.to_string_lossy().as_ref(),
+            "--program",
+            deny_json_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_pd_quarantine.status.code(), Some(4));
+    let ht_pd_q_json: serde_json::Value = serde_json::from_slice(&ht_pd_quarantine.stdout)?;
+    assert_eq!(ht_pd_q_json["kind"].as_str(), Some("post_decrypt"));
+    assert_eq!(ht_pd_q_json["verdict"].as_str(), Some("quarantine"));
+
+    let pd_allow_script = dir.join("post-decrypt-allow.sh");
+    write_mode(
+        &pd_allow_script,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"quarantine\":false}'\nexit 0\n",
+        0o700,
+    )?;
+    let pd_allow_cfg = dir.join("hooks-pd-allow.toml");
+    write_mode(
+        &pd_allow_cfg,
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 1234\n",
+            pd_allow_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let ht_pd_allow = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            pd_allow_cfg.to_string_lossy().as_ref(),
+            "--program",
+            pd_allow_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_pd_allow.status.code(), Some(0));
+    let ht_pd_a_json: serde_json::Value = serde_json::from_slice(&ht_pd_allow.stdout)?;
+    assert_eq!(ht_pd_a_json["kind"].as_str(), Some("post_decrypt"));
+    assert_eq!(ht_pd_a_json["verdict"].as_str(), Some("allow"));
+    assert_eq!(ht_pd_a_json["timeout_ms"].as_u64(), Some(1234));
+
+    let ht_pay_empty = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "pre_pay",
+            "--hooks-config",
+            dir.join("hooks-pay-empty-obj-missing-allow.toml")
+                .to_string_lossy()
+                .as_ref(),
+            "--program",
+            empty_obj_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_pay_empty.status.code(), Some(4));
+    let ht_pay_empty_json: serde_json::Value = serde_json::from_slice(&ht_pay_empty.stdout)?;
+    assert_eq!(ht_pay_empty_json["kind"].as_str(), Some("pre_pay"));
+    assert_eq!(ht_pay_empty_json["verdict"].as_str(), Some("fail_closed"));
+
+    let ht_watch_ok = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--kind",
+            "watch",
+            "--hooks-config",
+            pd_allow_cfg.to_string_lossy().as_ref(),
+            "--program",
+            pd_allow_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(ht_watch_ok.status.code(), Some(0));
+    let ht_watch_json: serde_json::Value = serde_json::from_slice(&ht_watch_ok.stdout)?;
+    assert_eq!(ht_watch_json["kind"].as_str(), Some("watch"));
+    assert_eq!(ht_watch_json["verdict"].as_str(), Some("allow"));
 
     // 3. Timed-out `[pre_send]` hook kills its entire process group (including background grandchild).
     let grandchild_pid_file = dir.join("grandchild.pid");
@@ -678,6 +836,38 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "timed-out hook grandchild pid {pid} must have been terminated via process group kill"
         );
     }
+    // `bba --json hook-test` uses the configured `timeout_ms` (250 ms) and exits `4` (fail_closed),
+    // never `1` (InternalError).
+    let ht_timeout = run_bba(
+        &dir,
+        &probe_url,
+        &[],
+        &[
+            "--json",
+            "hook-test",
+            "--hooks-config",
+            hooks_timeout.to_string_lossy().as_ref(),
+            "--program",
+            timeout_script.to_string_lossy().as_ref(),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ht_timeout.status.code(),
+        Some(4),
+        "hook-test timeout must exit 4 (fail_closed): {}",
+        String::from_utf8_lossy(&ht_timeout.stderr)
+    );
+    let ht_timeout_json: serde_json::Value = serde_json::from_slice(&ht_timeout.stdout)?;
+    assert_eq!(ht_timeout_json["kind"].as_str(), Some("pre_send"));
+    assert_eq!(ht_timeout_json["verdict"].as_str(), Some("fail_closed"));
+    assert_eq!(ht_timeout_json["timeout_ms"].as_u64(), Some(250));
+    assert!(
+        ht_timeout_json["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("timed out")),
+        "hook-test timeout reason must mention timeout: {ht_timeout_json}"
+    );
 
     // 4. `[pre_pay]` enforces max_single_tx_usdc_cents, rolling monthly spend-ledger.json,
     //    confirm_above_cents, and fails closed on unknown amount for opaque proofs.

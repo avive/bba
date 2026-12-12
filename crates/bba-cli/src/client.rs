@@ -47,8 +47,13 @@ pub struct CliError {
     /// installed (`/etc/bba/hooks.toml` or OS passwd-home `~/.config/bba/hooks.toml`).
     pub hooks_floor_warning: Option<Box<String>>,
     /// `true` when this error came from a `[pre_send]` or `[post_decrypt]` hook runtime failure
-    /// (spawn/I/O error, timeout, or signal termination) rather than an explicit policy verdict.
+    /// (spawn/I/O error, timeout, signal termination, or malformed/truncated/non-UTF-8 stdout)
+    /// rather than an explicit policy verdict.
     pub hook_runtime_failure: bool,
+    /// `true` strictly when this error came from a hook hang/crash (timeout, spawn/I/O failure,
+    /// or signal termination) so circuit breakers count only process hangs and never allow
+    /// content-induced bad stdout to trip the breaker for remaining documents.
+    pub hook_hang_failure: bool,
 }
 
 impl CliError {
@@ -60,11 +65,18 @@ impl CliError {
             parsed_from_api_error: false,
             hooks_floor_warning: None,
             hook_runtime_failure: false,
+            hook_hang_failure: false,
         }
     }
 
     pub fn with_hook_runtime_failure(mut self) -> Self {
         self.hook_runtime_failure = true;
+        self
+    }
+
+    pub fn with_hook_hang_failure(mut self) -> Self {
+        self.hook_runtime_failure = true;
+        self.hook_hang_failure = true;
         self
     }
 
@@ -81,6 +93,7 @@ impl CliError {
             parsed_from_api_error: true,
             hooks_floor_warning: None,
             hook_runtime_failure: false,
+            hook_hang_failure: false,
         }
     }
 

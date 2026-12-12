@@ -6609,6 +6609,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("x"),
                 "Argument for the program; repeat for several.",
             )),
+            flag(
+                "--kind",
+                Some("<pre_send|pre_pay|post_decrypt|watch>"),
+                false,
+                Some("watch"),
+                "Hook kind to emulate and classify; defaults to the matching hooks.toml section.",
+            ),
             with_default(
                 flag(
                     "--body",

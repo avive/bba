@@ -562,7 +562,33 @@ pub(crate) async fn run_mls_read(
         None => None,
     };
 
-    let limit = args.limit.unwrap_or(50).clamp(1, 200);
+    let requested_limit = args.limit.unwrap_or(50).clamp(1, 200);
+    // Bound consuming `GET /messages` reads by the remaining irreplaceable `pending_undecrypted`
+    // count and byte capacity so a single large page can never burn more zero-delay
+    // (`delete_after_read_ms = 0`) messages than local recovery state can retain.
+    let now_pre = now_unix_ms();
+    let (avail_pending_slots, avail_pending_bytes) = session
+        .state
+        .available_irreplaceable_pending_capacity(channel_id, now_pre);
+    const MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG: usize = 16 * 1024;
+    let has_local_pending_for_channel = !session
+        .state
+        .pending_undecrypted_for_channel(channel_id, now_pre)
+        .is_empty();
+    let drain_local_pending_only =
+        avail_pending_slots == 0 || avail_pending_bytes < MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG;
+    if drain_local_pending_only && (!has_local_pending_for_channel || !target.is_dm()) {
+        return Err(CliError::local(
+            ErrorCode::ServiceUnavailable,
+            format!(
+                "local pending_undecrypted retention cache is at irreplaceable disappearing-message capacity (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); decrypt existing pending messages via `bba dm read` / `bba channel read` before consuming more pages"
+            ),
+        ));
+    }
+    let byte_bounded_slots = (avail_pending_bytes / MIN_IRREPLACEABLE_PENDING_BYTES_PER_MSG).max(1);
+    let limit = requested_limit
+        .min(avail_pending_slots.max(1))
+        .min(byte_bounded_slots);
     let base_path = match target {
         MlsChatTarget::Dm { dm_id, .. } => {
             format!("/v1/dms/{}/messages?limit={limit}", percent_encode(dm_id))
@@ -611,17 +637,31 @@ pub(crate) async fn run_mls_read(
         let _ = session
             .reconcile_pending_commit(&client, &mut ks, opts, pass, channel_id)
             .await?;
+        if session
+            .load_channel_group(channel_id)?
+            .is_some_and(|g| !g.is_active())
+        {
+            // Local group was deactivated (e.g., kicked and re-added via Welcome); adopt any
+            // pending Welcome for this channel BEFORE reading or falling back to External Commit.
+            let _ = session
+                .sync_welcomes(&client, &mut ks, opts, pass, Some(channel_id))
+                .await?;
+        }
     }
 
-    let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = client
-        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-        .await?;
+    let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = if drain_local_pending_only {
+        Vec::new()
+    } else {
+        client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?
+    };
 
     // Capture untouched server-page epoch evidence and pagination cursor BEFORE merging locally
     // retained pending items so a future-epoch item retained from an earlier filtered read can
     // NEVER trick an unfiltered paginated read (e.g. `--limit 1` returning only epoch E) into
     // advancing past epoch E while unread epoch E messages remain on subsequent server pages.
-    let server_page_empty = wire_msgs.is_empty();
+    let server_page_empty = !drain_local_pending_only && wire_msgs.is_empty();
     let server_page_max_epoch = wire_msgs.iter().map(|m| m.mls_epoch).max();
     let server_page_last_msg_id = wire_msgs.last().map(|m| m.msg_id.clone());
 
@@ -1240,6 +1280,10 @@ pub(crate) async fn run_mls_read(
         .collect();
 
     let mut first_key_lookup_error: Option<CliError> = None;
+    // Queue irreplaceable consumed/disappearing rows (`delete_after_read_ms == Some(0)` first,
+    // then timed `Some(ms > 0)`) ahead of refetchable ordinary rows (`None`) so a large deferred
+    // page can never evict an irreplaceable burned delivery.
+    let mut to_retain_priority: Vec<(u8, &EncryptedChannelMessageViewDto)> = Vec::new();
     for row in &decrypted_rows {
         if row.plaintext.is_some() {
             if session
@@ -1263,12 +1307,21 @@ pub(crate) async fn run_mls_read(
                     || (topic_filtered && row.wire.mls_epoch > group_epoch_after)
                     || row.wire.delete_after_read_ms.is_some())
             {
-                session
-                    .state
-                    .record_pending_undecrypted_message(channel_id, &row.wire, now);
-                state_mutated = true;
+                let rank = match row.wire.delete_after_read_ms {
+                    Some(0) => 0u8,
+                    Some(_) => 1u8,
+                    None => 2u8,
+                };
+                to_retain_priority.push((rank, &row.wire));
             }
         }
+    }
+    to_retain_priority.sort_by_key(|(rank, _)| *rank);
+    for (_, wire) in to_retain_priority {
+        session
+            .state
+            .record_pending_undecrypted_message(channel_id, wire, now);
+        state_mutated = true;
     }
 
     // Persist local MLS state WITHOUT aborting before stdout emission so already-consumed
@@ -1322,6 +1375,10 @@ pub(crate) async fn run_mls_read(
                 "deferred_key_lookup_error"
             } else if sync_error.is_some() && wire.mls_epoch > group_epoch_after {
                 "deferred_sync_error"
+            } else if deferred_by_scheduled_dm && wire.mls_epoch > group_epoch_after {
+                "deferred_scheduled_dm_epoch_advance"
+            } else if deferred_by_key_lookup && wire.mls_epoch > group_epoch_after {
+                "deferred_key_lookup_epoch_advance"
             } else if topic_filtered && wire.mls_epoch > group_epoch_after {
                 topic_epoch_advance_deferred = true;
                 "deferred_topic_filtered_epoch_advance"

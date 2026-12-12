@@ -225,7 +225,7 @@ pub async fn fetch_personal_mutes_state(
         .await
     {
         Ok(v) => v,
-        Err(e) if e.body.code == ErrorCode::NotFound => {
+        Err(e) if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound => {
             return Ok((PersonalMutesStateV1::default(), 0));
         }
         Err(e) => return Err(e),
@@ -306,7 +306,7 @@ pub async fn fetch_personal_dm_prefs_slot_with_legacy(
         .await
     {
         Ok(v) => v,
-        Err(e) if e.body.code == ErrorCode::NotFound => {
+        Err(e) if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound => {
             return Ok((
                 DecodedDmPrefsSlot {
                     prefs: PersonalDmPrefsStateV1::default(),
@@ -406,9 +406,10 @@ pub async fn fetch_personal_dm_prefs_tombstones(
     {
         Ok(v) => v,
         Err(e)
-            if e.body.code == ErrorCode::NotFound
-                || (e.body.code == ErrorCode::InvalidInput
-                    && e.server_http_status == Some(400)) =>
+            if e.parsed_from_api_error
+                && (e.body.code == ErrorCode::NotFound
+                    || (e.body.code == ErrorCode::InvalidInput
+                        && e.server_http_status == Some(400))) =>
         {
             return Ok((PersonalDmPrefsTombstonesV2::default(), 0));
         }
@@ -677,7 +678,7 @@ impl InboxFilterEngine {
                         }
                     }
                 }
-                Err(e) if e.body.code == ErrorCode::NotFound => {
+                Err(e) if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound => {
                     if !self.state.muted_dms.is_empty() {
                         dm_prefs_changed = true;
                     }
@@ -721,9 +722,10 @@ impl InboxFilterEngine {
                     }
                 }
                 Err(e)
-                    if e.body.code == ErrorCode::NotFound
-                        || (e.body.code == ErrorCode::InvalidInput
-                            && e.server_http_status == Some(400)) =>
+                    if e.parsed_from_api_error
+                        && (e.body.code == ErrorCode::NotFound
+                            || (e.body.code == ErrorCode::InvalidInput
+                                && e.server_http_status == Some(400))) =>
                 {
                     if !self.dm_prefs_tombstones.is_empty() {
                         dm_prefs_changed = true;
@@ -779,7 +781,7 @@ impl InboxFilterEngine {
                         }
                     }
                 }
-                Err(e) if e.body.code == ErrorCode::NotFound => {
+                Err(e) if e.parsed_from_api_error && e.body.code == ErrorCode::NotFound => {
                     let mut next_prefs = PersonalDmPrefsStateV1::default();
                     next_prefs.merge_legacy_from_mutes_with_tombstones(
                         &self.state,

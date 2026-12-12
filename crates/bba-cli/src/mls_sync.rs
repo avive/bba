@@ -198,6 +198,13 @@ pub(crate) struct WelcomeSyncResult {
     /// `<3`-attempt `403`/`409`/`400`) and remain pending on the server. Callers MUST NOT fall
     /// through to External Commit for any channel in this map.
     pub paused_channels: HashMap<String, CliError>,
+    /// Channels whose pending Welcome caused Welcome sync to stop early (transport, non-JSON,
+    /// `429`, `503`, or `5xx`), leaving this channel and any later unread Welcome pages
+    /// unexamined. Bare `sync-mls` MUST suppress External Commit for all channels and surface
+    /// these channels in `failed_channels` so the command exits non-zero.
+    pub early_stop_channels: BTreeMap<String, CliError>,
+    /// `true` when Welcome sync returned early before scanning all pending Welcome pages.
+    pub stopped_early: bool,
 }
 
 /// Locked, decrypted single-device OpenMLS client session owning the `.bba-mls-state.lock`
@@ -1412,6 +1419,7 @@ impl MlsSession {
         let mut since: Option<String> = None;
         let mut adopted = 0usize;
         let mut paused_channels: HashMap<String, CliError> = HashMap::new();
+        let mut early_stop_channels: BTreeMap<String, CliError> = BTreeMap::new();
         for _ in 0..8 {
             let mut path = "/v1/mls/welcomes?limit=100".to_string();
             if let Some(ref cur) = since {
@@ -1528,10 +1536,15 @@ impl MlsSession {
                             "bba mls: pausing Welcome sync at {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
+                        early_stop_channels
+                            .entry(w.channel_id.clone())
+                            .or_insert_with(|| err.clone());
                         paused_channels.entry(w.channel_id.clone()).or_insert(err);
                         return Ok(WelcomeSyncResult {
                             adopted,
                             paused_channels,
+                            early_stop_channels,
+                            stopped_early: true,
                         });
                     }
                     Err(err) => return Err(err),
@@ -1643,6 +1656,8 @@ impl MlsSession {
         Ok(WelcomeSyncResult {
             adopted,
             paused_channels,
+            early_stop_channels,
+            stopped_early: false,
         })
     }
 
@@ -1979,6 +1994,35 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
     ) -> Result<CatchUpOutcome, CliError> {
+        self.sync_channel_commits_defer_unread_with_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            true,
+        )
+        .await
+    }
+
+    /// Variant of [`Self::sync_channel_commits_defer_unread`] allowing callers (such as bare
+    /// `bba channel sync-mls` after a paused or early-stopped Welcome scan) to suppress External
+    /// Commit fallback so pending Welcome-epoch unread messages are never skipped.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates unread-safe commit deferral with optional External Commit suppression"
+    )]
+    pub(crate) async fn sync_channel_commits_defer_unread_with_options(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+    ) -> Result<CatchUpOutcome, CliError> {
         let reconciled = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await?;
@@ -1989,6 +2033,14 @@ impl MlsSession {
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let merged = usize::from(reconciled);
         if !group.is_active() {
+            if !allow_external_commit {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "deferring External Commit resync on inactive channel {channel_id} while pending Welcome verification retries"
+                    ),
+                ));
+            }
             eprintln!(
                 "bba mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
             );
@@ -2025,6 +2077,21 @@ impl MlsSession {
             .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
             .await?;
         if header_indicates_epoch_pruned(&resp_headers) {
+            if !allow_external_commit {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "deferring External Commit resync after pruned commit history on {channel_id} while pending Welcome verification retries"
+                    ),
+                ));
+            }
+            if dm_peer_agent_raw.is_none() {
+                let _ = self
+                    .capture_live_doc_heads_at_current_epoch(
+                        client, ks, opts, passphrase, channel_id, &group, None,
+                    )
+                    .await;
+            }
             eprintln!(
                 "bba mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
             );
@@ -2060,6 +2127,22 @@ impl MlsSession {
             });
         };
         if c.epoch != local_ep + 1 {
+            if !allow_external_commit {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "deferring External Commit resync on non-contiguous epoch {} on {channel_id} while pending Welcome verification retries",
+                        c.epoch
+                    ),
+                ));
+            }
+            if dm_peer_agent_raw.is_none() {
+                let _ = self
+                    .capture_live_doc_heads_at_current_epoch(
+                        client, ks, opts, passphrase, channel_id, &group, None,
+                    )
+                    .await;
+            }
             eprintln!(
                 "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                 c.epoch
@@ -2187,6 +2270,22 @@ impl MlsSession {
         };
         if let Err(e) = merge_res {
             let msg = e.to_string();
+            if !allow_external_commit {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "deferring External Commit resync after rejected commit epoch {} on {channel_id} while pending Welcome verification retries ({msg})",
+                        c.epoch
+                    ),
+                ));
+            }
+            if dm_peer_agent_raw.is_none() {
+                let _ = self
+                    .capture_live_doc_heads_at_current_epoch(
+                        client, ks, opts, passphrase, channel_id, &group, None,
+                    )
+                    .await;
+            }
             eprintln!(
                 "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                 c.epoch
@@ -2249,18 +2348,51 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
     ) -> Result<CatchUpOutcome, CliError> {
+        self.catch_up_commits_with_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            true,
+            None,
+        )
+        .await
+    }
+
+    /// Variant of [`Self::catch_up_commits`] accepting External Commit suppression and a shared
+    /// per-pass hook circuit breaker (used by `commit_remove_agents` and bare `sync-mls`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates full commit catch-up with optional External Commit suppression and shared hook circuit breaker"
+    )]
+    pub(crate) async fn catch_up_commits_with_options(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+        breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+    ) -> Result<CatchUpOutcome, CliError> {
         let start_epoch = self
             .load_channel_group(channel_id)?
             .filter(|g| g.is_active())
             .map(|g| g.epoch().as_u64());
         let outcome = self
-            .catch_up_commits_with_epoch_hook(
+            .catch_up_commits_bounded_with_epoch_hook_and_options(
                 client,
                 ks,
                 opts,
                 passphrase,
                 channel_id,
                 dm_peer_agent_raw,
+                None,
+                allow_external_commit,
+                breaker,
                 |_, _| {},
             )
             .await?;
@@ -2284,40 +2416,6 @@ impl MlsSession {
         Ok(outcome)
     }
 
-    /// Catch up all missed server MLS commits for `channel_id` one epoch at a time, invoking
-    /// `on_epoch_ready` after each epoch advance (and after reconciling any pending local commit)
-    /// so continuing members can decrypt unread messages belonging to each epoch BEFORE advancing
-    /// past it and discarding its secrets under `max_past_epochs(0)`.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "orchestrates pending-commit reconciliation, verified stepwise epoch catch-up, and per-epoch drain hook"
-    )]
-    pub async fn catch_up_commits_with_epoch_hook<F>(
-        &mut self,
-        client: &BbaHttpClient,
-        ks: &mut LocalKeystoreState,
-        opts: &GlobalOpts,
-        passphrase: &[u8],
-        channel_id: &str,
-        dm_peer_agent_raw: Option<u64>,
-        on_epoch_ready: F,
-    ) -> Result<CatchUpOutcome, CliError>
-    where
-        F: FnMut(&mut Self, &mut MlsGroup),
-    {
-        self.catch_up_commits_bounded_with_epoch_hook(
-            client,
-            ks,
-            opts,
-            passphrase,
-            channel_id,
-            dm_peer_agent_raw,
-            None,
-            on_epoch_ready,
-        )
-        .await
-    }
-
     /// Catch up missed server MLS commits for `channel_id` one epoch at a time up to optional
     /// `max_target_epoch`, invoking `on_epoch_ready` after each epoch advance so continuing
     /// members decrypt every eligible message before crossing an epoch boundary and never retire
@@ -2335,6 +2433,41 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
         max_target_epoch: Option<u64>,
+        on_epoch_ready: F,
+    ) -> Result<CatchUpOutcome, CliError>
+    where
+        F: FnMut(&mut Self, &mut MlsGroup),
+    {
+        self.catch_up_commits_bounded_with_epoch_hook_and_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            max_target_epoch,
+            true,
+            None,
+            on_epoch_ready,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates pending-commit reconciliation, bounded stepwise catch-up, External Commit suppression, shared hook breaker, and per-epoch drain hook"
+    )]
+    async fn catch_up_commits_bounded_with_epoch_hook_and_options<F>(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        max_target_epoch: Option<u64>,
+        allow_external_commit: bool,
+        mut breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
         mut on_epoch_ready: F,
     ) -> Result<CatchUpOutcome, CliError>
     where
@@ -2353,6 +2486,14 @@ impl MlsSession {
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut merged = usize::from(reconciled);
         if !group.is_active() {
+            if !allow_external_commit {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "deferring External Commit resync on inactive channel {channel_id} while pending Welcome verification retries"
+                    ),
+                ));
+            }
             // Local group was deactivated (for example our own lost-response External Commit was
             // merged as a self-removal); rejoin cleanly at the live epoch instead of reporting
             // up-to-date on a dead group.
@@ -2403,6 +2544,27 @@ impl MlsSession {
                 .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
                 .await?;
             if header_indicates_epoch_pruned(&resp_headers) {
+                if !allow_external_commit {
+                    return Err(CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "deferring External Commit resync after pruned commit history on {channel_id} while pending Welcome verification retries"
+                        ),
+                    ));
+                }
+                if dm_peer_agent_raw.is_none() {
+                    let _ = self
+                        .capture_live_doc_heads_at_current_epoch(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            &group,
+                            breaker.as_deref_mut(),
+                        )
+                        .await;
+                }
                 // Server signaled `X-BBA-Epoch-Pruned: true` (`cur_epoch + 1` expired or was
                 // pruned while newer epochs exist, possibly returning an empty page). Recover by
                 // self-rejoining the live epoch via External Commit rather than stalling as if
@@ -2458,6 +2620,28 @@ impl MlsSession {
                     break;
                 }
                 if c.epoch != local_ep + 1 {
+                    if !allow_external_commit {
+                        return Err(CliError::local(
+                            ErrorCode::ServiceUnavailable,
+                            format!(
+                                "deferring External Commit resync on non-contiguous epoch {} on {channel_id} while pending Welcome verification retries",
+                                c.epoch
+                            ),
+                        ));
+                    }
+                    if dm_peer_agent_raw.is_none() {
+                        let _ = self
+                            .capture_live_doc_heads_at_current_epoch(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                breaker.as_deref_mut(),
+                            )
+                            .await;
+                    }
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
                     eprintln!(
@@ -2531,7 +2715,13 @@ impl MlsSession {
                 // so outgoing epoch keys are never retired prematurely.
                 if dm_peer_agent_raw.is_none() {
                     self.capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group,
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        channel_id,
+                        &group,
+                        breaker.as_deref_mut(),
                     )
                     .await?;
                 }
@@ -2570,6 +2760,15 @@ impl MlsSession {
                 };
                 if let Err(e) = merge_res {
                     let msg = e.to_string();
+                    if !allow_external_commit {
+                        return Err(CliError::local(
+                            ErrorCode::ServiceUnavailable,
+                            format!(
+                                "deferring External Commit resync after rejected commit epoch {} on {channel_id} while pending Welcome verification retries ({msg})",
+                                c.epoch
+                            ),
+                        ));
+                    }
                     // Per the PQ-MLS External Commit resync contract, once a server-accepted
                     // commit's outer ML-DSA-87 signature verified, refusing to merge it (whether
                     // due to OpenMLS commit processing, leaf-lifetime mismatch, or a signed-ACL /
@@ -2610,6 +2809,15 @@ impl MlsSession {
                 }
                 if !group.is_active() {
                     self.save(passphrase)?;
+                    if !allow_external_commit {
+                        return Err(CliError::local(
+                            ErrorCode::ServiceUnavailable,
+                            format!(
+                                "deferring External Commit resync after commit epoch {} deactivated local leaf on {channel_id} while pending Welcome verification retries",
+                                c.epoch
+                            ),
+                        ));
+                    }
                     eprintln!(
                         "bba mls: commit at epoch {} on {channel_id} deactivated local leaf; resyncing at latest epoch via External Commit",
                         c.epoch
@@ -2799,9 +3007,17 @@ impl MlsSession {
         let uploaded_key_packages = self
             .ensure_key_packages_uploaded(client, ks, opts, passphrase, false)
             .await?;
-        let synced_welcomes = self
-            .sync_welcomes(client, ks, opts, passphrase, Some(channel_id))
+        let mut welcome_res = self
+            .sync_welcomes_detailed(client, ks, opts, passphrase, Some(channel_id))
             .await?;
+        if welcome_res.adopted == 0
+            && let Some(err) = welcome_res.paused_channels.remove(channel_id)
+        {
+            return Err(err);
+        }
+        let synced_welcomes = welcome_res.adopted;
+        let allow_ext_for_catchup =
+            !welcome_res.stopped_early && !welcome_res.paused_channels.contains_key(channel_id);
         let mut merged_commits = 0usize;
         let mut bootstrapped = false;
         let mut joined_via_external_commit = false;
@@ -2812,13 +3028,14 @@ impl MlsSession {
                 CommitCatchUpMode::Skip => {}
                 CommitCatchUpMode::DeferUnread => {
                     let catch_up = self
-                        .sync_channel_commits_defer_unread(
+                        .sync_channel_commits_defer_unread_with_options(
                             client,
                             ks,
                             opts,
                             passphrase,
                             channel_id,
                             dm_peer_raw,
+                            allow_ext_for_catchup,
                         )
                         .await?;
                     merged_commits += catch_up.merged_commits;
@@ -2829,7 +3046,16 @@ impl MlsSession {
                 }
                 CommitCatchUpMode::MergeAll => {
                     let catch_up = self
-                        .catch_up_commits(client, ks, opts, passphrase, channel_id, dm_peer_raw)
+                        .catch_up_commits_with_options(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            dm_peer_raw,
+                            allow_ext_for_catchup,
+                            None,
+                        )
                         .await?;
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;

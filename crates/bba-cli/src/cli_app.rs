@@ -39,7 +39,6 @@ use crate::keystore::{
     default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
     read_passphrase_file, save_keystore, update_keystore, write_root_backup_file,
 };
-use crate::watch::{WatchEventInput, dispatch_watch_hook};
 use crate::{
     cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved, cmd_export,
     cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_rfq_watch,
@@ -2739,6 +2738,7 @@ async fn cmd_hook_test(
 ) -> Result<(), CliError> {
     let mut program: Option<String> = None;
     let mut args: Vec<String> = Vec::new();
+    let mut kind: Option<crate::hooks_runtime::HookKind> = None;
     let mut body = "hello peer event".to_string();
     let mut silent = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -2750,6 +2750,14 @@ async fn cmd_hook_test(
         match arg {
             Long("program") => program = Some(next_str(parser)?),
             Long("arg") => args.push(next_str(parser)?),
+            Long("kind") => {
+                let raw = next_str(parser)?;
+                kind = Some(crate::hooks_runtime::HookKind::parse(&raw).ok_or_else(|| {
+                    bad_input(format!(
+                        "invalid --kind `{raw}` (expected pre_send, pre_pay, post_decrypt, or watch)"
+                    ))
+                })?);
+            }
             Long("body") => body = next_str(parser)?,
             Long("silent") => silent = true,
             other => {
@@ -2760,43 +2768,31 @@ async fn cmd_hook_test(
         }
     }
     let program = program.ok_or_else(|| {
-        bad_input("usage: bba hook-test --program <bin> [--arg <a>]... [--body <text>] [--silent]")
+        bad_input(
+            "usage: bba hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch>] [--body <text>] [--silent]",
+        )
     })?;
     let hooks_cfg = load_hooks_config_for_opts(opts)?;
     let mut requested_argv = Vec::with_capacity(1 + args.len());
     requested_argv.push(program.clone());
     requested_argv.extend(args.iter().cloned());
-    if !hooks_cfg
+    let Some(cfg) = hooks_cfg
         .as_ref()
-        .is_some_and(|cfg| cfg.is_allowed_test_command(&requested_argv))
-    {
+        .filter(|cfg| cfg.is_allowed_test_command(&requested_argv))
+    else {
         return Err(bad_input(
             "hook-test only runs commands already configured in hooks.toml; add the exact command argv to hooks.toml first",
         ));
-    }
-    let res = dispatch_watch_hook(
+    };
+    let (resolved_kind, timeout_ms) = cfg.resolve_test_command_spec(&requested_argv, kind);
+    let _ = crate::hooks_runtime::run_hook_test_invocation(
         &program,
         &args,
-        &WatchEventInput {
-            event_id: "evt_0000000000001".into(),
-            lane: "social".into(),
-            silent,
-            decrypted_body: body,
-        },
-        None,
+        resolved_kind,
+        timeout_ms,
+        &body,
+        silent,
     )
-    .await
-    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
-    println!(
-        "{}",
-        json!({
-            "suppressed_silent": res.suppressed_silent,
-            "pi_warnings": res.pi_warnings,
-            "exit_code": res.exit_code,
-            "stdout": res.stdout,
-            "stdout_truncated": res.stdout_truncated,
-            "stdout_invalid_utf8": res.stdout_invalid_utf8,
-        })
-    );
+    .await?;
     Ok(())
 }

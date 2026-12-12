@@ -756,7 +756,8 @@ async fn cmd_device_revoke(
 }
 
 fn is_definitive_non_commit_error(err: &CliError) -> bool {
-    !err.body.retryable
+    err.parsed_from_api_error
+        && !err.body.retryable
         && matches!(
             err.body.code,
             ErrorCode::InvalidInput

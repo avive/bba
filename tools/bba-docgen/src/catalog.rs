@@ -315,6 +315,8 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
             ErrorCode::NotFound,
             ErrorCode::PaymentRequired,
+            ErrorCode::RateLimited,
+            ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
         status: Status::Beta,

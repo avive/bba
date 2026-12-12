@@ -18,9 +18,9 @@ pub use crate::hooks_state::{
     normalize_origin_key, read_private_regular_file, write_atomic_private_file,
 };
 use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
-use crate::watch::run_json_hook_command;
+use crate::watch::{HookCommandOutput, run_json_hook_command};
 use bba_proto::{ErrorCode, b64_decode};
-use bba_safety::NonceFence;
+use bba_safety::{NonceFence, scan_local_prompt_injection};
 use http::{Method, Request};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
@@ -113,6 +113,343 @@ pub fn enforce_device_lifecycle_floor(
     ))
 }
 
+/// Hook surface type governing input payload shape and stdout verdict parsing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookKind {
+    PreSend,
+    PrePay,
+    PostDecrypt,
+    Watch,
+}
+
+impl HookKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PreSend => "pre_send",
+            Self::PrePay => "pre_pay",
+            Self::PostDecrypt => "post_decrypt",
+            Self::Watch => "watch",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "pre_send" => Some(Self::PreSend),
+            "pre_pay" => Some(Self::PrePay),
+            "post_decrypt" => Some(Self::PostDecrypt),
+            "watch" => Some(Self::Watch),
+            _ => None,
+        }
+    }
+}
+
+/// Unified verdict returned by [`classify_hook_output`] for `[pre_send]`, `[pre_pay]`,
+/// `[post_decrypt]`, `[watch]`, and `bba hook-test`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookVerdict {
+    Allow,
+    Deny {
+        reason: String,
+    },
+    Quarantine {
+        reason: String,
+    },
+    FailClosed {
+        reason: String,
+        /// `true` strictly for timeouts, spawn/I/O errors, or signal termination (never for
+        /// malformed, truncated, or non-UTF-8 stdout).
+        is_hang: bool,
+    },
+}
+
+impl HookVerdict {
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny { .. } => "deny",
+            Self::Quarantine { .. } => "quarantine",
+            Self::FailClosed { .. } => "fail_closed",
+        }
+    }
+
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Allow => None,
+            Self::Deny { reason } | Self::Quarantine { reason } | Self::FailClosed { reason, .. } => {
+                Some(reason.as_str())
+            }
+        }
+    }
+}
+
+/// Single authoritative hook-output classifier shared across `[pre_send]`, `[pre_pay]`,
+/// `[post_decrypt]`, `[watch]`, and `bba hook-test`.
+///
+/// Always checks `stdout_truncated` (`> 64 KiB`) BEFORE `exit_code` so a hook terminated by
+/// `BrokenPipe` after overflowing the cap is classified as truncation rather than policy refusal.
+/// For `PreSend`/`PrePay`, non-empty exit-0 stdout MUST be a single UTF-8 JSON object carrying a
+/// boolean `allow` key. For `PostDecrypt`, non-empty exit-0 stdout MUST be a single UTF-8 JSON
+/// object carrying boolean `quarantine` and/or boolean `allow` (`quarantine: true` or
+/// `allow: false` quarantines; non-boolean or missing verdict key fails closed).
+#[must_use]
+pub fn classify_hook_output(
+    kind: HookKind,
+    res: Result<&HookCommandOutput, &str>,
+) -> HookVerdict {
+    let out = match res {
+        Ok(o) => o,
+        Err(err_msg) => {
+            return HookVerdict::FailClosed {
+                reason: err_msg.to_string(),
+                is_hang: true,
+            };
+        }
+    };
+    if out.stdout_truncated {
+        return HookVerdict::FailClosed {
+            reason: "stdout exceeded 64 KiB cap".to_string(),
+            is_hang: false,
+        };
+    }
+    match out.exit_code {
+        Some(0) => {}
+        None => {
+            return HookVerdict::FailClosed {
+                reason: "terminated by signal".to_string(),
+                is_hang: true,
+            };
+        }
+        Some(code) => {
+            let reason = format!("exit_code=Some({code})");
+            return match kind {
+                HookKind::PostDecrypt => HookVerdict::Quarantine { reason },
+                HookKind::PreSend | HookKind::PrePay | HookKind::Watch => {
+                    HookVerdict::Deny { reason }
+                }
+            };
+        }
+    }
+    if out.stdout_invalid_utf8 {
+        return HookVerdict::FailClosed {
+            reason: "stdout is not valid UTF-8".to_string(),
+            is_hang: false,
+        };
+    }
+    if kind == HookKind::Watch {
+        return HookVerdict::Allow;
+    }
+    let trimmed = out.stdout.trim();
+    if trimmed.is_empty() {
+        return HookVerdict::Allow;
+    }
+    let val: Value = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(e) => {
+            return HookVerdict::FailClosed {
+                reason: format!("non-empty stdout must be valid JSON ({e})"),
+                is_hang: false,
+            };
+        }
+    };
+    if !val.is_object() {
+        return HookVerdict::FailClosed {
+            reason: "non-empty stdout must be a JSON object".to_string(),
+            is_hang: false,
+        };
+    }
+    match kind {
+        HookKind::PreSend | HookKind::PrePay => match val.get("allow") {
+            Some(Value::Bool(true)) => HookVerdict::Allow,
+            Some(Value::Bool(false)) => {
+                let default_reason = if kind == HookKind::PrePay {
+                    "owner policy rejected payment"
+                } else {
+                    "owner policy rejected outbound payload"
+                };
+                let reason = val
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or(default_reason)
+                    .to_string();
+                HookVerdict::Deny { reason }
+            }
+            None => HookVerdict::FailClosed {
+                reason: "non-empty stdout JSON object must include boolean `allow`".to_string(),
+                is_hang: false,
+            },
+            Some(_) => HookVerdict::FailClosed {
+                reason: "`allow` field must be a boolean".to_string(),
+                is_hang: false,
+            },
+        },
+        HookKind::PostDecrypt => {
+            let q_val = match val.get("quarantine") {
+                None => None,
+                Some(Value::Bool(b)) => Some(*b),
+                Some(_) => {
+                    return HookVerdict::FailClosed {
+                        reason: "`quarantine` field must be a boolean".to_string(),
+                        is_hang: false,
+                    };
+                }
+            };
+            let allow_val = match val.get("allow") {
+                None => None,
+                Some(Value::Bool(b)) => Some(*b),
+                Some(_) => {
+                    return HookVerdict::FailClosed {
+                        reason: "`allow` field must be a boolean".to_string(),
+                        is_hang: false,
+                    };
+                }
+            };
+            if q_val.is_none() && allow_val.is_none() {
+                return HookVerdict::FailClosed {
+                    reason: "non-empty stdout JSON object must include boolean `quarantine` or `allow`"
+                        .to_string(),
+                    is_hang: false,
+                };
+            }
+            if q_val == Some(true) || allow_val == Some(false) {
+                let reason = val
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("owner policy quarantined decrypted payload")
+                    .to_string();
+                HookVerdict::Quarantine { reason }
+            } else {
+                HookVerdict::Allow
+            }
+        }
+        HookKind::Watch => HookVerdict::Allow,
+    }
+}
+
+/// Run an allowlisted `bba hook-test` invocation using the real payload shape for `kind`, the
+/// configured `timeout_ms`, and the shared [`classify_hook_output`] verdict classifier.
+pub async fn run_hook_test_invocation(
+    program: &str,
+    args: &[String],
+    kind: HookKind,
+    timeout_ms: u64,
+    body: &str,
+    silent: bool,
+) -> Result<Value, CliError> {
+    let pi_warnings: Vec<&'static str> = scan_local_prompt_injection(body);
+    let mut suppressed_silent = false;
+    let (res, suppressed) = if kind == HookKind::Watch && silent {
+        suppressed_silent = true;
+        (
+            Ok(HookCommandOutput {
+                exit_code: Some(0),
+                stdout: String::new(),
+                stdout_truncated: false,
+                stdout_invalid_utf8: false,
+            }),
+            true,
+        )
+    } else {
+        let fence = NonceFence::generate()?;
+        let fenced_body = fence.wrap("social:evt_0000000000001", body);
+        let payload = match kind {
+            HookKind::PreSend => json!({
+                "hook": "pre_send",
+                "command": "post",
+                "target": "b/general",
+                "fields": { "body": body },
+            }),
+            HookKind::PrePay => json!({
+                "hook": "pre_pay",
+                "command": "bounty settle",
+                "target": "bty_0000000000001",
+                "amount_cents": 100,
+                "asset": "USDC-BASE",
+                "pay_to": "0x0000000000000000000000000000000000000000",
+                "monthly_spent_cents": 0,
+            }),
+            HookKind::PostDecrypt => json!({
+                "hook": "post_decrypt",
+                "event_id": "evt_0000000000001",
+                "lane": "social",
+                "prompt_injection_warnings": pi_warnings,
+                "fenced_body": fenced_body,
+            }),
+            HookKind::Watch => json!({
+                "event_id": "evt_0000000000001",
+                "lane": "social",
+                "silent": silent,
+                "prompt_injection_warnings": pi_warnings,
+                "fenced_body": fenced_body,
+            }),
+        };
+        let timeout = Duration::from_millis(timeout_ms);
+        (
+            run_json_hook_command(program, args, &payload, Some(timeout)).await,
+            false,
+        )
+    };
+    let verdict = if suppressed {
+        HookVerdict::Allow
+    } else {
+        classify_hook_output(kind, res.as_ref().map_err(String::as_str))
+    };
+    let (exit_code, stdout, stdout_truncated, stdout_invalid_utf8) = match &res {
+        Ok(o) => (
+            o.exit_code,
+            o.stdout.clone(),
+            o.stdout_truncated,
+            o.stdout_invalid_utf8,
+        ),
+        Err(_) => (None, String::new(), false, false),
+    };
+    let mut obj = json!({
+        "kind": kind.as_str(),
+        "timeout_ms": timeout_ms,
+        "verdict": verdict.label(),
+        "suppressed_silent": suppressed_silent,
+        "pi_warnings": pi_warnings,
+        "exit_code": exit_code,
+        "stdout": stdout,
+        "stdout_truncated": stdout_truncated,
+        "stdout_invalid_utf8": stdout_invalid_utf8,
+    });
+    if let Some(reason) = verdict.reason()
+        && let Some(map) = obj.as_object_mut()
+    {
+        map.insert("reason".into(), json!(reason));
+    }
+    println!("{}", serde_json::to_string_pretty(&obj).unwrap_or_default());
+    match verdict {
+        HookVerdict::Allow => Ok(obj),
+        HookVerdict::Deny { reason } => Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!("hook-test ({}) denied sample payload: {reason}", kind.as_str()),
+        )),
+        HookVerdict::Quarantine { reason } => Err(CliError::local(
+            ErrorCode::PureTextViolation,
+            format!(
+                "hook-test ({}) quarantined sample payload: {reason}",
+                kind.as_str()
+            ),
+        )),
+        HookVerdict::FailClosed { reason, is_hang } => {
+            let err = CliError::local(
+                ErrorCode::PureTextViolation,
+                format!("hook-test ({}) failed closed: {reason}", kind.as_str()),
+            );
+            Err(if is_hang {
+                err.with_hook_hang_failure()
+            } else {
+                err.with_hook_runtime_failure()
+            })
+        }
+    }
+}
+
 /// Fail-closed `[pre_send]` guardrail executed strictly AFTER local Stage-0 + `scan_outbound_dlp`
 /// and BEFORE signing or transmitting any outbound bytes.
 pub async fn enforce_pre_send_hook(
@@ -135,94 +472,26 @@ pub async fn enforce_pre_send_hook(
     });
     for pre in &cfg.pre_send {
         let timeout = Duration::from_millis(pre.timeout_ms);
-        let out = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
-            .await
-            .map_err(|e| {
-                CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_send hook failed closed: {e}"),
-                )
-                .with_hook_runtime_failure()
-            })?;
-        if out.stdout_truncated {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!(
-                    "pre_send hook failed closed: stdout exceeded 64 KiB cap on outbound `{command}`"
-                ),
-            )
-            .with_hook_runtime_failure());
-        }
-        match out.exit_code {
-            Some(0) => {}
-            None => {
+        let res = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
+            .await;
+        match classify_hook_output(HookKind::PreSend, res.as_ref().map_err(String::as_str)) {
+            HookVerdict::Allow => {}
+            HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                 return Err(CliError::local(
                     ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook failed closed (terminated by signal) on outbound `{command}`"
-                    ),
-                )
-                .with_hook_runtime_failure());
-            }
-            Some(code) => {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook blocked outbound `{command}` (exit_code=Some({code}))"
-                    ),
+                    format!("pre_send hook blocked outbound `{command}`: {reason}"),
                 ));
             }
-        }
-        if out.stdout_invalid_utf8 {
-            return Err(CliError::local(
-                ErrorCode::PureTextViolation,
-                format!(
-                    "pre_send hook failed closed: stdout is not valid UTF-8 on outbound `{command}`"
-                ),
-            )
-            .with_hook_runtime_failure());
-        }
-        let trimmed = out.stdout.trim();
-        if !trimmed.is_empty() {
-            let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-                CliError::local(
+            HookVerdict::FailClosed { reason, is_hang } => {
+                let err = CliError::local(
                     ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook failed closed: non-empty stdout must be valid JSON on outbound `{command}` ({e})"
-                    ),
-                )
-                .with_hook_runtime_failure()
-            })?;
-            if !val.is_object() {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_send hook failed closed: non-empty stdout must be a JSON object on outbound `{command}`"
-                    ),
-                )
-                .with_hook_runtime_failure());
-            }
-            match val.get("allow") {
-                Some(Value::Bool(false)) => {
-                    let reason = val
-                        .get("reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or("owner policy rejected outbound payload");
-                    return Err(CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!("pre_send hook blocked outbound `{command}`: {reason}"),
-                    ));
-                }
-                Some(Value::Bool(true)) | None => {}
-                Some(_) => {
-                    return Err(CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!(
-                            "pre_send hook failed closed: `allow` field must be a boolean on outbound `{command}`"
-                        ),
-                    )
-                    .with_hook_runtime_failure());
-                }
+                    format!("pre_send hook failed closed: {reason} on outbound `{command}`"),
+                );
+                return Err(if is_hang {
+                    err.with_hook_hang_failure()
+                } else {
+                    err.with_hook_runtime_failure()
+                });
             }
         }
     }
@@ -675,97 +944,31 @@ pub async fn check_pre_pay_guardrail(
         });
         for hook in &pp.commands {
             let timeout = Duration::from_millis(hook.timeout_ms);
-            let out = run_json_hook_command(
+            let res = run_json_hook_command(
                 &hook.command[0],
                 &hook.command[1..],
                 &payload,
                 Some(timeout),
             )
-            .await
-            .map_err(|e| {
-                CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!("pre_pay hook failed closed: {e}"),
-                )
-                .with_hook_runtime_failure()
-            })?;
-            if out.stdout_truncated {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_pay hook failed closed: stdout exceeded 64 KiB cap on `{command}`"
-                    ),
-                )
-                .with_hook_runtime_failure());
-            }
-            match out.exit_code {
-                Some(0) => {}
-                None => {
+            .await;
+            match classify_hook_output(HookKind::PrePay, res.as_ref().map_err(String::as_str)) {
+                HookVerdict::Allow => {}
+                HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                     return Err(CliError::local(
                         ErrorCode::PureTextViolation,
-                        format!(
-                            "pre_pay hook failed closed (terminated by signal) on `{command}`"
-                        ),
-                    )
-                    .with_hook_runtime_failure());
-                }
-                Some(code) => {
-                    return Err(CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!("pre_pay hook rejected `{command}` (exit_code=Some({code}))"),
+                        format!("pre_pay hook rejected `{command}`: {reason}"),
                     ));
                 }
-            }
-            if out.stdout_invalid_utf8 {
-                return Err(CliError::local(
-                    ErrorCode::PureTextViolation,
-                    format!(
-                        "pre_pay hook failed closed: stdout is not valid UTF-8 on `{command}`"
-                    ),
-                )
-                .with_hook_runtime_failure());
-            }
-            let trimmed = out.stdout.trim();
-            if !trimmed.is_empty() {
-                let val: Value = serde_json::from_str(trimmed).map_err(|e| {
-                    CliError::local(
+                HookVerdict::FailClosed { reason, is_hang } => {
+                    let err = CliError::local(
                         ErrorCode::PureTextViolation,
-                        format!(
-                            "pre_pay hook failed closed: non-empty stdout must be valid JSON on `{command}` ({e})"
-                        ),
-                    )
-                    .with_hook_runtime_failure()
-                })?;
-                if !val.is_object() {
-                    return Err(CliError::local(
-                        ErrorCode::PureTextViolation,
-                        format!(
-                            "pre_pay hook failed closed: non-empty stdout must be a JSON object on `{command}`"
-                        ),
-                    )
-                    .with_hook_runtime_failure());
-                }
-                match val.get("allow") {
-                    Some(Value::Bool(false)) => {
-                        let reason = val
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .unwrap_or("owner policy rejected payment");
-                        return Err(CliError::local(
-                            ErrorCode::PureTextViolation,
-                            format!("pre_pay hook rejected `{command}`: {reason}"),
-                        ));
-                    }
-                    Some(Value::Bool(true)) | None => {}
-                    Some(_) => {
-                        return Err(CliError::local(
-                            ErrorCode::PureTextViolation,
-                            format!(
-                                "pre_pay hook failed closed: `allow` field must be a boolean on `{command}`"
-                            ),
-                        )
-                        .with_hook_runtime_failure());
-                    }
+                        format!("pre_pay hook failed closed: {reason} on `{command}`"),
+                    );
+                    return Err(if is_hang {
+                        err.with_hook_hang_failure()
+                    } else {
+                        err.with_hook_runtime_failure()
+                    });
                 }
             }
         }
@@ -802,14 +1005,19 @@ pub struct PostDecryptOutcome {
     /// malformed/truncated/non-UTF-8 stdout rather than returning an explicit policy quarantine
     /// verdict.
     pub hook_failed: bool,
+    /// `true` strictly when the hook hung or crashed (timeout, spawn/I/O error, or signal
+    /// termination), used by removal circuit breakers so content-induced bad stdout cannot trip
+    /// the breaker for remaining documents.
+    pub hook_timed_out_or_crashed: bool,
     /// Human-readable reason populated when `hook_failed` is `true` so callers (such as Living Doc
     /// re-wrap warnings and errors) report the exact cause instead of a generic timeout label.
     pub hook_error_reason: Option<String>,
 }
 
 /// Wrap sanitized decrypted text in a fresh 128-bit `NonceFence` and run optional `[post_decrypt]`
-/// fail-closed. Any non-zero exit, error, timeout, or `{ "quarantine": true }` replaces the body
-/// with `[quarantined by post_decrypt hook]` wrapped in a fresh fence.
+/// fail-closed. Any non-zero exit, error, timeout, malformed/truncated stdout,
+/// `{ "quarantine": true }`, or `{ "allow": false }` replaces the body with
+/// `[quarantined by post_decrypt hook]` wrapped in a fresh fence.
 pub async fn apply_post_decrypt_hook(
     post_decrypt: Option<&PostDecryptHookConfig>,
     event_id: &str,
@@ -825,6 +1033,7 @@ pub async fn apply_post_decrypt_hook(
             fenced_body,
             quarantined: false,
             hook_failed: false,
+            hook_timed_out_or_crashed: false,
             hook_error_reason: None,
         });
     };
@@ -833,6 +1042,7 @@ pub async fn apply_post_decrypt_hook(
             fenced_body,
             quarantined: false,
             hook_failed: false,
+            hook_timed_out_or_crashed: false,
             hook_error_reason: None,
         });
     }
@@ -845,67 +1055,42 @@ pub async fn apply_post_decrypt_hook(
     });
     for hook in &pd.hooks {
         let timeout = Duration::from_millis(hook.timeout_ms);
-        let (should_quarantine, hook_failed, hook_error_reason) = match run_json_hook_command(
+        let res = run_json_hook_command(
             &hook.command[0],
             &hook.command[1..],
             &payload,
             Some(timeout),
         )
-        .await
-        {
-            Ok(out) if out.stdout_truncated => {
-                (true, true, Some("stdout exceeded 64 KiB cap".to_string()))
+        .await;
+        match classify_hook_output(HookKind::PostDecrypt, res.as_ref().map_err(String::as_str)) {
+            HookVerdict::Allow => {}
+            HookVerdict::Deny { .. } | HookVerdict::Quarantine { .. } => {
+                let q_fence = NonceFence::generate()?;
+                return Ok(PostDecryptOutcome {
+                    fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
+                    quarantined: true,
+                    hook_failed: false,
+                    hook_timed_out_or_crashed: false,
+                    hook_error_reason: None,
+                });
             }
-            Ok(out) if out.exit_code == Some(0) => {
-                if out.stdout_invalid_utf8 {
-                    (true, true, Some("stdout is not valid UTF-8".to_string()))
-                } else {
-                    let trimmed = out.stdout.trim();
-                    if trimmed.is_empty() {
-                        (false, false, None)
-                    } else {
-                        match serde_json::from_str::<Value>(trimmed) {
-                            Ok(v) if v.is_object() => match v.get("quarantine") {
-                                Some(Value::Bool(true)) => (true, false, None),
-                                Some(Value::Bool(false)) | None => (false, false, None),
-                                Some(_) => (
-                                    true,
-                                    true,
-                                    Some("`quarantine` field must be a boolean".to_string()),
-                                ),
-                            },
-                            Ok(_) => (
-                                true,
-                                true,
-                                Some("non-empty stdout must be a JSON object".to_string()),
-                            ),
-                            Err(e) => (
-                                true,
-                                true,
-                                Some(format!("non-empty stdout is not valid JSON ({e})")),
-                            ),
-                        }
-                    }
-                }
+            HookVerdict::FailClosed { reason, is_hang } => {
+                let q_fence = NonceFence::generate()?;
+                return Ok(PostDecryptOutcome {
+                    fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
+                    quarantined: true,
+                    hook_failed: true,
+                    hook_timed_out_or_crashed: is_hang,
+                    hook_error_reason: Some(reason),
+                });
             }
-            Ok(out) if out.exit_code.is_some() => (true, false, None),
-            Ok(_) => (true, true, Some("terminated by signal".to_string())),
-            Err(e) => (true, true, Some(e)),
-        };
-        if should_quarantine {
-            let q_fence = NonceFence::generate()?;
-            return Ok(PostDecryptOutcome {
-                fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
-                quarantined: true,
-                hook_failed,
-                hook_error_reason,
-            });
         }
     }
     Ok(PostDecryptOutcome {
         fenced_body,
         quarantined: false,
         hook_failed: false,
+        hook_timed_out_or_crashed: false,
         hook_error_reason: None,
     })
 }

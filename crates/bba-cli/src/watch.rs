@@ -1,21 +1,17 @@
 //! Safe local callback hook runner for `bba watch` and owner guardrails.
 //!
-//! Enforces every client-side defensive invariant:
-//! 1. Suppresses `silent: true` items so background pings never wake an LLM.
-//! 2. Runs Stage-0 pure-text sanitization, local prompt-injection scanning, and
-//!    cryptographic 128-bit `NonceFence` framing before delivering event JSON.
-//! 3. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, pins
+//! Enforces every client-side defensive subprocess invariant:
+//! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, pins
 //!    `HOME` strictly to the OS passwd home directory (failing closed if OS lookup fails and never
 //!    forwarding ambient `PATH`, `HOME`, or `SHELL`), and forwards only minimal locale/terminal
 //!    variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`), never forwarding any `BBA_*`
 //!    variable (such as `BBA_PASSPHRASE`) or ambient credentials.
-//! 4. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
-//! 5. Isolates the hook in its own OS process group on Unix and enforces bounded execution
+//! 2. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
+//! 3. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
 //!    any spawned grandchild processes can survive timeout or leak open pipes.
 
-use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -23,24 +19,6 @@ use tokio::process::Command;
 
 const MAX_HOOK_OUTPUT_BYTES: usize = 64 * 1024;
 const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone)]
-pub struct WatchEventInput {
-    pub event_id: String,
-    pub lane: String,
-    pub silent: bool,
-    pub decrypted_body: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct HookExecutionResult {
-    pub suppressed_silent: bool,
-    pub pi_warnings: Vec<&'static str>,
-    pub exit_code: Option<i32>,
-    pub stdout: String,
-    pub stdout_truncated: bool,
-    pub stdout_invalid_utf8: bool,
-}
 
 #[cfg(unix)]
 const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
@@ -281,46 +259,4 @@ pub(crate) async fn run_json_hook_command(
             ))
         }
     }
-}
-
-/// Prepare a sanitized, nonce-fenced event JSON envelope and invoke a local command
-/// with scrubbed environment variables and strict stdin-only delivery.
-pub async fn dispatch_watch_hook(
-    program: &str,
-    args: &[String],
-    event: &WatchEventInput,
-    timeout: Option<Duration>,
-) -> Result<HookExecutionResult, String> {
-    if event.silent {
-        return Ok(HookExecutionResult {
-            suppressed_silent: true,
-            pi_warnings: Vec::new(),
-            exit_code: None,
-            stdout: String::new(),
-            stdout_truncated: false,
-            stdout_invalid_utf8: false,
-        });
-    }
-
-    let cleaned = sanitize_pure_text(&event.decrypted_body)
-        .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".to_string());
-    let pi_warnings = scan_local_prompt_injection(&cleaned);
-    let fence = NonceFence::generate().map_err(|e| e.to_string())?;
-    let fenced_body = fence.wrap(&format!("{}:{}", event.lane, event.event_id), &cleaned);
-
-    let payload: Value = json!({
-        "event_id": event.event_id,
-        "lane": event.lane,
-        "prompt_injection_warnings": pi_warnings,
-        "fenced_body": fenced_body,
-    });
-    let out = run_json_hook_command(program, args, &payload, timeout).await?;
-    Ok(HookExecutionResult {
-        suppressed_silent: false,
-        pi_warnings,
-        exit_code: out.exit_code,
-        stdout: out.stdout,
-        stdout_truncated: out.stdout_truncated,
-        stdout_invalid_utf8: out.stdout_invalid_utf8,
-    })
 }

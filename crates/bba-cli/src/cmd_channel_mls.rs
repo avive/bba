@@ -692,20 +692,41 @@ pub(crate) async fn cmd_channel_sync_mls(
             .sync_welcomes_detailed(&client, &mut ks, opts, pass, None)
             .await?;
         let synced_welcomes = welcome_res.adopted;
+        let stopped_early = welcome_res.stopped_early;
         let paused_welcome_channels = welcome_res.paused_channels;
+        let early_stop_channels = welcome_res.early_stop_channels;
         let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
         let mut merged_commits = 0usize;
         let mut joined_via_external_commit = false;
         let mut deferred_channels: Vec<String> = Vec::new();
         let mut failed_channels: Vec<SyncChannelFailure> = Vec::new();
         for chn in known_channels {
+            let allow_external_commit =
+                !stopped_early && !paused_welcome_channels.contains_key(&chn);
             let sync_res = if skip_unread {
                 session
-                    .catch_up_commits(&client, &mut ks, opts, pass, &chn, None)
+                    .catch_up_commits_with_options(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &chn,
+                        None,
+                        allow_external_commit,
+                        None,
+                    )
                     .await
             } else {
                 session
-                    .sync_channel_commits_defer_unread(&client, &mut ks, opts, pass, &chn, None)
+                    .sync_channel_commits_defer_unread_with_options(
+                        &client,
+                        &mut ks,
+                        opts,
+                        pass,
+                        &chn,
+                        None,
+                        allow_external_commit,
+                    )
                     .await
             };
             match sync_res {
@@ -775,6 +796,26 @@ pub(crate) async fn cmd_channel_sync_mls(
                 });
                 continue;
             }
+            if stopped_early {
+                // Welcome sync stopped early on a transient/5xx/transport error before scanning
+                // all pending Welcomes; do NOT bypass unexamined Welcomes with External Commit.
+                let reason = early_stop_channels
+                    .values()
+                    .next()
+                    .map(|e| format!("{}: {}", e.body.code.wire_name(), e.body.message))
+                    .unwrap_or_else(|| "Welcome sync paused transiently".to_string());
+                eprintln!(
+                    "bba channel sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `bba channel sync-mls`"
+                );
+                failed_channels.push(SyncChannelFailure {
+                    channel_id: chn,
+                    code: ErrorCode::ServiceUnavailable,
+                    message: format!(
+                        "deferring External Commit rejoin while pending Welcome scan retries ({reason})"
+                    ),
+                });
+                continue;
+            }
             match session
                 .ensure_channel_group_with_options(
                     &client,
@@ -823,6 +864,15 @@ pub(crate) async fn cmd_channel_sync_mls(
                         message: err.body.message,
                     });
                 }
+            }
+        }
+        for (chn, err) in early_stop_channels {
+            if !failed_channels.iter().any(|f| f.channel_id == chn) {
+                failed_channels.push(SyncChannelFailure {
+                    channel_id: chn,
+                    code: err.body.code,
+                    message: err.body.message,
+                });
             }
         }
         let pending_rejoin_channels: Vec<String> =

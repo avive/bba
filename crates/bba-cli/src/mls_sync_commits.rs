@@ -451,7 +451,7 @@ impl MlsSession {
                 Vec::new()
             } else {
                 self.prepare_verified_living_doc_rewraps(
-                    client, ks, opts, passphrase, channel_id, &group, false,
+                    client, ks, opts, passphrase, channel_id, &group, false, None,
                 )
                 .await?
                 .plan
@@ -781,8 +781,18 @@ impl MlsSession {
     ) -> Result<RemoveCommitOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
         let _ = self
-            .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
+            .catch_up_commits_with_options(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                None,
+                true,
+                Some(&mut hook_breaker),
+            )
             .await?;
         let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
             CliError::local(
@@ -813,7 +823,14 @@ impl MlsSession {
             let expected_epoch = group.epoch().as_u64();
             let prepared_rewraps = self
                 .prepare_verified_living_doc_rewraps(
-                    client, ks, opts, passphrase, channel_id, &group, true,
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    &group,
+                    true,
+                    Some(&mut hook_breaker),
                 )
                 .await?;
             let verified_rewraps = prepared_rewraps.plan;
@@ -987,7 +1004,16 @@ impl MlsSession {
                         });
                     }
                     let _ = self
-                        .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
+                        .catch_up_commits_with_options(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            None,
+                            true,
+                            Some(&mut hook_breaker),
+                        )
                         .await?;
                     group = self.load_channel_group(channel_id)?.ok_or_else(|| {
                         CliError::local(ErrorCode::InternalError, "missing group after catch-up")
