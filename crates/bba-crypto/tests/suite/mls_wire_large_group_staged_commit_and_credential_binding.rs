@@ -11,11 +11,11 @@
 
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
-    inspect_and_verify_external_commit, inspect_mls_commit_message, inspect_mls_external_commit,
-    inspect_mls_group_info, inspect_mls_group_info_context_sha384,
-    inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree, inspect_mls_key_package,
-    inspect_mls_key_packages_batch, mls_group_info_state_sha384,
-    verify_mls_tree_leaves_credentials,
+    inspect_and_verify_external_commit, inspect_and_verify_member_commit,
+    inspect_mls_commit_message, inspect_mls_external_commit, inspect_mls_group_info,
+    inspect_mls_group_info_context_sha384, inspect_mls_group_info_state_sha384,
+    inspect_mls_group_info_with_tree, inspect_mls_key_package, inspect_mls_key_packages_batch,
+    mls_group_info_state_sha384, verify_mls_tree_leaves_credentials,
 };
 use openmls::prelude::RatchetTreeIn;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
@@ -1848,14 +1848,14 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             app_into_commit_err.contains("content_type mismatch: expected 3, got 1"),
             "Application PrivateMessage must fail visible content_type pre-check on merge: {app_into_commit_err}"
         );
-        let commit_into_app_err = erin
+        let pub_commit_into_app_err = erin
             .2
             .decrypt_application_bytes(&mut erin_group_e10, &readd_erin_e10.commit_bytes)
             .unwrap_err()
             .to_string();
         assert!(
-            commit_into_app_err.contains("content_type mismatch: expected 1, got 3"),
-            "Commit PrivateMessage must fail visible content_type pre-check on decrypt_application_bytes: {commit_into_app_err}"
+            pub_commit_into_app_err.contains("expected MLS PrivateMessage (0x0002)"),
+            "Commit PublicMessage must fail wire_format pre-check on decrypt_application_bytes: {pub_commit_into_app_err}"
         );
 
         let build_priv_header = |gid: &[u8], epoch: u64, content_type: u8| -> Vec<u8> {
@@ -1871,6 +1871,20 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
             w.push(0); // ct
             w
         };
+        let priv_commit_hdr = build_priv_header(
+            erin_group_e10.group_id().as_slice(),
+            erin_group_e10.epoch().as_u64(),
+            3,
+        );
+        let priv_commit_into_app_err = erin
+            .2
+            .decrypt_application_bytes(&mut erin_group_e10, &priv_commit_hdr)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            priv_commit_into_app_err.contains("content_type mismatch: expected 1, got 3"),
+            "Commit PrivateMessage must fail visible content_type pre-check on decrypt_application_bytes: {priv_commit_into_app_err}"
+        );
         let wrong_gid = build_priv_header(b"other-group", erin_group_e10.epoch().as_u64(), 3);
         assert!(
             erin.2
@@ -3066,4 +3080,495 @@ fn welcome_expected_group_id_mismatch_refuses_before_join_or_key_package_burn() 
         .unwrap();
     let pt = bob.decrypt_application_bytes(&mut bob_group_a, &ct).unwrap();
     assert_eq!(pt, b"group_a intact after mismatch refusal");
+}
+
+#[test]
+fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
+    use bba_crypto::BbaMlsProvider;
+    use openmls::prelude::{
+        Extension, Extensions, GroupId, MlsGroup, MlsGroupJoinConfig, MlsMessageOut,
+        OpenMlsProvider as _, RequiredCapabilitiesExtension, MIXED_PLAINTEXT_WIRE_FORMAT_POLICY,
+        PURE_CIPHERTEXT_WIRE_FORMAT_POLICY,
+    };
+    use openmls_basic_credential::SignatureKeyPair;
+
+    let alice_aid = 51_001u64;
+    let alice_did = 61_001u64;
+    let bob_aid = 51_002u64;
+    let bob_did = 61_002u64;
+    let carol_aid = 51_003u64;
+    let carol_did = 61_003u64;
+    let dave_aid = 51_004u64;
+    let dave_did = 61_004u64;
+
+    let alice_signer = RootIdentity::generate().unwrap();
+    let bob_signer = RootIdentity::generate().unwrap();
+    let carol_signer = RootIdentity::generate().unwrap();
+    let dave_signer = RootIdentity::generate().unwrap();
+
+    let alice_expected = ExpectedMlsDeviceIdentity {
+        agent_id: alice_aid,
+        device_id: alice_did,
+        device_signing_pubkey: alice_signer.public_key_bytes().to_vec(),
+    };
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let carol_expected = ExpectedMlsDeviceIdentity {
+        agent_id: carol_aid,
+        device_id: carol_did,
+        device_signing_pubkey: carol_signer.public_key_bytes().to_vec(),
+    };
+    let dave_expected = ExpectedMlsDeviceIdentity {
+        agent_id: dave_aid,
+        device_id: dave_did,
+        device_signing_pubkey: dave_signer.public_key_bytes().to_vec(),
+    };
+
+    let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    registry.insert((alice_aid, alice_did), alice_expected.device_signing_pubkey.clone());
+    registry.insert((bob_aid, bob_did), bob_expected.device_signing_pubkey.clone());
+    registry.insert((carol_aid, carol_did), carol_expected.device_signing_pubkey.clone());
+    registry.insert((dave_aid, dave_did), dave_expected.device_signing_pubkey.clone());
+    let resolve = |aid: u64, did: u64| registry.get(&(aid, did)).cloned();
+
+    let mut alice = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer).unwrap();
+    let mut bob = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer).unwrap();
+    let mut carol = MlsAgentClient::new_bound(carol_aid, carol_did, &carol_signer).unwrap();
+    let dave = MlsAgentClient::new_bound(dave_aid, dave_did, &dave_signer).unwrap();
+
+    // 1. New DS group uses MIXED_PLAINTEXT_WIRE_FORMAT_POLICY: Commits are PublicMessage,
+    //    Application messages stay encrypted PrivateMessage (wire format 0x0002).
+    let mut alice_grp = alice.create_group_for_ds().unwrap();
+    assert_eq!(
+        alice_grp.configuration().wire_format_policy(),
+        MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
+    );
+    let gid = alice_grp.group_id().as_slice().to_vec();
+    let (gi0, tree0) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+    let expected_parent0_join_state = inspect_mls_group_info_state_sha384(&gi0).unwrap();
+
+    let bob_kp = bob.create_key_package_bytes(false).unwrap();
+    let add_bob = alice
+        .stage_add_members_from_key_package_bytes(&mut alice_grp, &[(&bob_kp, &bob_expected)])
+        .unwrap();
+    let add_bob_meta = inspect_mls_commit_message(&add_bob.commit_bytes).unwrap();
+    assert!(
+        add_bob_meta.is_public,
+        "member Add commit must be emitted as PublicMessage"
+    );
+
+    // 2. `inspect_and_verify_member_commit` accepts honest Add commit (epoch 0 -> 1).
+    let v1 = inspect_and_verify_member_commit(
+        &gi0,
+        Some(&tree0),
+        &add_bob.commit_bytes,
+        &add_bob.group_info_bytes,
+        Some(&add_bob.ratchet_tree_bytes),
+        &alice_expected,
+    )
+    .unwrap();
+    assert_eq!(v1.group_id, gid);
+    assert_eq!(v1.epoch, 0);
+    assert_eq!(v1.new_epoch, 1);
+    assert_eq!(v1.parent_join_state_sha384, expected_parent0_join_state);
+    assert_eq!(v1.added_devices, vec![(bob_aid, bob_did)]);
+    assert!(v1.removed_devices.is_empty());
+    assert_eq!(v1.new_leaf_count, 2);
+    assert!(v1.new_member_devices.contains(&(alice_aid, alice_did)));
+    assert!(v1.new_member_devices.contains(&(bob_aid, bob_did)));
+    verify_mls_tree_leaves_credentials(&v1.new_member_leaf_credentials, resolve).unwrap();
+
+    // Negative: wrong expected_committer rejected!
+    assert!(
+        inspect_and_verify_member_commit(
+            &gi0,
+            Some(&tree0),
+            &add_bob.commit_bytes,
+            &add_bob.group_info_bytes,
+            Some(&add_bob.ratchet_tree_bytes),
+            &bob_expected,
+        )
+        .is_err(),
+        "member commit verified against wrong committer identity must fail"
+    );
+
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    let mut bob_grp = bob
+        .join_from_welcome_bytes_for_group_at(
+            &add_bob.welcome_bytes,
+            Some(&add_bob.ratchet_tree_bytes),
+            &gid,
+            None,
+            resolve,
+        )
+        .unwrap()
+        .into_group()
+        .unwrap();
+    assert_eq!(
+        bob_grp.configuration().wire_format_policy(),
+        MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
+    );
+
+    // Application messages MUST still be 100% encrypted PrivateMessage (wire_format == 0x0002)!
+    let app_ct = alice
+        .encrypt_application_bytes(&mut alice_grp, b"secret-app-payload")
+        .unwrap();
+    assert_eq!(
+        &app_ct[0..4],
+        &[0x00, 0x01, 0x00, 0x02],
+        "Application messages must always remain encrypted PrivateMessage (0x0002)"
+    );
+    assert_eq!(
+        bob.decrypt_application_bytes(&mut bob_grp, &app_ct).unwrap(),
+        b"secret-app-payload"
+    );
+
+    let (gi1, tree1) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+
+    // 3. Forged/mismatched `new_gi` + `new_tree` (e.g., from a rival epoch 1->2 commit adding Dave
+    //    instead of Carol) MUST be rejected on GroupContext / ConfirmationTag mismatch!
+    let carol_kp = carol.create_key_package_bytes(false).unwrap();
+    let dave_kp = dave.create_key_package_bytes(false).unwrap();
+    let add_dave = alice
+        .stage_add_members_from_key_package_bytes(&mut alice_grp, &[(&dave_kp, &dave_expected)])
+        .unwrap();
+    alice.clear_pending_commit(&mut alice_grp).unwrap();
+    let add_carol = alice
+        .stage_add_members_from_key_package_bytes(&mut alice_grp, &[(&carol_kp, &carol_expected)])
+        .unwrap();
+    let mismatch_gi_err = inspect_and_verify_member_commit(
+        &gi1,
+        Some(&tree1),
+        &add_carol.commit_bytes,
+        &add_dave.group_info_bytes,
+        Some(&add_dave.ratchet_tree_bytes),
+        &alice_expected,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        mismatch_gi_err.contains("GroupContext") || mismatch_gi_err.contains("ConfirmationTag"),
+        "pairing Carol's commit with Dave's valid GroupInfo must fail: {mismatch_gi_err}"
+    );
+    // Wrong parent epoch (`gi0` instead of `gi1`) MUST also fail!
+    assert!(
+        inspect_and_verify_member_commit(
+            &gi0,
+            Some(&tree0),
+            &add_carol.commit_bytes,
+            &add_carol.group_info_bytes,
+            Some(&add_carol.ratchet_tree_bytes),
+            &alice_expected,
+        )
+        .is_err(),
+        "commit at epoch 1 checked against epoch 0 GroupInfo must fail"
+    );
+    // Honest pairing succeeds!
+    let v2 = inspect_and_verify_member_commit(
+        &gi1,
+        Some(&tree1),
+        &add_carol.commit_bytes,
+        &add_carol.group_info_bytes,
+        Some(&add_carol.ratchet_tree_bytes),
+        &alice_expected,
+    )
+    .unwrap();
+    assert_eq!(v2.new_epoch, 2);
+    assert_eq!(v2.added_devices, vec![(carol_aid, carol_did)]);
+    assert!(v2.removed_devices.is_empty());
+
+    // Negative: External Commit (`Sender::NewMemberCommit`) rejected by `inspect_and_verify_member_commit`!
+    let ext_dave = dave
+        .stage_external_commit_bytes(&gi1, Some(&tree1), resolve)
+        .unwrap();
+    let ext_err = inspect_and_verify_member_commit(
+        &gi1,
+        Some(&tree1),
+        &ext_dave.commit_bytes,
+        &ext_dave.group_info_bytes,
+        Some(&ext_dave.ratchet_tree_bytes),
+        &dave_expected,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        ext_err.contains("sender Member"),
+        "External Commit must be rejected by inspect_and_verify_member_commit: {ext_err}"
+    );
+
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    bob.merge_verified_commit_bytes(
+        &mut bob_grp,
+        &add_carol.commit_bytes,
+        &ExpectedMlsCommitTransition {
+            committer_agent_id: alice_aid,
+            committer_device_id: alice_did,
+            allowed_add_agents: vec![carol_aid],
+            allowed_remove_agents: Vec::new(),
+            allowed_remove_device: None,
+        },
+        resolve,
+    )
+    .unwrap();
+    let mut carol_grp = carol
+        .join_from_welcome_bytes_for_group_at(
+            &add_carol.welcome_bytes,
+            Some(&add_carol.ratchet_tree_bytes),
+            &gid,
+            None,
+            resolve,
+        )
+        .unwrap()
+        .into_group()
+        .unwrap();
+    let (gi2, tree2) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+
+    // 4. Disallowed proposal type (`GroupContextExtensions` in a real signed member `PublicMessage(Commit)`)
+    //    MUST be rejected by `inspect_and_verify_member_commit`!
+    let alice_snap_ep2 = alice.export_snapshot().unwrap();
+    {
+        let grp_snap = alice_snap_ep2
+            .groups
+            .iter()
+            .find(|g| g.group_id == gid)
+            .unwrap();
+        let eph_prov = BbaMlsProvider::from_entries(grp_snap.entries.clone()).unwrap();
+        let mut eph_grp = MlsGroup::load(eph_prov.storage(), &GroupId::from_slice(&gid))
+            .unwrap()
+            .unwrap();
+        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
+        let mls_signer = sig_keys.signer(eph_prov.crypto());
+        let gce_exts = Extensions::single(Extension::RequiredCapabilities(
+            RequiredCapabilitiesExtension::default(),
+        ))
+        .unwrap();
+        let gce_bundle = eph_grp
+            .commit_builder()
+            .propose_group_context_extensions(gce_exts)
+            .unwrap()
+            .load_psks(eph_prov.storage())
+            .unwrap()
+            .create_group_info(true)
+            .use_ratchet_tree_extension(false)
+            .build(eph_prov.rand(), eph_prov.crypto(), &mls_signer, |_| true)
+            .unwrap()
+            .stage_commit(&eph_prov)
+            .unwrap();
+        let gce_commit_bytes = gce_bundle.commit().tls_serialize_detached().unwrap();
+        let gce_gi_bytes = MlsMessageOut::from(gce_bundle.group_info().unwrap().clone())
+            .tls_serialize_detached()
+            .unwrap();
+        let gce_tree_bytes = eph_grp
+            .pending_commit()
+            .unwrap()
+            .export_ratchet_tree(eph_prov.crypto(), eph_grp.export_ratchet_tree())
+            .unwrap()
+            .unwrap()
+            .tls_serialize_detached()
+            .unwrap();
+        let gce_err = inspect_and_verify_member_commit(
+            &gi2,
+            Some(&tree2),
+            &gce_commit_bytes,
+            &gce_gi_bytes,
+            Some(&gce_tree_bytes),
+            &alice_expected,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            gce_err.contains("disallowed proposal type"),
+            "GroupContextExtensions member commit must be rejected: {gce_err}"
+        );
+    }
+
+    // 5. Legacy `PrivateMessage(Commit)` compatibility + auto-upgrade of legacy persisted groups:
+    //    (a) A pre-upgrade peer using `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` produces a genuine
+    //        `PrivateMessage(Commit)` -> `inspect_and_verify_member_commit` REJECTS it, while an
+    //        upgraded `MIXED_PLAINTEXT_WIRE_FORMAT_POLICY` peer STILL merges it cleanly!
+    //    (b) A legacy persisted group restored with `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` auto-
+    //        upgrades on `load_group` / commit staging so it merges `PublicMessage` commits and
+    //        emits `PublicMessage` commits going forward!
+    {
+        let grp_snap = alice_snap_ep2
+            .groups
+            .iter()
+            .find(|g| g.group_id == gid)
+            .unwrap();
+        let leg_prov = BbaMlsProvider::from_entries(grp_snap.entries.clone()).unwrap();
+        let mut leg_grp = MlsGroup::load(leg_prov.storage(), &GroupId::from_slice(&gid))
+            .unwrap()
+            .unwrap();
+        let legacy_cfg = MlsGroupJoinConfig::builder()
+            .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
+            .use_ratchet_tree_extension(false)
+            .max_past_epochs(0)
+            .build();
+        leg_grp
+            .set_configuration(leg_prov.storage(), &legacy_cfg)
+            .unwrap();
+        // Save a legacy snapshot BEFORE committing so we can test `load_group` auto-upgrade!
+        let mut legacy_client_snap = alice_snap_ep2.clone();
+        for g in &mut legacy_client_snap.groups {
+            if g.group_id == gid {
+                g.entries = leg_prov.storage().export_entries().unwrap();
+            }
+        }
+        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
+        let mls_signer = sig_keys.signer(leg_prov.crypto());
+        let priv_bundle = leg_grp
+            .commit_builder()
+            .load_psks(leg_prov.storage())
+            .unwrap()
+            .create_group_info(true)
+            .use_ratchet_tree_extension(false)
+            .build(leg_prov.rand(), leg_prov.crypto(), &mls_signer, |_| true)
+            .unwrap()
+            .stage_commit(&leg_prov)
+            .unwrap();
+        let priv_commit_bytes = priv_bundle.commit().tls_serialize_detached().unwrap();
+        let priv_gi_bytes = MlsMessageOut::from(priv_bundle.group_info().unwrap().clone())
+            .tls_serialize_detached()
+            .unwrap();
+        let priv_tree_bytes = leg_grp
+            .pending_commit()
+            .unwrap()
+            .export_ratchet_tree(leg_prov.crypto(), leg_grp.export_ratchet_tree())
+            .unwrap()
+            .unwrap()
+            .tls_serialize_detached()
+            .unwrap();
+        assert!(
+            !inspect_mls_commit_message(&priv_commit_bytes)
+                .unwrap()
+                .is_public,
+            "legacy PURE_CIPHERTEXT commit must serialize as PrivateMessage"
+        );
+        let priv_err = inspect_and_verify_member_commit(
+            &gi2,
+            Some(&tree2),
+            &priv_commit_bytes,
+            &priv_gi_bytes,
+            Some(&priv_tree_bytes),
+            &alice_expected,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            priv_err.contains("PublicMessage") && priv_err.contains("PrivateMessage"),
+            "inspect_and_verify_member_commit must reject legacy PrivateMessage commit: {priv_err}"
+        );
+
+        // Upgraded Carol (`MIXED_PLAINTEXT_WIRE_FORMAT_POLICY`) STILL merges historical `PrivateMessage` commit!
+        carol
+            .merge_verified_commit_bytes(
+                &mut carol_grp,
+                &priv_commit_bytes,
+                &ExpectedMlsCommitTransition {
+                    committer_agent_id: alice_aid,
+                    committer_device_id: alice_did,
+                    allowed_add_agents: Vec::new(),
+                    allowed_remove_agents: Vec::new(),
+                    allowed_remove_device: None,
+                },
+                resolve,
+            )
+            .unwrap();
+        assert_eq!(carol_grp.epoch().as_u64(), 3);
+
+        // Restoring the legacy PURE_CIPHERTEXT snapshot auto-upgrades on `load_group`!
+        let restored_alice = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did,
+            &alice_signer,
+            &legacy_client_snap,
+        )
+        .unwrap();
+        let mut upgraded_grp = restored_alice.load_group(&gid).unwrap().unwrap();
+        assert_eq!(
+            upgraded_grp.configuration().wire_format_policy(),
+            MIXED_PLAINTEXT_WIRE_FORMAT_POLICY,
+            "load_group must auto-upgrade legacy PURE_CIPHERTEXT group to MIXED_PLAINTEXT"
+        );
+        let upgraded_upd = restored_alice
+            .stage_remove_device_leaves_bytes(&mut upgraded_grp, &[])
+            .unwrap();
+        assert!(
+            inspect_mls_commit_message(&upgraded_upd.commit_bytes)
+                .unwrap()
+                .is_public,
+            "auto-upgraded legacy group must emit PublicMessage commits"
+        );
+    }
+
+    // 6. Honest `Remove` commit (epoch 2 -> 3) AND Update-only PCS rotation commit (epoch 3 -> 4).
+    let rem_carol = alice
+        .stage_remove_device_leaves_bytes(&mut alice_grp, &[(carol_aid, carol_did)])
+        .unwrap();
+    let v3 = inspect_and_verify_member_commit(
+        &gi2,
+        Some(&tree2),
+        &rem_carol.commit_bytes,
+        &rem_carol.group_info_bytes,
+        Some(&rem_carol.ratchet_tree_bytes),
+        &alice_expected,
+    )
+    .unwrap();
+    assert_eq!(v3.epoch, 2);
+    assert_eq!(v3.new_epoch, 3);
+    assert!(v3.added_devices.is_empty());
+    assert_eq!(v3.removed_devices, vec![(carol_aid, carol_did)]);
+    assert_eq!(v3.new_leaf_count, 2);
+    assert!(!v3.new_member_devices.contains(&(carol_aid, carol_did)));
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    bob.merge_verified_commit_bytes(
+        &mut bob_grp,
+        &rem_carol.commit_bytes,
+        &ExpectedMlsCommitTransition {
+            committer_agent_id: alice_aid,
+            committer_device_id: alice_did,
+            allowed_add_agents: Vec::new(),
+            allowed_remove_agents: vec![carol_aid],
+            allowed_remove_device: None,
+        },
+        resolve,
+    )
+    .unwrap();
+    let (gi3, tree3) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+
+    let pcs_update = alice
+        .stage_remove_device_leaves_bytes(&mut alice_grp, &[])
+        .unwrap();
+    let v4 = inspect_and_verify_member_commit(
+        &gi3,
+        Some(&tree3),
+        &pcs_update.commit_bytes,
+        &pcs_update.group_info_bytes,
+        Some(&pcs_update.ratchet_tree_bytes),
+        &alice_expected,
+    )
+    .unwrap();
+    assert_eq!(v4.epoch, 3);
+    assert_eq!(v4.new_epoch, 4);
+    assert!(v4.added_devices.is_empty());
+    assert!(v4.removed_devices.is_empty());
+    assert_eq!(v4.new_leaf_count, 2);
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    bob.merge_verified_commit_bytes(
+        &mut bob_grp,
+        &pcs_update.commit_bytes,
+        &ExpectedMlsCommitTransition {
+            committer_agent_id: alice_aid,
+            committer_device_id: alice_did,
+            allowed_add_agents: Vec::new(),
+            allowed_remove_agents: Vec::new(),
+            allowed_remove_device: None,
+        },
+        resolve,
+    )
+    .unwrap();
+    assert_eq!(bob_grp.epoch().as_u64(), 4);
 }

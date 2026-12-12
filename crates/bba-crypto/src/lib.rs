@@ -85,6 +85,38 @@ pub const ML_DSA_87_SIGNATURE_BYTES: usize = 4627;
 pub const BBA_PQ_MLS_CIPHERSUITE: Ciphersuite =
     Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
 
+/// BBA RFC 9420 wire format policy: handshake messages (`Commit` and `Proposal`) are emitted as
+/// authenticated `PublicMessage`s (carrying `membership_tag` + `confirmation_tag`) so the Delivery
+/// Service can cryptographically validate every member commit transition against `GroupInfo`
+/// without accessing any group epoch secret, while accepting both `PublicMessage` and historical
+/// `PrivateMessage` handshakes (`IncomingWireFormatPolicy::Mixed`). Application messages are
+/// always encrypted `PrivateMessage`s inside OpenMLS (`MlsGroup::create_message`).
+pub(crate) const BBA_MLS_WIRE_FORMAT_POLICY: WireFormatPolicy =
+    MIXED_PLAINTEXT_WIRE_FORMAT_POLICY;
+
+/// Upgrade `group` in-place to [`BBA_MLS_WIRE_FORMAT_POLICY`] when its persisted
+/// `MlsGroupJoinConfig` came from a pre-upgrade `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` snapshot so
+/// legacy groups seamlessly emit `PublicMessage` commits and merge both `PublicMessage` and
+/// historical `PrivateMessage` commits.
+pub(crate) fn ensure_mixed_plaintext_policy(
+    prov: &BbaMlsProvider,
+    group: &mut MlsGroup,
+) -> Result<(), CryptoError> {
+    if group.configuration().wire_format_policy() == BBA_MLS_WIRE_FORMAT_POLICY {
+        return Ok(());
+    }
+    let upgraded = MlsGroupJoinConfig::builder()
+        .wire_format_policy(BBA_MLS_WIRE_FORMAT_POLICY)
+        .padding_size(group.configuration().padding_size())
+        .sender_ratchet_configuration(*group.configuration().sender_ratchet_configuration())
+        .use_ratchet_tree_extension(false)
+        .max_past_epochs(0)
+        .build();
+    group
+        .set_configuration(prov.storage(), &upgraded)
+        .map_err(|e| CryptoError::Mls(format!("upgrade MlsGroup wire_format_policy failed: {e:?}")))
+}
+
 #[derive(Debug, Error)]
 pub enum CryptoError {
     #[error("OS CSPRNG failure")]
@@ -1375,14 +1407,21 @@ impl MlsAgentClient {
         })
     }
 
-    /// Load a live [`MlsGroup`] handle from this client's isolated per-group provider storage.
+    /// Load a live [`MlsGroup`] handle from this client's isolated per-group provider storage,
+    /// upgrading any legacy `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` config to
+    /// [`BBA_MLS_WIRE_FORMAT_POLICY`].
     pub fn load_group(&self, group_id: &[u8]) -> Result<Option<MlsGroup>, CryptoError> {
         let Some(prov) = self.group_providers.get(group_id) else {
             return Ok(None);
         };
         let gid = GroupId::from_slice(group_id);
-        MlsGroup::load(prov.storage(), &gid)
-            .map_err(|e| CryptoError::Mls(format!("load persisted MlsGroup failed: {e:?}")))
+        let Some(mut group) = MlsGroup::load(prov.storage(), &gid)
+            .map_err(|e| CryptoError::Mls(format!("load persisted MlsGroup failed: {e:?}")))?
+        else {
+            return Ok(None);
+        };
+        ensure_mixed_plaintext_policy(prov, &mut group)?;
+        Ok(Some(group))
     }
 
     /// Return the current MLS epoch of a persisted per-group provider without deserializing the
@@ -1435,6 +1474,7 @@ impl MlsAgentClient {
         let signer = self.sig_keys.signer(self.provider.crypto());
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
+            .wire_format_policy(BBA_MLS_WIRE_FORMAT_POLICY)
             .use_ratchet_tree_extension(true)
             .max_past_epochs(0)
             .build();
@@ -1517,6 +1557,7 @@ impl MlsAgentClient {
         let signer = self.sig_keys.signer(grp_provider.crypto());
         let cfg = MlsGroupCreateConfig::builder()
             .ciphersuite(BBA_PQ_MLS_CIPHERSUITE)
+            .wire_format_policy(BBA_MLS_WIRE_FORMAT_POLICY)
             .use_ratchet_tree_extension(false)
             .max_past_epochs(0)
             .build();

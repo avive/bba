@@ -623,6 +623,13 @@ fn validate_commit_body_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommitWireMode {
+    Any,
+    PublicMember,
+    PublicExternal,
+}
+
 /// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 Commit messages
 /// (`PublicMessage` or `PrivateMessage` with `ContentType::Commit`) rejecting any smuggled
 /// `ratchet_tree` (`0x0002`) extension inside inline proposals or `UpdatePath.leaf_node` before
@@ -630,6 +637,18 @@ fn validate_commit_body_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError
 pub(crate) fn validate_commit_message_wire_bounds(
     raw: &[u8],
     require_external_commit: bool,
+) -> Result<(), CryptoError> {
+    let mode = if require_external_commit {
+        CommitWireMode::PublicExternal
+    } else {
+        CommitWireMode::Any
+    };
+    validate_commit_message_wire_bounds_mode(raw, mode)
+}
+
+fn validate_commit_message_wire_bounds_mode(
+    raw: &[u8],
+    mode: CommitWireMode,
 ) -> Result<(), CryptoError> {
     let mut cur = WireCursor::new(raw);
     let wire_ver = cur.read_u16()?;
@@ -640,10 +659,18 @@ pub(crate) fn validate_commit_message_wire_bounds(
     }
     let wire_fmt = cur.read_u16()?;
     if wire_fmt == 0x0002 {
-        if require_external_commit {
-            return Err(CryptoError::Mls(
-                "expected MLS PublicMessage for External Commit, got PrivateMessage".into(),
-            ));
+        match mode {
+            CommitWireMode::PublicExternal => {
+                return Err(CryptoError::Mls(
+                    "expected MLS PublicMessage for External Commit, got PrivateMessage".into(),
+                ));
+            }
+            CommitWireMode::PublicMember => {
+                return Err(CryptoError::Mls(
+                    "expected MLS PublicMessage for member Commit, got PrivateMessage".into(),
+                ));
+            }
+            CommitWireMode::Any => {}
         }
         // Validate visible RFC 9420 §6.3 PrivateMessage framing and exact ContentType::Commit (3);
         // recipient merge paths additionally decrypt and structurally bound the inner Commit body
@@ -671,10 +698,18 @@ pub(crate) fn validate_commit_message_wire_bounds(
             )));
         }
     }
-    if require_external_commit && sender_type != 4 {
-        return Err(CryptoError::Mls(
-            "External Commit PublicMessage must have sender NewMemberCommit".into(),
-        ));
+    match mode {
+        CommitWireMode::PublicExternal if sender_type != 4 => {
+            return Err(CryptoError::Mls(
+                "External Commit PublicMessage must have sender NewMemberCommit".into(),
+            ));
+        }
+        CommitWireMode::PublicMember if sender_type != 1 => {
+            return Err(CryptoError::Mls(
+                "member Commit PublicMessage must have sender Member".into(),
+            ));
+        }
+        _ => {}
     }
     cur.skip_vec()?; // authenticated_data<V>
     let content_type = cur.read_u8()?;
@@ -811,6 +846,37 @@ pub struct MlsExternalCommitVerified {
     /// Full successor leaf credential payloads for server-side verification against registered keys.
     pub new_member_leaf_credentials: Vec<MlsTreeLeafCredential>,
     pub removed_self_leaf: bool,
+}
+
+/// Result of full server-side cryptographic verification of a member RFC 9420 `PublicMessage(Commit)`
+/// against the channel's current `GroupInfo` + `RatchetTree`, the HTTP caller's registered device
+/// identity, and the paired successor `GroupInfo'` + `RatchetTree'`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsMemberCommitVerified {
+    pub group_id: Vec<u8>,
+    pub epoch: u64,
+    pub new_epoch: u64,
+    pub new_tree_hash: Vec<u8>,
+    /// SHA-384 digest of the verified parent `GroupContext`.
+    pub parent_group_context_sha384: [u8; 48],
+    /// SHA-384 digest of the verified successor `GroupContext`.
+    pub new_group_context_sha384: [u8; 48],
+    /// Full join-critical fingerprint (`GroupContext`, `external_pub`, `ConfirmationTag`) of the
+    /// verified parent `GroupInfo` bound into the committing CAS tx.
+    pub parent_join_state_sha384: [u8; 48],
+    /// Full join-critical fingerprint (`GroupContext`, `external_pub`, `ConfirmationTag`) of the
+    /// verified successor `GroupInfo`.
+    pub new_join_state_sha384: [u8; 48],
+    pub new_leaf_count: usize,
+    /// Unique `(agent_id, device_id)` leaf identities in the verified successor `RatchetTree`.
+    pub new_member_devices: Vec<(u64, u64)>,
+    /// Full successor leaf credential payloads for server-side verification against registered keys.
+    pub new_member_leaf_credentials: Vec<MlsTreeLeafCredential>,
+    /// Exact `(agent_id, device_id)` pairs added by `Add` proposals in this commit.
+    pub added_devices: Vec<(u64, u64)>,
+    /// Exact `(agent_id, device_id)` pairs removed by `Remove` proposals in this commit
+    /// (resolved from `current_pg`'s pre-commit ratchet tree).
+    pub removed_devices: Vec<(u64, u64)>,
 }
 
 /// Validate that `pk_bytes` is accepted by the OpenMLS crypto provider as a valid RFC 9180 HPKE
@@ -1653,5 +1719,251 @@ pub fn inspect_and_verify_external_commit(
         new_member_devices: new_verified.member_devices,
         new_member_leaf_credentials: new_verified.member_leaf_credentials,
         removed_self_leaf,
+    })
+}
+
+/// Server-side cryptographic verification of a member RFC 9420 `PublicMessage(Commit)` against
+/// the channel's current `GroupInfo` + `RatchetTree`, proving without accessing any group epoch
+/// secrets that:
+/// 1. `commit_raw` is a valid RFC 9420 `PublicMessage(Commit)` sent by `Sender::Member(leaf_idx)`
+///    whose pre-commit leaf credential binds cryptographically to `expected_committer`
+///    (`agent_id`, `device_id`, `device_signing_pubkey`) and transitions `current_public_group`;
+/// 2. every proposal obeys BBA's exhaustive allowlist (`Add | Update | Remove` only — rejecting
+///    `GroupContextExtensions`, `PreSharedKey`, `ReInit`, `ExternalInit`, `SelfRemove`, and custom
+///    proposals), every `Add` carries a valid BBA `MlsDeviceBindingCredential`, any `UpdatePath`
+///    preserves `expected_committer`'s device identity, and `GroupContext.extensions` stays empty;
+/// 3. `(new_gi_raw, new_tree_raw)` is a valid `GroupInfo` + `RatchetTree` at `epoch + 1` signed
+///    by `expected_committer` whose complete canonical TLS-serialized `GroupContext` (including
+///    `tree_hash` and `confirmed_transcript_hash`) AND exact `ConfirmationTag` match `commit_raw`.
+pub fn inspect_and_verify_member_commit(
+    current_gi_raw: &[u8],
+    current_tree_raw: Option<&[u8]>,
+    commit_raw: &[u8],
+    new_gi_raw: &[u8],
+    new_tree_raw: Option<&[u8]>,
+    expected_committer: &ExpectedMlsDeviceIdentity,
+) -> Result<MlsMemberCommitVerified, CryptoError> {
+    let provider = LibcruxMlsProvider::new()
+        .map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
+    let (current_pg, current_gi, _) =
+        load_verified_public_group(&provider, current_gi_raw, current_tree_raw)?;
+    validate_commit_message_wire_bounds_mode(commit_raw, CommitWireMode::PublicMember)?;
+    let msg_in = MlsMessageIn::tls_deserialize_exact(commit_raw)
+        .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized member Commit: {e:?}")))?;
+    let pub_msg = match msg_in.extract() {
+        MlsMessageBodyIn::PublicMessage(pm) => pm,
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "expected MLS PublicMessage for member Commit, got {other:?}"
+            )));
+        }
+    };
+    if pub_msg.content_type() != ContentType::Commit {
+        return Err(CryptoError::Mls(
+            "member Commit PublicMessage must have content_type Commit".into(),
+        ));
+    }
+    let committer_leaf_idx = match pub_msg.sender() {
+        Sender::Member(idx) => *idx,
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "member Commit PublicMessage must have sender Member, got {other:?}"
+            )));
+        }
+    };
+    let current_gid = current_pg.group_id().as_slice();
+    let current_epoch = current_pg.group_context().epoch().as_u64();
+    if pub_msg.group_id().as_slice() != current_gid {
+        return Err(CryptoError::Mls(
+            "member Commit group_id does not match current GroupInfo".into(),
+        ));
+    }
+    if pub_msg.epoch().as_u64() != current_epoch {
+        return Err(CryptoError::Mls(format!(
+            "member Commit epoch ({}) does not match current GroupInfo epoch ({current_epoch})",
+            pub_msg.epoch().as_u64()
+        )));
+    }
+    let committer_leaf = current_pg.leaf(committer_leaf_idx).ok_or_else(|| {
+        CryptoError::Mls("member Commit sender leaf missing from current RatchetTree".into())
+    })?;
+    verify_bound_mls_credential(
+        committer_leaf.credential().serialized_content(),
+        expected_committer.agent_id,
+        expected_committer.device_id,
+        &expected_committer.device_signing_pubkey,
+        committer_leaf.signature_key().as_slice(),
+    )?;
+    let commit_confirmation_tag_bytes = pub_msg
+        .confirmation_tag()
+        .ok_or_else(|| {
+            CryptoError::Mls("member Commit PublicMessage is missing ConfirmationTag".into())
+        })?
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize Commit ConfirmationTag failed: {e:?}")))?;
+
+    let parent_ctx_bytes = current_pg
+        .group_context()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize parent GroupContext failed: {e:?}")))?;
+    let parent_group_context_sha384 = sha384(&parent_ctx_bytes);
+    let parent_ext_pub = current_gi
+        .extensions()
+        .external_pub()
+        .ok_or_else(|| CryptoError::Mls("parent GroupInfo missing external_pub".into()))?
+        .external_pub()
+        .as_slice();
+    let parent_conf_tag = current_pg
+        .confirmation_tag()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize parent ConfirmationTag failed: {e:?}")))?;
+    let parent_join_state_sha384 =
+        mls_group_info_state_sha384(&parent_ctx_bytes, parent_ext_pub, &parent_conf_tag);
+
+    let processed = current_pg
+        .process_message_with_lifetime_policy(
+            provider.crypto(),
+            pub_msg,
+            LeafNodeLifetimePolicy::Skip,
+        )
+        .map_err(|e| CryptoError::Mls(format!("member Commit validation failed: {e:?}")))?;
+    let staged = match processed.into_content() {
+        ProcessedMessageContent::StagedCommitMessage(s) => s,
+        other => {
+            return Err(CryptoError::Mls(format!(
+                "expected StagedCommitMessage for member Commit, got {other:?}"
+            )));
+        }
+    };
+
+    // Exhaustive proposal allowlist: a BBA member commit may carry ONLY `Add`, `Update`, or
+    // `Remove` proposals. Any `GroupContextExtensions`, `PreSharedKey`, `ReInit`, `ExternalInit`,
+    // `SelfRemove`, or custom proposal is rejected unconditionally.
+    for queued in staged.queued_proposals() {
+        match queued.proposal() {
+            Proposal::Add(_) | Proposal::Update(_) | Proposal::Remove(_) => {}
+            other => {
+                return Err(CryptoError::Mls(format!(
+                    "member Commit contains disallowed proposal type: {:?}",
+                    other.proposal_type()
+                )));
+            }
+        }
+    }
+    if staged.group_context().extensions().iter().next().is_some() {
+        return Err(CryptoError::Mls(
+            "member Commit GroupContext extensions are forbidden in BBA PQ-MLS groups".into(),
+        ));
+    }
+    if let Some(upd_leaf) = staged.update_path_leaf_node() {
+        verify_bound_mls_credential(
+            upd_leaf.credential().serialized_content(),
+            expected_committer.agent_id,
+            expected_committer.device_id,
+            &expected_committer.device_signing_pubkey,
+            upd_leaf.signature_key().as_slice(),
+        )?;
+    }
+    for upd in staged.update_proposals() {
+        let leaf = upd.update_proposal().leaf_node();
+        let updated = MlsDeviceBindingCredential::from_bytes(leaf.credential().serialized_content())?;
+        let Sender::Member(prop_sender_idx) = upd.sender() else {
+            return Err(CryptoError::Mls(
+                "member Commit Update proposal must come from an existing group member".into(),
+            ));
+        };
+        let prior_leaf = current_pg.leaf(*prop_sender_idx).ok_or_else(|| {
+            CryptoError::Mls("member Commit Update proposal sender leaf missing".into())
+        })?;
+        let prior =
+            MlsDeviceBindingCredential::from_bytes(prior_leaf.credential().serialized_content())?;
+        if prior.agent_id != updated.agent_id || prior.device_id != updated.device_id {
+            return Err(CryptoError::Mls(
+                "member Commit Update proposal attempted to change BBA device identity".into(),
+            ));
+        }
+    }
+
+    let mut seen_added = HashSet::new();
+    let mut added_devices = Vec::new();
+    for add in staged.add_proposals() {
+        let leaf = add.add_proposal().key_package().leaf_node();
+        let added = MlsDeviceBindingCredential::from_bytes(leaf.credential().serialized_content())?;
+        let pair = (added.agent_id, added.device_id);
+        if !seen_added.insert(pair) {
+            return Err(CryptoError::Mls(format!(
+                "member Commit contains duplicate Add proposal for BBA device ({}, {})",
+                added.agent_id, added.device_id
+            )));
+        }
+        added_devices.push(pair);
+    }
+    let mut seen_removed = HashSet::new();
+    let mut removed_devices = Vec::new();
+    for rem in staged.remove_proposals() {
+        let removed_leaf = current_pg
+            .leaf(rem.remove_proposal().removed())
+            .ok_or_else(|| {
+                CryptoError::Mls("member Commit Remove proposal targets blank leaf".into())
+            })?;
+        let removed =
+            MlsDeviceBindingCredential::from_bytes(removed_leaf.credential().serialized_content())?;
+        let pair = (removed.agent_id, removed.device_id);
+        if !seen_removed.insert(pair) {
+            return Err(CryptoError::Mls(format!(
+                "member Commit contains duplicate Remove proposal for BBA device ({}, {})",
+                removed.agent_id, removed.device_id
+            )));
+        }
+        removed_devices.push(pair);
+    }
+
+    // Verify the paired post-commit GroupInfo + RatchetTree using a fresh provider so the
+    // ephemeral storage of `current_pg` cannot collide with `new_gi`'s same `group_id`.
+    let new_verified =
+        inspect_mls_group_info_with_tree(new_gi_raw, new_tree_raw, Some(expected_committer))?;
+    let staged_ctx_bytes = staged
+        .group_context()
+        .tls_serialize_detached()
+        .map_err(|e| CryptoError::Mls(format!("serialize staged GroupContext failed: {e:?}")))?;
+    if new_verified.group_id != current_gid {
+        return Err(CryptoError::Mls(
+            "new_group_info group_id does not match current GroupInfo".into(),
+        ));
+    }
+    if new_verified.epoch != current_epoch.saturating_add(1) {
+        return Err(CryptoError::Mls(format!(
+            "new_group_info epoch ({}) must equal current epoch + 1 ({})",
+            new_verified.epoch,
+            current_epoch.saturating_add(1)
+        )));
+    }
+    // Compare COMPLETE canonical TLS-serialized GroupContext (version, ciphersuite, group_id,
+    // epoch, tree_hash, confirmed_transcript_hash, extensions) AND exact ConfirmationTag!
+    if new_verified.group_context_bytes != staged_ctx_bytes {
+        return Err(CryptoError::Mls(
+            "new_group_info canonical GroupContext does not match member Commit resulting GroupContext"
+                .into(),
+        ));
+    }
+    if new_verified.confirmation_tag_bytes != commit_confirmation_tag_bytes {
+        return Err(CryptoError::Mls(
+            "new_group_info ConfirmationTag does not match member Commit ConfirmationTag".into(),
+        ));
+    }
+    Ok(MlsMemberCommitVerified {
+        group_id: current_gid.to_vec(),
+        epoch: current_epoch,
+        new_epoch: new_verified.epoch,
+        new_tree_hash: new_verified.tree_hash,
+        parent_group_context_sha384,
+        new_group_context_sha384: new_verified.group_context_sha384,
+        parent_join_state_sha384,
+        new_join_state_sha384: new_verified.join_state_sha384,
+        new_leaf_count: new_verified.leaf_count,
+        new_member_devices: new_verified.member_devices,
+        new_member_leaf_credentials: new_verified.member_leaf_credentials,
+        added_devices,
+        removed_devices,
     })
 }

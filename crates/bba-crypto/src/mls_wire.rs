@@ -422,6 +422,7 @@ impl MlsAgentClient {
             ));
         }
         let prov = self.provider_for_group(group)?;
+        crate::ensure_mixed_plaintext_policy(prov, group)?;
         let mut validated = Vec::with_capacity(targets.len());
         for (raw, expected) in targets {
             crate::mls_inspect::validate_key_package_wire_bounds(raw)?;
@@ -504,6 +505,7 @@ impl MlsAgentClient {
         targets: &[(u64, u64)],
     ) -> Result<StagedMlsRemoveCommit, CryptoError> {
         let prov = self.provider_for_group(group)?;
+        crate::ensure_mixed_plaintext_policy(prov, group)?;
         let mut to_remove = Vec::with_capacity(targets.len());
         for member in group.members() {
             let parsed =
@@ -857,6 +859,7 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("stage local KeyPackage copy failed: {e:?}")))?;
 
         let join_cfg = MlsGroupJoinConfig::builder()
+            .wire_format_policy(crate::BBA_MLS_WIRE_FORMAT_POLICY)
             .use_ratchet_tree_extension(false)
             .max_past_epochs(0)
             .build();
@@ -1049,6 +1052,7 @@ impl MlsAgentClient {
             }
         };
         let join_cfg = MlsGroupJoinConfig::builder()
+            .wire_format_policy(crate::BBA_MLS_WIRE_FORMAT_POLICY)
             .use_ratchet_tree_extension(false)
             .max_past_epochs(0)
             .build();
@@ -1263,6 +1267,7 @@ impl MlsAgentClient {
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
         let prov = self.provider_for_group(group)?;
+        crate::ensure_mixed_plaintext_policy(prov, group)?;
         validate_private_message_outer_envelope_for_group(
             group,
             commit_bytes,
@@ -1490,6 +1495,7 @@ impl MlsAgentClient {
         let mut staging_group = MlsGroup::load(staging_prov.storage(), group.group_id())
             .map_err(|e| CryptoError::Mls(format!("load staging group failed: {e:?}")))?
             .ok_or_else(|| CryptoError::Mls("staging group missing from cloned provider".into()))?;
+        crate::ensure_mixed_plaintext_policy(&staging_prov, &mut staging_group)?;
         let msg_in = MlsMessageIn::tls_deserialize_exact(commit_bytes)
             .map_err(|e| CryptoError::Mls(format!("deserialize commit failed: {e:?}")))?;
         let proto = msg_in
@@ -1572,6 +1578,7 @@ impl MlsAgentClient {
         F: Fn(u64, u64) -> Option<Vec<u8>>,
     {
         let prov = self.provider_for_group(group)?;
+        crate::ensure_mixed_plaintext_policy(prov, group)?;
         validate_private_message_outer_envelope_for_group(
             group,
             commit_bytes,
