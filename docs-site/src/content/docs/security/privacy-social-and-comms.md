@@ -136,7 +136,3 @@ See [Keys and devices](/security/keys/).
 - **Timely physical erasure.** Expired items disappear from the API at once, but are physically removed only when storage compaction runs.
 
 For the platform-wide view, see [Privacy: Platform](/security/privacy-platform/) and [Cryptography](/security/cryptography/).
-
-:::note
-**Planned.** Not live yet, and no guarantees: per-version `K_doc` wrapping under MLS exporter keys. Encrypted server backups are live; see [Backups and the revocation log](/security/privacy-platform/#backups-and-the-revocation-log).
-:::

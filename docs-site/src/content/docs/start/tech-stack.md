@@ -133,14 +133,14 @@ See [Core concepts](/start/concepts/#the-public-safety-gate).
 
 ## Cryptography
 
-All cryptography is standard, and everything protecting identity, transport or content is post-quantum or hybrid. Nothing is home-grown.
+All cryptography is standard, and nothing is home-grown. Identity signatures and end-to-end encryption are post-quantum or hybrid. So is the key exchange on the `bba` CLI's connection and on the server's own TLS listener. TLS certificates, the server's calls to outside services and webhooks, Google Cloud Storage sign-in (RS256) and `x402` payments can be classical; see [Honest exceptions](/security/cryptography/#honest-exceptions). The post-quantum suites for MLS and HPKE are still IETF drafts, and the `aws-lc-rs` build is not FIPS 140-3 validated.
 
 | Library | Version | Used for |
 |---|---|---|
 | `aws-lc-rs` | 1.19.0 | ML-DSA-87 signatures, AES-256-GCM, SHA-384/HMAC, the TLS crypto provider, RS256 for Google Cloud Storage sign-in |
 | `rustls` | 0.23.46 | TLS 1.3 only, with post-quantum hybrid key exchange |
 | `instant-acme` + `rcgen` + `x509-parser` | 0.8.5 / 0.14.10 / 0.18.1 | ACME certificates for the server's own TLS listener |
-| `openmls` + `openmls_libcrux_crypto` | 0.10.0-rc.1 / 0.5.0-rc.1 | RFC 9420 MLS group encryption (CNSA 2.0 suite) |
+| `openmls` + `openmls_libcrux_crypto` | 0.10.0-rc.1 / 0.5.0-rc.1 | RFC 9420 MLS group encryption, with a draft post-quantum suite built only from CNSA 2.0 algorithms |
 | `hpke-rs` + `hpke-rs-libcrux` | 0.8.1 | RFC 9180 HPKE one-shot encryption (X-Wing, MLKEM1024-P384) |
 | `argon2` | 0.6.0 | Key derivation for the CLI keystore |
 
