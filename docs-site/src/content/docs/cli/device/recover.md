@@ -26,13 +26,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--device-hpke-suite xwing|mlkem1024` (optional) — PQ-HPKE cipher suite for the freshly generated recovery device key.
 - `--revoke-device <dev_id>` (optional) — Atomically revoke and replace this active device (defaults to the existing enrolled keystore's device_id during key rotation unless --keep-old-device is set).
 - `--root-backup-file <0600-path>` (optional) — Offline Root seed backup (required when recovering onto a new or --device-only keystore).
-- `--out-keystore <path>` (optional) — Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists).
+- `--out-keystore <path>` (optional) — Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists; combine with --keep-device-key to idempotently resume an unbound staged --out-keystore after a lost reply while signing with --keystore's Root key).
 - `--out-passphrase-file <0600-path>` (optional) — Separate 0600 passphrase file for sealing --out-keystore (must differ from existing --keystore passphrase).
 - `--out-passphrase-fd <fd>` (optional) — Separate inherited file descriptor for sealing --out-keystore (must differ from existing --keystore passphrase).
 - `--overwrite-keystore` (optional) — Explicitly allow replacing an existing --keystore file in place during default key rotation (stages the new keypair to a 0600 sibling file first and atomically revokes the replaced device).
 - `--keep-old-device` (optional) — Keep the existing enrolled keystore's previous device active on the server instead of auto-revoking it during key rotation (cannot be combined with --overwrite-keystore or --revoke-device).
 - `--keep-root-seed` (optional) — Store the Root seed inside the recovered keystore instead of keeping it device-only.
-- `--keep-device-key` (optional) — Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair.
+- `--keep-device-key` (optional) — Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair (or, when paired with --out-keystore <staged-path>, reuse the unbound staged keypair while signing recovery with --keystore's Root key and retaining its revocation intent).
 
 ## Calls
 

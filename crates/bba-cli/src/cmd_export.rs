@@ -32,9 +32,11 @@ use zeroize::Zeroizing;
 /// Upper safety bound on pages per section so a misbehaving server cannot loop forever.
 const MAX_EXPORT_PAGES_PER_SECTION: usize = 10_000;
 /// Maximum automatic `429 RateLimited` retry attempts per export page request.
-const MAX_EXPORT_429_RETRIES: usize = 4;
-/// Upper bound on per-attempt `429` back-off delay for `bba export`.
-const MAX_EXPORT_429_BACKOFF_MS: u64 = 10_000;
+const MAX_EXPORT_429_RETRIES: usize = 6;
+/// Upper bound on a single `429` back-off delay (covers a full 60-second export rate-limit window).
+const MAX_EXPORT_429_BACKOFF_MS: u64 = 65_000;
+/// Cumulative `429` wait budget per export page request so retries stay bounded.
+const MAX_EXPORT_429_TOTAL_WAIT_MS: u64 = 180_000;
 
 async fn fetch_export_page_with_backoff(
     client: &BbaHttpClient,
@@ -44,6 +46,7 @@ async fn fetch_export_page_with_backoff(
     pass: &[u8],
 ) -> Result<AgentExportPageDto, CliError> {
     let mut attempt = 0usize;
+    let mut waited_ms = 0u64;
     loop {
         match client
             .authed_get_json::<AgentExportPageDto>(path, ks, &opts.keystore_path, pass)
@@ -60,6 +63,10 @@ async fn fetch_export_page_with_backoff(
                     .retry_after_ms
                     .unwrap_or(default_ms)
                     .clamp(50, MAX_EXPORT_429_BACKOFF_MS);
+                if waited_ms.saturating_add(delay_ms) > MAX_EXPORT_429_TOTAL_WAIT_MS {
+                    return Err(err);
+                }
+                waited_ms = waited_ms.saturating_add(delay_ms);
                 attempt += 1;
                 eprintln!(
                     "bba export: rate limited on `{path}` (retry {attempt}/{MAX_EXPORT_429_RETRIES} after {delay_ms}ms)"
@@ -577,10 +584,15 @@ pub(crate) async fn cmd_export(
         loop {
             pages += 1;
             if pages > MAX_EXPORT_PAGES_PER_SECTION {
-                return Err(CliError::local(
+                let mut err = CliError::local(
                     ErrorCode::InternalError,
                     format!("export section `{sec_name}` exceeded pagination safety limit"),
+                );
+                err.body = err.body.with_hint(format!(
+                    "export stopped on section `{sec_name}` before completion; manifest.json was not written — clear partial files in {} before retrying",
+                    out_dir.display()
                 ));
+                return Err(err);
             }
             let path = match cursor.as_deref() {
                 Some(after) => format!(

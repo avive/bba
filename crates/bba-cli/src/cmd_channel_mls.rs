@@ -9,7 +9,8 @@ use crate::mls_chat::{
     run_mls_send,
 };
 use crate::mls_sync::{
-    InlinePayOpts, MlsSession, SyncMlsReport, format_external_commit_resync_failure,
+    InlinePayOpts, MlsSession, SyncChannelFailure, SyncMlsReport,
+    format_external_commit_resync_failure,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -527,13 +528,74 @@ pub(crate) async fn cmd_channel_sync_mls(
         let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
         let mut merged_commits = 0usize;
         let mut joined_via_external_commit = false;
+        let mut failed_channels: Vec<SyncChannelFailure> = Vec::new();
         for chn in known_channels {
-            let catch_up = session
+            match session
                 .catch_up_commits(&client, &mut ks, opts, pass, &chn, None)
-                .await?;
-            merged_commits += catch_up.merged_commits;
-            joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                .await
+            {
+                Ok(catch_up) => {
+                    merged_commits += catch_up.merged_commits;
+                    joined_via_external_commit |= catch_up.rejoined_via_external_commit;
+                }
+                Err(err) => {
+                    eprintln!(
+                        "bba channel sync-mls: failed to sync channel {chn} ({:?}: {}); continuing with remaining channels (retry with `bba channel sync-mls {chn}`)",
+                        err.body.code, err.body.message
+                    );
+                    failed_channels.push(SyncChannelFailure {
+                        channel_id: chn,
+                        code: err.body.code,
+                        message: err.body.message,
+                    });
+                }
+            }
         }
+        // Automatically rejoin prior memberships carried forward across an in-place rotating
+        // `bba device recover` even when no new Welcomes exist.
+        let prior_to_rejoin: Vec<String> =
+            session.state.pending_rejoin_channels.iter().cloned().collect();
+        let mut rejoined_channels: Vec<String> = Vec::new();
+        for chn in prior_to_rejoin {
+            if session.channel_group_ids.contains_key(&chn) {
+                session.state.pending_rejoin_channels.remove(&chn);
+                let _ = session.save(pass);
+                continue;
+            }
+            match session
+                .ensure_channel_group(&client, &mut ks, opts, pass, &chn, None, false, true)
+                .await
+            {
+                Ok((_g, rep)) => {
+                    session.state.pending_rejoin_channels.remove(&chn);
+                    let _ = session.save(pass);
+                    merged_commits += rep.merged_commits;
+                    joined_via_external_commit |= rep.joined_via_external_commit;
+                    rejoined_channels.push(chn);
+                }
+                Err(err) if err.server_http_status == Some(404) => {
+                    session.state.pending_rejoin_channels.remove(&chn);
+                    let _ = session.save(pass);
+                    eprintln!(
+                        "bba channel sync-mls: skipping prior channel {chn} (no longer accessible: {}); run `bba channel join {chn}` if re-invited",
+                        err.body.message
+                    );
+                }
+                Err(err) => {
+                    eprintln!(
+                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}); retry with `bba channel sync-mls {chn}`",
+                        err.body.message
+                    );
+                    failed_channels.push(SyncChannelFailure {
+                        channel_id: chn,
+                        code: err.body.code,
+                        message: err.body.message,
+                    });
+                }
+            }
+        }
+        let pending_rejoin_channels: Vec<String> =
+            session.state.pending_rejoin_channels.iter().cloned().collect();
         SyncMlsReport {
             channel_id: None,
             mls_epoch: None,
@@ -542,6 +604,9 @@ pub(crate) async fn cmd_channel_sync_mls(
             merged_commits,
             bootstrapped: false,
             joined_via_external_commit,
+            rejoined_channels,
+            pending_rejoin_channels,
+            failed_channels,
         }
     };
     println!(

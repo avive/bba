@@ -24,7 +24,7 @@ use bba_proto::{
     EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -73,6 +73,9 @@ pub const MAX_TRACKED_WELCOME_FAILURES: usize = 256;
 /// Consecutive `InvalidInput | Forbidden | Conflict` Welcome sync failures before acknowledging
 /// a Welcome as unadoptable so transient DS races retry while poisoned Welcomes stop looping.
 pub const WELCOME_TRANSIENT_ACK_THRESHOLD: u8 = 3;
+/// Maximum prior channel IDs preserved across an in-place rotating `bba device recover` for
+/// automatic External Commit rejoin on the next `bba channel sync-mls`.
+pub const MAX_PENDING_REJOIN_CHANNELS: usize = 512;
 
 /// Compute the canonical 48-byte SHA-384 digest binding a Living Doc head or policy snapshot to
 /// its exact server-stored `(nonce, ciphertext)` envelope.
@@ -522,6 +525,67 @@ pub struct LocalMlsStateV1 {
     /// key` entries so multi-run External Commit joins and Welcome adoptions in large (>120-member)
     /// channels make durable progress across `/v1/agents/{id}/keys` rate-limit windows.
     pub cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+    /// Canonical `chn_...` IDs carried forward across an in-place rotating `bba device recover`
+    /// so bare `bba channel sync-mls` automatically rejoins prior memberships via External Commit
+    /// even when no new Welcomes exist.
+    pub pending_rejoin_channels: BTreeSet<String>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `cached_device_keys`
+/// and without `pending_rejoin_channels`, retained so existing on-disk `mls-state.enc` files
+/// upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithDeviceKeys {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    welcome_transient_failures: BTreeMap<String, u8>,
+    cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+}
+
+impl From<LegacyLocalMlsStateV1WithDeviceKeys> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithDeviceKeys) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: old.pending_undecrypted_messages,
+            welcome_transient_failures: old.welcome_transient_failures,
+            cached_device_keys: old.cached_device_keys,
+            pending_rejoin_channels: BTreeSet::new(),
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with digest-bound doc snapshots
@@ -575,6 +639,7 @@ impl From<LegacyLocalMlsStateV1WithWelcomeFailures> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -629,6 +694,7 @@ impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -682,6 +748,7 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -777,6 +844,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -828,6 +896,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -878,6 +947,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         }
     }
 }
@@ -897,6 +967,7 @@ impl Drop for LocalMlsStateV1 {
         self.topic_receive_snapshots.clear();
         self.pending_undecrypted_messages.clear();
         self.welcome_transient_failures.clear();
+        self.pending_rejoin_channels.clear();
     }
 }
 
@@ -929,6 +1000,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "welcome_transient_failure_count",
                 &self.welcome_transient_failures.len(),
+            )
+            .field(
+                "pending_rejoin_channel_count",
+                &self.pending_rejoin_channels.len(),
             )
             .finish()
     }
@@ -1258,6 +1333,7 @@ impl LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
+            pending_rejoin_channels: BTreeSet::new(),
         };
         Ok((state, client))
     }
@@ -2190,6 +2266,188 @@ impl LocalMlsStateV1 {
     }
 }
 
+fn decode_mls_state_plain(path: &Path, plain: &[u8]) -> Result<LocalMlsStateV1, MlsStateError> {
+    match postcard::from_bytes(plain) {
+        Ok(s) => Ok(s),
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithDeviceKeys>(plain)
+            .map(LocalMlsStateV1::from)
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithWelcomeFailures>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingUndecrypted>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
+            .or_else(|_| postcard::from_bytes::<LegacyLocalMlsStateV1>(plain).map(LocalMlsStateV1::from))
+            .map_err(|_| {
+                MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!("decode mls-state {}: {primary_err}", path.display()),
+                )
+            }),
+    }
+}
+
+/// Outcome of rotating a sibling `mls-state.enc` after an in-place rotating `bba device recover`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MlsStateRotationOutcome {
+    /// No `mls-state.enc` existed at the target path.
+    NotPresent,
+    /// Verified ownership `(agent_id, old_device_id, origin)`, moved the old file aside to
+    /// `backup_path`, and initialized a fresh state for the replacement device preserving
+    /// `prior_channels` for automatic rejoin on `bba channel sync-mls`.
+    Rotated {
+        backup_path: PathBuf,
+        prior_channels: Vec<String>,
+    },
+    /// Existing `mls-state.enc` belongs to a different device/agent/origin (or could not be
+    /// decrypted with the replaced keystore's passphrase) and was left untouched.
+    LeftUntouchedForeign { reason: String },
+}
+
+/// Under `.bba-mls-state.lock`, verify that `path` belongs strictly to
+/// `(expected_old_agent_id, expected_old_device_id, expected_origin)` before moving it aside to
+/// a timestamped `.pre-recover-*.bak` backup and writing a fresh `LocalMlsStateV1` bound to the
+/// replacement device carrying forward `pending_rejoin_channels` (and cached public device keys).
+///
+/// Foreign or un-decryptable files are left completely untouched (`LeftUntouchedForeign`). Lock
+/// timeouts, I/O read failures, rename failures, or fresh-state write failures are returned as
+/// explicit `Err(MlsStateError)` and never silently swallowed.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "verifies old-device ownership and initializes fresh replacement-device MLS state atomically under lock"
+)]
+pub fn rotate_mls_state_for_device_recovery(
+    path: &Path,
+    old_passphrase: &[u8],
+    expected_old_agent_id: &str,
+    expected_old_device_id: &str,
+    expected_origin: &str,
+    new_passphrase: &[u8],
+    new_agent_id: &str,
+    new_device_id: &str,
+    new_device_signer: &RootIdentity,
+    now_ms: u64,
+) -> Result<MlsStateRotationOutcome, MlsStateError> {
+    let lock = acquire_mls_state_lock(path)?;
+    let Some(raw_bytes) = read_regular_mls_state_bytes(path)? else {
+        return Ok(MlsStateRotationOutcome::NotPresent);
+    };
+    let sealed: SealedKeystore = match serde_json::from_slice(&raw_bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            return Ok(MlsStateRotationOutcome::LeftUntouchedForeign {
+                reason: "file is not a valid sealed mls-state envelope".to_string(),
+            });
+        }
+    };
+    let plain = match open_mls_state(old_passphrase, &sealed) {
+        Ok(p) => Zeroizing::new(p),
+        Err(_) => {
+            return Ok(MlsStateRotationOutcome::LeftUntouchedForeign {
+                reason: "could not be decrypted with the replaced keystore passphrase (likely belongs to another keystore)".to_string(),
+            });
+        }
+    };
+    let old_state = decode_mls_state_plain(path, &plain)?;
+    if old_state.schema_version != MLS_STATE_SCHEMA_VERSION {
+        return Ok(MlsStateRotationOutcome::LeftUntouchedForeign {
+            reason: format!(
+                "unsupported schema_version {} (expected {MLS_STATE_SCHEMA_VERSION})",
+                old_state.schema_version
+            ),
+        });
+    }
+    if old_state.agent_id != expected_old_agent_id
+        || old_state.device_id != expected_old_device_id
+        || old_state.trusted_origin != expected_origin
+    {
+        return Ok(MlsStateRotationOutcome::LeftUntouchedForeign {
+            reason: format!(
+                "belongs to agent {} device {} on {} (not replaced device {})",
+                old_state.agent_id, old_state.device_id, old_state.trusted_origin, expected_old_device_id
+            ),
+        });
+    }
+
+    let mut prior_channels: BTreeSet<String> = BTreeSet::new();
+    for chn in old_state
+        .groups
+        .keys()
+        .chain(old_state.pending_rejoin_channels.iter())
+    {
+        if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
+            break;
+        }
+        prior_channels.insert(canonical_channel_cache_id(chn));
+    }
+
+    let suffix = expected_old_device_id.replace(['/', '\\', ':'], "_");
+    let rand_tag = random_bytes::<4>()
+        .map(|b| format!("{:02x}{:02x}{:02x}{:02x}", b[0], b[1], b[2], b[3]))
+        .unwrap_or_else(|_| "00000000".to_string());
+    let backup_name = format!(
+        "{}.pre-recover-{suffix}-{now_ms}-{rand_tag}.bak",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("mls-state.enc"),
+    );
+    let backup_path = path.with_file_name(backup_name);
+    std::fs::rename(path, &backup_path).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!(
+                "rename previous device mls-state {} to {} failed: {e}",
+                path.display(),
+                backup_path.display()
+            ),
+        )
+    })?;
+
+    let (mut fresh, _client) = LocalMlsStateV1::init_fresh(
+        new_agent_id,
+        new_device_id,
+        expected_origin,
+        new_device_signer,
+    )?;
+    fresh.cached_device_keys = old_state.cached_device_keys.clone();
+    fresh.pending_rejoin_channels = prior_channels.clone();
+    if let Err(save_err) = save_mls_state_locked(path, new_passphrase, &mut fresh, &lock) {
+        let chn_list: Vec<String> = prior_channels.into_iter().collect();
+        return Err(MlsStateError::new(
+            save_err.code,
+            format!(
+                "moved previous device mls-state to {}, but initializing fresh state at {} failed: {} (prior channels: {})",
+                backup_path.display(),
+                path.display(),
+                save_err.message,
+                if chn_list.is_empty() {
+                    "none".to_string()
+                } else {
+                    chn_list.join(", ")
+                }
+            ),
+        ));
+    }
+    Ok(MlsStateRotationOutcome::Rotated {
+        backup_path,
+        prior_channels: prior_channels.into_iter().collect(),
+    })
+}
+
 /// Load an existing encrypted `mls-state.enc` OR initialize a fresh in-memory state if missing,
 /// strictly verifying `(agent_id, device_id, trusted_origin)` AND cryptographic MLS credential
 /// binding against `device_signer`. Caller MUST hold [`MlsStateLock`] across load + mutate + save.
@@ -2226,38 +2484,7 @@ pub fn load_or_init_mls_state(
             ),
         )
     })?);
-    let mut state: LocalMlsStateV1 = match postcard::from_bytes(&plain) {
-        Ok(s) => s,
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithWelcomeFailures>(
-            &plain,
-        )
-        .map(LocalMlsStateV1::from)
-        .or_else(|_| {
-            postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingUndecrypted>(&plain)
-                .map(LocalMlsStateV1::from)
-        })
-        .or_else(|_| {
-            postcard::from_bytes::<LegacyLocalMlsStateV1WithTopicSnapshots>(&plain)
-                .map(LocalMlsStateV1::from)
-        })
-        .or_else(|_| {
-            postcard::from_bytes::<LegacyLocalMlsStateV1WithScheduledRequests>(&plain)
-                .map(LocalMlsStateV1::from)
-        })
-        .or_else(|_| {
-            postcard::from_bytes::<LegacyLocalMlsStateV1WithCommitPayloads>(&plain)
-                .map(LocalMlsStateV1::from)
-        })
-        .or_else(|_| {
-            postcard::from_bytes::<LegacyLocalMlsStateV1>(&plain).map(LocalMlsStateV1::from)
-        })
-        .map_err(|_| {
-            MlsStateError::new(
-                ErrorCode::InvalidInput,
-                format!("decode mls-state {}: {primary_err}", path.display()),
-            )
-        })?,
-    };
+    let mut state = decode_mls_state_plain(path, &plain)?;
     if state.schema_version != MLS_STATE_SCHEMA_VERSION {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
@@ -2273,7 +2500,7 @@ pub fn load_or_init_mls_state(
     {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
-            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `bba device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `bba channel sync-mls` to rejoin channels with the new device)",
+            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `bba device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `bba channel sync-mls <chn_id>` for each prior channel or `bba channel sync-mls` to upload KeyPackages and process new Welcomes)",
         ));
     }
     state.prune_cached_messages(now_ms);

@@ -797,12 +797,6 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
                 ciphertext: b"paged-v3".to_vec(),
             },
             MockDocHead {
-                version: 2,
-                mls_epoch: 1,
-                nonce: [0x42u8; 12],
-                ciphertext: b"paged-v2".to_vec(),
-            },
-            MockDocHead {
                 version: 1,
                 mls_epoch: 0,
                 nonce: paged_v1_nonce,
@@ -1017,6 +1011,32 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     // 2a. Short-page history pagination: `paged.md` history returns 2 items per page (`< 51`,
     //     modeling the 3 MiB per-page cap). `bba doc rollback --to-version 1` MUST continue paging
     //     across 3 short pages via `before_version`, match the cached v1 digest, and succeed!
+    // A pruned historical revision (`--to-version 2`, absent from server history while `paged.md`
+    // still exists) returns local `NotFound` (exit 5) and MUST NOT evict the cached v1 snapshot!
+    let out_rb_pruned = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "rollback",
+            "--channel",
+            &chn_str,
+            "--name",
+            "paged.md",
+            "--to-version",
+            "2",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_rb_pruned.status.code(),
+        Some(5),
+        "pruned historical version rollback must exit 5 (NotFound): {}",
+        String::from_utf8_lossy(&out_rb_pruned.stderr)
+    );
+
     let out_rb_paged = run_bba(
         &dir,
         &server_url,
@@ -1310,6 +1330,9 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(
         st.seen_history_queries,
         vec![
+            "limit=51".to_string(),
+            "limit=51&before_version=5".to_string(),
+            "limit=51&before_version=3".to_string(),
             "limit=51".to_string(),
             "limit=51&before_version=5".to_string(),
             "limit=51&before_version=3".to_string(),

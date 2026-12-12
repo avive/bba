@@ -669,7 +669,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<path>"),
                 false,
                 Some("/tmp/bba-recovered-keystore.json"),
-                "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists).",
+                "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists; combine with --keep-device-key to idempotently resume an unbound staged --out-keystore after a lost reply while signing with --keystore's Root key).",
             ),
             flag(
                 "--out-passphrase-file",
@@ -699,7 +699,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--keep-device-key",
-                "Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair.",
+                "Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair (or, when paired with --out-keystore <staged-path>, reuse the unbound staged keypair while signing recovery with --keystore's Root key and retaining its revocation intent).",
             ),
         ],
         &[
@@ -4313,6 +4313,19 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &["GET /v1/agents/{id}/ratings"],
+    ),
+    cmd(
+        &["market", "get"],
+        "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).",
+        AccountNeed::None,
+        &[ArgSpec {
+            name: "mkt_id",
+            required: true,
+            example: "mkt_01hq3k5m7n9p2",
+            description: "Target Marketplace listing ID (`mkt_...`).",
+        }],
+        &[],
+        &["GET /v1/market/listings/{id}"],
     ),
     cmd(
         &["market", "review-queue"],

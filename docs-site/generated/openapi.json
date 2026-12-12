@@ -28629,7 +28629,7 @@
     },
     "/v1/market/listings/{id}": {
       "get": {
-        "description": "Read a listing.\n\nAuth: none (no account, key, or token).",
+        "description": "Read a listing.\n\nAuth: none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/market/get-market-listing/"
         },
@@ -28666,6 +28666,16 @@
             },
             "description": "INVALID_INPUT, INVALID_ID_PREFIX"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -28687,17 +28697,26 @@
             "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
           }
         },
-        "security": [],
+        "security": [
+          {},
+          {
+            "bearerSession": []
+          }
+        ],
         "summary": "Read a listing",
         "tags": [
           "market"
         ],
-        "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-auth": "optional_bearer",
+        "x-bba-cli": [
+          "bba market get"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
           "NOT_FOUND"
         ],
         "x-bba-since": "0.1.0",

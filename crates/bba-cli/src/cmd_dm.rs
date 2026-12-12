@@ -378,6 +378,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         cur_before = Some(nc.clone());
     }
 
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
     let mut out_items: Vec<Value> = Vec::with_capacity(all_dms.len());
     for (dm, is_archived, is_muted) in all_dms {
         let mut val = serde_json::to_value(&dm).unwrap_or_else(|_| json!({}));
@@ -431,7 +432,6 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     "[quarantined: payload failed pure-text validation]".into()
                 });
                 let patterns = scan_local_prompt_injection(&clean);
-                let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
                 let pd_outcome = crate::hooks_runtime::apply_post_decrypt_hook(
                     post_decrypt_cfg.as_ref(),
                     &dm.dm_id,

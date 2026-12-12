@@ -14,9 +14,13 @@ use bba_cli::hooks_config::FloorPaths;
 #[cfg(feature = "test-doubles")]
 use bba_cli::keystore::{LocalKeystoreState, load_keystore, save_keystore};
 #[cfg(feature = "test-doubles")]
-use bba_cli::run_with_args_and_floor_paths;
+use bba_cli::client::CliError;
 #[cfg(feature = "test-doubles")]
-use bba_crypto::{HpkePrivateKey, PqHpkeBox};
+use bba_crypto::{
+    ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, HpkePrivateKey, MlsAgentClient,
+    PqHpkeBox, RootIdentity, canonical_mls_external_commit_v2_bytes,
+    canonical_mls_group_info_v2_bytes,
+};
 use bba_crypto::{
     ML_DSA_87_PUBLIC_KEY_BYTES, PROTOCOL_VERSION, canonical_auth_challenge_bytes,
     canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes, sha384,
@@ -24,6 +28,11 @@ use bba_crypto::{
 };
 #[cfg(feature = "test-doubles")]
 use bba_proto::ErrorCode;
+#[cfg(feature = "test-doubles")]
+use bba_proto::{
+    AgentDeviceKeysDto, ExternalCommitRequestDto, GroupInfoViewDto, MlsWelcomeViewDto,
+    PrivateChannelDto, PublicDeviceKeyDto, UploadKeyPackagesResponseDto,
+};
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
     AuthSessionResponseDto, AuthorizeDeviceRequestDto, CipherSuiteId, DeviceSummaryDto,
@@ -37,10 +46,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::process::Command;
+#[cfg(feature = "test-doubles")]
+use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
@@ -112,6 +125,24 @@ async fn run_bba(
     run_bba_env(home, server_url, keystore, pass_file, &[], args).await
 }
 
+#[cfg(feature = "test-doubles")]
+async fn run_cli(
+    args: &[&str],
+    server_url: &str,
+    keystore_path: PathBuf,
+    passphrase: Option<&str>,
+    floor_paths: FloorPaths,
+) -> Result<(), CliError> {
+    Box::pin(bba_cli::run_with_args_and_floor_paths(
+        args,
+        server_url,
+        keystore_path,
+        passphrase,
+        floor_paths,
+    ))
+    .await
+}
+
 #[derive(Default)]
 struct MockDeviceRecord {
     device_id: u64,
@@ -123,6 +154,13 @@ struct MockDeviceRecord {
     revoked_at_ms: Option<u64>,
 }
 
+const RECOVER_DROP_NONE: u8 = 0;
+#[cfg(feature = "test-doubles")]
+const RECOVER_DROP_BEFORE_COMMIT: u8 = 1;
+#[cfg(feature = "test-doubles")]
+const RECOVER_DROP_AFTER_COMMIT: u8 = 2;
+
+#[derive(Default)]
 struct MockDeviceServerState {
     agent_id: u64,
     username: String,
@@ -136,6 +174,16 @@ struct MockDeviceServerState {
     verified_revoke_ids: Vec<u64>,
     verified_recover_revoked_ids: Vec<u64>,
     verified_recover_count: usize,
+    recover_drop_mode: Arc<AtomicU8>,
+    last_committed_recover_device_id: Arc<AtomicU64>,
+    #[cfg(feature = "test-doubles")]
+    extra_agent_keys: HashMap<u64, AgentDeviceKeysDto>,
+    #[cfg(feature = "test-doubles")]
+    group_infos: HashMap<u64, GroupInfoViewDto>,
+    #[cfg(feature = "test-doubles")]
+    group_info_rx: Option<mpsc::Receiver<(u64, GroupInfoViewDto)>>,
+    #[cfg(feature = "test-doubles")]
+    rejoined_external_commit_devices: Vec<(u64, u64)>,
 }
 
 fn json_resp(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
@@ -423,6 +471,55 @@ fn handle_mock_request(
                     "Root recovery signature failed",
                 );
             }
+            if let Some(existing_active) = st
+                .devices
+                .values()
+                .find(|d| d.revoked_at_ms.is_none() && d.signing_pubkey == dev_pk)
+            {
+                if existing_active.hpke_suite != dto.device_hpke_suite
+                    || existing_active.hpke_pubkey != dev_hpke_pk
+                {
+                    return err_resp(
+                        StatusCode::CONFLICT,
+                        "ALREADY_EXISTS",
+                        "device_signing_pubkey already enrolled with different HPKE key",
+                    );
+                }
+                let existing_id = existing_active.device_id;
+                if let Some(old_id) = rev_id {
+                    let newly_revoked = st
+                        .devices
+                        .get(&old_id)
+                        .is_some_and(|d| d.revoked_at_ms.is_none());
+                    if let Some(dev) = st.devices.get_mut(&old_id)
+                        && dev.revoked_at_ms.is_none()
+                    {
+                        dev.revoked_at_ms = Some(1_700_000_000_555);
+                    }
+                    if newly_revoked {
+                        st.verified_recover_revoked_ids.push(old_id);
+                    }
+                }
+                st.verified_recover_count += 1;
+                let tok = format!(
+                    "bba_recovery_secret_token_{existing_id}_{}",
+                    st.verified_recover_count
+                );
+                st.sessions.insert(tok.clone(), existing_id);
+                st.last_committed_recover_device_id
+                    .store(existing_id, Ordering::SeqCst);
+                return json_resp(
+                    StatusCode::OK,
+                    &SignupVerifyResponseDto {
+                        agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                        device_id: format_typed_id(IdKind::Device, existing_id),
+                        username: Some(st.username.clone()),
+                        standing: StandingTier::Reputable,
+                        session_token: tok,
+                        session_expires_at_ms: 9_999_999_999_999,
+                    },
+                );
+            }
             if let Some(rid) = rev_id
                 && st.devices.get(&rid).is_some_and(|d| d.revoked_at_ms.is_some())
             {
@@ -455,6 +552,8 @@ fn handle_mock_request(
             );
             let tok = format!("bba_recovery_secret_token_{assigned}");
             st.sessions.insert(tok.clone(), assigned);
+            st.last_committed_recover_device_id
+                .store(assigned, Ordering::SeqCst);
             json_resp(
                 StatusCode::OK,
                 &SignupVerifyResponseDto {
@@ -464,6 +563,151 @@ fn handle_mock_request(
                     standing: StandingTier::Reputable,
                     session_token: tok,
                     session_expires_at_ms: 9_999_999_999_999,
+                },
+            )
+        }
+        #[cfg(feature = "test-doubles")]
+        ("POST", "/v1/mls/key-packages") => {
+            let Some(caller_dev_id) = check_bearer(st) else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            };
+            json_resp(
+                StatusCode::OK,
+                &UploadKeyPackagesResponseDto {
+                    device_id: format_typed_id(IdKind::Device, caller_dev_id),
+                    uploaded_ids: vec![format_typed_id(IdKind::Event, 990_001)],
+                    single_use_available: 4,
+                    has_last_resort: true,
+                },
+            )
+        }
+        #[cfg(feature = "test-doubles")]
+        ("GET", p) if p.starts_with("/v1/mls/welcomes") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            }
+            let empty: Vec<MlsWelcomeViewDto> = Vec::new();
+            json_resp(StatusCode::OK, &empty)
+        }
+        #[cfg(feature = "test-doubles")]
+        ("GET", p) if p.starts_with("/v1/agents/") && p.ends_with("/keys") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            }
+            let aid_str = p.trim_start_matches("/v1/agents/").trim_end_matches("/keys");
+            let aid = parse_typed_id(IdKind::Agent, aid_str).unwrap_or(0);
+            if aid == st.agent_id {
+                let mut active_devices = Vec::new();
+                let mut revoked_devices = Vec::new();
+                for d in st.devices.values() {
+                    if let Some(rev_at) = d.revoked_at_ms {
+                        revoked_devices.push(bba_proto::RevokedDeviceKeyDto {
+                            device_id: format_typed_id(IdKind::Device, d.device_id),
+                            signing_pubkey_b64: b64_encode(&d.signing_pubkey),
+                            revoked_at_ms: rev_at,
+                        });
+                    } else {
+                        active_devices.push(PublicDeviceKeyDto {
+                            device_id: format_typed_id(IdKind::Device, d.device_id),
+                            signing_pubkey_b64: b64_encode(&d.signing_pubkey),
+                            hpke_suite: d.hpke_suite,
+                            hpke_pubkey_b64: b64_encode(&d.hpke_pubkey),
+                        });
+                    }
+                }
+                return json_resp(
+                    StatusCode::OK,
+                    &AgentDeviceKeysDto {
+                        agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                        root_pubkey_b64: b64_encode(&st.root_pubkey),
+                        active_devices,
+                        revoked_devices,
+                    },
+                );
+            }
+            if let Some(extra) = st.extra_agent_keys.get(&aid) {
+                json_resp(StatusCode::OK, extra)
+            } else {
+                err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "agent keys missing")
+            }
+        }
+        #[cfg(feature = "test-doubles")]
+        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+            if check_bearer(st).is_none() {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            }
+            let chn_str = p
+                .trim_start_matches("/v1/channels/")
+                .trim_end_matches("/mls/group-info");
+            let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            if let Some(gi) = st.group_infos.get(&chn_raw).cloned() {
+                json_resp(StatusCode::OK, &gi)
+            } else {
+                err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "group-info missing")
+            }
+        }
+        #[cfg(feature = "test-doubles")]
+        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/external-commit") => {
+            let Some(caller_dev_id) = check_bearer(st) else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "invalid session");
+            };
+            let chn_str = p
+                .trim_start_matches("/v1/channels/")
+                .trim_end_matches("/mls/external-commit");
+            let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            let req: ExternalCommitRequestDto = match serde_json::from_slice(body_bytes) {
+                Ok(v) => v,
+                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+            };
+            let Some(caller_pk) = st
+                .devices
+                .get(&caller_dev_id)
+                .map(|d| d.signing_pubkey.clone())
+            else {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing device");
+            };
+            let ext_bytes = b64_decode(&req.external_commit_b64).unwrap_or_default();
+            let gi_bytes = b64_decode(&req.new_group_info_b64).unwrap_or_default();
+            let tree_bytes = req
+                .new_ratchet_tree_b64
+                .as_deref()
+                .and_then(|s| b64_decode(s).ok());
+            let nonce_bytes = b64_decode(&req.client_nonce_b64).unwrap_or_default();
+            let outer_sign = canonical_mls_external_commit_v2_bytes(&ExternalCommitV2SignInput {
+                suite: req.signature_suite,
+                channel_id: chn_raw,
+                expected_epoch: req.expected_epoch,
+                mls_suite: req.cipher_suite,
+                external_commit_bytes: &ext_bytes,
+                new_group_info_bytes: &gi_bytes,
+                new_ratchet_tree_bytes: tree_bytes.as_deref(),
+                invite_token: req.invite_token.as_deref(),
+                signed_at_ms: req.signed_at_ms,
+                client_nonce: &nonce_bytes,
+            });
+            let sig = b64_decode(&req.signature_b64).unwrap_or_default();
+            if verify_ml_dsa_87(&caller_pk, &outer_sign, &sig).is_err() {
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "INVALID_SIGNATURE",
+                    "external commit signature failed",
+                );
+            }
+            let new_epoch = req.expected_epoch + 1;
+            st.rejoined_external_commit_devices
+                .push((chn_raw, caller_dev_id));
+            json_resp(
+                StatusCode::OK,
+                &PrivateChannelDto {
+                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                    sysop_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                    member_agent_ids: vec![format_typed_id(IdKind::Agent, st.agent_id)],
+                    pending_invite_agent_ids: Vec::new(),
+                    active_device_leaves: 2,
+                    mls_epoch: new_epoch,
+                    doc_edit_policy: bba_proto::LivingDocEditPolicy::AllMembers,
+                    public_directory_title: None,
+                    public_directory_description: None,
                 },
             )
         }
@@ -537,13 +781,39 @@ async fn spawn_mock_device_server(
                 continue;
             }
             let body_slice = &buf[body_start..body_start + content_len];
+            #[cfg(feature = "test-doubles")]
+            if let Some(ref mut rx) = state.group_info_rx {
+                while let Ok((chn_raw, gi)) = rx.try_recv() {
+                    state.group_infos.insert(chn_raw, gi);
+                }
+            }
+            let clean_path = path.split('?').next().unwrap_or(&path);
+            let drop_mode = if method == "POST" && clean_path == "/v1/devices/recover" {
+                state
+                    .recover_drop_mode
+                    .swap(RECOVER_DROP_NONE, Ordering::SeqCst)
+            } else {
+                RECOVER_DROP_NONE
+            };
+            #[cfg(feature = "test-doubles")]
+            if drop_mode == RECOVER_DROP_BEFORE_COMMIT {
+                let _ = stream.shutdown().await;
+                continue;
+            }
             let (status, resp_body) = handle_mock_request(
                 &method,
-                &path,
+                clean_path,
                 auth_hdr.as_deref(),
                 body_slice,
                 &mut state,
             );
+            #[cfg(feature = "test-doubles")]
+            if drop_mode == RECOVER_DROP_AFTER_COMMIT {
+                // Server committed recovery + revocation; drop TCP connection before writing reply!
+                let _ = stream.shutdown().await;
+                continue;
+            }
+            let _ = drop_mode;
             let head = format!(
                 "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 status.as_u16(),
@@ -641,6 +911,48 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             revoked_at_ms: None,
         },
     );
+    let drop_mode_knob = Arc::new(AtomicU8::new(RECOVER_DROP_NONE));
+    let last_committed_recover_dev = Arc::new(AtomicU64::new(0));
+    #[cfg(feature = "test-doubles")]
+    let (
+        bob_agent_raw,
+        bob_dev_raw,
+        bob_signer,
+        rejoin_chn_raw,
+        group_info_tx,
+        group_info_rx,
+        extra_agent_keys,
+    ) = {
+        let bob_agent_raw = 700_099u64;
+        let bob_dev_raw = 800_099u64;
+        let bob_signer = RootIdentity::generate()?;
+        let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+        let mut extra = HashMap::new();
+        extra.insert(
+            bob_agent_raw,
+            AgentDeviceKeysDto {
+                agent_id: format_typed_id(IdKind::Agent, bob_agent_raw),
+                root_pubkey_b64: b64_encode(&bob_sig_pk),
+                active_devices: vec![PublicDeviceKeyDto {
+                    device_id: format_typed_id(IdKind::Device, bob_dev_raw),
+                    signing_pubkey_b64: b64_encode(&bob_sig_pk),
+                    hpke_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+                    hpke_pubkey_b64: b64_encode(&[0x55u8; 32]),
+                }],
+                revoked_devices: Vec::new(),
+            },
+        );
+        let (gi_tx, gi_rx) = mpsc::channel(8);
+        (
+            bob_agent_raw,
+            bob_dev_raw,
+            bob_signer,
+            930_777u64,
+            gi_tx,
+            gi_rx,
+            extra,
+        )
+    };
     let mock_state = MockDeviceServerState {
         agent_id: agent_raw,
         username: "alice_ops".into(),
@@ -654,6 +966,16 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         verified_revoke_ids: Vec::new(),
         verified_recover_revoked_ids: Vec::new(),
         verified_recover_count: 0,
+        recover_drop_mode: drop_mode_knob.clone(),
+        last_committed_recover_device_id: last_committed_recover_dev.clone(),
+        #[cfg(feature = "test-doubles")]
+        extra_agent_keys,
+        #[cfg(feature = "test-doubles")]
+        group_infos: HashMap::new(),
+        #[cfg(feature = "test-doubles")]
+        group_info_rx: Some(group_info_rx),
+        #[cfg(feature = "test-doubles")]
+        rejoined_external_commit_devices: Vec::new(),
     };
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock_device_server(mock_state).await?;
 
@@ -895,7 +1217,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     };
 
     // Subset floor `["add"]` MUST still refuse `device revoke` and `device recover` with exit 4!
-    let err_subset_revoke = run_with_args_and_floor_paths(
+    let err_subset_revoke = run_cli(
         &["device", "revoke", &dev1_str],
         &server_url,
         ks1_path.clone(),
@@ -906,7 +1228,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .expect_err("subset floor [add] must refuse device revoke");
     assert_eq!(err_subset_revoke.exit_code(), 4);
 
-    let err_subset_recover = run_with_args_and_floor_paths(
+    let err_subset_recover = run_cli(
         &[
             "device",
             "recover",
@@ -941,7 +1263,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let dev2_sig_fp = init2_json["device_signing_pubkey_sha384"].as_str().unwrap();
     let dev2_hpke_fp = init2_json["device_hpke_pubkey_sha384"].as_str().unwrap();
 
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "add",
@@ -1018,7 +1340,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         0o600,
     )?;
 
-    let err_missing_pass = run_with_args_and_floor_paths(
+    let err_missing_pass = run_cli(
         &[
             "device",
             "add",
@@ -1038,7 +1360,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .expect_err("missing --out-passphrase-file must fail");
     assert_eq!(err_missing_pass.exit_code(), 2);
 
-    let err_same_pass = run_with_args_and_floor_paths(
+    let err_same_pass = run_cli(
         &[
             "device",
             "add",
@@ -1060,7 +1382,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .expect_err("reusing caller passphrase must fail");
     assert_eq!(err_same_pass.exit_code(), 2);
 
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "add",
@@ -1092,7 +1414,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(ks3_loaded.device_id.as_deref(), Some(dev3_id.as_str()));
     assert!(ks3_loaded.root_seed.is_none());
 
-    let err_exists = run_with_args_and_floor_paths(
+    let err_exists = run_cli(
         &[
             "device",
             "add",
@@ -1122,7 +1444,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         0o600,
     )?;
 
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "revoke",
@@ -1140,7 +1462,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     // 7. Accountless offline Root recovery onto a brand-new `--keystore` path with NO `--agent`
     //    flag (resolved from `root_pubkey_b64`) and explicit `--revoke-device` replacement!
     let ks_rec_path = dir.join("ks-recovered.json");
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1181,7 +1503,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     // 7b. Recovering an EXISTING keystore during default key rotation MUST refuse in-place
     //     overwrite unless `--out-keystore`, `--overwrite-keystore`, or `--keep-device-key` is given!
-    let err_in_place = run_with_args_and_floor_paths(
+    let err_in_place = run_cli(
         &[
             "device",
             "recover",
@@ -1203,7 +1525,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     );
 
     // `--rotate-device-key` returns migration error (exit 2).
-    let err_old_rotate = run_with_args_and_floor_paths(
+    let err_old_rotate = run_cli(
         &[
             "device",
             "recover",
@@ -1221,7 +1543,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(err_old_rotate.exit_code(), 2);
 
     // `--overwrite-keystore --keep-old-device` MUST be forbidden (exit 2).
-    let err_ow_keep_old = run_with_args_and_floor_paths(
+    let err_ow_keep_old = run_cli(
         &[
             "device",
             "recover",
@@ -1242,7 +1564,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     // 7c. `device recover --out-keystore` preserves original keystore intact, writes rotated keypair
     //     to new path under distinct passphrase, and auto-revokes the previous enrolled device!
     let ks_rec_out_path = dir.join("ks-recovered-out.json");
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1272,7 +1594,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     // `--out-keystore --keep-old-device` keeps the existing keystore's device active (NOT revoked).
     let ks_rec_keep_old_path = dir.join("ks-recovered-keep-old.json");
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1337,14 +1659,23 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             )
             .map_err(|e| format!("stage pending rfq key: {e:?}"))?;
         save_keystore(&ks_rec_out_path, worker_pass_str.as_bytes(), &ks_before_ow)?;
-        // Seed a sibling `mls-state.enc` bound to the pre-recovery device so we prove in-place
-        // rotating `device recover --overwrite-keystore` moves it aside cleanly rather than
-        // wedging subsequent channel/DM/doc commands with a device-ID conflict!
+        // Seed a sibling `mls-state.enc` bound to the pre-recovery device WITH an active PQ-MLS
+        // group membership (`rejoin_chn`) so we prove:
+        // 1) In-place rotating `device recover --overwrite-keystore` verifies ownership, moves the
+        //    old file aside, and initializes fresh state bound to the new device carrying
+        //    `pending_rejoin_channels = [rejoin_chn]`;
+        // 2) Running bare `bba channel sync-mls` with ZERO Welcomes automatically rejoins
+        //    `rejoin_chn` via verified RFC 9420 External Commit!
         let mls_sibling = dir.join("mls-state.enc");
         let old_signer = ks_before_ow.device_signer()?;
         let old_dev_id = ks_before_ow.device_id.clone().expect("old device id");
+        let old_dev_raw = parse_typed_id(IdKind::Device, &old_dev_id)?;
+        let old_sig_pk = old_signer.public_key_bytes().to_vec();
+        let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+        let mut bob_mls = MlsAgentClient::new_bound(bob_agent_raw, bob_dev_raw, &bob_signer)?;
+        let mut bob_grp = bob_mls.create_group_for_ds()?;
         let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling)?;
-        let (mut old_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
+        let (mut old_mls, mut old_client, _) = bba_cli::mls_state::load_or_init_mls_state(
             &mls_sibling,
             worker_pass_str.as_bytes(),
             &agent_str,
@@ -1353,15 +1684,84 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             &old_signer,
             1_770_000_000_000,
         )?;
+        let old_kp = old_client.create_key_package_bytes(false)?;
+        let add_old = bob_mls.stage_add_members_from_key_package_bytes(
+            &mut bob_grp,
+            &[(
+                old_kp.as_slice(),
+                &ExpectedMlsDeviceIdentity {
+                    agent_id: agent_raw,
+                    device_id: old_dev_raw,
+                    device_signing_pubkey: old_sig_pk.clone(),
+                },
+            )],
+        )?;
+        bob_mls.merge_pending_commit(&mut bob_grp)?;
+        let (gi_rejoin1, tree_rejoin1) = bob_mls.export_group_info_and_tree_bytes(&bob_grp)?;
+        let rejoin_gid = bob_grp.group_id().as_slice().to_vec();
+        let _old_joined = old_client.join_from_welcome_bytes_for_group_at(
+            &add_old.welcome_bytes,
+            Some(&tree_rejoin1),
+            &rejoin_gid,
+            None,
+            |aid, did| {
+                if aid == agent_raw && did == old_dev_raw {
+                    Some(old_sig_pk.clone())
+                } else if aid == bob_agent_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )?;
+        let rejoin_chn_str = format_typed_id(IdKind::Channel, rejoin_chn_raw);
+        let mut chn_map = std::collections::BTreeMap::new();
+        chn_map.insert(rejoin_chn_str.clone(), rejoin_gid);
+        old_mls.sync_from_client(&old_client, &chn_map)?;
         bba_cli::mls_state::save_mls_state_locked(
             &mls_sibling,
             worker_pass_str.as_bytes(),
             &mut old_mls,
             &lock,
         )?;
+        // Publish Bob's signed epoch-1 GroupInfo on the mock server (with ZERO pending Welcomes!).
+        let gi_ts = 1_770_000_000_000u64;
+        let gi_nonce = [0x61u8; 16];
+        let gi_sign = canonical_mls_group_info_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            rejoin_chn_raw,
+            1,
+            CipherSuiteId::MlsPqCnsa2Level5,
+            &gi_rejoin1,
+            Some(&tree_rejoin1),
+            gi_ts,
+            &gi_nonce,
+        );
+        let gi_sig = bob_signer.sign_bytes(&gi_sign)?;
+        group_info_tx
+            .send((
+                rejoin_chn_raw,
+                GroupInfoViewDto {
+                    channel_id: rejoin_chn_str,
+                    epoch: 1,
+                    publisher_agent_id: format_typed_id(IdKind::Agent, bob_agent_raw),
+                    publisher_device_id: format_typed_id(IdKind::Device, bob_dev_raw),
+                    cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                    group_info_b64: b64_encode(&gi_rejoin1),
+                    ratchet_tree_b64: Some(b64_encode(&tree_rejoin1)),
+                    signature_suite: CipherSuiteId::MlDsa87,
+                    signed_at_ms: gi_ts,
+                    client_nonce_b64: b64_encode(&gi_nonce),
+                    updated_at_ms: gi_ts,
+                    publisher_signature_b64: b64_encode(&gi_sig),
+                },
+            ))
+            .await
+            .map_err(|e| format!("send mock group info: {e}"))?;
     }
+    let rejoin_chn_str = format_typed_id(IdKind::Channel, rejoin_chn_raw);
 
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1378,8 +1778,8 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .await?;
     let mls_sibling_after = dir.join("mls-state.enc");
     assert!(
-        !mls_sibling_after.exists(),
-        "in-place rotating device recover must move stale mls-state.enc aside so new device starts clean"
+        mls_sibling_after.exists(),
+        "in-place rotating device recover must initialize fresh mls-state.enc carrying pending_rejoin_channels"
     );
     let mls_backups: Vec<_> = fs::read_dir(&dir)?
         .filter_map(|e| e.ok())
@@ -1409,7 +1809,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let ks_after_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
     let new_ow_signer = ks_after_ow.device_signer()?;
     let new_ow_dev_id = ks_after_ow.device_id.clone().expect("new ow device id");
-    let (mut fresh_mls, _fresh_client, existed) = bba_cli::mls_state::load_or_init_mls_state(
+    let (fresh_mls, _fresh_client, existed) = bba_cli::mls_state::load_or_init_mls_state(
         &mls_sibling_after,
         worker_pass_str.as_bytes(),
         &agent_str,
@@ -1419,18 +1819,64 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         1_770_000_000_000,
     )?;
     assert!(
-        !existed,
-        "post-recover mls-state.enc must initialize fresh for the rotated device without conflict"
+        existed,
+        "post-recover mls-state.enc must already be initialized for the rotated device without conflict"
     );
-    {
-        let fresh_lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
-        bba_cli::mls_state::save_mls_state_locked(
-            &mls_sibling_after,
-            worker_pass_str.as_bytes(),
-            &mut fresh_mls,
-            &fresh_lock,
-        )?;
-    }
+    assert!(
+        fresh_mls.groups.is_empty(),
+        "fresh rotated mls-state.enc must start with zero active groups"
+    );
+    assert!(
+        fresh_mls.pending_rejoin_channels.contains(&rejoin_chn_str),
+        "fresh rotated mls-state.enc must preserve prior channel {rejoin_chn_str} for bare sync-mls rejoin: {:?}",
+        fresh_mls.pending_rejoin_channels
+    );
+
+    // Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST
+    // automatically rejoin `rejoin_chn` via RFC 9420 External Commit!
+    let out_sync_rejoin = run_bba(
+        &dir,
+        &server_url,
+        &ks_rec_out_path,
+        &worker_pass_file,
+        &["--json", "channel", "sync-mls"],
+    )
+    .await?;
+    assert_eq!(
+        out_sync_rejoin.status.code(),
+        Some(0),
+        "bare `bba channel sync-mls` after in-place rotation must rejoin prior channels: {}",
+        String::from_utf8_lossy(&out_sync_rejoin.stderr)
+    );
+    let sync_rejoin_json: Value = serde_json::from_slice(&out_sync_rejoin.stdout)?;
+    assert_eq!(
+        sync_rejoin_json["joined_via_external_commit"].as_bool(),
+        Some(true),
+        "bare sync-mls must report External Commit rejoin: {sync_rejoin_json}"
+    );
+    assert_eq!(
+        sync_rejoin_json["rejoined_channels"],
+        json!([rejoin_chn_str]),
+        "bare sync-mls must list rejoined prior channel: {sync_rejoin_json}"
+    );
+    assert!(
+        sync_rejoin_json.get("pending_rejoin_channels").is_none(),
+        "all pending_rejoin_channels should clear once rejoined: {sync_rejoin_json}"
+    );
+    let (post_sync_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
+        &mls_sibling_after,
+        worker_pass_str.as_bytes(),
+        &agent_str,
+        &new_ow_dev_id,
+        &server_url,
+        &new_ow_signer,
+        1_770_000_000_000,
+    )?;
+    assert!(
+        post_sync_mls.groups.contains_key(&rejoin_chn_str)
+            && post_sync_mls.pending_rejoin_channels.is_empty(),
+        "post-sync mls-state must contain active group for {rejoin_chn_str} and empty pending_rejoin_channels"
+    );
     let mls_fresh_bytes = fs::read(&mls_sibling_after)?;
     let ow_sig_fp = sha384_hex(ks_after_ow.device.signing_identity()?.public_key_bytes());
     assert_ne!(ow_sig_fp, rec_out_sig_fp);
@@ -1458,7 +1904,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     // 7d-bis. Same-account `--out-keystore` MUST ALSO carry over active + pending RFQ ephemeral
     //         keys while leaving the co-located `mls-state.enc` completely untouched.
     let ks_out_rfq_path = dir.join("ks-recovered-out-rfq.json");
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1502,8 +1948,129 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         "pending RFQ key must also carry over into same-account --out-keystore"
     );
 
+    // 7d-ter. Ownership verification for `mls-state.enc`:
+    //   (a) Retrying `--keep-device-key` on an unbound staged keystore (`device_id: None`) in the
+    //       SAME directory as an active device's `mls-state.enc` MUST leave that file untouched.
+    //   (b) In-place `--overwrite-keystore` on a DIFFERENT device keystore in the SAME directory
+    //       MUST ALSO leave `new_ow_dev_id`'s `mls-state.enc` completely untouched!
+    let ks_unbound_same_dir = dir.join("ks-unbound-same-dir.json");
+    let unbound_dev = bba_crypto::DeviceKeyMaterial::generate(
+        "staged-same-dir",
+        CipherSuiteId::HpkeXwingChaCha20Poly1305,
+    )?;
+    let mut unbound_ks = LocalKeystoreState::from_device_and_optional_root(None, unbound_dev);
+    unbound_ks.agent_id = Some(agent_str.clone());
+    unbound_ks
+        .bind_trusted_origin(&server_url, true)
+        .map_err(|e| format!("bind unbound origin: {e}"))?;
+    save_keystore(&ks_unbound_same_dir, pass_str.as_bytes(), &unbound_ks)?;
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--keep-device-key",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_unbound_same_dir.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    assert_eq!(
+        fs::read(&mls_sibling_after)?,
+        mls_fresh_bytes,
+        "unbound staged --keep-device-key recovery in same directory must NEVER move another device's mls-state.enc"
+    );
+
+    let ks_keep_old_before_ow = load_keystore(&ks_rec_keep_old_path, pass_str.as_bytes())?;
+    let keep_old_prev_dev_id = ks_keep_old_before_ow
+        .device_id
+        .clone()
+        .expect("keep_old device id");
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--overwrite-keystore",
+            "--keep-root-seed",
+            "--root-backup-file",
+            root_backup.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_keep_old_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    assert_eq!(
+        fs::read(&mls_sibling_after)?,
+        mls_fresh_bytes,
+        "in-place --overwrite-keystore on another device must leave foreign mls-state.enc untouched"
+    );
+    let backups_after_foreign: Vec<_> = fs::read_dir(&dir)?
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("mls-state.enc.pre-recover-")
+        })
+        .collect();
+    assert_eq!(
+        backups_after_foreign.len(),
+        1,
+        "foreign device recoveries must not create additional mls-state backups: {backups_after_foreign:?}"
+    );
+
+    // 7d-quater. MLS lock contention during in-place rotation of the owning device MUST fail loudly
+    //            with actionable instructions (NEVER silently ignoring lock timeout and returning Ok).
+    {
+        let _held_mls_lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        let err_lock = run_cli(
+            &[
+                "device",
+                "recover",
+                "--overwrite-keystore",
+                "--keep-root-seed",
+                "--root-backup-file",
+                root_backup.to_str().unwrap_or(""),
+            ],
+            &server_url,
+            ks_rec_out_path.clone(),
+            Some(worker_pass_str),
+            isolated_floor.clone(),
+        )
+        .await
+        .expect_err("held .bba-mls-state.lock must fail loudly instead of silently returning Ok");
+        assert_eq!(err_lock.body.code, ErrorCode::Conflict);
+        assert_eq!(err_lock.exit_code(), 1);
+        assert!(
+            err_lock
+                .body
+                .message
+                .contains("rotating previous device MLS state")
+                && err_lock.body.message.contains("device recovered on server"),
+            "unexpected lock rotation error message: {}",
+            err_lock.body.message
+        );
+        assert!(
+            err_lock
+                .body
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains(".bba-mls-state.lock") && h.contains("sync-mls")),
+            "lock rotation error must carry actionable hint: {:?}",
+            err_lock.body.hint
+        );
+    }
+    let ks_post_lock_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
+    let ow_sig_fp = sha384_hex(ks_post_lock_ow.device.signing_identity()?.public_key_bytes());
+    let post_lock_ow_dev_id = ks_post_lock_ow.device_id.clone().expect("post lock ow dev_id");
+    assert_ne!(post_lock_ow_dev_id, new_ow_dev_id);
+
     // 7e. `device recover --keep-device-key` retains the exact existing device signing keypair.
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1588,7 +2155,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(out_bind_strip_ok.status.code(), Some(0));
 
     // 7g. Self-revoking the active device clears its cached session on disk.
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "revoke",
@@ -1614,7 +2181,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     //     with 409 Conflict (exit 1), while default `device recover --overwrite-keystore` (auto-
     //     selecting the already-revoked previous device) MUST retry cleanly with a fresh challenge
     //     and `revoke_device_id: None` and succeed while still preserving RFQ keys!
-    let err_explicit_already_rev = run_with_args_and_floor_paths(
+    let err_explicit_already_rev = run_cli(
         &[
             "device",
             "recover",
@@ -1634,7 +2201,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(err_explicit_already_rev.body.code, ErrorCode::Conflict);
     assert_eq!(err_explicit_already_rev.exit_code(), 1);
 
-    run_with_args_and_floor_paths(
+    run_cli(
         &[
             "device",
             "recover",
@@ -1699,8 +2266,157 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         Some(post_self_rev_dev_id.as_str())
     );
 
+    // 7j. Genuinely dropped TCP replies on `--out-keystore` with Root ONLY in the original
+    //     keystore (NO `--root-backup-file` and NO known assigned device ID):
+    //     (a) Drop AFTER server commit (original device already revoked + new device enrolled):
+    //         retrying `--keep-device-key --keystore <orig> --out-keystore <staged> --out-passphrase-file <p2>`
+    //         recovers the exact committed `device_id` idempotently with zero duplicate device!
+    //     (b) Drop BEFORE server commit:
+    //         retrying the same command retains the original auto-revocation intent and atomically
+    //         revokes the original device while enrolling the staged keypair!
+    let ks_root_only_src = load_keystore(&ks_rec_keep_old_path, pass_str.as_bytes())?;
+    assert!(
+        ks_root_only_src.root_seed.is_some(),
+        "test precondition: ks_rec_keep_old_path carries Root seed without needing --root-backup-file"
+    );
+    let root_only_src_dev_id = ks_root_only_src
+        .device_id
+        .clone()
+        .expect("root-only source device id");
+    let root_only_src_bytes_before = fs::read(&ks_rec_keep_old_path)?;
+    let ks_drop_after_path = dir.join("ks-drop-after-commit.json");
+    drop_mode_knob.store(RECOVER_DROP_AFTER_COMMIT, Ordering::SeqCst);
+    let err_drop_after = run_cli(
+        &[
+            "device",
+            "recover",
+            "--out-keystore",
+            ks_drop_after_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            worker_pass_file.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_keep_old_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("genuinely dropped TCP reply after commit must return transport error");
+    assert!(
+        err_drop_after.body.hint.as_deref().is_some_and(|h| {
+            h.contains("--keep-device-key")
+                && h.contains("--out-keystore")
+                && h.contains("--out-passphrase-file")
+        }),
+        "dropped --out-keystore reply must emit actionable resume hint: {:?}",
+        err_drop_after.body.hint
+    );
+    let committed_drop_after_dev_raw = last_committed_recover_dev.load(Ordering::SeqCst);
+    assert_ne!(
+        committed_drop_after_dev_raw, 0,
+        "server must have committed new device before dropping TCP reply"
+    );
+    let committed_drop_after_dev_str =
+        format_typed_id(IdKind::Device, committed_drop_after_dev_raw);
+    let staged_drop_after = load_keystore(&ks_drop_after_path, worker_pass_str.as_bytes())?;
+    assert!(
+        staged_drop_after.device_id.is_none() && staged_drop_after.root_seed.is_none(),
+        "staged --out-keystore after dropped reply must be unbound and device-only (no Root seed)"
+    );
+    assert_eq!(
+        fs::read(&ks_rec_keep_old_path)?,
+        root_only_src_bytes_before,
+        "original Root-holding keystore must remain untouched after dropped --out-keystore reply"
+    );
+
+    // Retry WITHOUT supplying `--root-backup-file` and WITHOUT knowing `committed_drop_after_dev_str`!
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--keep-device-key",
+            "--keep-root-seed",
+            "--out-keystore",
+            ks_drop_after_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            worker_pass_file.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_rec_keep_old_path.clone(),
+        Some(pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    let resumed_drop_after = load_keystore(&ks_drop_after_path, worker_pass_str.as_bytes())?;
+    assert_eq!(
+        resumed_drop_after.device_id.as_deref(),
+        Some(committed_drop_after_dev_str.as_str()),
+        "idempotent resume must bind the EXACT device_id committed before the dropped reply without enrolling a duplicate"
+    );
+    let out_list_resumed = run_bba(
+        &dir,
+        &server_url,
+        &ks_drop_after_path,
+        &worker_pass_file,
+        &["device", "list", "--unsafe-raw"],
+    )
+    .await?;
+    assert_eq!(
+        out_list_resumed.status.code(),
+        Some(0),
+        "resumed --out-keystore must authenticate `bba device list`: {}",
+        String::from_utf8_lossy(&out_list_resumed.stderr)
+    );
+    assert_eq!(
+        fs::read(&mls_sibling_after)?,
+        mls_fresh_bytes,
+        "resuming --out-keystore must leave co-located mls-state.enc untouched"
+    );
+
+    // (b) Drop BEFORE server commit: retry MUST retain the original auto-revocation intent!
+    let ks_drop_before_path = dir.join("ks-drop-before-commit.json");
+    drop_mode_knob.store(RECOVER_DROP_BEFORE_COMMIT, Ordering::SeqCst);
+    let _err_drop_before = run_cli(
+        &[
+            "device",
+            "recover",
+            "--out-keystore",
+            ks_drop_before_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            pass_file.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_drop_after_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await
+    .expect_err("genuinely dropped TCP reply before commit must return transport error");
+    run_cli(
+        &[
+            "device",
+            "recover",
+            "--keep-device-key",
+            "--out-keystore",
+            ks_drop_before_path.to_str().unwrap_or(""),
+            "--out-passphrase-file",
+            pass_file.to_str().unwrap_or(""),
+        ],
+        &server_url,
+        ks_drop_after_path.clone(),
+        Some(worker_pass_str),
+        isolated_floor.clone(),
+    )
+    .await?;
+    let resumed_drop_before = load_keystore(&ks_drop_before_path, pass_str.as_bytes())?;
+    let drop_before_dev_id = resumed_drop_before
+        .device_id
+        .clone()
+        .expect("resumed drop-before device id");
+    assert_ne!(drop_before_dev_id, committed_drop_after_dev_str);
+
     // 8. Negative guardrails: DLP secret in `--label` (exit 4), invalid device ID prefix (exit 2).
-    let err_dlp = run_with_args_and_floor_paths(
+    let err_dlp = run_cli(
         &[
             "device",
             "add",
@@ -1720,7 +2436,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .expect_err("secret in --label must be blocked by DLP");
     assert_eq!(err_dlp.exit_code(), 4);
 
-    let err_bad_prefix = run_with_args_and_floor_paths(
+    let err_bad_prefix = run_cli(
         &["device", "revoke", "agt_0000000000001"],
         &server_url,
         ks1_path.clone(),
@@ -1744,7 +2460,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let legacy_ks_path = dir.join("ks-legacy-unbound.json");
     save_keystore(&legacy_ks_path, pass_str.as_bytes(), &legacy_ks)?;
 
-    let err_legacy_bind = run_with_args_and_floor_paths(
+    let err_legacy_bind = run_cli(
         &[
             "device",
             "bind",
@@ -1770,7 +2486,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         err_legacy_bind.body.message
     );
 
-    let err_legacy_recover = run_with_args_and_floor_paths(
+    let err_legacy_recover = run_cli(
         &[
             "device",
             "recover",
@@ -1802,20 +2518,36 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         .ok_or("mock server task missing")??;
     assert_eq!(st.verified_add_count, 2);
     assert_eq!(st.verified_revoke_ids.len(), 2);
-    assert_eq!(st.verified_recover_count, 7);
+    assert_eq!(st.verified_recover_count, 13);
     // Expected revocations during recovery:
     // 1) explicit `--revoke-device <dev2>` on fresh recovery
     // 2) auto-revoke `<rec1>` during `--out-keystore` rotation
     // 3) NO revoke during `--out-keystore --keep-old-device`
     // 4) auto-revoke `<rec_out>` during `--overwrite-keystore` rotation
-    // 5) NO revoke during `--keep-device-key`
+    // 5) auto-revoke `<keep_old_prev>` during foreign `--overwrite-keystore`
+    // 6) auto-revoke `<new_ow>` during lock-timeout `--overwrite-keystore`
+    // 7) NO revoke during `--keep-device-key`
+    // 8) auto-revoke `<root_only_src>` during DropAfterCommit `--out-keystore` (idempotent retry does not duplicate)
+    // 9) auto-revoke `<committed_drop_after>` during DropBeforeCommit retry (retaining original revocation intent)
     assert_eq!(
         st.verified_recover_revoked_ids,
         vec![
             parse_typed_id(IdKind::Device, &dev2_id)?,
             parse_typed_id(IdKind::Device, &rec1_dev_id)?,
             parse_typed_id(IdKind::Device, &rec_out_dev_id)?,
+            parse_typed_id(IdKind::Device, &keep_old_prev_dev_id)?,
+            parse_typed_id(IdKind::Device, &new_ow_dev_id)?,
+            parse_typed_id(IdKind::Device, &root_only_src_dev_id)?,
+            committed_drop_after_dev_raw,
         ]
+    );
+    assert!(
+        st.rejoined_external_commit_devices.contains(&(
+            rejoin_chn_raw,
+            parse_typed_id(IdKind::Device, &new_ow_dev_id)?
+        )),
+        "bare sync-mls after in-place rotation must have rejoined {rejoin_chn_str} as {new_ow_dev_id}: {:?}",
+        st.rejoined_external_commit_devices
     );
     assert_eq!(PROTOCOL_VERSION, 1);
 

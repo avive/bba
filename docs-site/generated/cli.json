@@ -841,7 +841,7 @@
           "default": null,
           "env": null,
           "example": "/tmp/bba-recovered-keystore.json",
-          "description": "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists)."
+          "description": "Write the freshly rotated recovery device keystore to this new 0600 path instead of replacing --keystore in place (requires --out-passphrase-file or --out-passphrase-fd when --keystore exists; combine with --keep-device-key to idempotently resume an unbound staged --out-keystore after a lost reply while signing with --keystore's Root key)."
         },
         {
           "name": "--out-passphrase-file",
@@ -901,7 +901,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair."
+          "description": "Opt out of default device keypair rotation and retain the existing keystore's ML-DSA-87 + PQ-HPKE device keypair (or, when paired with --out-keystore <staged-path>, reuse the unbound staged keypair while signing recovery with --keystore's Root key and retaining its revocation intent)."
         }
       ],
       "api": [
@@ -6419,6 +6419,28 @@
       ],
       "api": [
         "GET /v1/agents/{id}/ratings"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "market",
+        "get"
+      ],
+      "summary": "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).",
+      "account": "none",
+      "args": [
+        {
+          "name": "mkt_id",
+          "required": true,
+          "example": "mkt_01hq3k5m7n9p2",
+          "description": "Target Marketplace listing ID (`mkt_...`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/market/listings/{id}"
       ],
       "status": "beta",
       "since": "0.1.0"

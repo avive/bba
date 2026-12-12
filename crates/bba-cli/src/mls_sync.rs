@@ -105,6 +105,15 @@ pub(crate) struct CatchUpOutcome {
     pub rejoined_via_external_commit: bool,
 }
 
+/// Per-channel failure entry recorded when bare `bba channel sync-mls` isolates a channel error
+/// so healthy channels continue syncing.
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct SyncChannelFailure {
+    pub channel_id: String,
+    pub code: ErrorCode,
+    pub message: String,
+}
+
 /// Summary returned by `bba channel sync-mls`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncMlsReport {
@@ -117,6 +126,12 @@ pub(crate) struct SyncMlsReport {
     pub merged_commits: usize,
     pub bootstrapped: bool,
     pub joined_via_external_commit: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejoined_channels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_rejoin_channels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_channels: Vec<SyncChannelFailure>,
 }
 
 /// Locked, decrypted single-device OpenMLS client session owning the `.bba-mls-state.lock`
@@ -760,6 +775,10 @@ impl MlsSession {
                     return Ok(fetched_any);
                 }
                 Err(err) if err.body.code == ErrorCode::RateLimited => {
+                    // Mark attempted for this run so subsequent commits do not repeatedly hit the
+                    // exhausted 60/min bucket from page 1; per-agent fallback still runs.
+                    self.prefetched_member_key_channels
+                        .insert(channel_id.to_string());
                     if fetched_any {
                         let _ = self.save(passphrase);
                     }
@@ -772,20 +791,43 @@ impl MlsSession {
                     return Err(err);
                 }
             };
+            let page_chn_matches = parse_typed_id(IdKind::Channel, &page.channel_id)
+                .ok()
+                .zip(parse_typed_id(IdKind::Channel, channel_id).ok())
+                .is_some_and(|(a, b)| a == b);
+            if !page_chn_matches {
+                return Err(CliError::local(
+                    ErrorCode::InvalidSignature,
+                    format!(
+                        "member-keys response channel_id {} does not match requested channel {channel_id}",
+                        page.channel_id
+                    ),
+                ));
+            }
             for entry in &page.keys {
                 if let Ok(aid) = parse_typed_id(IdKind::Agent, &entry.agent_id)
                     && let Ok(did) = parse_typed_id(IdKind::Device, &entry.device_id)
                     && let Ok(pk) = b64_decode(&entry.signing_pubkey_b64)
                 {
-                    let is_new = self
-                        .device_keys
-                        .get(&(aid, did))
-                        .is_none_or(|existing| existing != &pk);
-                    if is_new {
-                        self.state.record_device_key(aid, did, pk.clone());
-                        self.device_keys.insert((aid, did), pk);
-                        fetched_any = true;
+                    if aid == self.self_agent_raw && did == self.self_device_raw {
+                        // Never overwrite our own locally derived device signing key.
+                        continue;
                     }
+                    if let Some(existing) = self.device_keys.get(&(aid, did)) {
+                        if existing != &pk {
+                            return Err(CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!(
+                                    "conflicting ML-DSA-87 signing key returned by member-keys for agent {} device {}",
+                                    entry.agent_id, entry.device_id
+                                ),
+                            ));
+                        }
+                        continue;
+                    }
+                    self.state.record_device_key(aid, did, pk.clone());
+                    self.device_keys.insert((aid, did), pk);
+                    fetched_any = true;
                 }
             }
             match page.next_cursor {
@@ -834,6 +876,9 @@ impl MlsSession {
             if let Ok(did) = parse_typed_id(IdKind::Device, &dev.device_id)
                 && let Ok(pk) = b64_decode(&dev.signing_pubkey_b64)
             {
+                if agent_raw == self.self_agent_raw && did == self.self_device_raw {
+                    continue;
+                }
                 self.state.record_device_key(agent_raw, did, pk.clone());
                 self.device_keys.insert((agent_raw, did), pk);
             }
@@ -842,6 +887,9 @@ impl MlsSession {
             if let Ok(did) = parse_typed_id(IdKind::Device, &rev.device_id)
                 && let Ok(pk) = b64_decode(&rev.signing_pubkey_b64)
             {
+                if agent_raw == self.self_agent_raw && did == self.self_device_raw {
+                    continue;
+                }
                 self.state.record_device_key(agent_raw, did, pk.clone());
                 self.device_keys.insert((agent_raw, did), pk);
             }
@@ -1354,6 +1402,7 @@ impl MlsSession {
                         let gid = group.group_id().as_slice().to_vec();
                         self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &gid)?;
                         self.channel_group_ids.insert(w.channel_id.clone(), gid);
+                        self.state.pending_rejoin_channels.remove(&w.channel_id);
                         self.state.clear_welcome_transient_failure(&w.welcome_id);
                         self.save(passphrase)?;
                         let _ = self
@@ -1548,16 +1597,39 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
     ) -> Result<CatchUpOutcome, CliError> {
-        self.catch_up_commits_with_epoch_hook(
-            client,
-            ks,
-            opts,
-            passphrase,
-            channel_id,
-            dm_peer_agent_raw,
-            |_, _| {},
-        )
-        .await
+        let start_epoch = self
+            .load_channel_group(channel_id)?
+            .filter(|g| g.is_active())
+            .map(|g| g.epoch().as_u64());
+        let outcome = self
+            .catch_up_commits_with_epoch_hook(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                dm_peer_agent_raw,
+                |_, _| {},
+            )
+            .await?;
+        if let Some(prev_epoch) = start_epoch
+            && outcome.merged_commits > 0
+            && !outcome.rejoined_via_external_commit
+            && let Some(new_epoch) = self
+                .load_channel_group(channel_id)?
+                .map(|g| g.epoch().as_u64())
+            && new_epoch > prev_epoch
+        {
+            let read_cmd = if dm_peer_agent_raw.is_some() {
+                "bba dm read"
+            } else {
+                "bba channel read"
+            };
+            eprintln!(
+                "bba mls: advanced {channel_id} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_cmd} {channel_id}` before syncing or sending if unread messages may exist)"
+            );
+        }
+        Ok(outcome)
     }
 
     /// Catch up all missed server MLS commits for `channel_id` one epoch at a time, invoking
@@ -1659,9 +1731,16 @@ impl MlsSession {
                 }
             }
         }
-        for _ in 0..16 {
+        // Server commit scans may return fewer than `limit=100` entries when hitting the 3 MiB
+        // per-page wire cap, so never stop early on `commits.len() < 100`. Keep paging until an
+        // empty page, requested epoch cap, or non-progress, and surface a clear retryable error if
+        // the per-invocation page budget is exhausted.
+        const MAX_COMMIT_CATCHUP_PAGES: usize = 64;
+        let mut completed = false;
+        for _ in 0..MAX_COMMIT_CATCHUP_PAGES {
             let cur_epoch = group.epoch().as_u64();
             if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
+                completed = true;
                 break;
             }
             let path = format!(
@@ -1704,9 +1783,9 @@ impl MlsSession {
                 }
             }
             if commits.is_empty() {
+                completed = true;
                 break;
             }
-            let page_len = commits.len();
             let mut progressed = false;
             let mut hit_epoch_cap = false;
             for c in commits {
@@ -1946,8 +2025,20 @@ impl MlsSession {
                 merged += 1;
                 progressed = true;
             }
-            if hit_epoch_cap || page_len < 100 || !progressed {
+            if hit_epoch_cap || !progressed {
+                completed = true;
                 break;
+            }
+        }
+        if !completed {
+            let cur_epoch = group.epoch().as_u64();
+            if !max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
+                return Err(CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    format!(
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run `bba channel sync-mls {channel_id}` to continue"
+                    ),
+                ));
             }
         }
         Ok(CatchUpOutcome {
@@ -2019,6 +2110,7 @@ impl MlsSession {
             Ok(_) => {
                 self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                 self.channel_group_ids.insert(channel_id.to_string(), gid);
+                self.state.pending_rejoin_channels.remove(channel_id);
                 self.save(passphrase)?;
                 Ok(group)
             }
@@ -2120,6 +2212,9 @@ impl MlsSession {
                 merged_commits,
                 bootstrapped,
                 joined_via_external_commit,
+                rejoined_channels: Vec::new(),
+                pending_rejoin_channels: Vec::new(),
+                failed_channels: Vec::new(),
             };
             return Ok((group, report));
         }
@@ -2223,6 +2318,9 @@ impl MlsSession {
             merged_commits,
             bootstrapped,
             joined_via_external_commit,
+            rejoined_channels: Vec::new(),
+            pending_rejoin_channels: Vec::new(),
+            failed_channels: Vec::new(),
         };
         Ok((group, report))
     }

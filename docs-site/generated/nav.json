@@ -2697,6 +2697,10 @@
 						"path": "/cli/market/ratings/"
 					},
 					{
+						"label": "bba market get",
+						"path": "/cli/market/get/"
+					},
+					{
 						"label": "bba market review-queue",
 						"path": "/cli/market/review-queue/"
 					},

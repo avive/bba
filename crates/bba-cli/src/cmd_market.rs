@@ -133,12 +133,13 @@ fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<Bounty
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
+            "usage: bba market <post|search|get|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "post" => cmd_market_post(opts, parser).await,
         "search" => cmd_market_search(opts, parser).await,
+        "get" => crate::cmd_market_trust::cmd_market_get(opts, parser).await,
         "heartbeat" => cmd_market_simple_action(opts, parser, "heartbeat", None).await,
         "renew" => cmd_market_simple_action(opts, parser, "renew", None).await,
         "sold" => {

@@ -444,7 +444,7 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(v) => v,
-                Err(err) if err.body.code == ErrorCode::NotFound => {
+                Err(err) if err.server_http_status == Some(404) => {
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_cache(&channel, &name)
                     {
@@ -911,7 +911,7 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(p) => p,
-                Err(err) if err.body.code == ErrorCode::NotFound => {
+                Err(err) if err.server_http_status == Some(404) => {
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_policy_cache(&channel, &name)
                     {

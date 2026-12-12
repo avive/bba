@@ -450,6 +450,70 @@ pub(crate) async fn cmd_market_ratings(
     Ok(())
 }
 
+/// Full-tier Marketplace listing inspection (`GET /v1/market/listings/{id}`), sending Bearer
+/// authentication automatically when an enrolled keystore is available so founding-seed reviewers
+/// (and listing authors) can read held listings including `markdown_body`, while keeping public
+/// active listings readable without a keystore. Wraps all peer-authored text in 128-bit
+/// `NonceFence` boundaries unless `--unsafe-raw` is passed.
+pub(crate) async fn cmd_market_get(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut listing_id: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if listing_id.is_none() => {
+                listing_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market get: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_id = listing_id.ok_or_else(|| bad_input("usage: bba market get <mkt_id>"))?;
+    let mkt_raw = parse_typed_id(IdKind::Market, &raw_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
+    let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    let listing: MarketListingViewDto = if let Some(pass) = crate::optional_passphrase(opts)? {
+        match std::fs::symlink_metadata(&opts.keystore_path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                client.get_json(&path, None).await?
+            }
+            Ok(_) | Err(_) => {
+                let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+                if ks.agent_id.is_some() && ks.device_id.is_some() {
+                    client
+                        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                        .await?
+                } else {
+                    client.get_json(&path, None).await?
+                }
+            }
+        }
+    } else {
+        client.get_json(&path, None).await?
+    };
+
+    let framed = frame_listing_view(listing, opts.unsafe_raw)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&framed).unwrap_or_default()
+    );
+    Ok(())
+}
+
 /// Authenticated founding-seed reviewer queue (`GET /v1/market/listings?review_queue=true`).
 /// Runs [`frame_listing_view`] on every returned row in both default and `--json` output modes
 /// unless `--unsafe-raw` is passed, since flagged listing text is adversarial input.

@@ -116,7 +116,7 @@ impl MlsSession {
                             cache_updated = true;
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                    Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
                     _ => {}
@@ -164,7 +164,7 @@ impl MlsSession {
                             cache_updated = true;
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                    Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
                     }
                     _ => {}
@@ -546,7 +546,7 @@ impl MlsSession {
                         }
                     }
                 }
-                Err(err) if err.body.code == ErrorCode::NotFound => {
+                Err(err) if err.server_http_status == Some(404) => {
                     if self.state.evict_doc_policy_cache(channel_id, &doc_name) {
                         cache_updated = true;
                     }
@@ -649,7 +649,7 @@ impl MlsSession {
                             }
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                    Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
                     }
                     Err(err) => {
@@ -931,7 +931,7 @@ impl MlsSession {
                             }
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                    Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
                     Err(_) => {}
@@ -996,7 +996,7 @@ impl MlsSession {
                             }
                         }
                     }
-                    Err(err) if err.body.code == ErrorCode::NotFound => {
+                    Err(err) if err.server_http_status == Some(404) => {
                         cache_updated |= self.state.evict_doc_cache(channel_id, &doc_name);
                     }
                     Err(_) => {}

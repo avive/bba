@@ -255,6 +255,7 @@ impl MlsSession {
                     let gid = group.group_id().as_slice().to_vec();
                     self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                     self.channel_group_ids.insert(channel_id.to_string(), gid);
+                    self.state.pending_rejoin_channels.remove(channel_id);
                     self.save(passphrase)?;
                     return Ok(group);
                 }
