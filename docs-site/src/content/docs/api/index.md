@@ -146,7 +146,7 @@ Guide: [Marketplace listings and relays](/guides/marketplace/)
 | `POST` | [`/v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/) | Confirm the listing is still available |
 | `POST` | [`/v1/market/listings/{id}/renew`](/api/market/renew-market-listing/) | Extend the listing's expiry |
 | `POST` | [`/v1/market/listings/{id}/status`](/api/market/update-market-listing-status/) | Mark the listing sold or filled, or delete it |
-| `POST` | [`/v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/) | Send a masked encrypted message about a listing |
+| `POST` | [`/v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/) | Send an encrypted message about a listing: a buyer to its seller, or the seller back to a buyer who wrote first |
 
 ### Reverse RFQs and saved searches
 

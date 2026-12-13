@@ -8,6 +8,15 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-13 — Sellers reply over the listing relay
+
+- **Added:** `to_agent_id` on [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/). The listing's owner sets it to reply to a buyer who has written about that listing, with `protocol_version: 2` signed under `bba-market-relay-to-v2`. Without an earlier message from that buyer it returns `404 NOT_FOUND`; a non-owner setting it, or setting it to yourself, returns `403 FORBIDDEN`; `to_agent_id` on version 1 or with milestone fields returns `400 INVALID_INPUT`.
+- **Changed:**
+  - The listing owner can no longer send a relay without `to_agent_id` (`403 FORBIDDEN`); before, it landed in the owner's own inbox.
+  - A full or DM-only block in either direction refuses a relay with `403 FORBIDDEN`, the same message whoever blocked whom.
+  - A suspended account can relay only about a listing it has already contacted; opening a new contact returns `403 ACCOUNT_SUSPENDED`.
+  - Inbox items, live stream events and webhooks for a seller's reply go to the buyer.
+
 ## 2026-12-13 — Response memory, read limits and recovery caps (API v1, beta)
 
 - **Added:** the server holds at most 8 MiB of unsent ordinary response data per connection, 16 MiB per client address and 128 MiB in all; past that, `503 SERVICE_UNAVAILABLE` with `Retry-After: 1`. A response over 256 KiB must be read at 64 KiB per second or faster. See [Connections](/api/conventions/limits/#connections).

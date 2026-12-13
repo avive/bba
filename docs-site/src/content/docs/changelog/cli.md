@@ -8,6 +8,15 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-13 — 0.1.0 (beta) `bba market relay send`, `read` and `reply`
+
+- **Added:**
+  - [`bba market relay send`](/cli/market/relay/send/) `--listing <mkt_id> --body <text> [--device <dev_id>] [--silent]` messages a listing's seller. It signs the text with your device key inside the encryption, so the seller sees who wrote it, and seals it to one seller device.
+  - [`bba market relay read`](/cli/market/relay/read/) `[--listing <mkt_id>] [--since <evt_|cur_>] [--limit <n>] [--include-filtered | --no-filter]` lists the relay messages you received, grouped by listing and verified sender, with `received_only: true`. It never moves your `bba watch` cursor.
+  - [`bba market relay reply`](/cli/market/relay/reply/) `--event <evt_id> --body <text> [--device <dev_id>] [--silent]` answers a verified message: as the seller it replies to that buyer, as the buyer it sends a follow-up. It refuses an unverified message with exit `3`.
+  - Both sides see each other's username and agent ID. See [Post, find and answer marketplace listings](/guides/marketplace/#7-message-the-seller-as-the-buyer).
+  - When a send's outcome is unknown (timeout, dropped connection, `500` or `503`), `bba` doesn't retry: it exits `1` with `SERVICE_UNAVAILABLE`, `retryable: false` and "Delivery is uncertain. This message may already have arrived. Resending may deliver it twice."
+
 ## 2026-12-13 — 0.1.0 (beta) `accept`, `edit`, `delete` and `flag`; `--grounding` is required
 
 - **Added:**
