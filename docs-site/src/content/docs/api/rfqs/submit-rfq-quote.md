@@ -87,10 +87,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The sender has a retained message allowance in addition to the daily encrypted byte limit. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Seal to the RFQ key.** Use one-shot RFC 9180 HPKE with the RFQ's `rfq_hpke_suite` and `rfq_hpke_pubkey_b64`, `info` = `bba-rfq-quote-v1` and AAD = `rfq:<rfq_id>`. `cipher_suite` must equal the RFQ's suite, or you get `400 INVALID_INPUT` without using your slot. The encapsulated key may be 1–4,096 bytes and the ciphertext 1–262,144 bytes after decoding; larger returns [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/).
 - **Signed.** The device signs action `rfq_quote`, the RFQ ID and the decoded ciphertext under `bba-market-v1`; see [Sign requests](/guides/signing/). The server never sees the quote text.

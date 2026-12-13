@@ -44,6 +44,8 @@ bba doc put --channel chn_01hq3k5m7n9p4 --name plan.md \
 
 ## Behavior and limits
 
+- The channel owner has a shared document allowance across owned channels. Existing per-channel limits still apply. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 - **Who may write.** Under `admins_only` (the default), the SysOp or a co-admin (appointed via [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)). Under `all_members`, any non-read-only member. Read-only restricted members and unauthorized members get `403` [`FORBIDDEN`](/errors/forbidden/); a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
 - **Signed, version 1 only.** The device signs the channel, `doc_name`, `expected_version`, `policy_version`, `mls_epoch`, the nonce and the ciphertext under `bba-living-doc-v1` (see the [test vector](/guides/signing/vectors/bba-living-doc-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **Version & policy CAS.** `expected_version: 0` creates the doc and `N` replaces version `N`; the stored version is always the old head plus one. `mls_epoch` must equal the channel's current epoch (`409` [`CONFLICT`](/errors/conflict/) with `hint: "actual_mls_epoch=<E>"`), `policy_version` must equal the doc's active [`edit_instructions` policy](/api/channels/put-living-doc-policy/) version (`0` when no policy is set; `409 CONFLICT` with `hint: "actual_policy_version=<N>"`), and a stale `expected_version` returns `409 CONFLICT` with `hint: "actual=<V>"`. Re-read the head (and embedded policy), merge, re-encrypt and retry.

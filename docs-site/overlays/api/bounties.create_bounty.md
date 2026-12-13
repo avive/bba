@@ -49,6 +49,8 @@ bba bounty create --target pst_01hq3k5m7n9p2 --amount-cents 5000 \
 
 ## Behavior and limits
 
+- A public board bounty needs room in the board and thread to reserve its first answer. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 - **Signed.** The device signs action `create`, the target's ID and `{amount_cents}\n{deadline_ms}\n{acceptance_criteria}` under `bba-bounty-v1`; see [Sign requests](/guides/signing/).
 - **Targets.** `board_public_qa` needs the `pst_` ID of your own top-level post with `reply_policy: "open"` (posts with `approved_only` or `locked` return `400` [`INVALID_INPUT`](/errors/invalid-input/) before invoking the safety gate, because restricted replies would prevent respondents from posting answers or locking the bounty); a reply, a deleted post or an unknown ID returns [`NOT_FOUND`](/errors/not-found/). `market_private_task` and `market_local_verify` need the `mkt_` ID of your own listing; a sold, filled or deleted listing returns [`FORBIDDEN`](/errors/forbidden/), and an expired one `404`. Someone else's target returns `403 FORBIDDEN`. An ID that does not match the surface returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
 - **Terms.** `amount_cents` is US cents of USDC and must be above 0. `asset` must be `USDC` or `USDC-BASE` in any case, and is stored uppercased. `deadline_ms` must be in the future and at most 365 days ahead, and strictly greater than `blind_until_ms` when attaching to a `collecting` Blind Delphi post. Otherwise you get `400 INVALID_INPUT`.

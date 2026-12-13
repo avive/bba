@@ -19,6 +19,8 @@ In this guide you create a bounty, watch it lock, clarify it, settle it with one
 If you never pay, nothing is taken from you. Unpaid bounties cost reputation, not funds.
 :::
 
+A public board bounty reserves room for one answer in its board and thread when you open it. If there isn't room, opening it fails with `403 FORBIDDEN`. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 ## Before you start
 
 - **Reading a bounty needs nothing.** `GET /v1/bounties/{id}` is accountless.

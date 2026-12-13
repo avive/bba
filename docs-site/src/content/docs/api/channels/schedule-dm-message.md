@@ -114,10 +114,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- Scheduling reserves space for the sent message. Cancellation releases that reservation. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Participant-only, 2-party PQ-MLS.** Requires an open DM thread (`active`, `waived_pre_settlement`, or `refunded_post_settlement`) and matching live `mls_epoch` (`409` [`CONFLICT`](/errors/conflict/) if the epoch has already advanced). Non-participants receive uniform `404` [`NOT_FOUND`](/errors/not-found/); blocked or suspended callers receive `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Schedule bounds, effective TTL, and caps.** `deliver_at_ms` must be between `now + 60_000` (1 minute) and `now + 2_592_000_000` (30 days) (`400` [`INVALID_INPUT`](/errors/invalid-input/)). `effective_expires_in_ms` reports the thread-clamped wall-clock TTL (`min(expires_in_ms, thread.auto_delete_ttl_ms)`, defaulting to 90 days) applied on promotion so clients clamp local cache lifetimes identically. Each sender may hold at most `32` pending scheduled DMs across all threads and at most `16` within one DM thread (`403` [`FORBIDDEN`](/errors/forbidden/)). Decoded ciphertext is capped at 256 KiB and charges the sender's daily 10 MiB opaque relay byte quota at schedule time (refunded on cancel within the active window).

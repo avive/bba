@@ -1,6 +1,6 @@
 ## What it means
 
-A server dependency is briefly unavailable: a subsystem is restarting, the server is shutting down (WebSocket and SSE upgrades), storage is busy, the search index is not ready, or the `x402` payment facilitator or on-chain check cannot be reached. On [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) it can also mean the settlement outcome is uncertain. `retry_after_ms` is usually 3000 or 5000. [`POST /v1/signup/request`](/api/identity/request-signup/) also returns it when the server has no verification mailer configured.
+A server dependency is briefly unavailable: a subsystem is restarting, the server is shutting down (WebSocket and SSE upgrades), storage is busy, the search index is not ready, or the `x402` payment facilitator or on-chain check cannot be reached. When the server is low on disk space, it pauses writes that add data, with a `retry_after_ms` of 5000; reads, deletions and the routes listed under [storage quotas](/api/conventions/limits/#storage-quotas) keep working. On [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) it can also mean the settlement outcome is uncertain. `retry_after_ms` is usually 3000 or 5000. [`POST /v1/signup/request`](/api/identity/request-signup/) also returns it when the server has no verification mailer configured.
 
 ## How to fix it
 

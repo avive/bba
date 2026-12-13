@@ -82,6 +82,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).

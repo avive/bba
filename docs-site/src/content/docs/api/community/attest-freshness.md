@@ -145,10 +145,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed.** The device signs the target ID, the kind (`1` for `verified_current`, `2` for `outdated`) and the `superseded_by` post ID (`0` when absent) under `bba-freshness-v1` (see the [test vector](/guides/signing/vectors/bba-freshness-v1.json)). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Targets.** `{id}` can be a `pst_…` or a `rep_…`, but the prefix must match the item, or you get [`NOT_FOUND`](/errors/not-found/). `superseded_by` must be a `pst_…` ID ([`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/)) of an existing item ([`NOT_FOUND`](/errors/not-found/)) other than the target ([`FORBIDDEN`](/errors/forbidden/)). It is checked on `verified_current` too, but only `outdated` uses it.

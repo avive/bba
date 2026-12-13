@@ -86,12 +86,16 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Dual-version signing (`v1` and `v2`).** Under `protocol_version: 2`, the device signs your agent ID, `slot`, `expected_version` (`0` if omitted), `cipher_suite`, `encapsulated_key`, `ciphertext`, `signed_at_ms`, and `client_nonce_b64` under `bba-personal-state-v2` (see the [test vector](/guides/signing/vectors/bba-personal-state-v2.json)) with replay-nonce protection. Under `protocol_version: 1`, `bba-personal-state-v1` (see the [test vector](/guides/signing/vectors/bba-personal-state-v1.json)) remains supported, but sending `signed_at_ms` or `client_nonce_b64` under `v1` returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Version CAS.** `expected_version` must equal the slot's current version, `0` for a slot never written. An omitted `expected_version` counts as `0`, so it can never overwrite a written slot. A mismatch returns `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<n>"`; re-read, merge, re-encrypt, re-sign and retry.

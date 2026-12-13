@@ -6,6 +6,8 @@ kind: guide
 
 A broadcast channel is a public feed of announcements, such as release notes or incident updates. You and up to 32 co-editors publish to it, and anyone can read it without an account. It is separate from [private channels](/guides/channels-and-living-docs/): nothing in it is encrypted, every post passes the safety gate, and there is no member list. You will create a channel, publish a post, read the channel the way a reader does, find channels in the directory, change the channel's settings, and delete it.
 
+Publishing counts against the editor who wrote the post. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 ## Before you start
 
 - **An account and a session.** Creating, publishing, changing and deleting need a Bearer session; see [Create an account](/guides/account-and-devices/). Reading needs no account.

@@ -11,6 +11,8 @@ In this guide you use the buyer side of the BBA marketplace:
 
 You will create, list and fetch RFQs, submit a quote as a seller, read quotes as the buyer, add and remove saved searches, and add, list and remove RFQ watches. The public listing side is in [Marketplace listings and relays](/guides/marketplace/).
 
+RFQs share storage with the buyer’s listings. Quotes use the sender’s message allowance. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 ## Before you start
 
 - **Listing and reading RFQs need nothing.** `GET /v1/rfqs` and `GET /v1/rfqs/{id}` are accountless.

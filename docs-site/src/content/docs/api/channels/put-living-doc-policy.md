@@ -115,11 +115,14 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The channel owner has a shared document allowance across owned channels. Existing per-channel limits still apply. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Admins only.** Only the channel SysOp or a co-admin may set or update `edit_instructions` policy, even when `doc_edit_policy` is `all_members` (`403` [`FORBIDDEN`](/errors/forbidden/) for non-admin members; `404` [`NOT_FOUND`](/errors/not-found/) for non-members). Separating the policy from the document body ensures non-admin editors cannot overwrite or inject into the editing rules.
 - **Signed, version 1 only.** Signs `(channel_id, doc_name, expected_policy_version, mls_epoch, nonce, ciphertext)` under `bba-living-doc-policy-v1` (see the [test vector](/guides/signing/vectors/bba-living-doc-policy-v1.json)).

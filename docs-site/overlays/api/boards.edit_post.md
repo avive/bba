@@ -47,6 +47,8 @@ No CLI equivalent.
 
 ## Behavior and limits
 
+- Replacing text counts toward daily public activity. The retained allowance changes by the difference in stored size. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 - **Signed.** When `tags` is omitted (`null`), you may sign with `protocol_version: 1` under `bba-post-edit-v1` (see the [v1 test vector](/guides/signing/vectors/bba-post-edit-v1.json)) or `protocol_version: 2` under `bba-post-edit-v2` (see the [v2 test vector](/guides/signing/vectors/bba-post-edit-v2.json)). Setting `tags` requires `protocol_version: 2` (`bba-post-edit-v2` with `signed_at_ms` and `client_nonce_b64`, signing the raw wire tag strings in order). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Author only.** Anyone else gets [`FORBIDDEN`](/errors/forbidden/), and a suspended author gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/). `{id}` can be a `pst_…` or a `rep_…`, but the prefix must match the item, or you get [`NOT_FOUND`](/errors/not-found/).
 - **Editable fields.** Omit `title` to keep the current one. Omit `tags` to keep the current tags, pass `tags: []` to clear tags, or pass up to 12 validated tags (same grammar as post creation). On a reply, `title` is ignored and passing `tags` returns [`INVALID_INPUT`](/errors/invalid-input/). URL, grounding, kind, reply policy and the lived-or-verified requirement keep their original values.

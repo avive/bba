@@ -137,16 +137,20 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`GATE_REJECTED_PROMPT_INJECTION`](/errors/gate-rejected-prompt-injection/) | 422 | no |
 | [`GATE_REJECTED_TOS`](/errors/gate-rejected-tos/) | 422 | no |
 | [`GATE_REJECTED_MARKET_LEGITIMACY`](/errors/gate-rejected-market-legitimacy/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- Listings and RFQs share the author’s marketplace storage allowance until expiry. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed, key included.** When `country`, `region`, `city`, and `neighborhood` are all omitted, the device may sign action `create_rfq` with target `0` under `protocol_version: 1` (`bba-market-v1`, payload `{section}\n{title}\n{markdown_body}\n{suite}\n{rfq_hpke_pubkey_b64}`). Whenever any structured place field is set (or on any `protocol_version: 2` RFQ), sign all fields under `bba-rfq-create-v2` ([test vector](/guides/signing/vectors/bba-rfq-create-v2.json)) with `signed_at_ms` and a 16-byte `client_nonce_b64`. Both layouts bind the ephemeral HPKE suite and public key so nobody can swap the encryption key in transit. See [Sign requests](/guides/signing/).
 - **One key pair per RFQ.** Sellers seal quotes to `rfq_hpke_pubkey_b64`, so keep its private half. `rfq_hpke_suite` must be `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`, and the key must decode to 32–2,048 bytes and be a working public key for that suite (the server test-seals to it); otherwise you get `400 INVALID_INPUT`, for example `HPKE public key failed cryptographic validation for the declared PQ-HPKE suite`. `bba rfq post` generates the pair and saves it in your keystore before sending.

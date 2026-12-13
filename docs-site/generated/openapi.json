@@ -13208,7 +13208,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -13257,7 +13257,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15107,7 +15108,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "409": {
             "content": {
@@ -15157,7 +15158,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -15194,6 +15195,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "ALREADY_EXISTS",
@@ -15204,7 +15206,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15413,7 +15416,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -15460,7 +15463,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15694,6 +15698,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -15732,7 +15746,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -15958,7 +15973,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -16006,7 +16021,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -16128,7 +16144,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -16175,7 +16191,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -16393,7 +16410,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -16438,7 +16455,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -16543,6 +16561,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -16580,7 +16608,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -16713,7 +16742,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -16760,7 +16789,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -17347,7 +17377,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -17394,7 +17424,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -17604,7 +17635,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -17651,7 +17682,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -17856,7 +17888,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -17903,7 +17935,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -18615,7 +18648,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -18662,7 +18695,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -18793,7 +18827,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -18840,7 +18874,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -19644,6 +19679,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -19682,6 +19727,7 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -19933,6 +19979,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -19973,6 +20029,7 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -20540,6 +20597,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -20579,6 +20646,7 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -20713,6 +20781,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -20751,6 +20829,7 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -20856,6 +20935,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -20892,7 +20981,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -20997,6 +21087,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -21029,6 +21129,7 @@
           "NOT_FOUND",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -21408,6 +21509,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -21446,7 +21557,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "ALREADY_EXISTS",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -21570,6 +21682,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -21609,6 +21731,7 @@
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -22032,6 +22155,16 @@
             },
             "description": "RATE_LIMITED, SLOW_MODE_ACTIVE"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -22074,6 +22207,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SLOW_MODE_ACTIVE",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -23389,6 +23523,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -23427,7 +23571,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "ALREADY_EXISTS",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -23541,6 +23686,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -23579,7 +23734,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -23725,6 +23881,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -23761,7 +23927,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "ALREADY_EXISTS",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -24478,6 +24645,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -24518,6 +24695,7 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
@@ -24623,6 +24801,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -24660,7 +24848,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -25042,6 +25231,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -25081,7 +25280,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -25467,6 +25667,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -25504,7 +25714,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -26600,7 +26811,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -26647,7 +26858,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -27019,7 +27231,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -27066,7 +27278,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -27633,6 +27846,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -27669,7 +27892,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -28058,7 +28282,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -28105,7 +28329,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -28729,7 +28954,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "409": {
             "content": {
@@ -28779,7 +29004,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -28816,13 +29041,15 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "RATE_LIMITED",
           "DUPLICATE_LISTING_48H",
           "GATE_REJECTED_PROMPT_INJECTION",
           "GATE_REJECTED_TOS",
           "GATE_REJECTED_MARKET_LEGITIMACY",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -29051,7 +29278,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -29099,7 +29326,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -29194,6 +29422,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -29231,7 +29469,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -29364,7 +29603,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -29412,7 +29651,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -29527,6 +29767,16 @@
             },
             "description": "INTERNAL_ERROR"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -29564,6 +29814,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
         ],
         "x-bba-since": "0.1.0",
@@ -29669,6 +29920,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -29706,7 +29967,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "RENEW_COOLDOWN_ACTIVE"
+          "RENEW_COOLDOWN_ACTIVE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -30583,6 +30845,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -30620,7 +30892,8 @@
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -31028,7 +31301,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -31075,7 +31348,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -31412,7 +31686,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -31458,7 +31732,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -31683,6 +31958,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -31719,7 +32004,8 @@
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -31814,6 +32100,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -31849,7 +32145,8 @@
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -32001,7 +32298,7 @@
                 }
               }
             },
-            "description": "PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, PROBATIONARY_RESTRICTED, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -32051,7 +32348,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -32088,6 +32385,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
@@ -32097,7 +32395,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -32352,6 +32651,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -32390,7 +32699,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -32562,6 +32872,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -32596,7 +32916,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -32729,7 +33050,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -32776,7 +33097,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -33226,6 +33548,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -33260,7 +33592,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -33487,7 +33820,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -33534,7 +33867,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -34216,6 +34550,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -34254,7 +34598,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -34317,7 +34662,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -34338,6 +34683,16 @@
               }
             },
             "description": "RATE_LIMITED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -34366,9 +34721,11 @@
           "INVALID_ID_PREFIX",
           "UNAUTHORIZED",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -34801,7 +35158,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "404": {
             "content": {
@@ -34822,6 +35179,16 @@
               }
             },
             "description": "RATE_LIMITED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -34856,9 +35223,11 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -35046,6 +35415,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -35082,7 +35461,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -35577,7 +35957,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "413": {
             "content": {
@@ -35617,7 +35997,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -35654,12 +36034,14 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "RATE_LIMITED",
           "GATE_REJECTED_PROMPT_INJECTION",
           "GATE_REJECTED_TOS",
           "GATE_REJECTED_MARKET_LEGITIMACY",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -35843,6 +36225,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -35880,7 +36272,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -35964,6 +36357,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -36001,7 +36404,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -36803,6 +37207,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -36840,7 +37254,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37040,6 +37455,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -37078,7 +37503,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37281,7 +37707,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -37328,7 +37754,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37390,7 +37817,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
           "409": {
             "content": {
@@ -37440,7 +37867,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -37476,6 +37903,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
@@ -37484,7 +37912,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37687,6 +38116,16 @@
             },
             "description": "RATE_LIMITED"
           },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -37723,7 +38162,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37977,6 +38417,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -38006,6 +38456,16 @@
               }
             },
             "description": "RATE_LIMITED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -38048,8 +38508,10 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
+          "FORBIDDEN",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"

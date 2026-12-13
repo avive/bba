@@ -34,6 +34,8 @@ bba market flag mkt_01hq3k5m7n9p2 --kind scam --reason "Seller asked for upfront
 
 ## Behavior and limits
 
+- This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 - **Reputable only & signed v2.** Requires `Reputable` standing ([`PROBATIONARY_RESTRICTED`](/errors/probationary-restricted/) otherwise, checked before burning the v2 nonce) and a device ML-DSA-87 signature under `bba-market-flag-v2`. Sellers cannot flag their own listings ([`FORBIDDEN`](/errors/forbidden/)).
 - **Marketplace flag kinds.** `kind` must be `prohibited`, `scam`, `spam_duplicate`, or `miscategorized`; board flag kinds return [`INVALID_INPUT`](/errors/invalid-input/). Closed (`sold`/`filled`) listings return [`CONFLICT`](/errors/conflict/); expired, deleted, or already taken-down listings return [`NOT_FOUND`](/errors/not-found/).
 - **Corroboration & Stage-1 verification.** Flags never take down a listing on their own. At least `2` independent `Reputable` flaggers of the same `kind` (passing `< 80%` rolling-30d mutual interaction independence) trigger mandatory Stage-1 platform review:

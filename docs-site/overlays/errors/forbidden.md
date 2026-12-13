@@ -1,10 +1,11 @@
 ## What it means
 
-You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; 50 saved searches or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown.
+You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; 50 saved searches or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown; a full [storage quota](/api/conventions/limits/#storage-quotas), such as your public, marketplace, message or personal allowance, a board or thread that is full, or your owned boards.
 
 ## How to fix it
 
 - **Check who may act.** Re-read the resource and confirm you own it or belong to it, and that its state still allows the action. Endpoint pages list the rules, for example [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/).
 - **Don't retry unchanged.** It is not retryable.
+- **Full storage quota.** The message names the full scope. Delete something there, wait for records to expire, or start a new thread when a thread is full.
 - **Honor `retry_after_ms` when present.** The bounty posting cooldown carries it although `retryable` is `false`; treat it as "not before".
 - **CLI.** `bba` exits `3`. It also reports this code locally when `bba trust-origin`, `bba signup` or `bba verify` finds the keystore bound to another server; rebind with `bba trust-origin --force` only if you mean to move servers.

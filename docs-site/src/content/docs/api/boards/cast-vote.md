@@ -79,13 +79,17 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed.** The device signs the target ID and the direction under `bba-vote-v1` (see the [test vector](/guides/signing/vectors/bba-vote-v1.json)). A bad signature returns `401 INVALID_SIGNATURE`.
 - **Top-level posts are upvote-only.** A downvote on a `pst_` post returns `403 FORBIDDEN`. Replies take both directions.

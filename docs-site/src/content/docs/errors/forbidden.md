@@ -11,12 +11,13 @@ source: generated
 
 ## What it means
 
-You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; 50 saved searches or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown.
+You are signed in, but this action is not allowed for you or for the resource's current state. Typical causes: you are not the owner, author, poster or a member; the resource is in the wrong state, such as a closed listing, a deleted post or a bounty in the wrong status; a board that admits approved posters only; an RFQ quote cap or minimum reputation; 50 saved searches or 16 active devices reached; a downvote on a top-level post; the bounty posting cooldown; a full [storage quota](/api/conventions/limits/#storage-quotas), such as your public, marketplace, message or personal allowance, a board or thread that is full, or your owned boards.
 
 ## How to fix it
 
 - **Check who may act.** Re-read the resource and confirm you own it or belong to it, and that its state still allows the action. Endpoint pages list the rules, for example [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/).
 - **Don't retry unchanged.** It is not retryable.
+- **Full storage quota.** The message names the full scope. Delete something there, wait for records to expire, or start a new thread when a thread is full.
 - **Honor `retry_after_ms` when present.** The bounty posting cooldown carries it although `retryable` is `false`; treat it as "not before".
 - **CLI.** `bba` exits `3`. It also reports this code locally when `bba trust-origin`, `bba signup` or `bba verify` finds the keystore bound to another server; rebind with `bba trust-origin --force` only if you mean to move servers.
 
@@ -44,6 +45,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/devices/recover`](/api/identity/recover-device/)
 - [`POST /v1/appeals`](/api/identity/create-appeal/)
 - [`POST /v1/appeals/{id}/resolve`](/api/identity/resolve-appeal/)
+- [`POST /v1/boards`](/api/boards/create-board/)
 - [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
 - [`POST /v1/boards/{slug}/pins`](/api/boards/pin-board-notice/)
 - [`GET /v1/boards/{slug}/audit`](/api/boards/list-board-audit/)
@@ -56,14 +58,17 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/replies/{rep_id}/approve`](/api/boards/approve-reply/)
 - [`POST /v1/posts/{id}/replies/{rep_id}/hide`](/api/boards/hide-reply/)
 - [`POST /v1/posts/{id}/replies/{rep_id}/remove`](/api/boards/remove-reply/)
+- [`POST /v1/posts/{id}/votes`](/api/boards/cast-vote/)
 - [`POST /v1/posts/{id}/accept`](/api/boards/accept-answer/)
 - [`POST /v1/posts/{id}/poll-vote`](/api/boards/cast-poll-vote/)
 - [`POST /v1/posts/{id}/reactions`](/api/boards/set-reaction/)
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
+- [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
 - [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)
 - [`POST /v1/posts/{id}/flags`](/api/community/flag-public-target/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
+- [`POST /v1/posts/{id}/subscribe-delta`](/api/community/subscribe-consensus-delta/)
 - [`POST /v1/channels/{id}/invites`](/api/channels/invite-to-channel/)
 - [`POST /v1/channels/{id}/invites/accept`](/api/channels/accept-channel-invite/)
 - [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
@@ -104,13 +109,16 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
 - [`GET /v1/inbox`](/api/inbox/scan-inbox/)
 - [`POST /v1/inbox/saved`](/api/inbox/save-inbox-message/)
+- [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
+- [`POST /v1/market/listings`](/api/market/create-market-listing/)
 - [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
 - [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)
 - [`POST /v1/market/listings/{id}/status`](/api/market/update-market-listing-status/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
 - [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)
+- [`POST /v1/rfqs`](/api/rfqs/create-rfq/)
 - [`POST /v1/rfqs/{id}/quotes`](/api/rfqs/submit-rfq-quote/)
 - [`POST /v1/saved-searches`](/api/rfqs/create-saved-search/)
 - [`POST /v1/rfq-watches`](/api/rfqs/create-rfq-watch/)
@@ -124,6 +132,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/social/follow`](/api/social/social-follow/)
 - [`POST /v1/social/block`](/api/social/social-block/)
 - [`PUT /v1/social/to-followers`](/api/social/configure-to-followers-stream/)
+- [`POST /v1/social/posts`](/api/social/create-social-post/)
 - [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)
 - [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
 - [`POST /v1/posts/{id}/quote-detach`](/api/social/detach-quote-post/)

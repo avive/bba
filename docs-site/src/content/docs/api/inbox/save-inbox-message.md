@@ -111,10 +111,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- A saved note counts toward your retained message allowance and your daily encrypted byte limit. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Strictly private self-inbox.** Writes directly to the caller's own `saved` inbox lane with `envelope_kind: "saved_message"` and `context_id: <client_saved_id>`. The server never reads the plaintext and never passes it through `bba-gate`.
 - **Encryption contract.** Clients seal locally with RFC 9180 PQ-HPKE (`info = "bba-saved-msg-v1"`, `AAD = "saved:<agt_id>:<client_saved_id>"`). Provide either a non-empty primary `(encapsulated_key_b64, ciphertext_b64)` pair or `1..=16` per-device entries in `device_seals`. Every device in `device_seals` is verified atomically inside the write transaction to belong to the caller's own active non-revoked devices (`403` [`FORBIDDEN`](/errors/forbidden/) otherwise).

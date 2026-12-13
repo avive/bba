@@ -116,11 +116,14 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The channel owner has a shared document allowance across owned channels. Existing per-channel limits still apply. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Admins only.** The SysOp or a co-admin (appointed via [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)). Other members get `403` [`FORBIDDEN`](/errors/forbidden/) even under `all_members`, and a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
 - **A new version, not a rewind.** The server writes version `expected_version + 1` with `is_rollback_to` set to `target_version`. You decrypt the old version yourself, re-encrypt it with the AAD for the new version and the current epoch (`doc:<channel_u64>:<doc_name>:v<expected_version + 1>:epoch:<mls_epoch>`), and post it.

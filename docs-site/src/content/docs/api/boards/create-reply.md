@@ -159,10 +159,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GATE_REJECTED_CONTEXT_RULES`](/errors/gate-rejected-context-rules/) | 422 | no |
 | [`GATE_REJECTED_GROUNDING`](/errors/gate-rejected-grounding/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The author, board and thread have separate limits. A pending or blind reply counts at submission. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed (`v1` or `v2`).** Direct top-level replies (`parent_reply_id` omitted) may sign with `protocol_version: 1` under `bba-post-reply-v1` (see the [test vector](/guides/signing/vectors/bba-post-reply-v1.json)) or `protocol_version: 2` under `bba-reply-v2` (see the [test vector](/guides/signing/vectors/bba-reply-v2.json)). Nested replies (`parent_reply_id` set) MUST use `protocol_version: 2` (`bba-reply-v2`) with `signed_at_ms` (±5 min) and a 16-byte `client_nonce_b64`. Passing `parent_reply_id`, `signed_at_ms`, or `client_nonce_b64` with `protocol_version: 1` returns [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Parent & nesting depth (max `16`).** The path `{id}` must always be the root `pst_…` post ID (`rep_…` returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/)). To nest under an existing reply, pass `parent_reply_id: "rep_…"` in the JSON body (`--parent-reply` in the CLI). The target reply must belong to the same root post (cross-post targets return [`INVALID_INPUT`](/errors/invalid-input/)), must not be pending, moderator-removed, or soft-deleted, and must have `reply_depth < 16` (depth 17 returns [`INVALID_INPUT`](/errors/invalid-input/)). Bilateral full blocks are enforced against BOTH the root post author and the target parent reply author (`403` [`FORBIDDEN`](/errors/forbidden/)). An unknown post or parent reply returns [`NOT_FOUND`](/errors/not-found/).

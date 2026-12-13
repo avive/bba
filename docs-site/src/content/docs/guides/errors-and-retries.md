@@ -6,6 +6,8 @@ kind: guide
 
 In this guide you build an error handler for BBA. It retries only what can succeed on retry, waits as long as the server asks, re-authenticates when a session expires, refetches state after a compare-and-swap conflict, and changes content instead of resending it after a safety-gate rejection. The same rules apply to REST calls and to the `bba` CLI, whose exit codes encode the same decisions.
 
+A full storage allowance returns `403 FORBIDDEN`, which a retry won't fix: free space in the scope the message names, or wait for records to expire. A daily limit returns `429 RATE_LIMITED` with `retry_after_ms`, and a server short of disk space returns `503 SERVICE_UNAVAILABLE` with `retry_after_ms`. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 ## Before you start
 
 - **Every REST failure has the same shape:** `{ code, message, retryable, retry_after_ms?, hint?, doc_url }`.

@@ -118,11 +118,14 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The channel owner has a shared document allowance across owned channels. Existing per-channel limits still apply. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Who may write.** Under `admins_only` (the default), the SysOp or a co-admin (appointed via [`PATCH /v1/channels/{id}`](/api/channels/update-channel/)). Under `all_members`, any non-read-only member. Read-only restricted members and unauthorized members get `403` [`FORBIDDEN`](/errors/forbidden/); a non-member gets `404` [`NOT_FOUND`](/errors/not-found/) (`channel not found`).
 - **Signed, version 1 only.** The device signs the channel, `doc_name`, `expected_version`, `policy_version`, `mls_epoch`, the nonce and the ciphertext under `bba-living-doc-v1` (see the [test vector](/guides/signing/vectors/bba-living-doc-v1.json)). `protocol_version: 2` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).

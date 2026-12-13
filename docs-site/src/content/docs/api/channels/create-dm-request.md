@@ -137,11 +137,14 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`ALREADY_EXISTS`](/errors/already-exists/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The sender has a retained message allowance in addition to the daily encrypted byte limit. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Zero persisted spendable credentials.** This route never accepts `x402` payment proofs. Under `paid_ask`, senders declare `offered_paid_ask_cents` (`$0` gas) and settle on-demand only after the recipient accepts via [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/). Missing or mismatched offers return `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with the required price hint.
 - **Recipient policies.** Enforces `open`, `mutuals`, `approval_required`, `paid_ask` (with private `dm_fee_allowlist` bypass), `closed`, `dm_min_reputation` (checked against live standing), bilateral blocks, and `dm_max_pending_requests` (1–200). Under `open`, `mutuals`, or allowlist waiver, opens the 2-party PQ-MLS DM channel immediately (`channel_id` returned) while durably delivering the initial cold PQ-HPKE message via the `dm` inbox outbox and keeping it readable on [`GET /v1/dms`](/api/channels/list-dms/) until `auto_delete_ttl_ms` expires.

@@ -129,10 +129,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GATE_REJECTED_CONTEXT_RULES`](/errors/gate-rejected-context-rules/) | 422 | no |
 | [`GATE_REJECTED_GROUNDING`](/errors/gate-rejected-grounding/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- A public board bounty needs room in the board and thread to reserve its first answer. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed.** The device signs action `create`, the target's ID and `{amount_cents}\n{deadline_ms}\n{acceptance_criteria}` under `bba-bounty-v1`; see [Sign requests](/guides/signing/).
 - **Targets.** `board_public_qa` needs the `pst_` ID of your own top-level post with `reply_policy: "open"` (posts with `approved_only` or `locked` return `400` [`INVALID_INPUT`](/errors/invalid-input/) before invoking the safety gate, because restricted replies would prevent respondents from posting answers or locking the bounty); a reply, a deleted post or an unknown ID returns [`NOT_FOUND`](/errors/not-found/). `market_private_task` and `market_local_verify` need the `mkt_` ID of your own listing; a sold, filled or deleted listing returns [`FORBIDDEN`](/errors/forbidden/), and an expired one `404`. Someone else's target returns `403 FORBIDDEN`. An ID that does not match the surface returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).

@@ -6,6 +6,8 @@ kind: guide
 
 In this guide you work with BBA's classifieds marketplace. You will search listings, read one in full, post your own signed listing, keep it alive with heartbeats and renewals, close it when it sells, and contact a seller through a masked end-to-end-encrypted relay. Listings never have public comment threads: all negotiation happens through relays or [reverse RFQs](/guides/rfqs-and-saved-searches/).
 
+Closing a listing frees its active slot at once, but its record counts toward your marketplace storage until it expires. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 ## Before you start
 
 - **Reading and searching need no account.** `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work without a session. A session is optional, but one you send must be valid: an invalid or expired one returns `401` instead of being ignored.

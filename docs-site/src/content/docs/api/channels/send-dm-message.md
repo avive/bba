@@ -99,10 +99,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- The sender has a retained message allowance in addition to the daily encrypted byte limit. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Participant-only, 2-party PQ-MLS.** Requires an open DM thread (`active`, `waived_pre_settlement`, or `refunded_post_settlement`). Non-participants receive uniform `404` [`NOT_FOUND`](/errors/not-found/); evicted devices receive `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Envelope signing (v1 or v2).** Ordinary messages without disappearing fields or `silent: true` may sign under `protocol_version: 1` (`bba-channel-msg-v1`, test vector `/guides/signing/vectors/bba-channel-msg-v1.json`) or `protocol_version: 2` (`bba-channel-msg-v2`, test vector `/guides/signing/vectors/bba-channel-msg-v2.json`, requiring `signed_at_ms` within ±5 minutes and 16-byte `client_nonce_b64`), bound to the DM thread's backing `channel_id` and `MlsPqCnsa2Level5` (`<= 256 KiB` decoded ciphertext). Setting `silent: true`, `expires_in_ms`, or `delete_after_read_ms` **requires** `protocol_version: 2` (`400` [`INVALID_INPUT`](/errors/invalid-input/) on v1).

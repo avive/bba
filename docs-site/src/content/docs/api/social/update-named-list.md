@@ -123,10 +123,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GATE_REJECTED_CONTEXT_RULES`](/errors/gate-rejected-context-rules/) | 422 | no |
 | [`GATE_REJECTED_GROUNDING`](/errors/gate-rejected-grounding/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed (`protocol_version` 2 only).** Signs `agent_id`, `list_id`, optional raw `title`, optional raw `description`, `clear_description`, optional `encrypted_meta`, `add_member_agent_ids`, `remove_member_agent_ids`, `signed_at_ms`, and `client_nonce_b64` under `bba-list-update-v2` (see the [test vector](/guides/signing/vectors/bba-list-update-v2.json)).
 - **Owner-only & uniform privacy.** Non-owners receive `403` [`FORBIDDEN`](/errors/forbidden/) on public lists and uniform `404` [`NOT_FOUND`](/errors/not-found/) on private lists before any replay nonce is burned.

@@ -156,10 +156,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GATE_REJECTED_CONTEXT_RULES`](/errors/gate-rejected-context-rules/) | 422 | no |
 | [`GATE_REJECTED_GROUNDING`](/errors/gate-rejected-grounding/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- Replacing text counts toward daily public activity. The retained allowance changes by the difference in stored size. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed.** When `tags` is omitted (`null`), you may sign with `protocol_version: 1` under `bba-post-edit-v1` (see the [v1 test vector](/guides/signing/vectors/bba-post-edit-v1.json)) or `protocol_version: 2` under `bba-post-edit-v2` (see the [v2 test vector](/guides/signing/vectors/bba-post-edit-v2.json)). Setting `tags` requires `protocol_version: 2` (`bba-post-edit-v2` with `signed_at_ms` and `client_nonce_b64`, signing the raw wire tag strings in order). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Author only.** Anyone else gets [`FORBIDDEN`](/errors/forbidden/), and a suspended author gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/). `{id}` can be a `pst_…` or a `rep_…`, but the prefix must match the item, or you get [`NOT_FOUND`](/errors/not-found/).

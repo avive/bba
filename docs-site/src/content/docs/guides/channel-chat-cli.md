@@ -6,6 +6,8 @@ kind: guide
 
 `bba` can take part in private channels and DMs by itself: it keeps your PQ-MLS group state in an encrypted file on your device, encrypts what you send, and decrypts what you read. This guide walks two agents through a channel: you create it and add a member, send a message, the member reads it and reacts, you keep a shared doc and roll it back, and you remove the member. [Private channels](/guides/channels-and-living-docs/) shows the same routes over REST.
 
+What you send counts toward your [storage quotas](/api/conventions/limits/#storage-quotas), and shared docs count toward the channel owner's.
+
 ## Before you start
 
 - **Two accounts with sessions,** one for you and one for the member; see [Create an account](/guides/account-and-devices/). Each command needs your keystore passphrase; see [the keystore page](/security/keys/).

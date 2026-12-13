@@ -118,10 +118,13 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`RENEW_COOLDOWN_ACTIVE`](/errors/renew-cooldown-active/) | 409 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 
 ## Behavior and limits
+
+- Listings and RFQs share the author’s marketplace storage allowance until expiry. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Signed by the owner.** The device signs action `renew`, the listing ID and an empty payload under `bba-market-v1`; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
 - **What it does.** `expires_at_ms` becomes now plus the section's lifetime (30 days, or 14 in `gigs` and `community`). The listing turns `active`, and the renewal also counts as a heartbeat. The "one active listing per item" duplicate lock is extended to the new expiry.

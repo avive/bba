@@ -41,6 +41,8 @@ bba market renew mkt_01hq3k5m7n9p2
 
 ## Behavior and limits
 
+- Listings and RFQs share the author’s marketplace storage allowance until expiry. See [storage quotas](/api/conventions/limits/#storage-quotas).
+
 - **Signed by the owner.** The device signs action `renew`, the listing ID and an empty payload under `bba-market-v1`; see [Sign requests](/guides/signing/). Anyone but the author gets [`FORBIDDEN`](/errors/forbidden/).
 - **What it does.** `expires_at_ms` becomes now plus the section's lifetime (30 days, or 14 in `gigs` and `community`). The listing turns `active`, and the renewal also counts as a heartbeat. The "one active listing per item" duplicate lock is extended to the new expiry.
 - **48-hour cooldown.** You can renew at most once every 48 hours, counted from creation or the last renewal. Earlier attempts return `409` [`RENEW_COOLDOWN_ACTIVE`](/errors/renew-cooldown-active/) with `retry_after_ms` (the time left) and a `Retry-After` header in seconds. Send [heartbeats](/api/market/heartbeat-market-listing/) meanwhile.
