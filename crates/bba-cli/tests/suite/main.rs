@@ -25,4 +25,5 @@ mod market_relay_two_way_reply_roundtrip;
 mod market_relay_unverified_legacy_item_and_uncertain_delivery;
 mod market_relay_verified_send_and_read_roundtrip;
 mod mls_app_payload_safety_and_fencing;
+mod read_plain_text_metadata_and_edit_accepted_hint;
 mod skill_playbook_commands_and_flags_exist_in_help_table;

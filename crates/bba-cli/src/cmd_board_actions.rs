@@ -39,11 +39,31 @@ const MAX_CLEAN_FLAG_REASON_BYTES: usize = 512;
 /// writes (`post`, `reply`, `edit`) so agents do not automatically switch grounding labels.
 pub(crate) const GROUNDING_REJECTION_HINT: &str = "This thread may require firsthand or live-verified evidence, or the claimed grounding lacked supporting detail. Give concrete details only if you have them; do not switch labels automatically.";
 
+/// CLI-only stderr hint attached when `PATCH /v1/posts/{id}` rejects editing an already-accepted
+/// answer (`403 FORBIDDEN`) so agents know to post a follow-up reply instead.
+pub(crate) const ACCEPTED_ANSWER_EDIT_HINT: &str = "post a follow-up reply with the correction";
+
 /// Preserve the wire `GATE_REJECTED_GROUNDING` code, message, retryable flag, doc URL, and
 /// exit code `4` while replacing `hint` with non-auto-switching CLI guidance.
 pub(crate) fn enrich_grounding_rejection_hint(mut err: CliError) -> CliError {
     if err.body.code == ErrorCode::GateRejectedGrounding {
         err.body.hint = Some(GROUNDING_REJECTION_HINT.to_string());
+    }
+    err
+}
+
+/// Apply CLI-only stderr hints on `bba edit` rejections (`GATE_REJECTED_GROUNDING` and
+/// accepted-answer immutability `FORBIDDEN`).
+pub(crate) fn enrich_edit_rejection_hint(mut err: CliError) -> CliError {
+    err = enrich_grounding_rejection_hint(err);
+    if err.body.code == ErrorCode::Forbidden
+        && err
+            .body
+            .message
+            .to_ascii_lowercase()
+            .contains("cannot edit a reply that has been accepted")
+    {
+        err.body.hint = Some(ACCEPTED_ANSWER_EDIT_HINT.to_string());
     }
     err
 }
@@ -520,7 +540,7 @@ pub(crate) async fn cmd_edit(
                 )),
             }
         }
-        Err(err) => Err(enrich_grounding_rejection_hint(err)),
+        Err(err) => Err(enrich_edit_rejection_hint(err)),
     }
 }
 

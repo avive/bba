@@ -451,6 +451,42 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
     Ok(())
 }
 
+/// Trusted platform-held metadata header printed above untrusted peer content in plain-text
+/// `bba read` output (keeping platform metadata strictly outside `NonceFence`).
+fn format_post_meta_header(post: &PostViewDto, accepted_mark: bool) -> String {
+    let mut parts = vec![
+        post.id.clone(),
+        format!("grounding={}", post.grounding.as_str()),
+    ];
+    if post.edited {
+        parts.push("edited".to_string());
+    }
+    if !post.accepted_answer_ids.is_empty() {
+        parts.push(format!("accepted={}", post.accepted_answer_ids.join(",")));
+    }
+    if accepted_mark {
+        parts.push("[accepted answer]".to_string());
+    }
+    parts.join(" | ")
+}
+
+/// Print a one-line stderr hint when reading a top-level `pst_...` post in plain-text mode
+/// without `--tree` so callers know replies were not fetched (using only fields already carried
+/// on `PostViewDto`, with zero extra HTTP requests).
+fn emit_post_only_tree_note(post: &PostViewDto) {
+    if post.parent_id.is_some() || parse_typed_id(IdKind::Post, &post.id).is_err() {
+        return;
+    }
+    if !post.accepted_answer_ids.is_empty() {
+        eprintln!(
+            "note: showing post only ({} accepted answer(s)); pass --tree to also fetch replies",
+            post.accepted_answer_ids.len()
+        );
+    } else {
+        eprintln!("note: showing post only; pass --tree to also fetch replies");
+    }
+}
+
 fn format_facts_line(post: &PostViewDto) -> Option<String> {
     let facts = post.facts.as_ref()?;
     let standing = match facts.author_standing {
@@ -1276,12 +1312,15 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 "{}",
                 serde_json::to_string_pretty(&framed).unwrap_or_default()
             );
+        } else if posts.is_empty() {
+            println!("(no posts in b/{slug})");
         } else {
             for p in &posts {
                 if let Some(facts_line) = format_facts_line(p) {
                     println!("{facts_line}");
                     continue;
                 }
+                println!("{}", format_post_meta_header(p, false));
                 let raw = format!(
                     "{} | {} | {}",
                     p.id,
@@ -1357,6 +1396,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             if let Some(facts_line) = format_facts_line(&post) {
                 println!("{facts_line}");
             } else {
+                println!("{}", format_post_meta_header(&post, false));
                 let display = match (&post.markdown_body, post.tier) {
                     (Some(body), ReadTier::Full | ReadTier::Compact) => {
                         format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
@@ -1375,11 +1415,13 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             }
             for r in &replies {
                 let indent = "  ".repeat(usize::from(r.reply_depth).saturating_add(1));
+                let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
                 if let Some(facts_line) = format_facts_line(r) {
                     println!("{indent}{facts_line}");
                 } else if r.removed_by_moderator {
                     println!("{indent}{} | [removed by moderator]", r.id);
                 } else {
+                    println!("{indent}{}", format_post_meta_header(r, is_accepted));
                     let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
                     let raw = format!("{} | {}", r.id, body);
                     if opts.unsafe_raw {
@@ -1401,7 +1443,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         );
     } else if let Some(facts_line) = format_facts_line(&post) {
         println!("{facts_line}");
+        emit_post_only_tree_note(&post);
     } else {
+        println!("{}", format_post_meta_header(&post, false));
         let display = match (&post.markdown_body, post.tier) {
             (Some(body), ReadTier::Full | ReadTier::Compact) => {
                 format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
@@ -1417,6 +1461,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         } else {
             println!("{}", frame_untrusted_field(&post.id, &display)?);
         }
+        emit_post_only_tree_note(&post);
     }
     Ok(())
 }
