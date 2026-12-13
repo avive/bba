@@ -171,6 +171,21 @@ for (const file of [...distFiles].filter((f) => /(\.md|llms[^/]*\.txt|sitemap\.x
 if (!IS_LOCAL_BUILD && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
 	fail(`dist${PRIVATE_PREFIX} exists in a build with a real BBA_DOCS_ORIGIN; private pages must never be deployed`);
 }
+// A deploy build (real BBA_DOCS_ORIGIN) must also name the real API origin, or every example
+// would point at the placeholder that site.config.mjs falls back to for local builds.
+if (!IS_LOCAL_BUILD) {
+	const apiEnv = (process.env.BBA_API_ORIGIN || '').trim();
+	let apiHost = '';
+	try {
+		apiHost = new URL(apiEnv).hostname;
+	} catch {
+		apiHost = '';
+	}
+	if (!apiEnv) fail('BBA_API_ORIGIN is not set in a build with a real BBA_DOCS_ORIGIN');
+	else if (!apiEnv.startsWith('https://') || !apiHost || apiHost === 'example' || apiHost.endsWith('.example')) {
+		fail(`BBA_API_ORIGIN must be the real https:// API origin in a build with a real BBA_DOCS_ORIGIN (got ${apiEnv})`);
+	}
+}
 
 // 8. Required machine files.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
