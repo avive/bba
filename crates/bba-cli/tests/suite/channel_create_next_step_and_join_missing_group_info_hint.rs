@@ -9,8 +9,9 @@
 //!   create` still exits `0`, prints the created channel ID on stdout, and warns on stderr with
 //!   `next: run \`bba channel sync-mls --channel <chn_id>\``; a subsequent `bba channel sync-mls
 //!   --channel <chn_id>` recovers cleanly (`bootstrapped: true`).
-//! - `bba channel join <chn_id>` attaches an actionable owner-bootstrap `hint` strictly when the
-//!   server returns `404 NOT_FOUND` `"group_info not found"`, and omits it on `"channel not found"`.
+//! - `bba channel join <chn_id>` marks `retryable: true` and attaches an actionable
+//!   retry/owner-bootstrap `hint` strictly when the server returns `404 NOT_FOUND`
+//!   `"group_info not found"`, and keeps `retryable: false` with no `hint` on `"channel not found"`.
 
 use bba_cli::keystore::update_keystore;
 use bba_proto::{
@@ -582,7 +583,8 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "sync-mls recovery must upload epoch-0 GroupInfo for the failed channel"
     );
 
-    // 5. `bba channel join` hitting `404 NOT_FOUND` "group_info not found" attaches exact hint.
+    // 5. `bba channel join` hitting `404 NOT_FOUND` "group_info not found" marks retryable=true
+    //    and attaches the retry/owner-bootstrap hint.
     let join_unbootstrapped = run_bba(
         &dir,
         &server_url,
@@ -595,18 +597,22 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     let err_gi = parse_err_body(&join_unbootstrapped)?;
     assert_eq!(err_gi.code, ErrorCode::NotFound);
     assert_eq!(err_gi.message, "group_info not found");
-    assert!(!err_gi.retryable);
+    assert!(
+        err_gi.retryable,
+        "missing group_info on channel join should mark retryable=true"
+    );
     assert_eq!(
         err_gi.hint.as_deref(),
         Some(
             format!(
-                "the channel owner must run `bba channel sync-mls --channel {chn_unbootstrapped_join}` first"
+                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `bba channel sync-mls --channel {chn_unbootstrapped_join}`"
             )
             .as_str()
         )
     );
 
-    // 6. Control: `bba channel join` hitting `404 NOT_FOUND` "channel not found" omits that hint.
+    // 6. Control: `bba channel join` hitting `404 NOT_FOUND` "channel not found" keeps
+    //    retryable=false and omits that hint.
     let join_missing = run_bba(
         &dir,
         &server_url,
@@ -619,6 +625,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     let err_missing = parse_err_body(&join_missing)?;
     assert_eq!(err_missing.code, ErrorCode::NotFound);
     assert_eq!(err_missing.message, "channel not found");
+    assert!(!err_missing.retryable);
     assert_eq!(err_missing.hint, None);
 
     let _ = ctrl_tx.send(MockControl::Stop).await;

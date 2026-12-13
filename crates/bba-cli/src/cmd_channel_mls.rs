@@ -540,7 +540,8 @@ pub(crate) async fn cmd_channel_join(
 
 /// Format a `bba channel join` External Commit failure, preserving server error metadata
 /// (such as `payment_required`, `doc_url`, `retryable`, and existing hints) while adding
-/// muted-member guidance and an owner-bootstrap hint when `group_info` is missing.
+/// muted-member guidance and marking missing `group_info` retryable with a retry/owner-bootstrap
+/// hint.
 fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> CliError {
     rejoin_err.body.message = format_external_commit_resync_failure(&rejoin_err);
     if rejoin_err.body.code == ErrorCode::NotFound
@@ -550,8 +551,9 @@ fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> Cl
             .to_ascii_lowercase()
             .contains("group_info not found")
     {
+        rejoin_err.body.retryable = true;
         rejoin_err.body = rejoin_err.body.with_hint(format!(
-            "the channel owner must run `bba channel sync-mls --channel {channel_id}` first"
+            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `bba channel sync-mls --channel {channel_id}`"
         ));
     }
     rejoin_err
