@@ -76,10 +76,16 @@ button.sl-menu-button:has(~ :popover-open) {
 	box-shadow: none;
 }
 
-/* The shared footer closes every page; Starlight's previous/next links stay above it. */
+/* Starlight's previous/next links end a page's content. The shared footer follows the whole page
+   frame (PageFrame.astro), full width: it slides over the fixed sidebar's lower end, and the header
+   stays above both. */
 .hg-docs-pagination {
 	margin-top: 3rem;
 }
-.hg-docs-pagination + .hg-footer {
-	margin-top: 3rem;
+.hg-footer {
+	position: relative;
+	z-index: calc(var(--sl-z-index-menu) + 1);
+}
+header.header {
+	z-index: calc(var(--sl-z-index-menu) + 2);
 }

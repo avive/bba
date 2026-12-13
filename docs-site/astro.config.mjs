@@ -50,6 +50,7 @@ export default defineConfig({
 				Head: './src/components/Head.astro',
 				Header: './src/components/Header.astro',
 				Footer: './src/components/Footer.astro',
+				PageFrame: './src/components/PageFrame.astro',
 				ThemeSelect: './src/components/ThemeSelect.astro',
 				PageTitle: './src/components/PageTitle.astro',
 				SkipLink: './src/components/SkipLink.astro',

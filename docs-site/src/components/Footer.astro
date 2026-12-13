@@ -1,14 +1,8 @@
 ---
-// The shared footer (docs/website-spec.md §5): the same markup every Hyperground page ends with,
-// drawn by the design system's chrome from the one menu. Starlight's previous/next links stay above
-// it; its edit link, last-updated line and credit are off in this site.
+// The end of a docs page's content: Starlight's previous/next links. The shared footer itself comes
+// after the whole page frame, full width (PageFrame.astro); the edit link, last-updated line and
+// credit are off in this site.
 import Pagination from '@astrojs/starlight/components/Pagination.astro';
-import { drawTheFooter } from '../../../design-system/chrome/draw-the-chrome.ts';
-import NAV from '../../../design-system/chrome/site-nav.json';
-import { API_ORIGIN, DOCS_ORIGIN } from '../../site.config.mjs';
-
-const footer = drawTheFooter(NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs');
 ---
 
 <div class="hg-docs-pagination"><Pagination /></div>
-<Fragment set:html={footer} />

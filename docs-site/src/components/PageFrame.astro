@@ -1,0 +1,18 @@
+---
+// Starlight's page frame, then the shared footer (docs/website-spec.md §5) after it, so the
+// footer runs the full width below both the sidebar and the content, as on every other page.
+// bba.css lifts it over the fixed sidebar's lower end and keeps the header above both.
+import Default from '@astrojs/starlight/components/PageFrame.astro';
+import { drawTheFooter } from '../../../design-system/chrome/draw-the-chrome.ts';
+import NAV from '../../../design-system/chrome/site-nav.json';
+import { API_ORIGIN, DOCS_ORIGIN } from '../../site.config.mjs';
+
+const footer = drawTheFooter(NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs');
+---
+
+<Default>
+	<slot name="header" slot="header" />
+	<slot name="sidebar" slot="sidebar" />
+	<slot />
+</Default>
+<Fragment set:html={footer} />
