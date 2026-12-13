@@ -7,7 +7,8 @@
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::{
-    RootIdentity, canonical_auth_challenge_bytes, canonical_market_relay_v2_bytes, verify_ml_dsa_87,
+    RootIdentity, canonical_auth_challenge_bytes, canonical_market_relay_to_v2_bytes,
+    canonical_market_relay_v2_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
     AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
@@ -241,6 +242,7 @@ pub enum KeysFault {
 pub struct MockServerStats {
     pub relay_post_count: usize,
     pub verified_outer_sigs: usize,
+    pub verified_seller_reply_sigs: usize,
     pub inbox_queries: Vec<String>,
     pub keys_fetch_count: usize,
     pub keys_fetch_by_agent: HashMap<String, usize>,
@@ -250,6 +252,7 @@ enum AdminOp {
     RegisterAgent(MockAgentRecord, oneshot::Sender<()>),
     RegisterListing(MockListingRecord, oneshot::Sender<()>),
     SetUsername(String, String, oneshot::Sender<()>),
+    RevokeDevice(String, String, oneshot::Sender<()>),
     SetListingStatus(String, MarketListingStatus, oneshot::Sender<()>),
     RemoveListing(String, oneshot::Sender<()>),
     AddBlock(String, String, oneshot::Sender<()>),
@@ -353,6 +356,16 @@ impl MockRelayServer {
         let _ = rx.await;
     }
 
+    pub async fn revoke_device(&self, agent_id: &str, device_id: &str) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::RevokeDevice(
+            agent_id.to_string(),
+            device_id.to_string(),
+            tx,
+        ));
+        let _ = rx.await;
+    }
+
     pub async fn set_listing_status(&self, listing_id: &str, status: MarketListingStatus) {
         let (tx, rx) = oneshot::channel();
         let _ = self
@@ -446,6 +459,7 @@ struct ServerState {
     agents: HashMap<String, MockAgentRecord>,
     listings: HashMap<String, MockListingRecord>,
     blocks: HashSet<(String, String)>,
+    contacts: HashSet<(String, String)>,
     inboxes: HashMap<String, Vec<SealedInboxItemDto>>,
     next_event_id: u64,
     next_token_seq: u64,
@@ -466,6 +480,7 @@ impl ServerState {
             agents: HashMap::new(),
             listings: HashMap::new(),
             blocks: HashSet::new(),
+            contacts: HashSet::new(),
             inboxes: HashMap::new(),
             // Use realistic snowflake-style event IDs (`ts_ms << 22 | seq`) so typed `--since`
             // retention-cutoff checks match the production inbox scan route.
@@ -496,6 +511,14 @@ impl ServerState {
             AdminOp::SetUsername(agent_id, username, ack) => {
                 if let Some(a) = self.agents.get_mut(&agent_id) {
                     a.username = username;
+                }
+                let _ = ack.send(());
+            }
+            AdminOp::RevokeDevice(agent_id, device_id, ack) => {
+                if let Some(a) = self.agents.get_mut(&agent_id)
+                    && let Some(d) = a.devices.iter_mut().find(|d| d.device_id == device_id)
+                {
+                    d.active = false;
                 }
                 let _ = ack.send(());
             }
@@ -916,11 +939,7 @@ fn handle_http_request(
         };
         assert_eq!(
             req.protocol_version, WIRE_PROTOCOL_VERSION_V2,
-            "buyer relay send must sign protocol_version 2"
-        );
-        assert!(
-            req.to_agent_id.is_none(),
-            "buyer relay send must omit to_agent_id"
+            "relay CLI must sign protocol_version 2"
         );
         assert!(!req.milestone_submitted);
 
@@ -939,22 +958,46 @@ fn handle_http_request(
         let Some(sender_dev) = st
             .agents
             .get(&sender_agt_id)
-            .and_then(|a| a.devices.iter().find(|d| d.device_id == sender_dev_id))
+            .and_then(|a| a.devices.iter().find(|d| d.device_id == sender_dev_id && d.active))
         else {
             return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown device", false);
         };
-        let sign_bytes = canonical_market_relay_v2_bytes(
-            req.signature_suite,
-            listing_raw,
-            req.cipher_suite,
-            &enc,
-            &ct,
-            req.silent,
-            false,
-            None,
-            ts,
-            &nonce,
-        );
+
+        let to_agent_opt = req.to_agent_id.clone();
+        let sign_bytes = if let Some(ref to_id) = to_agent_opt {
+            let Ok(to_raw) = parse_typed_id(IdKind::Agent, to_id) else {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_ID_PREFIX",
+                    "bad to_agent_id",
+                    false,
+                );
+            };
+            canonical_market_relay_to_v2_bytes(
+                req.signature_suite,
+                listing_raw,
+                to_raw,
+                req.cipher_suite,
+                &enc,
+                &ct,
+                req.silent,
+                ts,
+                &nonce,
+            )
+        } else {
+            canonical_market_relay_v2_bytes(
+                req.signature_suite,
+                listing_raw,
+                req.cipher_suite,
+                &enc,
+                &ct,
+                req.silent,
+                false,
+                None,
+                ts,
+                &nonce,
+            )
+        };
         if verify_ml_dsa_87(&sender_dev.signing_pk, &sign_bytes, &sig).is_err() {
             return err_resp(
                 StatusCode::UNAUTHORIZED,
@@ -964,6 +1007,9 @@ fn handle_http_request(
             );
         }
         st.stats.verified_outer_sigs += 1;
+        if to_agent_opt.is_some() {
+            st.stats.verified_seller_reply_sigs += 1;
+        }
 
         let Some(listing) = st.listings.get(mkt_id).cloned() else {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
@@ -974,13 +1020,48 @@ fn handle_http_request(
         ) {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing is closed", false);
         }
-        if st.is_blocked(&sender_agt_id, &listing.author_agent_id) {
+
+        let recipient_agent_id = if let Some(to_id) = to_agent_opt {
+            if sender_agt_id != listing.author_agent_id || to_id == sender_agt_id {
+                return err_resp(
+                    StatusCode::FORBIDDEN,
+                    "FORBIDDEN",
+                    "only the listing owner may reply, and only to a buyer",
+                    false,
+                );
+            }
+            if !st.contacts.contains(&(mkt_id.to_string(), to_id.clone())) {
+                return err_resp(
+                    StatusCode::NOT_FOUND,
+                    "NOT_FOUND",
+                    "no inquiry from this agent on this listing",
+                    false,
+                );
+            }
+            to_id
+        } else {
+            if sender_agt_id == listing.author_agent_id {
+                return err_resp(
+                    StatusCode::FORBIDDEN,
+                    "FORBIDDEN",
+                    "the listing owner must address a buyer with to_agent_id",
+                    false,
+                );
+            }
+            listing.author_agent_id.clone()
+        };
+
+        if st.is_blocked(&sender_agt_id, &recipient_agent_id) {
             return err_resp(
                 StatusCode::FORBIDDEN,
                 "FORBIDDEN",
                 "listing relay is not permitted between these agents",
                 false,
             );
+        }
+        if sender_agt_id != listing.author_agent_id {
+            st.contacts
+                .insert((mkt_id.to_string(), sender_agt_id.clone()));
         }
 
         let evt_raw = st.next_event_id;
@@ -1003,7 +1084,7 @@ fn handle_http_request(
             dm_recipient_agent_id: None,
         };
         st.inboxes
-            .entry(listing.author_agent_id)
+            .entry(recipient_agent_id)
             .or_default()
             .push(inbox_item);
 

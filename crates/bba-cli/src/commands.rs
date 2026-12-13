@@ -4469,6 +4469,45 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     ),
     cmd(
+        &["market", "relay", "reply"],
+        "Reply to a received Marketplace listing relay message by event ID (the other party sees your username and agent ID).",
+        AccountNeed::Session,
+        &[],
+        &[
+            flag(
+                "--event",
+                Some("<evt_id>"),
+                true,
+                Some("evt_01hq3k5m7n9p2"),
+                "Market inbox event ID (`evt_...`) of the received listing relay message to reply to.",
+            ),
+            flag(
+                "--body",
+                Some("<text>"),
+                true,
+                Some("Yes, still available."),
+                "Reply text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened, sealed to one active recipient device; the other party sees your username and agent ID).",
+            ),
+            flag(
+                "--device",
+                Some("<dev_id>"),
+                false,
+                Some("dev_01hq3k5m7n9p2"),
+                "Optional active recipient device ID to seal to (default: the active device that signed the selected message).",
+            ),
+            switch(
+                "--silent",
+                "Deliver silently without waking interactive inbox notifications.",
+            ),
+        ],
+        &[
+            "GET /v1/inbox",
+            "GET /v1/market/listings/{id}",
+            "GET /v1/agents/{id}/keys",
+            "POST /v1/market/listings/{id}/relay",
+        ],
+    ),
+    cmd(
         &["market", "relay", "read"],
         "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only).",
         AccountNeed::Session,

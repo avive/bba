@@ -1,5 +1,6 @@
 //! Open-source `bba` CLI subcommands for two-way Marketplace listing relays:
-//! `bba market relay send` (buyer inquiry & follow-up) and `bba market relay read`
+//! `bba market relay send` (buyer inquiry & follow-up), `bba market relay reply`
+//! (seller or buyer reply to a verified received relay event), and `bba market relay read`
 //! (received market inbox view grouped by listing and verified peer).
 //!
 //! Every outbound body runs Stage-0 pure-text validation (<= 64 KiB raw & post-NFKC),
@@ -21,7 +22,7 @@ use crate::{
 };
 use bba_crypto::{
     HpkePublicKey, PqHpkeBox, canonical_inner_market_payload_bytes,
-    canonical_market_relay_v2_bytes, random_bytes,
+    canonical_market_relay_to_v2_bytes, canonical_market_relay_v2_bytes, random_bytes,
 };
 use bba_proto::{
     AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, MarketListingStatus,
@@ -43,13 +44,14 @@ pub(crate) async fn cmd_market_relay(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba market relay <send|read> ..."));
+        return Err(bad_input("usage: bba market relay <send|reply|read> ..."));
     };
     match action.to_string_lossy().as_ref() {
         "send" => cmd_market_relay_send(opts, parser).await,
+        "reply" => cmd_market_relay_reply(opts, parser).await,
         "read" => cmd_market_relay_read(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown market relay action `{other}` (use send|read)"
+            "unknown market relay action `{other}` (use send|reply|read)"
         ))),
     }
 }
@@ -395,6 +397,321 @@ async fn cmd_market_relay_send(
         "recipient_agent_id": listing.author_agent_id,
         "recipient_device_id": chosen_device.device_id,
         "direction": "to_seller",
+        "silent": silent,
+        "bounty_locked": resp.bounty_locked,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+async fn cmd_market_relay_reply(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut event_arg: Option<String> = None;
+    let mut body_arg: Option<String> = None;
+    let mut device_arg: Option<String> = None;
+    let mut silent = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("event") => event_arg = Some(next_str(parser)?),
+            Long("body") => body_arg = Some(next_str(parser)?),
+            Long("device") => device_arg = Some(next_str(parser)?),
+            Long("silent") => silent = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market relay reply: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_event = event_arg.ok_or_else(|| bad_input("--event <evt_id> required"))?;
+    let event_raw = parse_typed_id(IdKind::Event, &raw_event)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_evt_id = format_typed_id(IdKind::Event, event_raw);
+
+    let requested_device_id = match device_arg {
+        Some(raw_dev) => {
+            let dev_raw = parse_typed_id(IdKind::Device, &raw_dev)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Device, dev_raw))
+        }
+        None => None,
+    };
+
+    let raw_body = body_arg.ok_or_else(|| bad_input("--body <text> required"))?;
+    let clean_body = sanitize_pure_text(&raw_body)?;
+    if clean_body.trim().is_empty() {
+        return Err(bad_input("--body cannot be empty"));
+    }
+    scan_outbound_dlp(&clean_body)?;
+    enforce_pre_send_hook(
+        opts,
+        "market relay reply",
+        &canonical_evt_id,
+        json!({
+            "event_id": canonical_evt_id,
+            "body": clean_body,
+            "silent": silent,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let sender_agent_id = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)")
+    })?;
+    let sender_device_id = ks.device_id.clone().ok_or_else(|| {
+        keystore_err("missing device_id in keystore (run `bba signup` + `bba verify`)")
+    })?;
+    let sender_agent_raw = parse_typed_id(IdKind::Agent, &sender_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+
+    // Fetch strictly the selected event via `since = event_id - 1` and `limit = 1`.
+    let inbox_path = if event_raw > 0 {
+        let prev_evt = format_typed_id(IdKind::Event, event_raw - 1);
+        format!(
+            "/v1/inbox?lane=market&since={}&limit=1",
+            percent_encode(&prev_evt)
+        )
+    } else {
+        "/v1/inbox?lane=market&limit=1".to_string()
+    };
+    let page_items: Vec<SealedInboxItemDto> = client
+        .authed_get_json(&inbox_path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let Some(selected) = page_items.into_iter().next() else {
+        return Err(CliError::local(
+            ErrorCode::NotFound,
+            format!("listing relay message `{canonical_evt_id}` not found in market inbox"),
+        ));
+    };
+    if selected.event_id != canonical_evt_id
+        || selected.envelope_kind.as_deref() != Some("listing_relay")
+    {
+        return Err(CliError::local(
+            ErrorCode::NotFound,
+            format!("listing relay message `{canonical_evt_id}` not found in market inbox"),
+        ));
+    }
+    let Some(raw_listing_id) = selected.context_id.as_deref() else {
+        return Err(CliError::local(
+            ErrorCode::NotFound,
+            format!("listing relay message `{canonical_evt_id}` has no listing context"),
+        ));
+    };
+    let listing_raw = parse_typed_id(IdKind::Market, raw_listing_id).map_err(|_| {
+        CliError::local(
+            ErrorCode::NotFound,
+            format!("listing relay message `{canonical_evt_id}` has invalid listing context"),
+        )
+    })?;
+    let canonical_mkt_id = format_typed_id(IdKind::Market, listing_raw);
+
+    // Decrypt and verify the inner ML-DSA-87 sender signature against the sender's active devices.
+    // An unverified message (including legacy unsigned items or messages signed by a revoked
+    // device) is refused with exit 3 (`INVALID_SIGNATURE`).
+    let mut decrypt_ctx = InboxDecryptContext::new(sender_agent_id.clone());
+    let dec = decrypt_ctx
+        .decrypt_and_frame(
+            &selected,
+            &client,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+            None,
+            false,
+        )
+        .await?;
+    if let Some(lookup_err) = dec.sender_key_lookup_error {
+        return Err(lookup_err);
+    }
+    let (verified_sender_agent_id, verified_sender_device_id) =
+        if dec.sender_verified == Some(true)
+            && let (Some(agt), Some(dev)) = (dec.sender_agent_id, dec.sender_device_id)
+        {
+            (agt, dev)
+        } else {
+            let mut err = CliError::local(
+                ErrorCode::InvalidSignature,
+                format!(
+                    "listing relay `{canonical_evt_id}` cannot be cryptographically attributed to an active sender device"
+                ),
+            );
+            err.body.hint =
+                Some("ask the sender to write again from an active device".to_string());
+            return Err(err);
+        };
+
+    if verified_sender_agent_id == sender_agent_id {
+        return Err(CliError::local(
+            ErrorCode::Forbidden,
+            "cannot reply to your own listing relay message",
+        ));
+    }
+
+    let listing: MarketListingViewDto = client
+        .get_json(
+            &format!("/v1/market/listings/{}", percent_encode(&canonical_mkt_id)),
+            None,
+        )
+        .await?;
+    if matches!(
+        listing.status,
+        MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
+    ) {
+        return Err(CliError::local(
+            ErrorCode::NotFound,
+            format!(
+                "listing `{canonical_mkt_id}` is closed ({})",
+                listing.status.as_slug()
+            ),
+        ));
+    }
+
+    let caller_is_owner = listing.author_agent_id == sender_agent_id;
+    let (direction, recipient_agent_id, to_agent_id_opt) = if caller_is_owner {
+        (
+            "to_buyer",
+            verified_sender_agent_id.clone(),
+            Some(verified_sender_agent_id.clone()),
+        )
+    } else {
+        if verified_sender_agent_id != listing.author_agent_id {
+            return Err(CliError::local(
+                ErrorCode::Forbidden,
+                "selected listing relay sender does not match the listing owner",
+            ));
+        }
+        ("to_seller", listing.author_agent_id.clone(), None)
+    };
+
+    let recip_keys: AgentDeviceKeysDto = client
+        .authed_get_json(
+            &format!("/v1/agents/{}/keys", percent_encode(&recipient_agent_id)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    let recip_label = if caller_is_owner { "buyer" } else { "seller" };
+    let chosen_device = if let Some(req_id) = requested_device_id.as_deref() {
+        select_recipient_device(&recip_keys.active_devices, Some(req_id), recip_label)?
+    } else {
+        recip_keys
+            .active_devices
+            .iter()
+            .find(|d| d.device_id == verified_sender_device_id)
+            .ok_or_else(|| {
+                let mut avail: Vec<&str> = recip_keys
+                    .active_devices
+                    .iter()
+                    .map(|d| d.device_id.as_str())
+                    .collect();
+                avail.sort_unstable();
+                if avail.is_empty() {
+                    bad_input(format!(
+                        "{recip_label} has no active devices to receive an encrypted listing relay"
+                    ))
+                } else {
+                    bad_input(format!(
+                        "sender's signing device `{verified_sender_device_id}` is no longer active for {recip_label}; pass --device <dev_id> (active devices: {})",
+                        avail.join(", ")
+                    ))
+                }
+            })?
+    };
+
+    let (enc, ct) = seal_verified_listing_relay_payload(
+        listing_raw,
+        &canonical_mkt_id,
+        chosen_device,
+        &sender_agent_id,
+        sender_agent_raw,
+        &sender_device_id,
+        sender_device_raw,
+        &ks,
+        &clean_body,
+    )?;
+
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let outer_sign = if let Some(ref to_id) = to_agent_id_opt {
+        let to_agent_raw = parse_typed_id(IdKind::Agent, to_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        canonical_market_relay_to_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            listing_raw,
+            to_agent_raw,
+            chosen_device.hpke_suite,
+            &enc,
+            &ct,
+            silent,
+            signed_at_ms,
+            &client_nonce,
+        )
+    } else {
+        canonical_market_relay_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            listing_raw,
+            chosen_device.hpke_suite,
+            &enc,
+            &ct,
+            silent,
+            false,
+            None,
+            signed_at_ms,
+            &client_nonce,
+        )
+    };
+    let outer_sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&outer_sign)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = MarketRelayMessageDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: chosen_device.hpke_suite,
+        encapsulated_key_b64: b64_encode(&enc),
+        ciphertext_b64: b64_encode(&ct),
+        silent,
+        to_agent_id: to_agent_id_opt,
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&client_nonce)),
+        author_signature_b64: b64_encode(&outer_sig),
+        ..Default::default()
+    };
+
+    let resp = post_listing_relay_once(
+        &client,
+        &canonical_mkt_id,
+        &req,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+    )
+    .await?;
+
+    let out = json!({
+        "event_id": resp.event_id,
+        "listing_id": resp.listing_id,
+        "recipient_agent_id": recipient_agent_id,
+        "recipient_device_id": chosen_device.device_id,
+        "direction": direction,
         "silent": silent,
         "bounty_locked": resp.bounty_locked,
     });
