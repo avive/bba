@@ -247,6 +247,9 @@ async fn cmd_dm_request(
     let resp: DmViewDto = client
         .authed_post_json("/v1/dms/requests", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    let _ =
+        crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
+            .await;
     let mut out = serde_json::to_value(&resp).unwrap_or_else(|_| json!({}));
     strip_untrusted_dm_wire_fields(&mut out, opts.unsafe_raw);
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
@@ -466,6 +469,9 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         out_items.push(val);
     }
 
+    let _ =
+        crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
+            .await;
     let mut root = json!({ "dms": out_items });
     if let Some(nc) = final_next_cursor
         && let Some(obj) = root.as_object_mut()
@@ -567,6 +573,12 @@ async fn cmd_dm_action(
                 }
                 Ok(())
             },
+        )
+        .await;
+    }
+    if action == DmRequestAction::Accept {
+        let _ = crate::mls_sync::MlsSession::ensure_key_packages_best_effort(
+            opts, &client, &mut ks, pass,
         )
         .await;
     }

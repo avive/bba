@@ -579,6 +579,7 @@ pub(crate) async fn cmd_dm_schedule(
     let peer_raw = parse_typed_id(IdKind::Agent, &peer_agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
+    session.register_dm_channel_mapping(&channel_id, &dm_id);
     let (mut group, _sync_rep) = session
         .ensure_channel_group(
             &client,

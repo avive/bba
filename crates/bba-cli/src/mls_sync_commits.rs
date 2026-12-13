@@ -444,10 +444,15 @@ impl MlsSession {
             }
         }
         if claimed_targets.is_empty() {
-            return Err(CliError::local(
+            let mut err = CliError::local(
                 ErrorCode::NotFound,
                 "target agent(s) have no available uploaded PQ-MLS KeyPackages",
-            ));
+            );
+            err.body.retryable = true;
+            err.body = err.body.with_hint(
+                "the recipient hasn't published keys yet; it will once it next runs bba; try again later",
+            );
+            return Err(err);
         }
 
         let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {

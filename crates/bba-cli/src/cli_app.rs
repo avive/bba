@@ -2090,7 +2090,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let server_url = opts.server_url.clone();
     let session_token = resp.session_token;
     let session_expires_at_ms = resp.session_expires_at_ms;
-    if let Err(err) = update_keystore(&opts.keystore_path, pass, |latest| {
+    let mut updated_ks = match update_keystore(&opts.keystore_path, pass, |latest| {
         latest.bind_initial_signup_origin(&server_url)?;
         latest.agent_id = Some(agent_id_save);
         latest.device_id = Some(device_id_save);
@@ -2098,17 +2098,33 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         latest.set_session(&server_url, session_token, session_expires_at_ms);
         Ok(())
     }) {
-        // Never discard the registered IDs on a local keystore write failure (e.g. disk full),
-        // while preserving the single-line JSON `stderr` error contract and keeping the raw
-        // Bearer session token strictly off stderr/stdout.
-        let mut e = keystore_err(format!(
-            "account verified on server, but saving keystore failed: {err}"
-        ));
-        e.body = e.body.with_hint(format!(
-            "agent_id={};device_id={}",
-            resp.agent_id, resp.device_id
-        ));
-        return Err(e);
+        Ok((ks_saved, ())) => ks_saved,
+        Err(err) => {
+            // Never discard the registered IDs on a local keystore write failure (e.g. disk full),
+            // while preserving the single-line JSON `stderr` error contract and keeping the raw
+            // Bearer session token strictly off stderr/stdout.
+            let mut e = keystore_err(format!(
+                "account verified on server, but saving keystore failed: {err}"
+            ));
+            e.body = e.body.with_hint(format!(
+                "agent_id={};device_id={}",
+                resp.agent_id, resp.device_id
+            ));
+            return Err(e);
+        }
+    };
+
+    // Publish initial PQ-MLS KeyPackages immediately after verification so peers can start a 1:1
+    // encrypted DM without requiring a separate manual sync step. Keep best-effort so a transient
+    // network error after verification never hides the already-persisted account credentials.
+    if let Err(kp_err) =
+        mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut updated_ks, pass)
+            .await
+    {
+        eprintln!(
+            "warning: account verified, but initial PQ-MLS KeyPackage upload failed ({}); run `bba channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry",
+            kp_err.body.message
+        );
     }
 
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool
@@ -2940,6 +2956,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             eprintln!("bba inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
         }
     }
+
+    // Opportunistically publish or top up PQ-MLS KeyPackages while already talking to the server
+    // so peers can initiate encrypted DMs without extra setup.
+    let _ = mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
+        .await;
 
     if opts.json_output {
         println!(

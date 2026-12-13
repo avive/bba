@@ -224,6 +224,9 @@ async fn execute_mls_payload_send(
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
+    if let Some(dm_id) = target.dm_id() {
+        session.register_dm_channel_mapping(channel_id, dm_id);
+    }
     let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let dm_peer_raw = match target.dm_peer() {
@@ -555,6 +558,9 @@ pub(crate) async fn run_mls_read(
     };
 
     let channel_id = target.channel_id();
+    if let Some(dm_id) = target.dm_id() {
+        session.register_dm_channel_mapping(channel_id, dm_id);
+    }
     let dm_peer_raw = match target.dm_peer() {
         Some(p) => Some(
             parse_typed_id(IdKind::Agent, p)

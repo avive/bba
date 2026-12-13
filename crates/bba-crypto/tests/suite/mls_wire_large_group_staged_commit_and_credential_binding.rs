@@ -3856,3 +3856,60 @@ fn lost_mls_state_same_device_external_commit_rejoin_deterministic_and_legacy_ra
         "expected actionable legacy-key error message, got: {leg_err}"
     );
 }
+
+#[test]
+fn local_key_package_inventory_counts_single_use_last_resort_and_expiry() {
+    use bba_crypto::WelcomeJoinOutcome;
+
+    let alice_signer = RootIdentity::generate().unwrap();
+    let bob_signer = RootIdentity::generate().unwrap();
+    let alice_pk = alice_signer.public_key_bytes().to_vec();
+    let bob_pk = bob_signer.public_key_bytes().to_vec();
+
+    let mut alice = MlsAgentClient::new_bound(90_001, 90_101, &alice_signer).unwrap();
+    let mut bob = MlsAgentClient::new_bound(90_002, 90_102, &bob_signer).unwrap();
+
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert_eq!(bob.local_key_package_inventory_at(now_secs), (0, 0, 0));
+
+    let kp_single_1 = bob.create_key_package_bytes(false).unwrap();
+    let _kp_single_2 = bob.create_key_package_bytes(false).unwrap();
+    let _kp_lr = bob.create_key_package_bytes(true).unwrap();
+    assert_eq!(bob.local_key_package_inventory_at(now_secs), (3, 2, 1));
+    // Far-future horizon past the 84-day KeyPackage lifetime reports 0 live while total stays 3.
+    assert_eq!(
+        bob.local_key_package_inventory_at(now_secs + 120 * 86_400),
+        (3, 0, 0)
+    );
+
+    // Adopting a Welcome created with `kp_single_1` consumes that single-use KeyPackage locally,
+    // dropping live single-use from 2 -> 1 while preserving the last-resort KeyPackage.
+    let mut alice_grp = alice.create_group_for_ds().unwrap();
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: 90_002,
+        device_id: 90_102,
+        device_signing_pubkey: bob_pk.clone(),
+    };
+    let staged = alice
+        .stage_add_members_from_key_package_bytes(
+            &mut alice_grp,
+            &[(kp_single_1.as_slice(), &expected_bob)],
+        )
+        .unwrap();
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    let (_gi, tree) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+    let joined = bob
+        .join_from_welcome_bytes(&staged.welcome_bytes, Some(&tree), |aid, did| {
+            match (aid, did) {
+                (90_001, 90_101) => Some(alice_pk.clone()),
+                (90_002, 90_102) => Some(bob_pk.clone()),
+                _ => None,
+            }
+        })
+        .unwrap();
+    assert!(matches!(joined, WelcomeJoinOutcome::Joined(_)));
+    assert_eq!(bob.local_key_package_inventory_at(now_secs), (2, 1, 1));
+}

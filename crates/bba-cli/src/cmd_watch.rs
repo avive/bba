@@ -527,6 +527,11 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut bearer = client
         .ensure_session_token(&mut ks, &opts.keystore_path, &pass)
         .await?;
+    // Ensure this device has published/healthy PQ-MLS KeyPackages before entering the SSE loop so
+    // peers can start encrypted DMs while `bba watch` is running.
+    let _ =
+        crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, &pass)
+            .await;
 
     let mut filter_engine = if no_filter {
         None

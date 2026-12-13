@@ -372,6 +372,35 @@ impl MlsAgentClient {
             .map_err(|e| CryptoError::Mls(format!("serialize KeyPackage failed: {e:?}")))
     }
 
+    /// Inspect local OpenMLS `KeyPackageBundle`s currently stored in the default provider at
+    /// `at_unix_secs`, returning `(total_stored, live_single_use, live_last_resort)`.
+    ///
+    /// Callers may pass `now_secs + renewal_margin_secs` so KeyPackages nearing RFC 9420 lifetime
+    /// expiry are proactively refreshed before the server pool runs dry.
+    #[must_use]
+    pub fn local_key_package_inventory_at(&self, at_unix_secs: u64) -> (usize, usize, usize) {
+        let check_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at_unix_secs);
+        let mut total_stored = 0usize;
+        let mut live_single_use = 0usize;
+        let mut live_last_resort = 0usize;
+        self.provider
+            .storage()
+            .visit_key_package_values(|raw| {
+                if let Ok(bundle) = serde_json::from_slice::<KeyPackageBundle>(raw) {
+                    total_stored = total_stored.saturating_add(1);
+                    let kp = bundle.key_package();
+                    if kp.life_time().validate_with_time(check_time).is_ok() {
+                        if kp.last_resort() {
+                            live_last_resort = live_last_resort.saturating_add(1);
+                        } else {
+                            live_single_use = live_single_use.saturating_add(1);
+                        }
+                    }
+                }
+            });
+        (total_stored, live_single_use, live_last_resort)
+    }
+
     /// Export a TLS-serialized RFC 9420 `GroupInfo` (with `external_pub`, without inline ratchet
     /// tree) paired with its separate TLS-serialized out-of-band `RatchetTree` for
     /// `PUT /v1/channels/{id}/mls/group-info`.

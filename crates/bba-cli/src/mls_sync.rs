@@ -48,6 +48,10 @@ const MAX_MEMBER_KEYS_PAGE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_MLS_CONFLICT_RETRIES: usize = 3;
 /// Number of fresh single-use KeyPackages uploaded alongside 1 last-resort KeyPackage on initial setup.
 const INITIAL_SINGLE_USE_KEY_PACKAGES: usize = 4;
+/// Minimum unexpired local single-use KeyPackages before opportunistic commands top up the pool.
+const MIN_LIVE_SINGLE_USE_KEY_PACKAGES: usize = 2;
+/// Proactively renew KeyPackages within 7 days of RFC 9420 lifetime expiry.
+const KEY_PACKAGE_RENEW_MARGIN_SECS: u64 = 7 * 86_400;
 
 pub(crate) fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -285,6 +289,9 @@ pub(crate) struct MlsSession {
     /// Lazily populated in-memory map of active DM backing `chn_...` -> `dm_...` IDs from
     /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `bba dm read <dm_id>`.
     dm_ids_by_channel: Option<HashMap<String, String>>,
+    /// Direct caller-supplied `chn_...` -> `dm_...` mappings (e.g., from `bba dm send|read|react|schedule`)
+    /// avoiding extra `/v1/dms` lookups when formatting DM-facing stderr notices.
+    known_dm_ids: HashMap<String, String>,
 }
 
 impl MlsSession {
@@ -350,11 +357,39 @@ impl MlsSession {
             fetched_agents: HashSet::new(),
             prefetched_member_key_channels: HashSet::new(),
             dm_ids_by_channel: None,
+            known_dm_ids: HashMap::new(),
         })
     }
 
-    /// Resolve the active 1:1 DM ID (`dm_...`) backed by `channel_id`, if any, via a single lazy
-    /// paginated walk of `GET /v1/dms?view=active&limit=100` cached in memory for this session.
+    /// Record a known `chn_...` -> `dm_...` mapping from the active DM command so DM-context
+    /// notices always reference the user-facing `dm_` ID without an extra `/v1/dms` fetch.
+    pub(crate) fn register_dm_channel_mapping(&mut self, channel_id: &str, dm_id: &str) {
+        self.known_dm_ids
+            .insert(channel_id.to_string(), dm_id.to_string());
+    }
+
+    /// Best-effort KeyPackage publication/top-up for authenticated commands that do not otherwise
+    /// hold an open [`MlsSession`] (`verify`, `dm request`, `dm accept`, `dm list`, `inbox`,
+    /// `watch`), ensuring freshly verified single-device agents are immediately reachable by DM
+    /// and low KeyPackage pools are refilled proactively.
+    pub(crate) async fn ensure_key_packages_best_effort(
+        opts: &GlobalOpts,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        passphrase: &[u8],
+    ) -> Result<usize, CliError> {
+        if ks.agent_id.is_none() || ks.device_id.is_none() {
+            return Ok(0);
+        }
+        let mut session = Self::open(opts, ks, passphrase)?;
+        session
+            .ensure_key_packages_uploaded(client, ks, opts, passphrase, false)
+            .await
+    }
+
+    /// Resolve the active 1:1 DM ID (`dm_...`) backed by `channel_id`, if any, checking
+    /// caller-registered mappings first and otherwise via a single lazy paginated walk of
+    /// `GET /v1/dms?view=active&limit=100` cached in memory for this session.
     pub(crate) async fn resolve_dm_id_for_channel(
         &mut self,
         client: &BbaHttpClient,
@@ -363,6 +398,9 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
     ) -> Option<String> {
+        if let Some(dm_id) = self.known_dm_ids.get(channel_id) {
+            return Some(dm_id.clone());
+        }
         if self.dm_ids_by_channel.is_none() {
             let mut map = HashMap::new();
             let mut before: Option<String> = None;
@@ -1082,9 +1120,11 @@ impl MlsSession {
         Ok(false)
     }
 
-    /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort)
-    /// when not yet uploaded (or when `force == true`), saving `mls-state.enc` immediately so
-    /// private KeyPackage init keys survive restarts before any Welcome arrives.
+    /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort) when
+    /// not yet uploaded, when the live local KeyPackage pool is low (`< 2` unexpired single-use or
+    /// missing unexpired last-resort within 7 days of expiry), or when `force == true`, saving
+    /// `mls-state.enc` immediately before upload so private KeyPackage init keys survive restarts
+    /// before any Welcome arrives.
     pub async fn ensure_key_packages_uploaded(
         &mut self,
         client: &BbaHttpClient,
@@ -1093,7 +1133,12 @@ impl MlsSession {
         passphrase: &[u8],
         force: bool,
     ) -> Result<usize, CliError> {
-        if self.state.key_packages_uploaded && !force {
+        let renew_horizon_secs = (now_unix_ms() / 1_000).saturating_add(KEY_PACKAGE_RENEW_MARGIN_SECS);
+        let (total_stored, live_single_use, live_last_resort) =
+            self.mls.local_key_package_inventory_at(renew_horizon_secs);
+        let pool_low = total_stored > 0
+            && (live_single_use < MIN_LIVE_SINGLE_USE_KEY_PACKAGES || live_last_resort == 0);
+        if self.state.key_packages_uploaded && !force && !pool_low {
             return Ok(0);
         }
         let mut raw_kps: Vec<(bool, Vec<u8>)> =
@@ -2851,10 +2896,20 @@ impl MlsSession {
         breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
         reconcile_mode: PendingCommitReconcileMode,
     ) -> Result<CatchUpOutcome, CliError> {
-        let start_epoch = self
+        let pre_advance = self
             .load_channel_group(channel_id)?
             .filter(|g| g.is_active())
-            .map(|g| g.epoch().as_u64());
+            .map(|g| {
+                let ep = g.epoch().as_u64();
+                // On a brand-new solo epoch-0 group (e.g. an empty DM before the counterparty leaf
+                // has been added, or a 1-member channel with no other members yet), no peer could
+                // have encrypted messages at `prev_epoch`, so there is nothing to drain.
+                let other_member_present = match dm_peer_agent_raw {
+                    Some(peer_raw) => Self::group_has_agent_leaf(&g, peer_raw),
+                    None => g.members().count() > 1,
+                };
+                (ep, other_member_present)
+            });
         let outcome = self
             .catch_up_commits_bounded_with_epoch_hook_and_options(
                 client,
@@ -2870,7 +2925,7 @@ impl MlsSession {
                 |_, _| {},
             )
             .await?;
-        if let Some(prev_epoch) = start_epoch
+        if let Some((prev_epoch, true)) = pre_advance
             && outcome.merged_commits > 0
             && !outcome.rejoined_via_external_commit
             && let Some(new_epoch) = self
@@ -2878,13 +2933,22 @@ impl MlsSession {
                 .map(|g| g.epoch().as_u64())
             && new_epoch > prev_epoch
         {
-            let read_cmd = if dm_peer_agent_raw.is_some() {
-                "bba dm read"
+            let (display_target, read_hint) = if dm_peer_agent_raw.is_some() {
+                match self
+                    .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
+                    .await
+                {
+                    Some(dm_id) => (dm_id.clone(), format!("bba dm read {dm_id}")),
+                    None => (channel_id.to_string(), "bba dm read <dm_id>".to_string()),
+                }
             } else {
-                "bba channel read"
+                (
+                    channel_id.to_string(),
+                    format!("bba channel read {channel_id}"),
+                )
             };
             eprintln!(
-                "bba mls: advanced {channel_id} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_cmd} {channel_id}` before syncing or sending if unread messages may exist)"
+                "bba mls: advanced {display_target} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_hint}` before syncing or sending if unread messages may exist)"
             );
         }
         Ok(outcome)

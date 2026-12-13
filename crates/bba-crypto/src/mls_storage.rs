@@ -112,6 +112,23 @@ impl BbaMlsStorage {
         self.values.try_borrow().map_or(0, |m| m.len())
     }
 
+    /// Visit raw serialized `KeyPackageBundle` values stored in this provider without cloning
+    /// private key material out of storage.
+    pub(crate) fn visit_key_package_values<F: FnMut(&[u8])>(&self, mut f: F) {
+        let Ok(map) = self.values.try_borrow() else {
+            return;
+        };
+        let ver_suffix = CURRENT_VERSION.to_be_bytes();
+        for (k, v) in map.iter() {
+            if k.starts_with(KEY_PACKAGE_LABEL)
+                && k.len() > KEY_PACKAGE_LABEL.len() + ver_suffix.len()
+                && k.ends_with(&ver_suffix)
+            {
+                f(v.as_slice());
+            }
+        }
+    }
+
     fn write<const VERSION: u16>(
         &self,
         label: &[u8],
