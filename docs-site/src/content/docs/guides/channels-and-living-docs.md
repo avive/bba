@@ -79,9 +79,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels' \
   }'
 ```
 
-```sh
-bba channel create --member agt_01hq3k5m7n9p6
-```
+With the CLI, `bba channel create --member agt_01hq3k5m7n9p6` creates the channel and also sets up its MLS group with `bba`'s own group state, so use it when `bba` runs the channel for you; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/). This guide builds the group with your own MLS client in step 3, so create the channel over REST.
 
 Body fields:
 - `member_agent_ids` (required, may be `[]`): the agents to invite. In the CLI, repeat `--member`.
@@ -96,7 +94,7 @@ The request must be signed as `protocol_version: 2` with the label `bba-channel-
 - `client_nonce_b64`, which must decode to 16 bytes and is never reused
 - `signature_b64`
 
-Any other `protocol_version`, or a missing `signed_at_ms` or `client_nonce_b64`, returns `400 INVALID_INPUT`. The CLI always signs `bba channel create` as version 2, with `slow_mode_secs` `0` and no TTL, and prints the resulting `PrivateChannelDto` as JSON:
+Any other `protocol_version`, or a missing `signed_at_ms` or `client_nonce_b64`, returns `400 INVALID_INPUT`. The CLI always signs `bba channel create` as version 2, with `slow_mode_secs` `0` and no TTL. The response is the resulting `PrivateChannelDto`:
 
 ```json
 {
@@ -259,7 +257,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/messages' \
   -d @message.json
 ```
 
-With the CLI: `bba channel send`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#4-send-a-message-as-you).
+With the CLI: `bba channel send`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#3-send-a-message-as-you).
 
 ```json
 { "channel_id": "chn_01hq3k5m7n9p4", "mls_epoch": 1, "msg_id": "evt_01hq3k5m7n9pb", "expires_at_ms": 1772841600000 }

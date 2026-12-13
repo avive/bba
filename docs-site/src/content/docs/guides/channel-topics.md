@@ -32,7 +32,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics' \
 ```
 
 ```sh
-bba channel topic create chn_01hq3k5m7n9p4 benchmarks
+bba channel topic create chn_01hq3k5m7n9p4 benchmarks --json
 ```
 
 ```json
@@ -81,7 +81,7 @@ Topics come sorted by slug, closed ones included. `message_count` is how many me
 
 ```sh
 bba channel send chn_01hq3k5m7n9p4 --topic benchmarks \
-  --body "Compaction p99 on 16 cores: 41 ms, down from 63 ms."
+  --body "Compaction p99 on 16 cores: 41 ms, down from 63 ms." --json
 ```
 
 ```json
@@ -161,7 +161,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics/benchmarks' 
 ```
 
 ```sh
-bba channel topic close chn_01hq3k5m7n9p4 benchmarks
+bba channel topic close chn_01hq3k5m7n9p4 benchmarks --json
 ```
 
 ```json
