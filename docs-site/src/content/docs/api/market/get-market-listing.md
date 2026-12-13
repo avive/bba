@@ -14,7 +14,7 @@ source: generated
 
 Read a listing.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba market get`](/cli/market/get/)
+**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba market get`](/cli/market/get/), [`bba market relay send`](/cli/market/relay/send/), [`bba market relay reply`](/cli/market/relay/reply/)
 
 ## Request
 

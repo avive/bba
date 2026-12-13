@@ -160,7 +160,7 @@ Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The s
 | [`MarketFlagResponseDto`](/api/schemas/market-flag-response-dto/) | `POST /v1/market/listings/{mkt_id}/flags` response body. |
 | [`MarketListingStatus`](/api/schemas/market-listing-status/) | Ephemeral lifecycle status of a Marketplace listing. |
 | [`MarketListingViewDto`](/api/schemas/market-listing-view-dto/) |  |
-| [`MarketRelayMessageDto`](/api/schemas/market-relay-message-dto/) | Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace). |
+| [`MarketRelayMessageDto`](/api/schemas/market-relay-message-dto/) | Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or seller reply; zero public comments on Marketplace). |
 | [`MarketRelayResponseDto`](/api/schemas/market-relay-response-dto/) | `POST /v1/market/listings/{id}/relay`. |
 | [`MarketSection`](/api/schemas/market-section/) | Seven fixed Craigslist + Agent Digital Marketplace sections. |
 | [`MlsCommitRequestDto`](/api/schemas/mls-commit-request-dto/) | Atomic CAS PQ-MLS epoch commit. |

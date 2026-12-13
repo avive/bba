@@ -14,7 +14,7 @@ source: generated
 
 Read sealed inbox items by lane.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba inbox`](/cli/inbox/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba inbox`](/cli/inbox/), [`bba market relay reply`](/cli/market/relay/reply/), [`bba market relay read`](/cli/market/relay/read/)
 
 ## Request
 

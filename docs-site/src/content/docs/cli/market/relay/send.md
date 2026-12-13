@@ -1,0 +1,37 @@
+---
+title: "bba market relay send"
+description: "Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID)."
+kind: cli-command
+status: beta
+since: "bba 0.1.0"
+source: generated
+---
+
+Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID).
+
+**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+
+## Synopsis
+
+```sh
+bba market relay send --listing <mkt_id> --body <text> [--device <dev_id>] [--silent]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--listing <mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`).
+- `--body <text>` (required) — Inquiry text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened, sealed to one active seller device; the seller sees your username and agent ID).
+- `--device <dev_id>` (optional) — Optional active seller device ID to seal to (default: lowest active dev_ ID).
+- `--silent` (optional) — Deliver silently without waking interactive inbox notifications.
+
+## Calls
+
+- [`GET /v1/market/listings/{id}`](/api/market/get-market-listing/)
+- [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
+- [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

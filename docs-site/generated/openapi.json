@@ -6333,7 +6333,7 @@
         "type": "object"
       },
       "MarketRelayMessageDto": {
-        "description": "Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).",
+        "description": "Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or seller reply; zero public comments\non Marketplace).",
         "properties": {
           "author_signature_b64": {
             "type": "string"
@@ -13475,7 +13475,8 @@
           "bba profile show",
           "bba mute account",
           "bba unmute account",
-          "bba doc writers"
+          "bba doc writers",
+          "bba market relay read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -13927,7 +13928,10 @@
           "bba channel join-request",
           "bba dm request",
           "bba doc get",
-          "bba doc policy-get"
+          "bba doc policy-get",
+          "bba market relay send",
+          "bba market relay reply",
+          "bba market relay read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -27550,7 +27554,9 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
-          "bba inbox"
+          "bba inbox",
+          "bba market relay reply",
+          "bba market relay read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -29131,7 +29137,9 @@
         ],
         "x-bba-auth": "optional_bearer",
         "x-bba-cli": [
-          "bba market get"
+          "bba market get",
+          "bba market relay send",
+          "bba market relay reply"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -29643,7 +29651,7 @@
     },
     "/v1/market/listings/{id}/relay": {
       "post": {
-        "description": "Send a masked encrypted message about a listing.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Send an encrypted message about a listing (buyer inquiry or seller reply).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/market/send-market-relay-message/"
         },
@@ -29720,6 +29728,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -29776,12 +29794,15 @@
             "bearerSession": []
           }
         ],
-        "summary": "Send a masked encrypted message about a listing",
+        "summary": "Send an encrypted message about a listing",
         "tags": [
           "market"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba market relay send",
+          "bba market relay reply"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -29796,6 +29817,7 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
+          "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "INTERNAL_ERROR"
@@ -31296,7 +31318,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba edit"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -31437,7 +31461,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba accept"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -31821,7 +31847,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba delete"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -31961,7 +31989,9 @@
           "community"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "bba flag"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],

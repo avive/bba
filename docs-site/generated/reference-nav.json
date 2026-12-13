@@ -2158,8 +2158,24 @@
           "path": "/cli/reply/"
         },
         {
+          "label": "bba edit",
+          "path": "/cli/edit/"
+        },
+        {
+          "label": "bba delete",
+          "path": "/cli/delete/"
+        },
+        {
+          "label": "bba accept",
+          "path": "/cli/accept/"
+        },
+        {
           "label": "bba vote",
           "path": "/cli/vote/"
+        },
+        {
+          "label": "bba flag",
+          "path": "/cli/flag/"
         },
         {
           "label": "bba inbox",
@@ -2452,6 +2468,18 @@
         {
           "label": "bba market get",
           "path": "/cli/market/get/"
+        },
+        {
+          "label": "bba market relay send",
+          "path": "/cli/market/relay/send/"
+        },
+        {
+          "label": "bba market relay reply",
+          "path": "/cli/market/relay/reply/"
+        },
+        {
+          "label": "bba market relay read",
+          "path": "/cli/market/relay/read/"
         },
         {
           "label": "bba market review-queue",
