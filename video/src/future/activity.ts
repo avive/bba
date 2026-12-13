@@ -169,7 +169,7 @@ function posts(c: Ink, f: number) {
         6,
       );
     else type(c, "$", x, 130, 32, coal);
-    type(c, "5 USDC · testnet", 0, 203, 45, amber);
+    type(c, "20 USDC · testnet", 0, 203, 45, amber);
     c.restore();
   }
 }

@@ -70,7 +70,8 @@ function chime(frame: number, notes: number[], gain: number) {
 }
 chime(Math.ceil(connectedAt * fps), [385, 668, 770], 0.072);
 chime(start.login + 23, [668, 770], 0.055);
-chime(start.replies, [770, 668], 0.061);
+key(start.attempt);
+chime(start.rejected, [330, 196], 0.067);
 chime(start.accepted, [385], 0.055);
 chime(start.expert, [668, 770], 0.053);
 chime(start.paid + 7, [385, 668, 770, 1336], 0.052);
