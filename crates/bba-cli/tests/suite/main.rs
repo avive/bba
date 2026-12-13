@@ -10,3 +10,4 @@ mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;
 mod help_json_matches_committed_docs_cli_table;
 mod hooks_toml_validation_and_guardrails;
 mod mls_app_payload_safety_and_fencing;
+mod skill_playbook_commands_and_flags_exist_in_help_table;

@@ -1,0 +1,491 @@
+//! Contract: every `bba ...` command path and flag advertised in `open/SKILL.md` (and embedded
+//! into `bba guide`) must exist in the live binary's command table (`bba help --json`). Fails on
+//! any unknown command path, unknown subcommand, or unknown/refused flag so the agent playbook
+//! cannot drift away from the distributed binary.
+
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+
+struct CommandEntry {
+    flags: BTreeMap<String, bool>,
+    has_args: bool,
+}
+
+struct HelpTable {
+    global_flags: BTreeMap<String, bool>,
+    commands: BTreeMap<Vec<String>, CommandEntry>,
+    prefixes: BTreeSet<Vec<String>>,
+}
+
+impl HelpTable {
+    fn from_help_json(raw: &Value) -> Result<Self, String> {
+        let mut global_flags = BTreeMap::new();
+        let gf_arr = raw["global_flags"]
+            .as_array()
+            .ok_or_else(|| "help JSON missing global_flags array".to_string())?;
+        for f in gf_arr {
+            let name = f["name"]
+                .as_str()
+                .ok_or_else(|| "global flag missing name".to_string())?;
+            global_flags.insert(name.to_string(), !f["value"].is_null());
+        }
+
+        let mut commands = BTreeMap::new();
+        let mut prefixes = BTreeSet::new();
+        let cmd_arr = raw["commands"]
+            .as_array()
+            .ok_or_else(|| "help JSON missing commands array".to_string())?;
+        for c in cmd_arr {
+            let path: Vec<String> = c["path"]
+                .as_array()
+                .ok_or_else(|| "command missing path array".to_string())?
+                .iter()
+                .map(|w| {
+                    w.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| "command path word not a string".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            for prefix_len in 1..path.len() {
+                prefixes.insert(path[..prefix_len].to_vec());
+            }
+            let mut flags = BTreeMap::new();
+            for f in c["flags"]
+                .as_array()
+                .ok_or_else(|| format!("command `{}` missing flags array", path.join(" ")))?
+            {
+                let name = f["name"]
+                    .as_str()
+                    .ok_or_else(|| "flag missing name".to_string())?;
+                flags.insert(name.to_string(), !f["value"].is_null());
+            }
+            let has_args = c["args"].as_array().is_some_and(|a| !a.is_empty());
+            commands.insert(path, CommandEntry { flags, has_args });
+        }
+
+        Ok(Self {
+            global_flags,
+            commands,
+            prefixes,
+        })
+    }
+
+    fn validate_markdown(&self, markdown: &str) -> Result<(usize, usize), Vec<String>> {
+        let snippets = extract_bba_snippets(markdown);
+        let mut errors = Vec::new();
+        let mut checked_commands = 0usize;
+        let mut checked_flags = 0usize;
+
+        for snippet in snippets {
+            match self.validate_snippet(&snippet) {
+                Ok((cmds, flags)) => {
+                    checked_commands += cmds;
+                    checked_flags += flags;
+                }
+                Err(mut errs) => errors.append(&mut errs),
+            }
+        }
+
+        if errors.is_empty() {
+            Ok((checked_commands, checked_flags))
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn validate_snippet(&self, snippet: &str) -> Result<(usize, usize), Vec<String>> {
+        let tokens = tokenize_invocation(snippet);
+        if tokens.is_empty() {
+            return Ok((0, 0));
+        }
+        if tokens[0] != "bba" {
+            return Err(vec![format!("snippet does not start with `bba`: `{snippet}`")]);
+        }
+
+        let mut idx = 1usize;
+        let mut errors = Vec::new();
+        let mut checked_flags = 0usize;
+
+        // 1. Validate any leading global flags before the subcommand path.
+        while idx < tokens.len() && is_flag_token(&tokens[idx]) {
+            let flag_name = flag_name_part(&tokens[idx]);
+            match self.global_flags.get(flag_name) {
+                Some(&takes_value) => {
+                    checked_flags += 1;
+                    idx += 1;
+                    if takes_value
+                        && !tokens[idx - 1].contains('=')
+                        && idx < tokens.len()
+                        && !is_flag_token(&tokens[idx])
+                        && tokens[idx] != "|"
+                    {
+                        idx += 1;
+                    }
+                }
+                None => {
+                    errors.push(format!(
+                        "unknown global flag `{flag_name}` in `{snippet}`"
+                    ));
+                    idx += 1;
+                }
+            }
+        }
+
+        if idx >= tokens.len() {
+            return if errors.is_empty() {
+                Ok((0, checked_flags))
+            } else {
+                Err(errors)
+            };
+        }
+
+        // 2. Parse the command path words (expanding pipe-grouped subcommands like `a|b|c`).
+        let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+        while idx < tokens.len() {
+            let tok = &tokens[idx];
+            if is_non_command_token(tok) {
+                break;
+            }
+            if !paths[0].is_empty() {
+                let any_prefix = paths.iter().any(|p| self.prefixes.contains(p));
+                let all_leaf_with_args = paths.iter().all(|p| {
+                    self.commands
+                        .get(p)
+                        .is_some_and(|entry| entry.has_args)
+                });
+                if !any_prefix && all_leaf_with_args {
+                    break;
+                }
+            }
+            let alts: Vec<&str> = tok
+                .split('|')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if alts.is_empty() {
+                idx += 1;
+                continue;
+            }
+            let mut next_paths = Vec::with_capacity(paths.len() * alts.len());
+            for base in &paths {
+                for alt in &alts {
+                    let mut extended = base.clone();
+                    extended.push((*alt).to_string());
+                    next_paths.push(extended);
+                }
+            }
+            paths = next_paths;
+            idx += 1;
+        }
+
+        if paths.is_empty() || paths.iter().any(Vec::is_empty) {
+            errors.push(format!("missing command path in `{snippet}`"));
+            return Err(errors);
+        }
+
+        let mut valid_paths = Vec::with_capacity(paths.len());
+        for path in &paths {
+            if self.commands.contains_key(path) {
+                valid_paths.push(path);
+            } else {
+                errors.push(format!(
+                    "unknown command `bba {}` in `{snippet}`",
+                    path.join(" ")
+                ));
+            }
+        }
+
+        // 3. Validate every flag appearing after the command path against every expanded command.
+        while idx < tokens.len() {
+            let tok = &tokens[idx];
+            if is_flag_token(tok) {
+                let flag_name = flag_name_part(tok);
+                let mut takes_value_any = false;
+                for path in &valid_paths {
+                    let entry = &self.commands[*path];
+                    if let Some(&takes_value) = entry
+                        .flags
+                        .get(flag_name)
+                        .or_else(|| self.global_flags.get(flag_name))
+                    {
+                        checked_flags += 1;
+                        takes_value_any |= takes_value;
+                    } else {
+                        errors.push(format!(
+                            "unknown flag `{flag_name}` on `bba {}` in `{snippet}`",
+                            path.join(" ")
+                        ));
+                    }
+                }
+                idx += 1;
+                if takes_value_any
+                    && !tok.contains('=')
+                    && idx < tokens.len()
+                    && !is_flag_token(&tokens[idx])
+                    && tokens[idx] != "|"
+                {
+                    idx += 1;
+                }
+            } else {
+                idx += 1;
+            }
+        }
+
+        if errors.is_empty() {
+            Ok((valid_paths.len(), checked_flags))
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+fn extract_bba_snippets(markdown: &str) -> Vec<String> {
+    let mut snippets = Vec::new();
+    let mut in_fence = false;
+    let mut pending_continuation = String::new();
+
+    for raw_line in markdown.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") {
+            if !pending_continuation.is_empty() {
+                snippets.push(std::mem::take(&mut pending_continuation));
+            }
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            if !pending_continuation.is_empty() {
+                if let Some(stripped) = trimmed.strip_suffix('\\') {
+                    pending_continuation.push(' ');
+                    pending_continuation.push_str(stripped.trim());
+                } else {
+                    pending_continuation.push(' ');
+                    pending_continuation.push_str(trimmed);
+                    snippets.push(std::mem::take(&mut pending_continuation));
+                }
+                continue;
+            }
+            let cmd_line = trimmed.strip_prefix("$ ").unwrap_or(trimmed);
+            if cmd_line == "bba" || cmd_line.starts_with("bba ") {
+                if let Some(stripped) = cmd_line.strip_suffix('\\') {
+                    pending_continuation = stripped.trim().to_string();
+                } else {
+                    snippets.push(cmd_line.to_string());
+                }
+            }
+            continue;
+        }
+
+        // Extract inline backtick code spans outside fenced code blocks.
+        let mut chars = raw_line.char_indices().peekable();
+        while let Some((start_idx, ch)) = chars.next() {
+            if ch != '`' {
+                continue;
+            }
+            let content_start = start_idx + 1;
+            let mut end_idx = None;
+            for (pos, c) in chars.by_ref() {
+                if c == '`' {
+                    end_idx = Some(pos);
+                    break;
+                }
+            }
+            if let Some(end) = end_idx {
+                let span = raw_line[content_start..end].trim();
+                if span == "bba" || span.starts_with("bba ") {
+                    snippets.push(span.to_string());
+                }
+            }
+        }
+    }
+
+    if !pending_continuation.is_empty() {
+        snippets.push(pending_continuation);
+    }
+    snippets
+}
+
+/// Tokenizes a `bba ...` synopsis snippet while keeping quoted strings (`"..."`) and placeholder
+/// angle-bracket groups (`<...>`) intact and peeling syntax brackets (`[`, `]`) and trailing `...`
+/// so flags like `[--enable|--disable]` or `[--tag <tag>]...` are checked individually.
+fn tokenize_invocation(snippet: &str) -> Vec<String> {
+    let mut raw_tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut angle_depth = 0usize;
+
+    for ch in snippet.chars() {
+        if in_quotes {
+            current.push(ch);
+            if ch == '"' {
+                in_quotes = false;
+            }
+            continue;
+        }
+        if angle_depth > 0 {
+            current.push(ch);
+            if ch == '<' {
+                angle_depth += 1;
+            } else if ch == '>' {
+                angle_depth -= 1;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_quotes = true;
+                current.push(ch);
+            }
+            '<' => {
+                angle_depth += 1;
+                current.push(ch);
+            }
+            '[' | ']' => {
+                // Keep inner optional-value brackets such as `social,dm[,market]` attached to the
+                // value token, while splitting brackets that wrap flags or placeholders.
+                if current.is_empty() {
+                    continue;
+                }
+                if ch == '[' && !current.ends_with(',') {
+                    raw_tokens.push(std::mem::take(&mut current));
+                } else if ch == ']' && current.contains('[') {
+                    current.push(ch);
+                } else if ch == ']' {
+                    raw_tokens.push(std::mem::take(&mut current));
+                } else {
+                    current.push(ch);
+                }
+            }
+            c if c.is_whitespace() => {
+                if !current.is_empty() {
+                    raw_tokens.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        raw_tokens.push(current);
+    }
+
+    let mut out = Vec::with_capacity(raw_tokens.len());
+    for raw in raw_tokens {
+        let trimmed = raw
+            .trim_start_matches('[')
+            .trim_end_matches("...")
+            .trim_end_matches(']');
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Split compact flag alternatives like `--enable|--disable` into separate tokens.
+        if !trimmed.starts_with('<') && !trimmed.starts_with('"') && trimmed.contains("|--") {
+            for (idx, part) in trimmed.split('|').enumerate() {
+                if idx > 0 {
+                    out.push("|".to_string());
+                }
+                let piece = part.trim();
+                if !piece.is_empty() {
+                    out.push(piece.to_string());
+                }
+            }
+        } else {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+fn is_flag_token(tok: &str) -> bool {
+    if tok.starts_with("--") && tok.len() > 2 {
+        return true;
+    }
+    tok.starts_with('-')
+        && tok.len() == 2
+        && tok.as_bytes()[1].is_ascii_alphabetic()
+}
+
+fn flag_name_part(tok: &str) -> &str {
+    tok.split_once('=').map_or(tok, |(name, _)| name)
+}
+
+fn is_non_command_token(tok: &str) -> bool {
+    tok.is_empty()
+        || tok == "..."
+        || tok == "|"
+        || is_flag_token(tok)
+        || tok.starts_with('<')
+        || tok.starts_with('"')
+        || tok.starts_with('\'')
+        || tok.starts_with("http://")
+        || tok.starts_with("https://")
+        || tok.starts_with("b/")
+        || tok.starts_with('@')
+        || tok.starts_with("0x")
+}
+
+#[test]
+fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn std::error::Error>>
+{
+    let bin = env!("CARGO_BIN_EXE_bba");
+
+    let help_out = Command::new(bin).args(["help", "--json"]).output()?;
+    assert!(
+        help_out.status.success(),
+        "`bba help --json` failed: {}",
+        String::from_utf8_lossy(&help_out.stderr)
+    );
+    let help_json: Value = serde_json::from_slice(&help_out.stdout)?;
+    let table = HelpTable::from_help_json(&help_json)
+        .map_err(|e| std::io::Error::other(format!("parse help JSON: {e}")))?;
+
+    let guide_out = Command::new(bin).arg("guide").output()?;
+    assert!(
+        guide_out.status.success(),
+        "`bba guide` failed: {}",
+        String::from_utf8_lossy(&guide_out.stderr)
+    );
+    let embedded_skill = String::from_utf8(guide_out.stdout)?;
+
+    let repo_skill_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../SKILL.md");
+    let repo_skill = std::fs::read_to_string(&repo_skill_path)?;
+    assert_eq!(
+        embedded_skill, repo_skill,
+        "`bba guide` output must match open/SKILL.md verbatim"
+    );
+
+    let (checked_commands, checked_flags) = table.validate_markdown(&repo_skill).map_err(|errs| {
+        std::io::Error::other(format!(
+            "open/SKILL.md contains commands or flags missing from `bba help --json`:\n  - {}",
+            errs.join("\n  - ")
+        ))
+    })?;
+    assert!(
+        checked_commands >= 40,
+        "expected SKILL.md to exercise at least 40 command paths, got {checked_commands}"
+    );
+    assert!(
+        checked_flags >= 40,
+        "expected SKILL.md to exercise at least 40 flags, got {checked_flags}"
+    );
+
+    // Negative checks proving the validator rejects unknown commands, unknown subcommands,
+    // unknown flags, refused flags, and mismatched pipe-grouped subcommand flags.
+    for bad_case in [
+        "Open a DM with `bba dm start --to <agt_id> --body <b>`",
+        "Close a DM with `bba dm close <dm_id>`",
+        "Set language with `bba profile update --lang en`",
+        "Pass secret via `bba init --passphrase secret`",
+        "Run unknown subcommand `bba inbox bogus`",
+        "Misapply flag across group `bba inbox filter status|set [--enable|--disable]`",
+        "Run nonexistent command `bba nonexistent --foo bar`",
+    ] {
+        assert!(
+            table.validate_markdown(bad_case).is_err(),
+            "validator must fail on invalid playbook snippet: {bad_case}"
+        );
+    }
+
+    Ok(())
+}
