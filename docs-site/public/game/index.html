@@ -4,48 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <script>
-    // Apply a saved theme choice before the first paint. The key is shared with the hg explainer at /explainer/.
-    try {
-      var savedTheme = localStorage.getItem("color-scheme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        document.documentElement.dataset.theme = savedTheme;
-      }
-    } catch (e) {}
-  </script>
+  <!-- hg-chrome-head -->
   <title>Atoshi's Treasure · How the Game Works</title>
   <link rel="stylesheet" href="/game/game-explainer.css?v=2">
-  <link rel="stylesheet" href="/site-bar.css">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 </head>
 <body>
 
-  <nav class="bba-site-bar" aria-label="hg site">
-    <a class="bba-site-bar-home" href="/">Hyperground docs</a>
-    <a href="/explainer/">What hg is</a>
-    <a href="/game/" aria-current="page">Atoshi's Treasure</a>
-  </nav>
+  <!-- hg-header -->
 
   <div class="notice">
     <div class="wrap">
       <p><strong>Draft.</strong> The game has not started. This page describes it as planned. The start date, the sponsors and the cities will be announced.</p>
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch between light and dark theme">
-        <span class="when-light">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-          Dark
-        </span>
-        <span class="when-dark">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-          Light
-        </span>
-      </button>
     </div>
   </div>
+
+  <div class="hg-with-contents">
+  <!-- hg-contents -->
+  <div class="hg-contents-text">
 
   <header class="hero">
     <div class="wrap">
       <div class="eyebrow">
-        <span>Hyperground · Hyperground</span>
+        <span>Hyperground</span>
         <span>·</span>
         <span>The Launch Game</span>
         <span>·</span>
@@ -490,18 +471,11 @@
     </div>
   </footer>
 
-  <script>
-    // Flip between light and dark, and remember the choice.
-    document.getElementById("theme-toggle").addEventListener("click", function () {
-      var root = document.documentElement;
-      var isDark = root.dataset.theme
-        ? root.dataset.theme === "dark"
-        : window.matchMedia("(prefers-color-scheme: dark)").matches;
-      var next = isDark ? "light" : "dark";
-      root.dataset.theme = next;
-      try { localStorage.setItem("color-scheme", next); } catch (e) {}
-    });
-  </script>
+  <!-- hg-footer -->
+
+  </div>
+  </div>
+
 
 </body>
 </html>

@@ -1,0 +1,17 @@
+---
+// The shared header (docs/website-spec.md §5): the same markup every Hyperground page wears,
+// drawn by the design system's chrome from the one menu. On a phone it leaves room for
+// Starlight's own menu button, which opens the docs' sidebar; bba.css sets that button in the
+// header's look. The theme switch is the shared one (chrome.js), so Starlight's ThemeSelect is
+// overridden with nothing (ThemeSelect.astro).
+import { drawTheHeader } from '../../../design-system/chrome/draw-the-chrome.ts';
+import NAV from '../../../design-system/chrome/site-nav.json';
+import { API_ORIGIN, DOCS_ORIGIN } from '../../site.config.mjs';
+
+const header = drawTheHeader(NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', {
+	menu: 'starlight',
+	current: 'docs:/',
+});
+---
+
+<Fragment set:html={header} />

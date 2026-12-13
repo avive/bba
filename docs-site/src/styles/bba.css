@@ -40,3 +40,46 @@
 	font-size: var(--sl-text-sm);
 	white-space: nowrap;
 }
+
+/* THE SHARED HEADER (docs/website-spec.md §5; Header.astro, design-system/chrome/chrome.css).
+   Starlight's header bar becomes a bare frame around it: no padding, border or background of
+   its own, and the height the shared header has (two rows on a phone). Starlight's phone menu
+   button sits in the room the header leaves for it, drawn as the header's own icon buttons are.
+   The sidebar's current page is the same filled pill as the contents on every other page. */
+:root {
+	--sl-nav-height: var(--hg-header-height);
+	--sl-nav-pad-x: 1rem;
+	--sl-color-text-accent: var(--hg-primary);
+	--sl-color-text-invert: var(--hg-on-primary);
+}
+header.header,
+:root[data-has-sidebar] header.header {
+	padding: 0;
+	border-bottom: 0;
+	background: transparent;
+}
+button.sl-menu-button,
+:root[data-theme='light'] button.sl-menu-button {
+	top: calc((var(--hg-header-bar) - 2.5rem) / 2);
+	inset-inline-end: 1rem;
+	width: 2.5rem;
+	height: 2.5rem;
+	padding: 0.625rem;
+	border-radius: 7px;
+	background-color: transparent;
+	color: var(--hg-fg);
+	box-shadow: none;
+}
+button.sl-menu-button:hover,
+button.sl-menu-button:has(~ :popover-open) {
+	background-color: var(--hg-hover);
+	box-shadow: none;
+}
+
+/* The shared footer closes every page; Starlight's previous/next links stay above it. */
+.hg-docs-pagination {
+	margin-top: 3rem;
+}
+.hg-docs-pagination + .hg-footer {
+	margin-top: 3rem;
+}

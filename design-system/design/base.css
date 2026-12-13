@@ -1,0 +1,188 @@
+/* THE PAGE'S OWN ELEMENTS, before any component dresses them: the body's
+ * type and ground, the reading column a screen's `main` is, the two
+ * headings a screen uses, links, and the plain button and field a screen
+ * without a component still has. Imported into the `base` layer after
+ * Tailwind's reset, so every component and every utility wins over it.
+ *
+ * WHAT THE RESET TAKES AWAY THAT A PERSON WOULD MISS is given back here,
+ * once, for the whole app: a heading is bold, a paragraph keeps its space
+ * above and below, a list keeps its bullets and numbers, a block of code
+ * reads at the small size, a checkbox keeps its margin, and a text box
+ * keeps the line height the browser gives it. Everything else the reset
+ * does, the components under `components/ui` were built for. */
+
+/* THE ARROW EVERYWHERE, THE TEXT CURSOR ONLY WHERE TEXT IS TYPED OR COPIED:
+ * only editable or copyable text shows the insertion cursor. A column's
+ * title, a card's name or a tab's label
+ * is the app's own chrome and reads as part of the window, so the pointer
+ * stays the arrow over it. A field takes typing; a document, a message in
+ * the chat and a block of code are what a person copies from. Links and
+ * buttons keep their hand. */
+body {
+  cursor: default;
+}
+
+input:not(
+  [type="checkbox"],
+  [type="radio"],
+  [type="range"],
+  [type="color"],
+  [type="file"],
+  [type="button"],
+  [type="submit"],
+  [type="reset"]
+),
+textarea,
+[contenteditable]:not([contenteditable="false"]),
+.document,
+.line.said,
+.line.person,
+pre,
+code {
+  cursor: text;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: 700;
+}
+
+p {
+  margin-block: 1em;
+}
+
+/* `revert` hands the markers back to the browser, which draws a nested
+   list's hollow circle and its square below that. */
+ul,
+ol {
+  list-style: revert;
+}
+
+pre {
+  font-family: monospace;
+  font-size: var(--text-small);
+}
+
+textarea {
+  line-height: normal;
+}
+
+body {
+  margin: 0;
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    sans-serif;
+  color: var(--foreground);
+  background: var(--background);
+  line-height: 1.5;
+}
+
+main {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+main.centered {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  min-height: 100vh;
+  gap: 0.9rem;
+}
+
+main.narrow {
+  max-width: 26rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 0 0 0.5rem;
+}
+
+h2 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button {
+  font: inherit;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+button:not(.quiet):not(:disabled):hover {
+  border-color: var(--primary);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.quiet {
+  border: none;
+  background: none;
+  color: var(--muted-foreground);
+  padding: 0.25rem 0.5rem;
+}
+
+button.danger {
+  color: var(--destructive);
+}
+
+button.recommended {
+  border-color: var(--primary);
+  font-weight: 600;
+}
+
+input {
+  font: inherit;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  width: 100%;
+}
+
+/* A CHECKBOX OR RADIO IS NOT A TEXT FIELD: the width:100% above stretched
+   it to fill its row, leaving no room on the line for its own label text
+   (the "I saved my recovery key" row breaking onto its own line under an
+   invisible full-width checkbox). */
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  padding: 0;
+  margin: 3px 3px 3px 4px;
+}

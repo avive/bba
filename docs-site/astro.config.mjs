@@ -36,6 +36,9 @@ export default defineConfig({
 			description: SITE_DESCRIPTION,
 			pagefind: false, // Search is deferred from the first release (spec §6.4).
 			lastUpdated: false,
+			// A page's sections are listed on the left, nested under it in the sidebar, as on every other
+			// long page (scripts/chrome.mjs, docs/website-spec.md §5.2), not in a right-hand column.
+			tableOfContents: false,
 			sidebar: nav
 				.map((section) => ({
 					label: section.label,
@@ -45,6 +48,9 @@ export default defineConfig({
 				.flatMap((group, i) => (i === 0 ? [group, explainerGroup] : [group])),
 			components: {
 				Head: './src/components/Head.astro',
+				Header: './src/components/Header.astro',
+				Footer: './src/components/Footer.astro',
+				ThemeSelect: './src/components/ThemeSelect.astro',
 				PageTitle: './src/components/PageTitle.astro',
 				SkipLink: './src/components/SkipLink.astro',
 			},

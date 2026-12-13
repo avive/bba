@@ -1,0 +1,126 @@
+/* THE SMALL PARTS MORE THAN ONE SCREEN USES: a screen's top line, a
+ * trouble or a quiet note, a question and its choices, the controls row,
+ * and the dots that say the machine is working. In the `components` layer,
+ * so a utility on the element still wins over it. */
+
+@layer components {
+  .top {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .trouble {
+    color: var(--destructive);
+  }
+
+  .quiet-note,
+  .empty {
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+  }
+
+  .plain-words {
+    color: var(--muted-foreground);
+    font-size: 0.95rem;
+  }
+
+  .question,
+  .notification {
+    margin: 0.35rem 0 0;
+    font-size: 0.95rem;
+  }
+
+  .question {
+    color: var(--primary);
+  }
+
+  .question-card {
+    border: 1px solid var(--primary);
+    border-radius: 10px;
+    padding: 0.9rem;
+    margin: 1rem 0;
+  }
+
+  .choices {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.6rem;
+  }
+
+  /* A QUESTION'S OPTIONS, ONE PER ROW, each as wide as its words, with
+     Submit on the row under them. */
+  .choices.stacked {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .recommended-mark {
+    color: var(--done);
+    font-weight: 600;
+  }
+
+  .say {
+    margin-top: 1.2rem;
+  }
+
+  .controls {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
+  /* THE MACHINE IS WORKING, VISIBLY: from the time a message is sent until
+   the next output arrives, so a long round never reads as a dead screen.
+   Three marks (three inline SVGs the caller puts inside `.thinking`) in
+   the accent colour, 16px tall each and a little wider than tall, that
+   fade up and lift in turn the way three animated dots do. One mark
+   turning at 16px is hard to see; three marks moving in turn read at a
+   glance. */
+  .thinking {
+    color: var(--primary);
+    margin: 0;
+    display: inline-flex;
+    gap: 0.25rem;
+    align-items: center;
+    padding: 0.4rem 0.2rem;
+  }
+
+  .thinking svg {
+    width: 1.155rem;
+    height: 1rem;
+    opacity: 0.25;
+    animation: thinking-mark var(--beat) infinite ease-in-out;
+  }
+
+  /* Each mark a sixth of the beat behind the one before it. */
+  .thinking svg:nth-child(2) {
+    animation-delay: calc(var(--beat) / 6);
+  }
+
+  .thinking svg:nth-child(3) {
+    animation-delay: calc(var(--beat) / 3);
+  }
+
+  @keyframes thinking-mark {
+    0%,
+    80%,
+    100% {
+      opacity: 0.25;
+      transform: translateY(0);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(-0.15rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .thinking svg {
+      animation: none;
+      opacity: 0.7;
+    }
+  }
+}

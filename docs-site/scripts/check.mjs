@@ -2,8 +2,14 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
+import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
+
+/** The header and footer every docs page must carry, byte for byte (Header.astro, Footer.astro). */
+const CHROME_NAV = JSON.parse(readFileSync(new URL('../../design-system/chrome/site-nav.json', import.meta.url), 'utf8'));
+const SHARED_HEADER = drawTheHeader(CHROME_NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs', { menu: 'starlight', current: 'docs:/' });
+const SHARED_FOOTER = drawTheFooter(CHROME_NAV, { site: API_ORIGIN, docs: DOCS_ORIGIN }, 'docs');
 
 const errors = [];
 const warnings = [];
@@ -60,7 +66,9 @@ for (const pagePath of navPaths) {
 		else if (twin.length > 20_000) warnings.push(`${pagePath}: twin is ${twin.length} chars (target 5–20K)`);
 	}
 	if (!html.includes('class="bba-index-directive"')) fail(`${pagePath}: HTML missing the index directive`);
-	if (!html.includes('<starlight-theme-select')) fail(`${pagePath}: HTML missing the light/dark theme switcher`);
+	// The shared header (docs/website-spec.md §5), with the one light/dark switch, exactly as drawn.
+	if (!html.includes(SHARED_HEADER)) fail(`${pagePath}: HTML missing the shared header as draw-the-chrome.ts draws it`);
+	if (!html.includes(SHARED_FOOTER)) fail(`${pagePath}: HTML missing the shared footer as draw-the-chrome.ts draws it`);
 	if (!html.includes(`rel="alternate" type="text/markdown" href="${twinPathOf(pagePath)}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
 
 	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar.

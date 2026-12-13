@@ -1,0 +1,535 @@
+/* THE SHARED CHROME: the one header every Hyperground page wears, and the
+ * left list of sections ("contents") every long page has, the same on the
+ * website, the docs, the explainer and the game page
+ * (docs/website-spec.md §5).
+ *
+ * This file stands alone: the docs and the standalone pages don't load the
+ * design system, so the few colours the chrome needs are copied here from
+ * `../design/tokens.css` under `--hg-*` names. The markup comes from
+ * `draw-the-chrome.ts`; the behaviour from `chrome.js`.
+ *
+ * THE THEME. `<html data-theme="light|dark">` is the shade in force, set
+ * before the first paint by `THEME_FIRST` (`draw-the-chrome.ts`), the
+ * convention the docs (Starlight) already use. Without it (no script), the
+ * computer's setting decides. `data-hg-theme-choice` is the visitor's choice
+ * (follow, light or dark), which picks the switch's icon.
+ *
+ * THE CONTENTS look and behave as the docs' left sidebar: the same width,
+ * padding, type sizes and the same filled pill on the current item; sticky
+ * beside the text on a wide screen, a full-screen drawer under the header
+ * on a narrow one, opened by the header's menu button. */
+
+@font-face {
+  font-family: "Hyperground Wordmark";
+  src: url("./manrope-latin-800-normal.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
+
+:root {
+  --hg-header-bar: 4rem;
+  --hg-header-row: 0px;
+  --hg-header-height: calc(var(--hg-header-bar) + var(--hg-header-row));
+  --hg-contents-width: 18.75rem;
+  --hg-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --hg-bg: #fbfbfa;
+  --hg-fg: #1c1c1e;
+  --hg-muted: #6b6b70;
+  --hg-border: #e3e3df;
+  --hg-hover: #f2f2f7;
+  --hg-primary: #007aff;
+  --hg-primary-pressed: #0071eb;
+  --hg-on-primary: #ffffff;
+  --hg-ring: color-mix(in srgb, #007aff 45%, transparent);
+}
+
+:root[data-theme="dark"] {
+  --hg-bg: #17181c;
+  --hg-fg: #eceff4;
+  --hg-muted: #9aa0ab;
+  --hg-border: #2c2f37;
+  --hg-hover: #2c2f37;
+  --hg-primary: #0a84ff;
+  --hg-primary-pressed: #2f94ff;
+  --hg-ring: color-mix(in srgb, #0a84ff 55%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --hg-bg: #17181c;
+    --hg-fg: #eceff4;
+    --hg-muted: #9aa0ab;
+    --hg-border: #2c2f37;
+    --hg-hover: #2c2f37;
+    --hg-primary: #0a84ff;
+    --hg-primary-pressed: #2f94ff;
+    --hg-ring: color-mix(in srgb, #0a84ff 55%, transparent);
+  }
+}
+
+/* A phone gets the menu as a second, scrolling row under the bar. */
+@media (max-width: 49.99rem) {
+  :root {
+    --hg-header-bar: 3.5rem;
+    --hg-header-row: 2.75rem;
+  }
+}
+
+/* ---- The header ---- */
+
+.hg-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  block-size: var(--hg-header-height);
+  border-bottom: 1px solid var(--hg-border);
+  background: color-mix(in srgb, var(--hg-bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  font-family: var(--hg-font);
+  color: var(--hg-fg);
+  line-height: 1.4;
+}
+
+.hg-header *,
+.hg-contents * {
+  box-sizing: border-box;
+}
+
+.hg-header a {
+  text-decoration: none;
+}
+
+.hg-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  block-size: var(--hg-header-bar);
+  padding-inline: 1.5rem;
+}
+
+.hg-wordmark {
+  font-family: "Hyperground Wordmark", var(--hg-font);
+  font-weight: 800;
+  font-size: 1.5rem;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--hg-fg);
+  white-space: nowrap;
+}
+
+.hg-header-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 1;
+}
+
+.hg-header-nav a,
+.hg-header-row a {
+  border-radius: 7px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--hg-muted);
+  white-space: nowrap;
+  transition: color 120ms ease;
+}
+
+.hg-header-nav a:hover,
+.hg-header-row a:hover,
+.hg-header a[aria-current="page"] {
+  color: var(--hg-fg);
+}
+
+.hg-header-end {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
+.hg-icon-button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--hg-fg);
+  cursor: pointer;
+}
+
+.hg-icon-button:hover {
+  background: var(--hg-hover);
+}
+
+.hg-icon-button svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+.hg-header :focus-visible,
+.hg-contents :focus-visible {
+  outline: 2px solid var(--hg-ring);
+  outline-offset: 2px;
+}
+
+/* The switch shows the visitor's choice: the computer, light or dark. */
+.hg-theme-switch .hg-icon-light,
+.hg-theme-switch .hg-icon-dark {
+  display: none;
+}
+:root[data-hg-theme-choice="light"] .hg-theme-switch .hg-icon-follow,
+:root[data-hg-theme-choice="dark"] .hg-theme-switch .hg-icon-follow {
+  display: none;
+}
+:root[data-hg-theme-choice="light"] .hg-theme-switch .hg-icon-light,
+:root[data-hg-theme-choice="dark"] .hg-theme-switch .hg-icon-dark {
+  display: block;
+}
+
+.hg-action {
+  display: inline-flex;
+  align-items: center;
+  block-size: 2.5rem;
+  padding-inline: 1rem;
+  border-radius: 7px;
+  background: var(--hg-primary);
+  color: var(--hg-on-primary) !important;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hg-action:hover {
+  background: var(--hg-primary-pressed);
+}
+
+.hg-action-short {
+  display: none;
+}
+
+/* The room the docs' own menu button sits in on a phone (Starlight draws
+ * it, fixed over this spot), and this chrome's menu button on the other
+ * pages with contents: the same size and place. */
+.hg-menu-room,
+.hg-menu-toggle {
+  display: none;
+}
+
+.hg-header-row {
+  display: none;
+}
+
+@media (max-width: 49.99rem) {
+  .hg-header-bar {
+    gap: 0.75rem;
+    padding-inline: 1rem;
+  }
+  .hg-header-nav {
+    display: none;
+  }
+  .hg-action-long {
+    display: none;
+  }
+  .hg-action-short {
+    display: inline;
+  }
+  .hg-menu-room,
+  .hg-menu-toggle {
+    display: inline-grid;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+  }
+  .hg-header-row {
+    display: flex;
+    gap: 0.25rem;
+    align-items: center;
+    block-size: var(--hg-header-row);
+    overflow-x: auto;
+    padding-inline: 0.5rem;
+    border-top: 1px solid var(--hg-border);
+    scrollbar-width: none;
+  }
+}
+
+.hg-menu-toggle .hg-icon-close {
+  display: none;
+}
+:root[data-hg-menu-open] .hg-menu-toggle .hg-icon-open {
+  display: none;
+}
+:root[data-hg-menu-open] .hg-menu-toggle .hg-icon-close {
+  display: block;
+}
+
+/* ---- The contents: the docs' left sidebar, for any long page ---- */
+
+.hg-with-contents {
+  display: flex;
+  align-items: flex-start;
+  inline-size: 100%;
+}
+
+.hg-contents {
+  font-family: var(--hg-font);
+}
+
+.hg-contents-pane {
+  padding: 1rem 1rem 1.5rem;
+}
+
+.hg-contents-title {
+  margin: 0 0 0.5rem;
+  padding: 0.2em 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--hg-fg);
+}
+
+.hg-contents-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hg-contents-list li {
+  overflow-wrap: anywhere;
+}
+
+.hg-contents-list a {
+  display: block;
+  border-radius: 0.25rem;
+  padding: 0.3em 0.5rem;
+  line-height: 1.4;
+  font-size: 0.875rem;
+  color: var(--hg-muted);
+  text-decoration: none;
+}
+
+.hg-contents-list a:hover,
+.hg-contents-list a:focus {
+  color: var(--hg-fg);
+}
+
+.hg-contents-list a[aria-current="true"],
+.hg-contents-list a[aria-current="true"]:hover,
+.hg-contents-list a[aria-current="true"]:focus {
+  font-weight: 600;
+  color: var(--hg-on-primary);
+  background-color: var(--hg-primary);
+}
+
+.hg-with-contents > .hg-contents-text {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+@media (min-width: 50rem) {
+  .hg-contents {
+    position: sticky;
+    top: var(--hg-header-height);
+    flex: none;
+    inline-size: var(--hg-contents-width);
+    max-block-size: calc(100dvh - var(--hg-header-height));
+    overflow-y: auto;
+    align-self: flex-start;
+    border-inline-end: 1px solid var(--hg-border);
+  }
+}
+
+/* A phone: the contents are a drawer under the header, opened by the
+ * header's menu button, as the docs' sidebar is. Without a script they
+ * stay in the page's flow above the text, so nothing is out of reach. */
+@media (max-width: 49.99rem) {
+  .hg-with-contents {
+    flex-direction: column;
+  }
+  .hg-contents {
+    inline-size: 100%;
+    border-bottom: 1px solid var(--hg-border);
+  }
+  :root[data-hg-chrome-ready] .hg-contents {
+    visibility: hidden;
+    position: fixed;
+    inset: var(--hg-header-height) 0 0 0;
+    z-index: 39;
+    overflow-y: auto;
+    background: var(--hg-bg);
+    border-bottom: 0;
+  }
+  :root[data-hg-chrome-ready][data-hg-menu-open] .hg-contents {
+    visibility: visible;
+  }
+  :root[data-hg-menu-open] body {
+    overflow: hidden;
+  }
+  .hg-contents-list a {
+    font-size: 1rem;
+  }
+}
+
+/* Anchors land below the sticky header. */
+.hg-with-contents [id] {
+  scroll-margin-top: calc(var(--hg-header-height) + 1rem);
+}
+
+/* ---- A docs page's sections, nested under it in the docs' sidebar ---- */
+
+.hg-page-sections,
+.hg-page-sections ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hg-page-sections {
+  margin: 0.25rem 0 0.35rem 0.5rem;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 1px solid var(--hg-border);
+  font-family: var(--hg-font);
+}
+
+.hg-page-sections ul {
+  padding-inline-start: 0.75rem;
+}
+
+.hg-page-sections a {
+  display: block;
+  border-radius: 0.25rem;
+  padding: 0.2em 0.5rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--hg-muted);
+  text-decoration: none;
+}
+
+.hg-page-sections a:hover,
+.hg-page-sections a:focus {
+  color: var(--hg-fg);
+}
+
+/* The section being read: the accent, as the page's own entry above it is
+ * the filled pill. */
+.hg-page-sections a[aria-current="true"] {
+  color: var(--hg-primary);
+  font-weight: 600;
+}
+
+/* ---- The footer, the same on every page ---- */
+
+.hg-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--hg-border);
+  background: var(--hg-bg);
+  font-family: var(--hg-font);
+  color: var(--hg-fg);
+  line-height: 1.5;
+  text-align: start;
+}
+
+.hg-footer *,
+.hg-footer *::before,
+.hg-footer *::after {
+  box-sizing: border-box;
+}
+
+.hg-footer a {
+  text-decoration: none;
+}
+
+.hg-footer-grid {
+  display: grid;
+  gap: 2.5rem;
+  padding: 3rem 1.5rem 2rem;
+}
+
+@media (min-width: 48rem) {
+  .hg-footer-grid {
+    grid-template-columns: 1.4fr repeat(3, 1fr);
+  }
+}
+
+.hg-footer-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hg-footer-wordmark {
+  font-family: "Hyperground Wordmark", var(--hg-font);
+  font-weight: 800;
+  font-size: 2rem;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--hg-fg);
+}
+
+.hg-footer-tagline {
+  margin: 0;
+  max-inline-size: 20rem;
+  font-size: 0.8125rem;
+  color: var(--hg-muted);
+}
+
+.hg-footer-motto {
+  margin: 0;
+  font-family: "Hyperground Wordmark", var(--hg-font);
+  font-weight: 800;
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hg-muted);
+}
+
+.hg-footer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.hg-footer-heading {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hg-muted);
+}
+
+.hg-footer-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hg-footer-group a {
+  font-size: 0.8125rem;
+  color: var(--hg-fg);
+}
+
+.hg-footer-group a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hg-footer-note {
+  margin: 0;
+  padding: 0 1.5rem 2.5rem;
+  font-size: 0.75rem;
+  color: var(--hg-muted);
+}
+
+.hg-footer-note a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

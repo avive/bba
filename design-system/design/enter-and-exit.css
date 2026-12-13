@@ -1,0 +1,66 @@
+/* HOW A PANE COMES AND GOES: a dialog, a menu, a tooltip.
+ *
+ * The library's dialog, dropdown menu and tooltip carry `animate-in`,
+ * `fade-in-0`, `animate-out` and `fade-out-0` since they were copied from
+ * shadcn, whose own setup takes those names from a plugin this design
+ * system does not install. With no stylesheet defining them, every pane
+ * would appear and vanish in one frame. They are defined here, on the tokens, as utilities, so the
+ * `data-[state=open]:` forms the components write are generated like any
+ * other. Beaten: installing the plugin for four names.
+ *
+ * A pane fades in over a `--settle` on the app's one curve and leaves over a
+ * `--quick`, the way out being the shorter. A dialog also grows from a
+ * little under its size. For a person who asked for less motion a pane only
+ * fades.
+ *
+ * Radix keeps a closing pane on the page until its animation ends, which is
+ * what lets the way out be seen at all.
+ */
+
+@utility animate-in {
+  animation: pane-in var(--settle) var(--ease) both;
+}
+
+@utility animate-out {
+  animation: pane-out var(--quick) ease-in both;
+}
+
+@utility fade-in-0 {
+  --pane-in-opacity: 0;
+}
+
+@utility fade-out-0 {
+  --pane-out-opacity: 0;
+}
+
+@utility zoom-in-97 {
+  --pane-in-scale: 0.97;
+
+  @media (prefers-reduced-motion: reduce) {
+    --pane-in-scale: 1;
+  }
+}
+
+@utility zoom-out-97 {
+  --pane-out-scale: 0.97;
+
+  @media (prefers-reduced-motion: reduce) {
+    --pane-out-scale: 1;
+  }
+}
+
+/* The `scale` property and never a transform, so a pane placed by a
+   translate keeps its place while it grows. */
+@keyframes pane-in {
+  from {
+    opacity: var(--pane-in-opacity, 1);
+    scale: var(--pane-in-scale, 1);
+  }
+}
+
+@keyframes pane-out {
+  to {
+    opacity: var(--pane-out-opacity, 1);
+    scale: var(--pane-out-scale, 1);
+  }
+}

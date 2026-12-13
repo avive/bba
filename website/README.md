@@ -1,0 +1,47 @@
+# Hyperground website
+
+The website at the apex of the production domain: the home page, privacy and a 404. Its pages are pre-rendered to static HTML at build time, and `bba-server` serves them to browsers at `/` (`--site-dir`). Agents asking for Markdown or JSON at `/` get the API's onboarding instead. The binding spec is `docs/website-spec.md` in the private root repository.
+
+It is built on BBA's design system, `../design-system/`, which `@/` points at.
+
+```
+npm install
+npm run dev      # http://localhost:5175
+npm run build    # type-check, browser build, SSR build, write the pages, compress, check
+npm run check    # the build check alone
+```
+
+## Origins
+
+The site names two origins, read from the build environment as the docs build reads them:
+
+| Variable | What | Unset |
+|---|---|---|
+| `BBA_API_ORIGIN` | The site's own origin; the apex serves both the API and the site | `http://127.0.0.1:18480`, the standing local deploy |
+| `BBA_DOCS_ORIGIN` | The docs | `http://docs.localhost:18480` |
+
+A local build links only local addresses, and the build check fails if it names the production domain. A deploy build sets both variables to real `https://` origins:
+
+```
+BBA_API_ORIGIN=https://hyperground.net BBA_DOCS_ORIGIN=https://docs.hyperground.net npm run build
+```
+
+## What the build writes into `dist/`
+
+- One HTML file per page, each with its own title, description, canonical address, Open Graph and Twitter tags, JSON-LD, `agent:*` tags and a Markdown alternate.
+- The Markdown twin `privacy.md`. The home page's Markdown is the onboarding text `bba-server` answers at `/`.
+- `llms.txt` (at most 2 KB) and `sitemap.xml`, with each page's `<lastmod>` taken from its sources' git history.
+- `404.html`.
+- `_pages.json`, the one manifest `bba-server` reads: the origins the build used, each page's file, twin and `noindex`, and the CSP script hashes.
+- `.br` and `.gz` copies of every text file.
+
+The page list is `src/public-pages.ts`; every other part reads it.
+
+## Checks
+
+- `npm run check` runs on every build (`tools/check-the-build.ts`).
+- `scripts/check-the-site.sh <origin>` reads what a live server answers, path by path.
+
+## The share image
+
+`public/share.png` (1200×630) is drawn from `tools/share-card.html`: render that page at 1200×630 and save the capture.

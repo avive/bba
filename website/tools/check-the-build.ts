@@ -1,0 +1,137 @@
+// THE BUILD CHECK (docs/website-spec.md §8): fails the build when a page
+// lacks what search engines and agents need, or when `dist/` breaks a rule
+// the server relies on.
+
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_ORIGIN } from "../src/public-pages.ts";
+import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
+
+const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const problems: string[] = [];
+const fail = (message: string) => problems.push(message);
+const read = (file: string) => readFileSync(join(DIST, file), "utf8");
+
+// LOCAL SHOULD BE LOCAL (founder, 13 December). A build whose origins are
+// unset, or both set to local addresses (the standing local deploy's own
+// build), is a local one: it must name no production address. A build that
+// sets an origin must set both, and a deploy build sets both to https.
+const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9.-]+\.localhost)(:\d+)?\/?$/;
+const SET_ORIGINS = [process.env.BBA_API_ORIGIN, process.env.BBA_DOCS_ORIGIN].filter(Boolean) as string[];
+if (SET_ORIGINS.length === 1) fail("set both BBA_API_ORIGIN and BBA_DOCS_ORIGIN, or neither");
+const DEPLOY_BUILD = SET_ORIGINS.length === 2 && !SET_ORIGINS.every((origin) => LOCAL_ADDRESS.test(origin.trim()));
+const PRODUCTION_DOMAIN = "hyperground.net";
+/** The one production name a local build may carry: an email address,
+ *  which no browser follows to the public site. */
+const ALLOWED_PRODUCTION_MENTIONS = ["privacy@hyperground.net"];
+if (DEPLOY_BUILD) {
+  for (const [name, value] of [
+    ["BBA_API_ORIGIN", process.env.BBA_API_ORIGIN],
+    ["BBA_DOCS_ORIGIN", process.env.BBA_DOCS_ORIGIN],
+  ] as const) {
+    if (!value || !/^https:\/\/[^/]+$/.test(value.trim().replace(/\/+$/, "")) || /localhost|127\.0\.0\.1/.test(value)) {
+      fail(`a deploy build needs ${name} set to a real https:// origin (got ${value ?? "nothing"})`);
+    }
+  }
+}
+
+// THE SHARED HEADER AND FOOTER, byte for byte as draw-the-chrome.ts draws it, on every
+// page: the same header the docs and the explainers wear (website-spec §5).
+const NAV: SiteNav = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../design-system/chrome/site-nav.json", import.meta.url)), "utf8"),
+);
+const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_ORIGIN };
+const HEADERS = [
+  drawTheHeader(NAV, ORIGINS, "site", { menu: "none" }),
+  drawTheHeader(NAV, ORIGINS, "site", { menu: "ours" }),
+];
+const FOOTER = drawTheFooter(NAV, ORIGINS, "site");
+for (const file of [...PUBLIC_PAGES.map((page) => page.htmlFile), "404.html"]) {
+  const path = join(DIST, file);
+  if (!existsSync(path)) continue;
+  const html = readFileSync(path, "utf8");
+  if (!HEADERS.some((header) => html.includes(header))) fail(`${file}: the shared header differs from the one draw-the-chrome.ts draws`);
+  if (!html.includes(FOOTER)) fail(`${file}: the shared footer differs from the one draw-the-chrome.ts draws`);
+}
+
+for (const page of PUBLIC_PAGES) {
+  if (page.title.length > 60) fail(`${page.path}: title is ${page.title.length} characters (max 60)`);
+  if (page.description.length < 120 || page.description.length > 160) {
+    fail(`${page.path}: description is ${page.description.length} characters (120–160)`);
+  }
+  if (!existsSync(join(DIST, page.htmlFile))) {
+    fail(`${page.path}: ${page.htmlFile} missing`);
+    continue;
+  }
+  const html = read(page.htmlFile);
+  for (const [what, pattern] of [
+    ["canonical", new RegExp(`<link rel="canonical" href="${SITE_ORIGIN}${page.path}" />`)],
+    ["og:image", /<meta property="og:image" content="[^"]+\/share\.png" \/>/],
+    ["twitter:card", /<meta name="twitter:card" content="summary_large_image" \/>/],
+    ["JSON-LD", /<script type="application\/ld\+json">\{"@context":"https:\/\/schema\.org"/],
+    ["Markdown alternate", /<link rel="alternate" type="text\/markdown" href="[^"]+" \/>/],
+    ["agent:endpoint", /<meta name="agent:endpoint" content="[^"]+" \/>/],
+    ["drawn page", /<div id="bba"><div/],
+  ] as const) {
+    if (!pattern.test(html)) fail(`${page.path}: no ${what}`);
+  }
+  if (page.markdownPath && !existsSync(join(DIST, page.markdownPath.slice(1)))) {
+    fail(`${page.path}: twin ${page.markdownPath} missing`);
+  }
+}
+
+const notFound = read("404.html");
+if (!notFound.includes('content="noindex, nofollow"')) fail("404.html: not noindex");
+
+const sitemap = read("sitemap.xml");
+for (const page of PUBLIC_PAGES) {
+  if (!sitemap.includes(`<loc>${SITE_ORIGIN}${page.path}</loc>`)) fail(`sitemap.xml: no ${page.path}`);
+}
+
+const llms = read("llms.txt");
+for (const line of [`${DOCS_ORIGIN}/llms.txt`, `${SITE_ORIGIN}/SKILL.md`, `${SITE_ORIGIN}/v1/openapi.json`, `${SITE_ORIGIN}/mcp`]) {
+  if (!llms.includes(line)) fail(`llms.txt: missing ${line}`);
+}
+if (Buffer.byteLength(llms, "utf8") > 2048) fail("llms.txt: over 2 KB");
+
+for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png"]) {
+  if (!existsSync(join(DIST, file))) fail(`${file} missing`);
+}
+
+// No address outside the two origins is fetched by any page: no third-party
+// script, style, font or image.
+const ALLOWED = [SITE_ORIGIN, DOCS_ORIGIN];
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+}
+for (const path of walk(DIST)) {
+  if (!DEPLOY_BUILD && /\.(html|css|js|md|txt|xml|json|webmanifest)$/.test(path) && !path.includes("/.vite/")) {
+    let text = readFileSync(path, "utf8");
+    for (const allowed of ALLOWED_PRODUCTION_MENTIONS) text = text.replaceAll(allowed, "");
+    if (text.includes(PRODUCTION_DOMAIN)) {
+      fail(`${path.slice(DIST.length)}: a local build names ${PRODUCTION_DOMAIN}; local should be local`);
+    }
+  }
+  if (!/\.(html|css)$/.test(path)) continue;
+  const text = readFileSync(path, "utf8");
+  for (const match of text.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"|url\((https?:\/\/[^)]+)\)/g)) {
+    const url = match[1] ?? match[2] ?? "";
+    const isLink = match[0].startsWith("href");
+    if (!ALLOWED.some((origin) => url.startsWith(origin)) && !isLink) {
+      fail(`${path.slice(DIST.length)}: loads ${url} from another site`);
+    }
+  }
+  if (/\.(html)$/.test(path) && /<link[^>]+rel="stylesheet"[^>]+href="https?:/.test(text)) {
+    fail(`${path.slice(DIST.length)}: stylesheet from another site`);
+  }
+}
+
+if (problems.length > 0) {
+  console.error(`check-the-build: ${problems.length} problem(s)\n- ${problems.join("\n- ")}`);
+  process.exit(1);
+}
+console.log(`check-the-build: ${PUBLIC_PAGES.length} public pages, 404, sitemap, llms.txt and manifests OK`);

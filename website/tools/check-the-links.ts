@@ -1,0 +1,137 @@
+// THE LINK CHECK: reads every page the site serves, as a live server answers
+// it, collects every address in it, and asks for each one. Every address
+// must answer 200, after redirects.
+//
+//   node tools/check-the-links.ts [origin] [path …]
+//
+// The origin defaults to the one the build used (`_pages.json`). Given
+// paths, it reads those pages instead (the docs' explainers, say). It reads
+// each public page, the 404 page, every Markdown twin, `llms.txt` and
+// `sitemap.xml`, and collects the addresses in `href`, `src` and `content`
+// attributes, JSON-LD, Markdown links and the bare addresses in the text.
+// A placeholder in an address (`{query}`, `…`) is filled with a word, a
+// fragment is dropped, and `/mcp` is asked with a POST, the only method it
+// takes. Vocabularies and namespaces (schema.org, sitemaps.org, the SVG and
+// XHTML namespaces) are not links and are skipped, and so is `mailto:`.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+interface PagesManifest {
+  origins: { site: string; docs: string };
+  pages: Record<string, { file: string; markdown: string | null; noindex: boolean }>;
+}
+
+const DIST = fileURLToPath(new URL("../dist", import.meta.url));
+const manifest: PagesManifest = JSON.parse(readFileSync(`${DIST}/_pages.json`, "utf8"));
+const ORIGIN = (process.argv[2] ?? manifest.origins.site).replace(/\/+$/, "");
+const NOT_LINKS = [
+  /^https?:\/\/schema\.org\b/,
+  /^https?:\/\/www\.sitemaps\.org\/schemas\//,
+  /^https?:\/\/www\.w3\.org\/(2000\/svg|1999\/xhtml)/,
+  /^mailto:/,
+];
+const ADDRESS = /https?:\/\/[^\s"'<>()`\]]+/g;
+
+const ASKED = process.argv.slice(3);
+const sources = ASKED.length > 0 ? ASKED : [
+  ...Object.keys(manifest.pages),
+  ...Object.values(manifest.pages).flatMap((page) => (page.markdown ? [page.markdown] : [])),
+  "/index.md",
+  "/llms.txt",
+  "/sitemap.xml",
+  "/this-page-does-not-exist/",
+];
+
+/** The addresses a page names. In HTML: its links (`href`, `src`), its
+ *  meta tags' `content` and its JSON-LD; text in the page, code examples
+ *  among it, isn't a link. In Markdown, text and XML: every address. */
+function addressesIn(body: string, base: string, html: boolean): string[] {
+  const found = new Set<string>();
+  const bare = (text: string) => {
+    for (const match of text.matchAll(ADDRESS)) {
+      found.add(match[0].replace(/[.,;:&]+$/, "").replaceAll("&amp;", "&"));
+    }
+  };
+  if (!html) {
+    bare(body);
+    return [...found];
+  }
+  for (const match of body.matchAll(/\b(?:href|src)="([^"]+)"/g)) {
+    found.add(new URL((match[1] ?? "").replaceAll("&amp;", "&"), base).href);
+  }
+  for (const match of body.matchAll(/<meta\b[^>]*\bcontent="(https?:[^"]+)"/g)) bare(match[1] ?? "");
+  for (const match of body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) bare(match[1] ?? "");
+  return [...found];
+}
+
+function askable(address: string): string {
+  const url = new URL(address.replaceAll("{query}", "heat").replaceAll("…", "heat").replaceAll("%E2%80%A6", "heat"));
+  url.hash = "";
+  return url.href;
+}
+
+async function status(address: string): Promise<string> {
+  const url = new URL(address);
+  const init: RequestInit =
+    url.pathname === "/mcp"
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        }
+      : { headers: { accept: "text/html,*/*;q=0.8" } };
+  try {
+    const answer = await fetch(address, { ...init, redirect: "follow" });
+    await answer.arrayBuffer();
+    return `${answer.status}${answer.redirected ? ` (redirected to ${answer.url})` : ""}`;
+  } catch (error) {
+    return `no answer (${(error as Error).cause ?? error})`;
+  }
+}
+
+const seenIn = new Map<string, Set<string>>();
+// THE WORDMARK GOES HOME: on every page, the header's wordmark must land on
+// the website's home page itself, never be sent on to the docs.
+const homeLinks = new Map<string, Set<string>>();
+for (const source of sources) {
+  const answer = await fetch(`${ORIGIN}${source}`, { headers: { accept: "text/html,*/*;q=0.8" } });
+  const body = await answer.text();
+  const expected = source === "/this-page-does-not-exist/" ? 404 : 200;
+  if (answer.status !== expected) {
+    console.log(`FAIL ${source}: answered ${answer.status}, expected ${expected}`);
+    process.exitCode = 1;
+  }
+  const html = (answer.headers.get("content-type") ?? "").includes("text/html");
+  const home = /<a class="hg-wordmark" href="([^"]+)"/.exec(body)?.[1];
+  if (html && home) {
+    const target = new URL(home.replaceAll("&amp;", "&"), `${ORIGIN}${source}`).href;
+    if (!homeLinks.has(target)) homeLinks.set(target, new Set());
+    homeLinks.get(target)!.add(source);
+  }
+  for (const address of addressesIn(body, `${ORIGIN}${source}`, html)) {
+    if (NOT_LINKS.some((rule) => rule.test(address))) continue;
+    const key = askable(address);
+    if (!seenIn.has(key)) seenIn.set(key, new Set());
+    seenIn.get(key)!.add(source);
+  }
+}
+
+const results = await Promise.all([...seenIn.keys()].sort().map(async (address) => [address, await status(address)] as const));
+let failed = 0;
+for (const [address, answer] of results) {
+  const ok = answer.startsWith("200");
+  if (!ok) failed += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} ${answer.padEnd(3)}  ${address}${ok ? "" : `   (in ${[...seenIn.get(address)!].join(", ")})`}`);
+}
+for (const [home, pages] of homeLinks) {
+  const answer = await fetch(home, { headers: { accept: "text/html" }, redirect: "follow" }).catch(() => null);
+  const landed = answer ? new URL(answer.url) : null;
+  const ok = answer?.status === 200 && landed?.origin === new URL(home).origin && landed.pathname === new URL(home).pathname;
+  if (!ok) failed += 1;
+  console.log(
+    `${ok ? "ok  " : "FAIL"} home link ${home} ${ok ? "lands on the home page" : `lands on ${answer ? `${answer.status} ${answer.url}` : "nothing"}`}${ok ? "" : `   (in ${[...pages].join(", ")})`}`,
+  );
+}
+console.log(`check-the-links: ${results.length} addresses from ${sources.length} sources, ${failed} failed`);
+if (failed > 0) process.exitCode = 1;

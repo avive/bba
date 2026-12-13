@@ -1,0 +1,1051 @@
+/* THE DESIGN SYSTEM'S TOKENS, and nothing else.
+ *
+ * Every colour, size, radius, shadow and duration the client uses is named
+ * here once. A screen never writes a hex value, a pixel radius or a
+ * millisecond of its own: it names a token, and this file decides what the
+ * token is in light and in dark. That is what makes the whole app change
+ * together.
+ *
+ * The names are the ones shadcn/ui uses, on purpose: a component copied
+ * from ui.shadcn.com works here unchanged, and what makes it this design
+ * system's is the VALUES below rather than a fork of the component.
+ *
+ * The palette is the system colours a Mac and an iPhone use, so the app
+ * reads as part of the computer rather than as a website. Hex rather than
+ * oklch, so the file reads at a glance.
+ *
+ * ONE PALETTE, USED THROUGHOUT. The palette is the HUES below, each with
+ * the same three steps derived by one formula: its PAPER (a note dyed in
+ * it), its WASH (a lane tinted with it) and, where it is read as text, its
+ * INK. Every role in this file (a lane, a note, a catalog area) names a hue
+ * from the palette; nothing names a colour of its own, so a new surface
+ * cannot arrive in tints unrelated to the rest of the app.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ---- The palette ---- */
+
+  /* THE HUES: Apple's system colours in their light values, plus GOLD,
+     which the system does not have, and seven more for softer and
+     quieter surfaces: LIME, FOREST and SAGE among the greens, ROSE beside
+     pink, and GREY, SLATE and GRAPHITE, the system's grey with a blue-grey
+     and a dark grey beside it. The dark block lifts each a step, the way the
+     system's own dark values do. A hue is never used bare on a surface;
+     it is a lane's ink, or it is dyed into a paper or a wash below. */
+  --hue-red: #ff3b30;
+  --hue-orange: #ff9500;
+  --hue-gold: #e09600;
+  --hue-yellow: #ffcc00;
+  --hue-lime: #8fc31f;
+  --hue-green: #34c759;
+  --hue-forest: #2e7d4f;
+  --hue-sage: #87a587;
+  --hue-mint: #00c7be;
+  --hue-teal: #30b0c7;
+  --hue-cyan: #32ade6;
+  --hue-blue: #007aff;
+  --hue-indigo: #5856d6;
+  --hue-purple: #af52de;
+  --hue-pink: #ff2d55;
+  --hue-rose: #f77fb0;
+  --hue-brown: #a2845e;
+  --hue-grey: #8e8e93;
+  --hue-slate: #64748b;
+  --hue-graphite: #48484a;
+  /* SIX HUES MIXED FROM NEIGHBOURING PAIRS, for when a set of kinds needs
+     more distinct colours than the twenty above: sky from blue and cyan,
+     jade from green and teal, amber from orange and yellow, magenta from
+     purple and pink, coral from red and orange, violet from indigo and
+     purple, each the two hues' midpoint, written as hex like the rest so
+     the file stays readable. The dark block mixes the dark pair the same
+     way. */
+  --hue-sky: #1993f2;
+  --hue-jade: #32bb90;
+  --hue-amber: #ffb000;
+  --hue-magenta: #d73f99;
+  --hue-coral: #ff6818;
+  --hue-violet: #8354da;
+
+  /* THE ONE FORMULA FOR PAPER: the hue dyed into the paper ground at one
+     strength. Mixed in sRGB and not in oklch, which was tried first: a
+     perceptual mix drains the chroma out of yellow and gold on the way to
+     pale and hands back a beige. A little over a third, since a note pale
+     enough to lose its hue reads as dirt rather than as colour.
+     `color-mix()` is within the build's browser floor, which `light-dark()`
+     is not.
+
+     A CARD'S PAPER DOES NOT CHANGE WITH THE SHADE. The hue going in here
+     is the LIGHT hue, written once more as its own literal rather than
+     `var(--hue-X)`, since that variable is lifted a step in the dark block
+     for the ink and chart uses that still want it; the ground and the
+     strength stay the one light pair, `#ffffff` and `36%`, for the same
+     reason. Every card is the light card in both shades. */
+  --hue-red-paper: color-mix(in srgb, #ff3b30 36%, #ffffff);
+  --hue-orange-paper: color-mix(in srgb, #ff9500 36%, #ffffff);
+  --hue-gold-paper: color-mix(in srgb, #e09600 36%, #ffffff);
+  --hue-yellow-paper: color-mix(in srgb, #ffcc00 36%, #ffffff);
+  --hue-green-paper: color-mix(in srgb, #34c759 36%, #ffffff);
+  --hue-mint-paper: color-mix(in srgb, #00c7be 36%, #ffffff);
+  --hue-teal-paper: color-mix(in srgb, #30b0c7 36%, #ffffff);
+  --hue-cyan-paper: color-mix(in srgb, #32ade6 36%, #ffffff);
+  --hue-blue-paper: color-mix(in srgb, #007aff 36%, #ffffff);
+  --hue-indigo-paper: color-mix(in srgb, #5856d6 36%, #ffffff);
+  --hue-purple-paper: color-mix(in srgb, #af52de 36%, #ffffff);
+  --hue-pink-paper: color-mix(in srgb, #ff2d55 36%, #ffffff);
+  --hue-brown-paper: color-mix(in srgb, #a2845e 36%, #ffffff);
+  /* THE MORE PAPERS, so cards of many kinds can each have a colour where
+     the thirteen above would leave kindred kinds looking alike: lime,
+     forest, sage, rose, grey, slate, graphite and the six mixed hues, by
+     the same formula. */
+  --hue-lime-paper: color-mix(in srgb, #8fc31f 36%, #ffffff);
+  --hue-forest-paper: color-mix(in srgb, #2e7d4f 36%, #ffffff);
+  --hue-sage-paper: color-mix(in srgb, #87a587 36%, #ffffff);
+  --hue-rose-paper: color-mix(in srgb, #f77fb0 36%, #ffffff);
+  --hue-grey-paper: color-mix(in srgb, #8e8e93 36%, #ffffff);
+  --hue-slate-paper: color-mix(in srgb, #64748b 36%, #ffffff);
+  --hue-graphite-paper: color-mix(in srgb, #48484a 36%, #ffffff);
+  --hue-sky-paper: color-mix(in srgb, #1993f2 36%, #ffffff);
+  --hue-jade-paper: color-mix(in srgb, #32bb90 36%, #ffffff);
+  --hue-amber-paper: color-mix(in srgb, #ffb000 36%, #ffffff);
+  --hue-magenta-paper: color-mix(in srgb, #d73f99 36%, #ffffff);
+  --hue-coral-paper: color-mix(in srgb, #ff6818 36%, #ffffff);
+  --hue-violet-paper: color-mix(in srgb, #8354da 36%, #ffffff);
+
+  /* THE ONE FORMULA FOR A WASH: the hue over whatever is behind it at a
+     tenth or so, the tint a lane wears behind its notes. */
+  --wash-dye: 11%;
+  --hue-purple-wash: color-mix(
+    in srgb,
+    var(--hue-purple) var(--wash-dye),
+    transparent
+  );
+  --hue-teal-wash: color-mix(
+    in srgb,
+    var(--hue-teal) var(--wash-dye),
+    transparent
+  );
+  --hue-blue-wash: color-mix(
+    in srgb,
+    var(--hue-blue) var(--wash-dye),
+    transparent
+  );
+  --hue-orange-wash: color-mix(
+    in srgb,
+    var(--hue-orange) var(--wash-dye),
+    transparent
+  );
+  --hue-green-wash: color-mix(
+    in srgb,
+    var(--hue-green) var(--wash-dye),
+    transparent
+  );
+  /* THE ONE FORMULA FOR A PILL: opaque, the hue two fifths into its own
+     paper, with the sticky note's dark ink for the words, on every pill. A
+     pill never shows what is behind it, so it reads the same on a card, a
+     page or a panel, light or dark. */
+  --pill-grey: color-mix(in srgb, var(--hue-grey) 40%, var(--hue-grey-paper));
+  --pill-blue: color-mix(in srgb, var(--hue-blue) 40%, var(--hue-blue-paper));
+  --pill-green: color-mix(
+    in srgb,
+    var(--hue-green) 40%,
+    var(--hue-green-paper)
+  );
+  --pill-orange: color-mix(
+    in srgb,
+    var(--hue-orange) 40%,
+    var(--hue-orange-paper)
+  );
+  --pill-red: color-mix(in srgb, var(--hue-red) 40%, var(--hue-red-paper));
+  --pill-amber: color-mix(
+    in srgb,
+    var(--hue-amber) 40%,
+    var(--hue-amber-paper)
+  );
+  /* A HUE AS INK ON A PALE GROUND: the eight hues of the palette a word
+     may be set in (the four state inks below name four of them), each
+     taken down by hand rather than by a formula, since a hue darkened
+     mechanically turns brown and the eye reads brown as dirt; in the dark
+     they are the hue itself, which is already light enough. A state's ink
+     and any other word in the same hue are one value. */
+  --hue-blue-ink: #0064d2;
+  --hue-green-ink: #248a3d;
+  --hue-orange-ink: #c93400;
+  --hue-teal-ink: #0e7490;
+  --hue-indigo-ink: #3f3dbd;
+  --hue-purple-ink: #8a2bc4;
+  --hue-gold-ink: #9a6500;
+  --hue-pink-ink: #d4103f;
+
+  /* ---- The grounds and the ink ---- */
+
+  /* The page. Warm white, so the cards on it are the bright thing. */
+  --background: #fbfbfa;
+  --foreground: #1c1c1e;
+
+  /* A card, a sheet, a menu: the surfaces that sit on the page. */
+  --card: #ffffff;
+  --card-foreground: #1c1c1e;
+  --popover: #ffffff;
+  --popover-foreground: #1c1c1e;
+  /* A CODE FOR A CAMERA TO SCAN (a QR code): black on white in either
+     shade, since a phone's scanner reads dark squares on a light ground and
+     an inverted code fails on some phones. The one pair the dark shade
+     leaves as it is. */
+  --scan-paper: #ffffff;
+  --scan-ink: #000000;
+  /* A DOCUMENT'S SHEET OVER THE WALLPAPER: the card's own colour, so it
+     follows the shade, with a little of the wallpaper left in it, so a
+     long text is easy to read over a patterned ground. */
+  --reading-ground: color-mix(in srgb, var(--card) 86%, transparent);
+
+  /* A lane, a strip, a quiet fill: recessed rather than raised. */
+  --muted: #f2f2f7;
+  --muted-foreground: #6b6b70;
+
+  /* A STICKY NOTE: what a card on a board is made of.
+
+     PAPER, NOT A SURFACE, which is why it is its own set rather than a
+     change to `--card`: a menu, a sheet and a popover are still panes of
+     the app and still want the neutral ground above. Only the notes are
+     paper somebody put down.
+
+     ONE PAPER PER LANE, IN THE LANE'S OWN COLOUR, so a pad of notes
+     matches the board it is on, and a lane of one-hue notes reads as a pad
+     rather than as a second telling of its state.
+
+     EACH IS DEEPER THAN ITS OWN LANE, and has to be: the lane is its
+     colour at a tenth over the page, so a note at the same strength would
+     vanish into it. These are the colour as PAPER is dyed, a step past
+     the wash behind them, which is what keeps a note looking like
+     something laid on the board rather than a patch of it.
+
+     A lane sets `--sticky` and a note reads it (`design/sticky-note.css`);
+     the value here is the fallback for a note standing outside a lane.
+
+     EACH LANE'S PAPER IS ITS HUE'S PAPER from the palette above: the same
+     dye at the same strength as every other note. */
+  --sticky: #f2eede;
+  --sticky-workflows: var(--hue-purple-paper);
+  --sticky-working: var(--hue-blue-paper);
+  --sticky-asking: var(--hue-orange-paper);
+  --sticky-done: var(--hue-green-paper);
+
+  /* ONE INK FOR EVERY PAPER, since all five are pale: a dark neutral
+     reads on each, and five sets of ink to match five papers would be
+     twenty tokens buying nothing the eye can see. */
+  --sticky-foreground: #26262b;
+  /* The quieter voice ON paper: a card's line, its time, its "..." at
+     rest. */
+  --sticky-quiet: #56565f;
+  --sticky-faint: #8a8a95;
+  /* THE ACCENT AND TWO STATE INKS AS THEY READ ON PAPER. The paper stays
+     light in the dark shade, so words drawn on it take the light shade's
+     values in both: the shade's own `--primary`, `--asking-ink` and
+     `--done-ink` turn to the bare hue in dark, which is orange on orange
+     paper and green on green. Not declared again in either dark block. */
+  --sticky-primary: #007aff;
+  --sticky-asking-ink: #c93400;
+  --sticky-done-ink: #248a3d;
+  /* The fold along a note's top edge, where the gum is: one hairline,
+     darker than the paper, which is what keeps a flat rectangle from
+     reading as a plain box. */
+  --sticky-fold: rgba(0, 0, 0, 0.07);
+  /* THE UNDERSIDE OF THE PEELED CORNER: the back of the paper where it
+     folds over, which is the same sheet in shadow. Translucent black rather
+     than a colour per paper, so one value darkens all five correctly. */
+  --sticky-peel: rgba(0, 0, 0, 0.1);
+  /* THE LIGHT A WORKING NOTE BREATHES: white laid over the paper at the top
+     of a breath. Translucent white rather than a lighter paper per lane, so
+     one value lightens every paper, which is light in both shades. */
+  --sticky-glow: rgba(255, 255, 255, 0.38);
+
+  /* The third voice, for what is there but not being read: a count, a
+     timestamp, a "..." at rest. */
+  --faint: #aeaeb2;
+  /* A CATALOG AREA'S COUNT beside its name: the faint voice on light
+     paper, and the foreground's white in dark, where the faint grey would
+     sit dark on black. */
+  --area-count: var(--faint);
+
+  /* ---- The one accent ---- */
+
+  /* System blue. It says "this is the thing to press" and nothing else:
+     never decoration, never a gradient. */
+  --primary: var(--hue-blue);
+  --primary-foreground: #ffffff;
+
+  /* A quiet control: a second button beside the blue one. */
+  --secondary: #f2f2f7;
+  --secondary-foreground: #1c1c1e;
+
+  /* What the pointer is on, and what a menu highlights. */
+  --accent: #f2f2f7;
+  --accent-foreground: #1c1c1e;
+
+  /* ---- What a state is ---- */
+
+  /* COLOUR SAYS WHAT STATE SOMETHING IS IN, and says it in one place, by
+     the convention boards follow: BLUE is the work in hand, GREEN is the
+     work finished, ORANGE is the work waiting on a person.
+
+     Scheduled is TEAL: it has to sit apart from the blue beside it, and
+     indigo would have sat on top of the purple. The list work is started
+     from (`--workflows`) is PURPLE because it is not a state at all.
+
+     Each is a hue of the palette above, named here by its role; the dark
+     block lifts the hues, so nothing here is declared twice. */
+  --workflows: var(--hue-purple);
+  --scheduled: var(--hue-teal);
+  --working: var(--hue-blue);
+  --asking: var(--hue-orange);
+  --done: var(--hue-green);
+  /* A TASK ENDED AT A LIMIT is AMBER: it did not fail at the work, so it
+     never wears the red. Mixed halfway from the orange and the yellow, so
+     it sits apart from the orange of a task waiting on a person. */
+  --ended-at-a-limit: color-mix(in oklch, var(--hue-orange), var(--hue-yellow));
+  --destructive: var(--hue-red);
+  --destructive-foreground: #ffffff;
+  /* A QUESTION WAITING OFF SCREEN wears THE PAPER OF THE CARD IT NAMES:
+     a bar that says a card is still asking somewhere the person has
+     scrolled past is the asking paper the card is made of, light in both
+     shades as every paper is, so its words take the note's own ink and
+     never the shade's. */
+  --question-waiting: var(--sticky-asking);
+  --question-waiting-foreground: var(--sticky-foreground);
+
+  /* The wash behind a lane in its own colour: the tint, not the ink, by
+     the palette's one wash formula. */
+  --workflows-wash: var(--hue-purple-wash);
+  --scheduled-wash: var(--hue-teal-wash);
+  --working-wash: var(--hue-blue-wash);
+  --asking-wash: var(--hue-orange-wash);
+  --done-wash: var(--hue-green-wash);
+  /* A TOAST'S WASH IS LAID OVER THE POPOVER'S OWN COLOUR, never over what
+     lies behind the toast, so the toast stays opaque and easy to see: the
+     same tint, opaque. */
+  --asking-wash-on-popover: color-mix(
+    in srgb,
+    var(--hue-orange) var(--wash-dye),
+    var(--popover)
+  );
+  --done-wash-on-popover: color-mix(
+    in srgb,
+    var(--hue-green) var(--wash-dye),
+    var(--popover)
+  );
+
+  /* A state's colour as INK on a pale ground has to be darker than the
+     same colour as a fill, or it cannot be read. These four are the
+     palette's hue inks above, each taken down by hand rather than by a
+     formula, since orange darkened mechanically turns brown and the eye
+     reads brown as dirt; in dark they are the hue itself, which is already
+     light enough, and the hue inks say so once for both. */
+  --scheduled-ink: var(--hue-teal-ink);
+  --working-ink: var(--hue-blue-ink);
+  --asking-ink: var(--hue-orange-ink);
+  --done-ink: var(--hue-green-ink);
+
+  /* The greys a pointer leaves behind: a hover, a quiet lane, a pressed
+     control. Three weights, and nothing picks its own. */
+  --wash: rgba(120, 120, 128, 0.1);
+  --wash-soft: rgba(120, 120, 128, 0.12);
+  --wash-strong: rgba(120, 120, 128, 0.14);
+
+  /* The same in the accent, for what is CHOSEN rather than merely under
+     the pointer. */
+  --wash-blue: color-mix(in srgb, var(--hue-blue) 10%, transparent);
+  --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 18%, transparent);
+  --primary-pressed: #0071eb;
+
+  /* ---- The chart series ---- */
+
+  /* SIX SERIES COLOURS FOR A DASHBOARD'S CHARTS, and nothing else: a
+     chart's grid is `--border` and its surface is `--card`, since each
+     colour is named once. A series wears its slot IN THIS ORDER, never
+     cycled and never generated past six: the order is what keeps
+     neighbouring series apart for a reader who cannot tell red from green.
+
+     SIX HUES OF THE PALETTE. The order was found, not eyeballed: every
+     order of six palette hues was run through a palette checker in both
+     shades on the card a chart sits on (adjacent pairs, light and dark),
+     with red kept out because it is destructive, and with no two
+     look-alikes in one set (orange with gold, teal with cyan, indigo with
+     purple, red with pink). This order's worst neighbouring pair is 14.7
+     for a colour-blind reader and 16.2 for everyone else, against the
+     checker's floor of 8 and 15. Three of the light hues sit under 3:1
+     against white, so a chart always carries a legend for two or more
+     series and a tooltip on every mark. In the dark the system's lifted
+     hues are too light for a mark on a dark card, so the dark block steps
+     green, teal and orange down toward black by the same oklch mix, the
+     checker's band deciding how far. */
+  --chart-1: var(--hue-blue);
+  --chart-2: var(--hue-green);
+  --chart-3: var(--hue-teal);
+  --chart-4: var(--hue-orange);
+  --chart-5: var(--hue-purple);
+  --chart-6: var(--hue-pink);
+
+  /* ---- The catalog's papers ---- */
+
+  /* TWELVE PAPERS FOR A CATALOG'S CARDS, one per area of a catalog, EACH A
+     HUE'S PAPER FROM THE PALETTE at the strength every note is dyed. A
+     paper too pale to carry its hue reads as dirt, not as colour. The
+     slots are ordered so that neighbouring slots wear distinct hues; red
+     is the last, since it is the destructive colour besides, and brown is
+     the one hue left out. A card wears its slot as a sticky note's paper
+     (`.catalog-paper-N` in `design/sticky-note.css`). Not a state colour:
+     a card here is a starting point, not work in flight. */
+  --catalog-1: var(--hue-cyan-paper);
+  --catalog-2: var(--hue-blue-paper);
+  --catalog-3: var(--hue-yellow-paper);
+  --catalog-4: var(--hue-teal-paper);
+  --catalog-5: var(--hue-pink-paper);
+  --catalog-6: var(--hue-green-paper);
+  --catalog-7: var(--hue-gold-paper);
+  --catalog-8: var(--hue-orange-paper);
+  --catalog-9: var(--hue-purple-paper);
+  --catalog-10: var(--hue-mint-paper);
+  --catalog-11: var(--hue-indigo-paper);
+  --catalog-12: var(--hue-red-paper);
+  /* A CATALOG AREA'S COUNT PILL, by the pill's one formula: the area's
+     hue two fifths into its paper, as every state pill. */
+  --catalog-1-pill: color-mix(
+    in srgb,
+    var(--hue-cyan) 40%,
+    var(--hue-cyan-paper)
+  );
+  --catalog-2-pill: color-mix(
+    in srgb,
+    var(--hue-blue) 40%,
+    var(--hue-blue-paper)
+  );
+  --catalog-3-pill: color-mix(
+    in srgb,
+    var(--hue-yellow) 40%,
+    var(--hue-yellow-paper)
+  );
+  --catalog-4-pill: color-mix(
+    in srgb,
+    var(--hue-teal) 40%,
+    var(--hue-teal-paper)
+  );
+  --catalog-5-pill: color-mix(
+    in srgb,
+    var(--hue-pink) 40%,
+    var(--hue-pink-paper)
+  );
+  --catalog-6-pill: color-mix(
+    in srgb,
+    var(--hue-green) 40%,
+    var(--hue-green-paper)
+  );
+  --catalog-7-pill: color-mix(
+    in srgb,
+    var(--hue-gold) 40%,
+    var(--hue-gold-paper)
+  );
+  --catalog-8-pill: color-mix(
+    in srgb,
+    var(--hue-orange) 40%,
+    var(--hue-orange-paper)
+  );
+  --catalog-9-pill: color-mix(
+    in srgb,
+    var(--hue-purple) 40%,
+    var(--hue-purple-paper)
+  );
+  --catalog-10-pill: color-mix(
+    in srgb,
+    var(--hue-mint) 40%,
+    var(--hue-mint-paper)
+  );
+  --catalog-11-pill: color-mix(
+    in srgb,
+    var(--hue-indigo) 40%,
+    var(--hue-indigo-paper)
+  );
+  --catalog-12-pill: color-mix(
+    in srgb,
+    var(--hue-red) 40%,
+    var(--hue-red-paper)
+  );
+
+  /* ---- Lines and rings ---- */
+
+  --border: #e3e3df;
+  /* The half-pixel line a Mac draws between two surfaces of the same
+     colour. Drawn as a shadow so it never takes layout space. */
+  --hairline: rgba(0, 0, 0, 0.1);
+  --input: #e3e3df;
+  --ring: color-mix(in srgb, var(--hue-blue) 45%, transparent);
+
+  /* ---- Radius ---- */
+
+  /* One step apart, so nesting reads: a control inside a card inside a
+     lane. `--radius` is the base shadcn derives its scale from. */
+  --radius: 0.625rem;
+  --radius-control: 7px;
+  --radius-card: 12px;
+  --radius-lane: 14px;
+  --radius-sheet: 16px;
+  /* A NOTE IS CUT, NOT MOULDED, so its corners stay far tighter than a
+     panel's 12px. 3px reads as a hard edge, though: 7px is still plainly
+     paper and no longer looks unfinished. */
+  --radius-sticky: 7px;
+
+  /* ---- The wallpaper ---- */
+
+  /* THE APP CAN SIT ON A WALLPAPER, a pattern that carries no colour of
+     its own. The colour is the HUE, which the app may let the person pick,
+     and the shade decides what every step of it is mixed toward. Blue is
+     the default. Every pattern reads this one hue, so every colour works on
+     every pattern.
+
+     The drawing itself is the app's (fixed behind every screen, never
+     unmounting, never scrolling). An inline SVG rather than a file suits
+     it: an SVG loaded through `url()` cannot see the page's own custom
+     properties, so a file would need one copy per hue. */
+  --wallpaper-hue: var(--hue-blue);
+  --wallpaper-tone-end: #ffffff;
+  /* HOW STRONGLY THE HUE SHOWS. The drawing names one set of tone strengths
+     for both shades, and this scales them, because the same strength means
+     very different things at the two ends: on a deep ground a strong tone
+     is a lit surface, and on white it is a saturated poster. Light runs at
+     roughly a quarter so the page stays a PALE TINTED GROUND for white
+     cards to sit on, which is what it has to be. */
+  --wallpaper-tone-scale: 0.26;
+  /* The light that lies along each arc. On a pale ground it has to DARKEN
+     to be seen, so the rim is ink here and white in the dark block. */
+  --wallpaper-rim: #16204a;
+  --wallpaper-rim-peak: 0.16;
+  /* THE SOLID PATTERNS: bands, rings, wedges and circles filled with SIX
+     STEPS of the hue, strongest first, each mixed into this one ground. The
+     ground is the page's own in light, so the steps come out pale; the dark
+     block swaps it for a deep navy, since mixing toward black drains the
+     hue to mud. */
+  --wallpaper-ground: #fbfbfa;
+  --wallpaper-step-1: 52%;
+  --wallpaper-step-2: 42%;
+  --wallpaper-step-3: 33%;
+  --wallpaper-step-4: 24%;
+  --wallpaper-step-5: 16%;
+  --wallpaper-step-6: 9%;
+
+  /* ---- Elevation ---- */
+
+  /* Three, and no more. A card rests, a menu floats, a dragged thing is
+     lifted. Every one carries the hairline with it, because on a white
+     card a shadow alone disappears in light mode. */
+  --lift-rest: 0 0 0 0.5px var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --lift-float: 0 0 0 0.5px var(--hairline), 0 10px 30px rgba(0, 0, 0, 0.16);
+  --lift-held: 0 0 0 0.5px var(--hairline), 0 18px 40px rgba(0, 0, 0, 0.22);
+
+  /* A FOURTH, FOR WHAT SITS ON THE WALLPAPER: cards, chat bubbles and a
+     composer should stand out over the background. The three above were
+     drawn for a flat page, where a card needs a hairline because it has no
+     edge of its own; on a coloured ground the opposite is true, and what a
+     surface needs is weight under it.
+
+     It is far heavier than the three above, which is the point: two thirds
+     of black under a wide blur is what reads as floating rather than as
+     painted on. That weight is right on a deep ground and would be soot on
+     a pale one, so the light shade takes the same shape at about a third of
+     the strength and the dark block below carries the full weight.
+
+     TWO LAYERS IN LIGHT, not one. A single wide shadow at a low opacity is
+     what a pale ground swallows. A tight contact shadow under the edge is
+     what says the card is ABOVE the surface; the wide one under it is what
+     says how far. */
+  --lift-on-wallpaper:
+    0 1px 3px rgba(28, 28, 40, 0.24), 0 10px 30px rgba(28, 28, 40, 0.34);
+  --lift-bubble:
+    0 1px 2px rgba(28, 28, 40, 0.18), 0 5px 16px rgba(28, 28, 40, 0.26);
+
+  /* THE COMPOSER'S OWN, AND IT IS PULLED IN SIDEWAYS ON PURPOSE. A chat
+     pane scrolls, so its horizontal axis clips, and its padding is
+     narrower than a wide shadow's reach: the shadow would be cut off in a
+     straight vertical line down the pane's edge.
+
+     The NEGATIVE SPREAD is what fixes it. It shrinks the shadow on every
+     side before the blur is drawn, so the weight stays under the box where
+     it is wanted and the sideways reach stays inside the padding. A wider
+     pane padding would have worked too and would move every screen. */
+  --lift-composer:
+    0 1px 2px rgba(28, 28, 40, 0.22), 0 10px 28px -8px rgba(28, 28, 40, 0.55);
+
+  /* A LANE'S OWN. A lane can sit inside TWO nested scroll containers, so
+     widening a padding only moves which one cuts its shadow off; the shadow
+     has to fade out well within the room there is and never meet an edge
+     to stop at. THE LANE WEARS THE BUBBLE'S SHADOW: two surfaces floating
+     on the same wallpaper a few centimetres apart cannot sit at two
+     different heights. */
+  --lift-lane: var(--lift-bubble);
+
+  /* THE SAME THREE FOR PAPER, and they carry NO hairline. The ring exists
+     because a white card on a white page has no edge of its own; a note
+     is a different colour from everything under it, so the ring would read
+     as a drawn border around a piece of paper.
+
+     WRITTEN AS `filter` VALUES, not `box-shadow`, and that is forced: a
+     note's corner is cut with `clip-path` for the peel, and clip-path
+     removes a box-shadow along with everything else outside the shape.
+     A chain of `drop-shadow()` follows the clipped silhouette instead, so
+     the shadow bends around the dog-ear the way a real one would.
+
+     A NOTE SITS ABOVE THE BOARD. Two soft shadows at four and seven
+     percent are invisible against a tinted lane, so these are a contact
+     shadow tight under the edge and wider ones beneath it, which is what
+     reads as height rather than as a smudge.
+
+     A NOTE IS A CARD, so these carry the same weight as
+     `--lift-on-wallpaper`, expressed as a chain because a box-shadow
+     cannot survive the peel's clip-path. Stacked drop-shadows compound, so
+     no single layer reaches the box-shadow's own opacity; the layers
+     together are what match it. */
+  --lift-note: drop-shadow(0 2px 3px rgba(28, 28, 40, 0.2))
+    drop-shadow(0 8px 16px rgba(28, 28, 40, 0.18));
+  --lift-note-hover: drop-shadow(0 2px 3px rgba(28, 28, 40, 0.3))
+    drop-shadow(0 10px 16px rgba(28, 28, 40, 0.3))
+    drop-shadow(0 24px 40px rgba(28, 28, 40, 0.28));
+  --lift-note-held: drop-shadow(0 4px 4px rgba(28, 28, 40, 0.2))
+    drop-shadow(0 15px 24px rgba(28, 28, 40, 0.26))
+    drop-shadow(0 30px 48px rgba(28, 28, 40, 0.24));
+
+  /* ---- Type ---- */
+
+  /* The system stack, deliberately: the app is set in the face the
+     person's computer sets everything else in. SF on a Mac, Segoe on
+     Windows, Roboto on Android. No web font is loaded. */
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+
+  /* A minor-third scale, cut to the sizes the app actually uses. */
+  --text-micro: 0.6875rem; /* 11px: a pill's label */
+  --text-tiny: 0.75rem; /* 12px: a timestamp, a count */
+  --text-small: 0.8125rem; /* 13px: a card's line */
+  --text-body: 0.9375rem; /* 15px: what a person reads, a menu item */
+  --text-lead: 1.0625rem; /* 17px: a composer, a first line */
+  --text-subhead: 1.1875rem; /* 19px: the words under a centred headline */
+  /* 16px: a field on a touch screen. A phone's Safari zooms the whole page
+     into a field set smaller than this the moment it is tapped, and leaves
+     it zoomed. */
+  --text-field-touch: 1rem;
+  --text-title: 1.375rem; /* 22px: a screen's name */
+  --text-display: 1.75rem; /* 28px: a first screen's headline */
+  /* 34px: a welcome page's headline. Never `--text-hero`: a public site
+     that imports this file may have its own hero size by that name, and a
+     value here would replace it. */
+  --text-masthead: 2.125rem;
+
+  /* ---- Motion ---- */
+
+  /* Fast enough to feel like an answer, slow enough to be seen. The
+     curve is one: nothing in this app bounces. */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --quick: 120ms;
+  --settle: 160ms;
+  --glide: 260ms;
+  /* A CARD THAT APPEARS FADES IN, AND ONE THAT GOES AWAY FADES OUT. Slow
+     enough to be watched: a glide's length cannot be seen at all, and 480ms
+     in with 320ms out is still too fast to notice. The way out is the
+     shorter of the two. */
+  --arrive: 1000ms;
+  --leave: 800ms;
+  /* How long a mark of something that just changed stays before it
+     fades: long enough to be found on the page. */
+  --linger: 2200ms;
+  /* THE BEAT OF A THINKING MARK: one fade of the three thinking marks
+     (`.thinking` in `design/common.css`). */
+  --beat: 1200ms;
+  /* ONE BREATH OF A WORKING MARK: a mark before a working card's line
+     fading in and out once, slower than the thinking marks' beat. */
+  --breath: 2000ms;
+  /* ONE PULSE OF A CARD BROUGHT INTO VIEW: the card growing a little and
+     settling back once. The card pulses twice, so the eye finds it. */
+  --pulse: 700ms;
+}
+
+/* DARK AND LIGHT, BOTH FULLY. Three states, and the root element says
+   which: no class at all means FOLLOW THE MACHINE, and the media query
+   below decides; `.light` and `.dark` pin it to the person's own choice,
+   which the app writes on the root element and remembers. `color-scheme`
+   moves with it, so the scrollbars and the form controls follow the same
+   choice rather than the machine's.
+
+   NOTHING USES `light-dark()`. It reads well but it is newer than the
+   browsers this design system supports, and an unsupported function
+   makes the whole declaration invalid, which loses a colour silently
+   rather than loudly. Every value that differs between the two is a token
+   declared twice below.
+
+   Dark is the same design with the grounds inverted, never a second
+   design. The accents lift a step, the way the system's own do, so they
+   stay legible on a dark ground. */
+:root.light {
+  color-scheme: light;
+}
+
+:root.dark {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: #17181c;
+    --foreground: #eceff4;
+    --card: #1f2127;
+    --card-foreground: #eceff4;
+    --popover: #1f2127;
+    --popover-foreground: #eceff4;
+    --muted: #1c1c1e;
+    --muted-foreground: #9aa0ab;
+    --faint: #636366;
+    --area-count: var(--foreground);
+
+    /* THE HUES LIFT A STEP, the system's own dark values, so they stay
+       legible on a dark ground. Every role, paper and wash follows from
+       these through the light block's formulas, so the lanes, the notes
+       and the catalog are not declared again here. */
+    --hue-red: #ff453a;
+    --hue-orange: #ff9f0a;
+    --hue-gold: #f0aa1e;
+    --hue-yellow: #ffd60a;
+    --hue-lime: #a3d93a;
+    --hue-green: #30d158;
+    --hue-forest: #3f9a63;
+    --hue-sage: #9cbb9c;
+    --hue-mint: #63e6e2;
+    --hue-teal: #40c8e0;
+    --hue-cyan: #64d2ff;
+    --hue-blue: #0a84ff;
+    --hue-indigo: #5e5ce6;
+    --hue-purple: #bf5af2;
+    --hue-pink: #ff375f;
+    --hue-rose: #ff94c2;
+    --hue-brown: #ac8e68;
+    --hue-grey: #98989d;
+    --hue-slate: #7d8ca3;
+    --hue-graphite: #6e6e73;
+    --hue-sky: #37abff;
+    --hue-jade: #38cc9c;
+    --hue-amber: #ffba0a;
+    --hue-magenta: #df48a8;
+    --hue-coral: #ff7222;
+    --hue-violet: #8e5bec;
+
+    /* A CARD STAYS THE LIGHT CARD IN THE DARK: `--sticky` and its five
+       companions are the light block's own, not declared again here, so a
+       note's paper, ink, fold and peel are the one set the palette
+       section above (`--hue-*-paper`) already fixed to light. A deeper dye
+       for the dark shade reads as dull beside it. */
+    --wash-dye: 15%;
+
+    --primary-foreground: #ffffff;
+    --secondary: #2c2f37;
+    --secondary-foreground: #eceff4;
+    --accent: #2c2f37;
+    --accent-foreground: #eceff4;
+
+    /* A hue's ink in the dark is the hue itself, already light enough; the
+       four state inks name these and follow. */
+    --hue-blue-ink: var(--hue-blue);
+    --hue-green-ink: var(--hue-green);
+    --hue-orange-ink: var(--hue-orange);
+    --hue-teal-ink: var(--hue-teal);
+    --hue-indigo-ink: var(--hue-indigo);
+    --hue-purple-ink: var(--hue-purple);
+    --hue-gold-ink: var(--hue-gold);
+    --hue-pink-ink: var(--hue-pink);
+
+    --wash: rgba(120, 120, 128, 0.16);
+    --wash-soft: rgba(120, 120, 128, 0.2);
+    --wash-strong: rgba(120, 120, 128, 0.24);
+
+    --wash-blue: color-mix(in srgb, var(--hue-blue) 18%, transparent);
+    --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 28%, transparent);
+    --primary-pressed: #2f94ff;
+
+    /* The same six hues on the dark card, validated as a set against
+       it: blue, purple and pink are the lifted hues themselves, and
+       green, teal and orange step down toward black to sit in the
+       checker's band for a mark on a dark surface. */
+    --chart-1: var(--hue-blue);
+    --chart-2: color-mix(in oklch, var(--hue-green) 85%, black);
+    --chart-3: color-mix(in oklch, var(--hue-teal) 85%, black);
+    --chart-4: color-mix(in oklch, var(--hue-orange) 85%, black);
+    --chart-5: var(--hue-purple);
+    --chart-6: var(--hue-pink);
+
+    --border: #2c2f37;
+    --hairline: rgba(255, 255, 255, 0.12);
+    --input: #2c2f37;
+    --ring: color-mix(in srgb, var(--hue-blue) 55%, transparent);
+
+    /* THE WALLPAPER DARKENS WITHOUT THE DRAWING CHANGING. The arcs and
+       their radii are identical in both shades; what flips is the end
+       point every tone is mixed toward, from white to a deep navy, and
+       whether the light along each arc adds or takes. Mixing toward black
+       rather than a deep tone of the same family drains the hue to mud,
+       which is why the end point is navy and not #000. */
+    --wallpaper-tone-end: #0b1230;
+    --wallpaper-tone-scale: 1;
+    --wallpaper-rim: #ffffff;
+    --wallpaper-rim-peak: 0.24;
+    /* The solid patterns on the same navy, dyed harder, since a pale step
+       on a deep ground reads as nothing at all. */
+    --wallpaper-ground: #0b1230;
+    --wallpaper-step-1: 72%;
+    --wallpaper-step-2: 60%;
+    --wallpaper-step-3: 48%;
+    --wallpaper-step-4: 38%;
+    --wallpaper-step-5: 28%;
+    --wallpaper-step-6: 20%;
+
+    /* The full weight, which a deep ground can carry. */
+    --lift-on-wallpaper:
+      0 1px 3px rgba(0, 0, 0, 0.7), 0 11px 34px rgba(0, 0, 0, 0.65);
+    --lift-bubble: 0 6px 18px rgba(0, 0, 0, 0.5);
+    --lift-composer:
+      0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -10px rgba(0, 0, 0, 0.8);
+    --lift-lane: var(--lift-bubble);
+
+    /* The notes' own chain at that same weight: a pale note on a deep
+       wallpaper needs far more under it than one on a light page. */
+    /* TIGHT AND STRONG, because a shadow on a dark ground has almost
+       nothing left to darken. A wide soft shadow is what disappears; a hard
+       contact edge right under the card is what reads. */
+    --lift-note: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55))
+      drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
+    --lift-note-hover: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.85))
+      drop-shadow(0 5px 8px rgba(0, 0, 0, 0.72))
+      drop-shadow(0 14px 26px rgba(0, 0, 0, 0.58));
+    --lift-note-held: drop-shadow(0 5px 5px rgba(0, 0, 0, 0.38))
+      drop-shadow(0 18px 28px rgba(0, 0, 0, 0.5))
+      drop-shadow(0 34px 56px rgba(0, 0, 0, 0.45));
+  }
+}
+
+:root.dark {
+  --background: #17181c;
+  --foreground: #eceff4;
+  --card: #1f2127;
+  --card-foreground: #eceff4;
+  --popover: #1f2127;
+  --popover-foreground: #eceff4;
+  --muted: #1c1c1e;
+  --muted-foreground: #9aa0ab;
+  --faint: #636366;
+  --area-count: var(--foreground);
+
+  /* The same dark block as the media query's, declared again for the
+     pinned choice, value for value. */
+  --hue-red: #ff453a;
+  --hue-orange: #ff9f0a;
+  --hue-gold: #f0aa1e;
+  --hue-yellow: #ffd60a;
+  --hue-lime: #a3d93a;
+  --hue-green: #30d158;
+  --hue-forest: #3f9a63;
+  --hue-sage: #9cbb9c;
+  --hue-mint: #63e6e2;
+  --hue-teal: #40c8e0;
+  --hue-cyan: #64d2ff;
+  --hue-blue: #0a84ff;
+  --hue-indigo: #5e5ce6;
+  --hue-purple: #bf5af2;
+  --hue-pink: #ff375f;
+  --hue-rose: #ff94c2;
+  --hue-brown: #ac8e68;
+  --hue-grey: #98989d;
+  --hue-slate: #7d8ca3;
+  --hue-graphite: #6e6e73;
+  --hue-sky: #37abff;
+  --hue-jade: #38cc9c;
+  --hue-amber: #ffba0a;
+  --hue-magenta: #df48a8;
+  --hue-coral: #ff7222;
+  --hue-violet: #8e5bec;
+
+  /* A card stays the light card in the dark, as in the media query's
+     block above: `--sticky` and its five companions are not declared
+     again here. */
+  --wash-dye: 15%;
+
+  --primary-foreground: #ffffff;
+  --secondary: #2c2f37;
+  --secondary-foreground: #eceff4;
+  --accent: #2c2f37;
+  --accent-foreground: #eceff4;
+
+  --hue-blue-ink: var(--hue-blue);
+  --hue-green-ink: var(--hue-green);
+  --hue-orange-ink: var(--hue-orange);
+  --hue-teal-ink: var(--hue-teal);
+  --hue-indigo-ink: var(--hue-indigo);
+  --hue-purple-ink: var(--hue-purple);
+  --hue-gold-ink: var(--hue-gold);
+  --hue-pink-ink: var(--hue-pink);
+
+  --wash: rgba(120, 120, 128, 0.16);
+  --wash-soft: rgba(120, 120, 128, 0.2);
+  --wash-strong: rgba(120, 120, 128, 0.24);
+
+  --wash-blue: color-mix(in srgb, var(--hue-blue) 18%, transparent);
+  --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 28%, transparent);
+  --primary-pressed: #2f94ff;
+
+  --chart-1: var(--hue-blue);
+  --chart-2: color-mix(in oklch, var(--hue-green) 85%, black);
+  --chart-3: color-mix(in oklch, var(--hue-teal) 85%, black);
+  --chart-4: color-mix(in oklch, var(--hue-orange) 85%, black);
+  --chart-5: var(--hue-purple);
+  --chart-6: var(--hue-pink);
+
+  --border: #2c2f37;
+  --hairline: rgba(255, 255, 255, 0.12);
+  --input: #2c2f37;
+  --ring: color-mix(in srgb, var(--hue-blue) 55%, transparent);
+
+  /* The wallpaper and the lift that sits on it, the media query's values
+     again for the pinned choice. */
+  --wallpaper-tone-end: #0b1230;
+  --wallpaper-tone-scale: 1;
+  --wallpaper-rim: #ffffff;
+  --wallpaper-rim-peak: 0.24;
+  --wallpaper-ground: #0b1230;
+  --wallpaper-step-1: 72%;
+  --wallpaper-step-2: 60%;
+  --wallpaper-step-3: 48%;
+  --wallpaper-step-4: 38%;
+  --wallpaper-step-5: 28%;
+  --wallpaper-step-6: 20%;
+  --lift-on-wallpaper:
+    0 1px 3px rgba(0, 0, 0, 0.7), 0 11px 34px rgba(0, 0, 0, 0.65);
+  --lift-bubble: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --lift-composer:
+    0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -10px rgba(0, 0, 0, 0.8);
+  --lift-lane: var(--lift-bubble);
+  --lift-note: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55))
+    drop-shadow(0 8px 16px rgba(0, 0, 0, 0.45));
+  --lift-note-hover: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.85))
+    drop-shadow(0 5px 8px rgba(0, 0, 0, 0.72))
+    drop-shadow(0 14px 26px rgba(0, 0, 0, 0.58));
+  --lift-note-held: drop-shadow(0 5px 5px rgba(0, 0, 0, 0.38))
+    drop-shadow(0 18px 28px rgba(0, 0, 0, 0.5))
+    drop-shadow(0 34px 56px rgba(0, 0, 0, 0.45));
+}
+
+/* Tailwind's utilities are generated from these, so `bg-card`,
+   `text-muted-foreground`, `rounded-card` and `ease-bba` all mean exactly
+   what this file says they mean. `inline` because the values are already
+   CSS variables and must not be copied a second time. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint: var(--faint);
+  --color-area-count: var(--area-count);
+  /* PAPER, and the three voices on it. Registered here for the same
+     reason `--done` has to be: a class naming a colour the theme never
+     declared emits no rule at all, and what wears it silently inherits
+     whatever was around it. */
+  --color-sticky: var(--sticky);
+  --color-sticky-foreground: var(--sticky-foreground);
+  --color-sticky-quiet: var(--sticky-quiet);
+  --color-sticky-faint: var(--sticky-faint);
+  --color-sticky-primary: var(--sticky-primary);
+  --color-sticky-asking-ink: var(--sticky-asking-ink);
+  --color-sticky-done-ink: var(--sticky-done-ink);
+  --color-sticky-fold: var(--sticky-fold);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-question-waiting: var(--question-waiting);
+  --color-question-waiting-foreground: var(--question-waiting-foreground);
+  --color-workflows: var(--workflows);
+  --color-scheduled: var(--scheduled);
+  --color-working-ink: var(--working-ink);
+  --color-asking-ink: var(--asking-ink);
+  /* DONE IS A STATE COLOUR LIKE THE OTHERS, and must be registered: a
+     `text-done` naming a colour the theme never declared makes Tailwind
+     emit nothing for it, and everything wearing it inherits the text
+     around it. Its ink joins it so the next use has it. */
+  --color-done: var(--done);
+  --color-done-ink: var(--done-ink);
+  --color-ended-at-a-limit: var(--ended-at-a-limit);
+  --color-working: var(--working);
+  --color-asking: var(--asking);
+  /* THE WASHES AND THE CHART SERIES: a callout wears a state's wash and
+     its ink, a badge its state's opaque `--pill-*` instead, and a chart's
+     series wear the six slots by number. Each needs a rule of its own in
+     the built stylesheet, the `--done` lesson. */
+  --color-working-wash: var(--working-wash);
+  --color-asking-wash: var(--asking-wash);
+  --color-done-wash: var(--done-wash);
+  --color-asking-wash-on-popover: var(--asking-wash-on-popover);
+  --color-done-wash-on-popover: var(--done-wash-on-popover);
+  --color-scheduled-ink: var(--scheduled-ink);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-lane: var(--radius-lane);
+  --radius-sheet: var(--radius-sheet);
+  --radius-sticky: var(--radius-sticky);
+
+  --shadow-rest: var(--lift-rest);
+  --shadow-float: var(--lift-float);
+  --shadow-held: var(--lift-held);
+  /* The fourth, for what rests on the wallpaper: `shadow-on-wallpaper` on
+     the card component, so every card takes it from one place. */
+  --shadow-on-wallpaper: var(--lift-on-wallpaper);
+  --shadow-bubble: var(--lift-bubble);
+  /* THE NOTE'S THREE ARE NOT REGISTERED AS SHADOWS, and must not be: they
+     are `filter` chains (the peel's clip-path eats a box-shadow), so a
+     `shadow-note` utility would emit `box-shadow: drop-shadow(...)`, which
+     is not a shadow and not an error either. The note names them as
+     filters in `design/sticky-note.css`. */
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --text-micro: var(--text-micro);
+  --text-tiny: var(--text-tiny);
+  --text-small: var(--text-small);
+  --text-body: var(--text-body);
+  --text-lead: var(--text-lead);
+  --text-subhead: var(--text-subhead);
+  --text-field-touch: var(--text-field-touch);
+  --text-title: var(--text-title);
+  --text-display: var(--text-display);
+  --text-masthead: var(--text-masthead);
+
+  /* The one curve as a utility, `ease-bba`. */
+  --ease-bba: var(--ease);
+  /* THE LENGTHS ARE NOT REGISTERED HERE, and cannot be: Tailwind has no
+     `--duration-*` theme namespace, so `--duration-settle: var(--settle)`
+     emits nothing at all and `duration-settle` silently becomes no rule,
+     which is the `--done` failure exactly. A call site names the token
+     directly instead, as `duration-(--settle)`, which Tailwind resolves. */
+}

@@ -1,0 +1,24 @@
+/* THE WEBSITE'S TYPE SIZES. A public page is read like any website, so it
+   reads larger than the design system's dense defaults: the same six names,
+   so every shared component grows with them, set here for the site alone. */
+:root {
+  --text-tiny: 0.875rem;
+  --text-small: 1rem;
+  --text-body: 1.125rem;
+  --text-lead: 1.25rem;
+  --text-title: 1.625rem;
+  --text-display: 2rem;
+}
+
+/* THE SITE'S OWN SIZES, which the design system has no use for: a page's
+   headline and the line under it. */
+@theme {
+  --text-hero: 3.5rem;
+  --text-hero--line-height: 1.04;
+  --text-hero--letter-spacing: -0.025em;
+  --text-hero-small: 2.25rem;
+  --text-hero-small--line-height: 1.08;
+  --text-hero-small--letter-spacing: -0.02em;
+  --text-standfirst: 1.25rem;
+  --text-standfirst--line-height: 1.55;
+}

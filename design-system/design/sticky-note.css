@@ -1,0 +1,269 @@
+/* A STICKY NOTE: the look of `components/ui/sticky-note.tsx`, a card that
+ * reads as a note of paper put down on a board.
+ *
+ * WHY THIS IS A COMPONENT'S STYLESHEET AND NOT UTILITIES ON THE CARD. Two
+ * of the four things a note needs cannot be said in utility classes at
+ * all: the corner is CUT with `clip-path`, and the fold that sits in the
+ * cut is a `::after` with a gradient in it. A screen never invents a look
+ * and reaches for a component instead, and this is that component's file.
+ * It names tokens and writes no value of its own.
+ *
+ * It lives in the `components` layer, so a utility on the element still
+ * wins over it, which is what lets a card say `cursor-grab` or turn its
+ * own opacity down while it is held.
+ */
+
+@layer components {
+  .sticky-note {
+    /* How much corner the fold takes. One number: the cut and the fold are
+       both measured from it, so this is the only place its size is set.
+       20px reads as a torn-off corner rather than a turned one, and 15px is
+       still too big. 10px is a turned corner noticed rather than looked
+       at, which is what a dog-ear is. */
+    --peel: 10px;
+
+    position: relative;
+    /* THE LANE SETS THE PAPER. Whatever holds the note (a board's column,
+       say) hands `--sticky` its own colour and a note simply reads it, so
+       nothing about which lane a card is in reaches the card's own markup.
+       A note outside a lane gets the fallback from `tokens.css`. */
+    background-color: var(--sticky);
+    color: var(--sticky-foreground);
+    border-radius: var(--radius-sticky);
+    /* The gum along the top edge. */
+    border-top: 1px solid var(--sticky-fold);
+
+    /* THE PEELED CORNER. The bottom right corner is CUT AWAY, which is the
+       half of a dog-ear people actually read: the paper is not there any
+       more because it folded over. The fold itself is the `::after` below.
+
+       The polygon keeps the other three corners' radius, because it only
+       removes what falls outside it and never adds a corner of its own. */
+    clip-path: polygon(
+      0 0,
+      100% 0,
+      100% calc(100% - var(--peel)),
+      calc(100% - var(--peel)) 100%,
+      0 100%
+    );
+
+    /* NO SHADOW HERE. `clip-path` removes a `box-shadow` along with
+       everything else outside the shape, and it is applied after `filter`,
+       so this element's own clip-path would cut a drop-shadow away too.
+       The shadow is on whatever holds the notes: see
+       `.notes-cast-their-shadow` below. */
+    transition: scale var(--settle) var(--ease);
+  }
+
+  /* THE FOLD: the back of the sheet, lying in the corner it came from.
+     The square sits over the cut, and the cut takes its lower right half,
+     so what survives is the triangle against the diagonal, which is
+     exactly where the folded paper would be. A darkening rather than a
+     colour, so one value is right on every paper. */
+  .sticky-note::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: var(--peel);
+    height: var(--peel);
+    background:
+      /* The crease itself, one hairline along the diagonal: this is what
+         the eye reads as a fold, more than the shading behind it. */
+      linear-gradient(
+        135deg,
+        transparent 0 calc(50% - 1px),
+        var(--sticky-fold) calc(50% - 1px) 50%,
+        transparent 50%
+      ),
+      /* And the back of the sheet under it, barely darker than its front,
+         because paper turned over is still the same paper. */
+        linear-gradient(135deg, var(--sticky-peel) 0 50%, transparent 50%);
+    pointer-events: none;
+  }
+
+  /* THE NOTE'S THREE STATES WHILE A PERSON ACTS ON IT, for a board whose
+     notes can be dragged. They are the note's own states, so they live
+     with the note. */
+
+  /* The card being held stays where it was, faint, until the app says
+     where it is; the ghost under the pointer is the one that moves. */
+  .sticky-note.held {
+    opacity: 0.3;
+  }
+
+  /* A card whose act is still going out takes no second tap: an act
+     dispatched twice would happen twice. */
+  .sticky-note.pending {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+
+  /* THE GHOST under the pointer, portalled to the body so it can cross the
+     whole board. FIXED, at the viewport's origin, so the inline translate
+     the drag writes is a viewport coordinate rather than an offset from
+     wherever the body put it. NO POINTER EVENTS, or it is what
+     `elementFromPoint` finds under the pointer and the drop can never see
+     the column beneath. Lifted right off the board, and its own hover
+     means nothing.
+
+     NO `scale` OR `rotate` HERE. The tilt that says "picked up" belongs in
+     the inline `transform` the drag writes, after its translate, because
+     as properties of their own the two compose OUTSIDE that transform and
+     scale the pointer coordinate itself: the ghost would drift far off the
+     pointer at a wide screen's far corner. */
+  .sticky-note.ghost,
+  .sticky-note.ghost:hover {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 50;
+    pointer-events: none;
+    cursor: grabbing;
+    filter: var(--lift-note-held);
+  }
+
+  /* THE SHADOW OF A GROUP OF NOTES IS CARRIED BY WHATEVER HOLDS THEM.
+
+     A note cannot cast its own shadow: its peel is a `clip-path`, and
+     clip-path is applied AFTER filter, so the polygon that cuts the
+     dog-ear cuts the shadow off with it. A filter on the CONTAINER
+     applies to its rendered content instead, so every note inside casts
+     its own silhouette's shadow, dog-ear included, and the container is
+     not clipped so nothing is cut.
+
+     Every surface that holds notes (a board's lane, a grid of cards)
+     wears this, so the surfaces cannot drift apart. Whatever wears it
+     needs room for the shadows to fall into when it is a scroll
+     container. */
+  .notes-cast-their-shadow {
+    filter: var(--lift-note);
+  }
+
+  /* A CATALOG'S PAPERS: a card that stands in no lane wears its area's
+     paper by one of these, set on the note itself; the twelve papers are
+     `tokens.css`'s, each a hue of the palette dyed by the one paper
+     formula, in both shades. */
+  .catalog-paper-1 {
+    --sticky: var(--catalog-1);
+  }
+  .catalog-paper-2 {
+    --sticky: var(--catalog-2);
+  }
+  .catalog-paper-3 {
+    --sticky: var(--catalog-3);
+  }
+  .catalog-paper-4 {
+    --sticky: var(--catalog-4);
+  }
+  .catalog-paper-5 {
+    --sticky: var(--catalog-5);
+  }
+  .catalog-paper-6 {
+    --sticky: var(--catalog-6);
+  }
+  .catalog-paper-7 {
+    --sticky: var(--catalog-7);
+  }
+  .catalog-paper-8 {
+    --sticky: var(--catalog-8);
+  }
+  .catalog-paper-9 {
+    --sticky: var(--catalog-9);
+  }
+  .catalog-paper-10 {
+    --sticky: var(--catalog-10);
+  }
+  .catalog-paper-11 {
+    --sticky: var(--catalog-11);
+  }
+  .catalog-paper-12 {
+    --sticky: var(--catalog-12);
+  }
+
+  /* A ROW OF CARDS IN ONE PAPER: a row of cards that names one paper wears
+     it in four strengths, one to a card in turn, each the paper lightened a
+     step further. The row carries the paper's class and this one; a card
+     in it reads `--sticky-shaded`. */
+  .shades-of-one-paper > * {
+    --sticky-shaded: var(--sticky);
+  }
+  .shades-of-one-paper > :nth-child(4n + 2) {
+    --sticky-shaded: color-mix(in srgb, var(--sticky), #ffffff 12%);
+  }
+  .shades-of-one-paper > :nth-child(4n + 3) {
+    --sticky-shaded: color-mix(in srgb, var(--sticky), #ffffff 24%);
+  }
+  .shades-of-one-paper > :nth-child(4n + 4) {
+    --sticky-shaded: color-mix(in srgb, var(--sticky), #ffffff 36%);
+  }
+
+  /* THE WORKING MARK, before a working card's line: a mark (an inline SVG
+     the caller puts inside `.working-mark`) at the thinking marks' size,
+     16px tall, fading in and out once a `--breath`, slower than the
+     thinking marks' beat, so a card being worked on moves while a paused
+     one lies still. The mark wears the note's own accent ink, as every
+     word on a note does, which the element names. */
+  .working-mark svg {
+    width: 1.155rem;
+    height: 1rem;
+    opacity: 0.25;
+    animation: working-mark var(--breath) infinite ease-in-out;
+  }
+
+  @keyframes working-mark {
+    0%,
+    100% {
+      opacity: 0.25;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  /* A WORKING NOTE BREATHES: its paper lightens and settles back once every
+     two breaths of its mark, so a lane of running work is alive at a glance
+     and a paused card beside it lies still. The light is a sheet of white
+     between the paper and the writing, faded in and out, so the words keep
+     their contrast and only an opacity moves. The note is its own stacking
+     context (the cut corner makes it one), which is what keeps a sheet set
+     behind the writing in front of the paper. */
+  /* THE SHEET TAKES THE NOTE'S CORNERS AND LEAVES ITS EDGE ALONE: it lies
+     inside the gum along the top edge, which stays as drawn through every
+     breath, and its corners are the note's own, so a breath never squares
+     the note's corners off. */
+  .sticky-note.working::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    z-index: -1;
+    background: var(--sticky-glow);
+    opacity: 0;
+    pointer-events: none;
+    animation: note-breath calc(var(--breath) * 2) ease-in-out infinite;
+  }
+
+  @keyframes note-breath {
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sticky-note {
+      transition: none;
+    }
+
+    /* Still, and plainly there, for a person who asked for less motion. */
+    .working-mark svg {
+      animation: none;
+      opacity: 0.7;
+    }
+
+    /* The paper lies still too: the mark already says the card works. */
+    .sticky-note.working::before {
+      animation: none;
+    }
+  }
+}

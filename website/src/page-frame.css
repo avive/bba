@@ -1,0 +1,20 @@
+/* THE PAGE FRAME'S TWO WIDTHS AND THE LINE BETWEEN TWO ROWS
+ * (`page-frame.tsx`), named once so no page writes a width of its own. */
+
+@theme {
+  --container-frame: 75rem;
+  --container-reading: 46rem;
+}
+
+@layer components {
+  /* A LINE BETWEEN TWO ROWS, fading out toward both ends. */
+  .fading-line {
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--foreground) 25%, var(--background)),
+      transparent
+    );
+  }
+}
