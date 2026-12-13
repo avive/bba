@@ -2,7 +2,7 @@
 // The raster is 80 * 9 by 25 * 16, displayed on 4:3 glass.
 import { pc } from "./pc.ts";
 import type { Terminal } from "./terminal.ts";
-import { fps } from "./timeline.ts";
+import { fps, dataRate } from "./timeline.ts";
 
 export const colors = [
   "#000000",
@@ -47,6 +47,7 @@ const glyphs: Record<string, number> = {
   "·": 250,
 };
 const ansi = [0, 4, 2, 6, 1, 5, 3, 7];
+export const bytesPerFrame = dataRate / (10 * fps);
 const columns = 80,
   rows = 25;
 export const cellW = 360 / columns,
@@ -129,14 +130,34 @@ type Cell = { code: number; fg: number; bg: number };
 export class Screen {
   private cells: Cell[] = new Array(columns * rows);
   write(x: number, y: number, value: string, fg = 7, bg = 0) {
-    if (x < 0 || y < 0 || x + value.length > columns || y >= rows || !Number.isInteger(x + y) || bg > 7)
+    if (
+      x < 0 ||
+      y < 0 ||
+      x + value.length > columns ||
+      y >= rows ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      !Number.isInteger(fg) ||
+      !Number.isInteger(bg) ||
+      fg < 0 ||
+      fg > 15 ||
+      bg < 0 ||
+      bg > 7
+    )
       throw Error("Outside 80x25 at " + [x, y] + " " + value);
     for (const ch of value) {
       const code = glyphs[ch] ?? ch.charCodeAt(0);
-      if (code > 255) throw Error("Unsupported code page character " + ch);
+      if (code < 32 || (code > 126 && glyphs[ch] === undefined))
+        throw Error("Unsupported code page character " + ch);
       this.cells[y * columns + x++] = { code, fg, bg };
     }
     return x;
+  }
+  // Bright ink can only be a foreground colour on a blinking DOS display.
+  halves(x: number, y: number, top: number, bottom: number) {
+    if (top === bottom) this.write(x, y, "█", top);
+    else if (bottom < 8) this.write(x, y, "▀", top, bottom);
+    else this.write(x, y, "▄", bottom, top % 8);
   }
   center(y: number, value: string, fg: number, bg = 0) {
     return this.write(Math.floor((columns - value.length) / 2), y, value, fg, bg);
@@ -175,20 +196,24 @@ export class Screen {
   draw(t: Terminal, zoom = 1, age = Infinity) {
     const { ctx } = t;
     const wire = Number.isFinite(age) ? this.stream() : null;
-    const bytes = Math.floor((age * 14400) / (10 * fps));
+    const bytes = Math.floor(age * bytesPerFrame);
     let last = -1;
     ctx.save();
-    ctx.translate(180, 135);
-    ctx.scale(zoom, zoom);
-    ctx.translate(-180, -135);
+    // Snap cell boundaries once on the output raster. Adjacent blocks
+    // share an edge even when the close-up scale is fractional.
+    const edge = (v: number, middle: number) => Math.round(4 * (middle + (v - middle) * zoom)) / 4;
     ctx.imageSmoothingEnabled = false;
     this.cells.forEach(({ code, fg, bg }, i) => {
       if (wire && wire.ends[i] > bytes) return;
       last = i;
-      const x = (i % 80) * cellW,
-        y = Math.floor(i / 80) * cellH;
-      if (bg) t.block(x, y, cellW + 0.05, cellH + 0.05, colors[bg]);
-      ctx.drawImage(glyph(code, fg), x, y, cellW, cellH);
+      const col = i % columns,
+        row = Math.floor(i / columns);
+      const x = edge(col * cellW, 180),
+        y = edge(row * cellH, 135);
+      const width = edge((col + 1) * cellW, 180) - x,
+        height = edge((row + 1) * cellH, 135) - y;
+      if (bg || zoom !== 1) t.block(x, y, width, height, colors[bg]);
+      ctx.drawImage(glyph(code, fg), x, y, width, height);
     });
     ctx.restore();
     if (wire && bytes < wire.bytes.length) {

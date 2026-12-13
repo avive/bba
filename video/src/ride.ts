@@ -1,6 +1,6 @@
 import { wanted } from "./wanted";
 import { envelope } from "./transitions";
-import { Terminal, ink as c } from "./terminal";
+import { Terminal } from "./terminal";
 import { clamp, smooth, start, selection } from "./timeline";
 import { Screen } from "./vga";
 
@@ -98,37 +98,30 @@ function dm(t: Terminal, age: number) {
   prompt(t, s, age + start.message - start.market, "M", "[M] Marketplace");
 }
 
-function bicycle(t: Terminal, age: number) {
-  const { ctx } = t;
-  ctx.save();
-  ctx.translate(28 + Math.round((smooth(age / 18) - 1) * 110), 125);
-  t.block(0, 61, 116, 2, c.teal);
-  for (const x of [23, 90]) {
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4 + smooth(age / 18) * 5;
-      t.line(x, 38, x + Math.cos(a) * 21, 38 + Math.sin(a) * 21, c.slate);
-    }
-    for (let i = 0; i < 150; i++) {
-      const a = (i * 2 * Math.PI) / 150;
-      t.block(Math.round(x + Math.cos(a) * 22), Math.round(38 + Math.sin(a) * 22), 2, 2, c.white);
+// Two pixel rows per character. The left and right rims are six
+// half-blocks high. The front hub is the centre of the iris wipe.
+function bicycle(s: Screen, age: number) {
+  const x = 22 - Math.round(18 * (1 - smooth(age / 18)));
+  const bike = [
+    "   CCC    CCC   ",
+    "     r    r     ",
+    "     rrrrrr     ",
+    "    r r  r r    ",
+    "  WWr r  r WrW  ",
+    " W  r  rr W r W ",
+    "W  rrrr* W  r  W",
+    "W     W  W     W",
+    " C   C    C   C ",
+    "  CCC      CCC  ",
+  ];
+  const palette: Record<string, number> = { " ": 0, W: 15, r: 12, C: 11, "*": 14 };
+  for (let y = 0; y < 5; y++) {
+    for (let i = 0; i < 16; i++) {
+      const top = palette[bike[2 * y][i]],
+        bottom = palette[bike[2 * y + 1][i]];
+      s.halves(x + i, 10 + y, top, bottom);
     }
   }
-  for (const [a, b, x, y] of [
-    [23, 38, 43, 11],
-    [23, 38, 54, 38],
-    [43, 11, 54, 38],
-    [43, 11, 79, 11],
-    [79, 11, 54, 38],
-    [79, 11, 90, 38],
-  ])
-    t.line(a, b, x, y, c.coral, 3);
-  t.line(40, 4, 43, 11, c.gray, 2);
-  t.block(34, 3, 14, 3, c.cyan);
-  t.line(76, 3, 79, 11, c.gray, 2);
-  t.block(76, 2, 12, 3, c.cyan);
-  t.block(86, 3, 3, 6, c.cyan);
-  t.block(52, 36, 6, 6, c.yellow);
-  ctx.restore();
 }
 
 function listing(t: Terminal, age: number) {
@@ -139,7 +132,7 @@ function listing(t: Terminal, age: number) {
     s.cursor(t, x, 9, -1, 2);
     return;
   }
-  bicycle(t, age - 16);
+  bicycle(s, age - 16);
   s.write(39, 11, "Road bike", 14);
   s.write(39, 12, "Pickup today", 11);
   s.write(39, 13, "Rome   $120", 15);
@@ -152,5 +145,6 @@ export function ride(t: Terminal) {
   if (f >= start.market) listing(t, f - start.market);
   else if (f >= start.message) dm(t, f - start.message);
   else thread(t, f - start.boards);
-  if (f >= start.message - 16 && f < start.message + 11) envelope(t, f - start.message);
+  if (f >= start.message - 16 && f < start.message + 11)
+    envelope(t, f - start.message, f < start.message ? posterZoom : 2);
 }

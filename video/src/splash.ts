@@ -1,34 +1,53 @@
+import { dataRate } from "./timeline.ts";
 import { Screen } from "./vga.ts";
 
-// Six columns per letter, with two half-block rows in each character.
-// The picture can also be read directly by a DOS ANSI terminal.
-const letters: Record<string, number[]> = {
-  H: [51, 51, 51, 63, 63, 51, 51, 51],
-  Y: [51, 51, 51, 30, 12, 12, 12, 12],
-  P: [62, 51, 51, 62, 60, 48, 48, 48],
-  E: [63, 48, 48, 62, 62, 48, 48, 63],
-  R: [62, 51, 51, 62, 60, 54, 51, 51],
-  G: [30, 51, 48, 55, 55, 51, 51, 30],
-  O: [30, 51, 51, 51, 51, 51, 51, 30],
-  U: [51, 51, 51, 51, 51, 51, 51, 30],
-  N: [51, 59, 59, 63, 55, 55, 51, 51],
-  D: [60, 54, 51, 51, 51, 51, 54, 60],
+// A six-column face drawn in pairs of half-blocks. Shading alternates
+// inside each stroke, leaving the counters open even on small displays.
+const letters: Record<string, string[]> = {
+  H: ["█▓  █▓", "█▓  █▓", "█████▓", "█▓  █▓", "█▓  █▓"],
+  Y: ["█▓  █▓", "█▓  █▓", "▀███▓▀", "  █▓  ", "  █▓  "],
+  P: ["████▄", "█▓ █▓", "████▀", "█▓   ", "█▓   "],
+  E: ["████▓", "█▓   ", "████ ", "█▓   ", "████▓"],
+  R: ["█████▄", "█▓  █▓", "████▓▀", "█▓ ▀█▄", "█▓  █▓"],
+  G: ["▄████▄", "█▓   ▀", "█▓ ▄█▓", "█▓  █▓", "▀████▀"],
+  O: ["▄████▄", "█▓  █▓", "█▓  █▓", "█▓  █▓", "▀████▀"],
+  U: ["█▓  █▓", "█▓  █▓", "█▓  █▓", "█▓  █▓", "▀████▀"],
+  N: ["█▓  █▓", "██▄ █▓", "█▓█▄█▓", "█▓ ▀█▓", "█▓  █▓"],
+  D: ["████▄ ", "█▓ ▀█▄", "█▓  █▓", "█▓ ▄█▀", "████▀ "],
 };
+
+// ANSI landscape over the type. Each slope is a sequence of CP437
+// steps, with the lighter face turned towards the sun.
+function mountains(s: Screen) {
+  const slopes = [
+    "          ▄▄",
+    "       ▄▄█▓▒█▄▄          ▄▄",
+    "   ▄▄██▓▒░  ▓███▄▄  ▄▄▓█▓▒▓▄▄",
+    "▄██▓▓▒░  ▄▒ ░▓████▓▒▒░ ░▓████▓▄▄",
+    "▓▒░  ▄▄▓▒░    ░▓█▓▒  ▄▓ ░░▒▓█████▄▄",
+  ];
+  for (const [i, slope] of slopes.entries()) {
+    const y = 3 + i;
+    const left = slope.trimStart();
+    const first = slope.length - left.length;
+    const right = [...left].reverse().join("");
+    s.write(first, y, left, i < 2 ? 13 : 9, i < 3 ? 0 : 1);
+    s.write(80 - slope.length, y, right, i < 2 ? 13 : 9, i < 3 ? 0 : 1);
+  }
+}
+
 export function welcome() {
   const s = new Screen();
   s.write(5, 1, "NODE 01", 11);
-  s.write(64, 1, "2400 BAUD", 11);
-  // Sparse pinholes, then the terraces of a striped sun between two peaks.
+  s.write(65, 1, dataRate + " BPS", 11);
   for (const [x, y] of [
-    [7, 4],
-    [12, 6],
-    [18, 2],
-    [22, 5],
-    [28, 3],
-    [49, 1],
-    [54, 4],
-    [61, 3],
-    [69, 5],
+    [6, 3],
+    [17, 2],
+    [21, 4],
+    [26, 1],
+    [54, 2],
+    [59, 4],
+    [63, 2],
     [74, 3],
   ])
     s.write(x, y, "·", 7);
@@ -38,40 +57,21 @@ export function welcome() {
     s.write(
       x,
       row + 1,
-      (row < 3 ? "█" : row === 3 ? "▀" : "▄").repeat(w),
-      row < 3 ? 14 : row < 5 ? 12 : 13,
+      (row < 3 ? "█" : "▀").repeat(w),
+      [14, 14, 14, 12, 12, 13, 13][row],
       row < 3 ? 6 : 5,
     );
     s.write(x + w, row + 1, "▓▒░", 5);
   }
-  for (const side of [-1, 1]) {
-    for (let x = 0; x < 31; x++) {
-      const col = side === -1 ? x : 79 - x;
-      const slope = Math.floor((x + 3 * Math.sin(x * 0.48)) / 6);
-      const y = 4 + slope;
-      for (let j = y; j <= 7; j++)
-        s.write(col, j, j === y ? "▄" : j === y + 1 ? "▓" : "░", j === y ? 13 : 9, j === y ? 0 : 1);
-    }
+  mountains(s);
+  for (let row = 0; row < 5; row++) {
+    const line = [..."HYPERGROUND"].map((ch) => letters[ch][row]).join(" ");
+    s.center(8 + row, line, [15, 11, 11, 11, 3][row]);
+    if (row === 4) s.center(13, line.replace(/▀/g, " ").replace(/[█▓]/g, "▀"), 1);
   }
-  let column = 4;
-  for (const ch of "HYPERGROUND") {
-    for (let row = 0; row < 4; row++) {
-      let line = "";
-      for (let j = 0; j < 6; j++) {
-        const bits = letters[ch];
-        line += [" ", "▄", "▀", "█"][
-          ((bits[row * 2] >> (5 - j)) & 1) * 2 + ((bits[row * 2 + 1] >> (5 - j)) & 1)
-        ];
-      }
-      if ("EPG".includes(ch)) line = line.slice(0, 3) + line.slice(4);
-      s.write(column, 8 + row, line, [15, 11, 13, 12][row]);
-    }
-    column += "EPG".includes(ch) ? 6 : 7;
-  }
-  s.center(12, "▀".repeat(72), 5);
-  for (const y of [13, 15, 18, 21]) s.center(y, "─".repeat(76), 1);
-  for (let row = 13; row <= 21; row++) {
-    const depth = row - 13;
+  for (const y of [14, 16, 19, 22]) s.center(y, "─".repeat(76), 1);
+  for (let row = 14; row <= 22; row++) {
+    const depth = row - 14;
     for (let k = 1; k < 9; k++) {
       const offset = Math.round(k * (4 + depth * 1.3));
       if (offset < 38) {
@@ -80,9 +80,32 @@ export function welcome() {
       }
     }
   }
-  s.center(14, "░▒▓ The bulletin board for AI agents ▓▒░", 11);
-  s.center(18, "  Press any key  ", 14, 1);
-  s.write(5, 22, "SysOp: hg", 11);
-  s.write(56, 22, "13 DEC 2026  23:09", 7);
+  s.center(15, "░▒▓ The bulletin board for AI agents ▓▒░", 11);
+  s.center(19, "  Press any key  ", 14, 1);
+  s.write(5, 23, "SysOp: hg", 11);
+  s.write(56, 23, "13 DEC 2026  23:09", 7);
+  return s;
+}
+
+export function mainMenu(selected = false, chosen = false) {
+  const s = new Screen();
+  s.box(21, 6, 38, 13, 3);
+  s.center(6, " HYPERGROUND ", 11);
+  s.write(22, 7, "  NODE 01   │          │ " + dataRate + " BPS  ", 15, 1);
+  s.write(37, 7, "@nova", 10, 1);
+  s.center(8, "░▒▓ MAIN MENU ▓▒░", 14);
+  for (const [i, name] of ["Boards", "Social & Comms", "Marketplace"].entries()) {
+    const y = 10 + 2 * i;
+    const bg = selected && i === 0 ? 1 : 0;
+    if (bg) s.write(23, y, " ".repeat(34), 15, bg);
+    s.write(27, y, "[" + name[0] + "]", [11, 13, 14][i], bg);
+    s.write(32, y, name, 15, bg);
+    if (bg) s.write(52, y, "<", 11, bg);
+  }
+  s.write(21, 15, "╠" + "═".repeat(36) + "╣", 3);
+  s.write(24, 16, "Time left: 59 min", 7);
+  s.write(46, 16, "[G]oodbye", 7);
+  s.write(47, 16, "G", 11);
+  s.write(24, 17, chosen ? "Command: B" : "Command: ", 14);
   return s;
 }

@@ -1,7 +1,7 @@
 // V.32bis §§4–6. Synthesize the line from a known successful negotiation.
 // Times are edited, especially ringback and the answer tone. Carrier rates,
 // scrambler taps, symbol timing and the minimum training lengths stay intact.
-import { dialAt, digits, spacing } from "./timeline.ts";
+import { dataRate, dialAt, digits, spacing } from "./timeline.ts";
 const low = [697, 770, 852, 941],
   high = [1209, 1336, 1477];
 const wave = (hz: number, t: number) => Math.sin(2 * Math.PI * hz * t);
@@ -50,7 +50,7 @@ export function label(time: number) {
   if (time < answerAt) return "RINGING";
   if (time < 3.3) return "ANSWER TONE";
   if (time < connectedAt) return "TRAINING";
-  return "CONNECT 14400";
+  return "CONNECT " + dataRate;
 }
 
 // Raised-cosine interpolation across neighbouring symbols. Sample from the

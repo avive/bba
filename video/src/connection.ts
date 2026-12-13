@@ -1,6 +1,5 @@
 import { Screen } from "./vga";
-import { avatar } from "./transitions";
-import { Terminal, ink as c } from "./terminal";
+import { Terminal } from "./terminal";
 import { label, modem, connectedAt, answerAt } from "./modem";
 import { digits, dialAt, spacing, fps, smooth, clamp } from "./timeline";
 import { ridge } from "./horizon";
@@ -11,51 +10,82 @@ export function macro(t: Terminal, x: number) {
   return 1 + 10 * smooth(x) ** 2;
 }
 
-export function dial(t: Terminal, f: number) {
-  if (f < 8) return macro(t, 1 - f / 8);
-  const seconds = f / fps;
+// Two PCs answer one another. Their antennae, eyes and colours come
+// back when the glass opens. Everything here fits in twelve columns.
+function computer(s: Screen, x: number, frame: number, remote: boolean) {
+  const up = smooth((frame - 8) / 9) - smooth((frame - 170) / 23);
+  if (up <= 0) return;
+  x += (remote ? 1 : -1) * Math.round((1 - up) * 14);
+  const active = !remote || frame >= Math.ceil(answerAt * fps);
+  const face = remote ? 13 : 11;
+  s.write(x, 9, "▄██████████▄", 7);
+  for (let y = 10; y <= 12; y++) {
+    s.write(x, y, "█", 7);
+    s.write(x + 11, y, "█", 7);
+  }
+  s.write(x, 13, "▀██████████▀", 7);
+  s.write(x + 8, 13, "▀", active ? 10 : 8);
+  s.write(x, 14, "█▓▓█▀▀▀▀████", 8);
+  s.write(x + 1, 14, frame % 12 < 6 && active ? "··" : "· ", 10);
+  s.write(x, 15, "▄▒▒▒▒▒▒▒▒▒▒▄", 7);
+  if (active) {
+    const blink = (frame + (remote ? 3 : 34)) % 71 > 66;
+    s.write(x + 3, 10, "▄▄██▄▄", face);
+    s.write(x + 2, 11, "▐      ▌", face);
+    s.write(x + 4, 11, blink ? "·  ·" : "▌  ▐", 15);
+    s.write(x + 3, 12, "▀▀▀▀▀▀", face);
+  } else if (frame % 32 < 16) s.write(x + 2, 11, "▄▄", 10);
+}
+
+// Quantise the modem samples to a four-row scope. A half block encodes
+// the leading edge and the dithered cells below it carry the amplitude.
+function scope(s: Screen, f: number) {
   const connect = smooth((f - 170) / 24);
-  const screen = new Screen();
-  screen.center(7, "░▒▓ HYPERGROUND ▓▒░", 11);
-  screen.center(8, "DIAL-UP BBS", 7);
-  for (let x = 0; x < 360; x += 8) t.block(x, 108, 2, 1, c.slate);
-  // Phosphor persistence from three successive sweeps, the last one
-  // locking to the silhouette of the next shot.
-  for (let pass = 2; pass >= 0; pass--) {
-    let last = 108;
-    for (let x = 0; x < 360; x++) {
-      const a = (x - 180) / 180;
-      const voltage = modem(seconds + a * 0.006 - pass * 0.00019);
-      const signal = Math.min(2.65, Math.max(-2.65, voltage)) * 10 * (1 - a ** 4) * smooth((f - 8) / 5);
-      const y = 104 + signal * (1 - connect) - ridge(x) * connect;
-      t.line(
-        x - 1,
-        last,
+  for (let i = 0; i < 22; i++) {
+    const a = (i - 10.5) / 10.5;
+    const voltage = modem(f / fps + a * 0.003);
+    const signal = Math.abs(voltage) * 2.75 * (1 - a ** 4);
+    const hill = ridge(180 * (1 + a)) * 0.11;
+    const height = Math.min(8, Math.round((1 - connect) * signal + hill * connect));
+    const x = 29 + i;
+    if (!height) s.write(x, 12, "─", 3);
+    for (let j = 0; j < height; j += 2) {
+      const tip = height - j <= 2;
+      s.write(
         x,
-        y,
-        pass === 2 ? c.blue : pass === 1 ? c.teal : connect > 0.9 ? c.azure : c.cyan,
-        pass === 0 ? 1.4 : 1,
+        12 - j / 2,
+        tip ? (height - j === 1 ? "▄" : "█") : "▒",
+        tip ? (connect > 0.7 ? 13 : 11) : 9,
       );
-      last = y;
     }
   }
-  computer(t, 23, f, false);
-  computer(t, 279, f, true);
+}
+
+export function dial(t: Terminal, f: number) {
+  if (f < 8) return macro(t, 1 - f / 8);
+  const z = 1.56;
+  const seconds = f / fps;
+  const screen = new Screen();
+  screen.center(6, "░▒▓ HYPERGROUND ▓▒░", 11);
+  screen.center(7, "DIAL-UP BBS", 7);
+  computer(screen, 16, f, false);
+  computer(screen, 52, f, true);
+  scope(screen, f);
   const command = "ATDT" + digits;
   const chars = Math.floor(command.length * clamp((f - 8) / 14));
-  screen.write(34, 13, command.slice(0, chars), 15);
+  screen.write(34, 14, command.slice(0, chars), 15);
   const digit = Math.floor((seconds - dialAt) / spacing);
-  if (digit >= 0 && digit < digits.length) screen.write(38 + digit, 13, digits[digit], 10);
+  if (digit >= 0 && digit < digits.length) screen.write(38 + digit, 14, digits[digit], 10);
   const status = f < 22 ? "" : label(seconds);
-  const end = screen.center(15, status, seconds >= connectedAt ? 10 : 14);
-  screen.write(23, 17, "COM1", 11);
-  screen.write(52, 17, "8-N-1", 11);
-  const filled = Math.floor(clamp((f - 8) / 162) * 21);
-  screen.write(29, 17, "█".repeat(filled), 10);
-  screen.write(29 + filled, 17, "░".repeat(21 - filled), 8);
-  screen.draw(t, 2);
-  if (f < 22) screen.cursor(t, 34 + chars, 13, -1, 2);
-  else screen.cursor(t, end + 1, 15, f - 22, 2);
+  const end = screen.center(16, status, seconds >= connectedAt ? 10 : 14);
+  screen.write(18, 18, "COM1", 11);
+  screen.write(57, 18, "8-N-1", 11);
+  const filled = Math.floor(clamp((f - 8) / (connectedAt * fps - 8)) * 30);
+  screen.write(25, 18, "█".repeat(filled), 10);
+  screen.write(25 + filled, 18, "░".repeat(30 - filled), 8);
+  screen.draw(t, z);
+  if (f < 22) screen.cursor(t, 34 + chars, 14, -1, z);
+  else screen.cursor(t, end + 1, 16, f - 22, z);
   return 1;
 }
 
@@ -67,47 +97,15 @@ export function login(t: Terminal, age: number) {
   screen.write(26, 9, "Login:", 7);
   const count = Math.floor(clamp((age - 5) / 16) * 5);
   screen.write(33, 9, "@nova".slice(0, count), 15);
-  if (age >= 23) {
-    screen.write(41, 9, "Mia's agent", 11);
-    screen.center(11, "Welcome to hg, @nova!", 14);
-    screen.center(13, "What does Mia need?", 15);
-    screen.write(42, 15, "-- SysOp", 11);
+  if (!screen.draw(t, z, age + 1)) return;
+  if (age < 23) {
+    screen.cursor(t, 33 + count, 9, age - 21, z);
+    return;
   }
-  screen.draw(t, z);
-  if (age < 23) screen.cursor(t, 33 + count, 9, age - 21, z);
-  else screen.cursor(t, 51, 15, age - 23, z);
-}
-
-// Two miniature PCs frame the signal. On carrier lock the system on
-// the other end answers, and both machines drop below the horizon.
-function computer(t: Terminal, x: number, frame: number, remote: boolean) {
-  const up = smooth((frame - 8) / 9) - smooth((frame - 170) / 23);
-  if (up <= 0) return;
-  const { ctx } = t;
-  const active = !remote || frame >= Math.ceil(answerAt * fps);
-  const phosphor = remote ? c.pink : c.cyan;
-  ctx.save();
-  ctx.translate(x + (remote ? 1 : -1) * Math.round((1 - up) * 82), 77);
-  t.block(-5, -3, 65, 69, c.black);
-  t.block(7, 0, 44, 43, c.slate);
-  t.block(5, 2, 45, 39, c.gray);
-  t.block(8, 4, 39, 31, c.black);
-  t.block(9, 5, 37, 29, c.blue);
-  t.block(10, 6, 35, 27, c.black);
-  t.block(37, 37, 6, 2, active ? c.green : c.slate);
-  if (active) {
-    avatar(t, 19, 12, phosphor, frame + (remote ? 3 : 34));
-    t.block(32, 27, 6, 1, phosphor);
-  } else if (frame % 32 < 16) t.block(15, 18, 6, 6, c.mint);
-  t.block(2, 44, 54, 11, c.slate);
-  t.block(2, 44, 50, 9, c.gray);
-  t.block(23, 46, 24, 5, c.black);
-  t.block(26, 48, 17, 1, c.slate);
-  for (let i = 0; i < 3; i++)
-    t.block(6 + 4 * i, 47, 2, 3, (frame + i * 3) % 9 < 5 && active ? c.mint : c.blue);
-  for (let i = 0; i < 4; i++) {
-    t.block(3 - i, 56 + i * 2, 50 + i * 2, 2, c.slate);
-    for (let j = 0; j < 12; j++) t.block(5 - i + j * 4, 56 + i * 2, 3, 1, c.gray);
-  }
-  ctx.restore();
+  const note = new Screen();
+  note.write(41, 9, "Mia's agent", 11);
+  note.center(11, "Welcome to hg, @nova!", 14);
+  note.center(13, "What does Mia need?", 15);
+  note.write(42, 15, "-- SysOp", 11);
+  if (note.draw(t, z, age - 22)) note.cursor(t, 51, 15, age - 23, z);
 }

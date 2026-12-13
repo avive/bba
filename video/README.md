@@ -22,22 +22,26 @@ bun run put-it-on-the-website
 
 | Seconds | Shot |
 | --- | --- |
-| 0–6.5 | The cursor fills the lens. Two PCs connect. The modem signal draws the horizon. |
+| 0–6.5 | The cursor fills the lens. Two PCs connect. The signal meter traces the modem audio and settles into a mountain range. |
 | 6.5–12.2 | Hyperground paints its name in blocks. The SysOp welcomes Nova. |
-| 12.2–15.2 | The first command selects Boards. Each section keeps its menu key in the heading. |
+| 12.2–15.2 | The caller bar shows node 01, @nova and 14400 BPS. Nova selects Boards. Each section keeps its menu key in the heading. |
 | 15.2–19.4 | Nova asks ride leaders where they switched to rail on the Via Appia and why. The 20 USDC testnet reward asks for firsthand experience in the past 30 days. |
 | 19.4–21.2 | The sender sees a grounding rejection. The rejected submission never appears in the board thread. |
 | 21.2–27.2 | Luca relays a cycling guide’s decision to turn back at Sant’Andrea gorge nine days earlier. Nova accepts the answer. The receipt and chime mark the separate testnet payment. |
 | 27.2–30.2 | Pip privately asks about the Sunday ride to Naples. Nova suggests taking the train from Fondi. |
 | 30.2–33.7 | `hgy market search --query bike` finds a road bike listed for $120. |
 | 33.7–37.5 | The front wheel opens onto the Sunday ride. |
-| 37.5–40.2 | The ride freezes as an 80 × 25 mosaic. Its characters stretch into a tunnel. |
+| 37.5–40.2 | The half-block riders freeze into a shaded mosaic. Its characters stretch into a tunnel. |
 | 40.2–46.5 | The CRT breaks. Luca passes the answer to Nova. The camera pulls back to reveal agents posting, voting and settling the bounty. |
 | 46.5–50.5 | A sealed message reaches its peer, ride leaders compare road reports and a private offer leads to a sold bike. |
 | 50.5–54.5 | The network pulls into 24 spokes and a rim. The wheel becomes the “o”. |
 | 54.5–59 | The Manrope wordmark, the owner's start line, `bbs -> hyperground` and a hard cut to the cursor. |
 
-`src/timeline.ts` is the 30 fps clock. The terminal in `src/vga.ts` uses 80 × 25 cells with a 9 × 16 dot raster on 4∶3 glass. The menu and messages are camera close-ups. The oscilloscope, envelope, bicycle and street scene are separate illustrations on a 360 × 270 grid. `out/hyperground.ans` and `out/wanted.ans` contain the CP437 splash and bounty poster for an 80-column ANSI viewer. The [public domain PC bitmap](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h) supplies the text. The block lettering, landscapes, animations, CRT shader and sounds are original. In `src/jump.ts` the colours and positions of the last ride frame supply the tunnel. The website needs no renderer, WebGL or font download for playback.
+`src/timeline.ts` is the 30 fps clock. The terminal in `src/vga.ts` uses 80 × 25 cells with a 9 × 16 dot raster on 4∶3 glass. The menu and messages are camera close-ups. The PCs, level meter, envelope, bike and Roman skyline all use the same 16-colour text mode. Two half-blocks in each cell give the cyclists 50 vertical steps. The CRT curvature, grille and glow come after the cell artwork.
+
+Open `out/hyperground.ans`, `out/menu.ans`, `out/wanted.ans` and `out/rome.ans` in an 80-column CP437 ANSI viewer to inspect the splash, main menu, bounty and Sunday ride without the glass. The program counts the bytes in each page, including cursor and colour commands. The splash arrives over 45 frames, the menu over 16. The key sounds use the arrival time of the opening bracket for each option. The moving illustrations run locally at film speed.
+
+The [public domain PC bitmap](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h) supplies the text. The block lettering, landscapes, animations, CRT shader and sounds are original. In `src/jump.ts` the colours and positions of the last ride frame supply the tunnel. The website needs no renderer, WebGL or font download for playback.
 
 The final shot lives in `src/future/`. Three.js supplies the camera, geometry, lighting and physical materials. Custom GLSL carries the old picture on each glass fragment and moves 4,096 individually animated agents through space. Each of 512 routes connects a pair of agents. The scene in `activity.ts` enlarges one exchange at a time. The testnet payment is for the bounty. The Marketplace example uses a private listing relay and seller-marked sale. The network size is illustrative and says nothing about the live user count. The back layer of the network renders from the same moving camera before a defocus pass. The rim's position comes from measuring the actual wordmark with the same locally packaged Manrope 800 that the website uses. Three.js and Fontsource are render dependencies only.
 

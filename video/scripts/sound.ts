@@ -1,6 +1,8 @@
 // One local mono mix. The modem has the line to itself until CONNECT.
 // A pitched phrase grows out of the dialled number. No backing track.
 import { mkdirSync, writeFileSync } from "node:fs";
+import { mainMenu } from "../src/splash.ts";
+import { bytesPerFrame } from "../src/vga.ts";
 import { modem, connectedAt } from "../src/modem.ts";
 import { fps, start, clamp, selection, networkFrames } from "../src/timeline.ts";
 
@@ -78,7 +80,12 @@ chime(start.paid + 7, [385, 668, 770, 1336], 0.052);
 bell((start.paid + 9) / fps, 88, 0.042);
 chime(start.message + 11, [770, 668], 0.052);
 chime(start.market + 36, [385, 770], 0.055);
-for (const frame of [start.splash + 10, start.menu + 1, start.menu + 4, start.menu + 7, start.boards + 8]) {
+// Strike each note as the first bracket of its menu item reaches the terminal.
+const menuBytes = mainMenu().stream().ends;
+const menuClicks = [10, 12, 14].map(
+  (row) => start.menu + Math.ceil(menuBytes[80 * row + 27] / bytesPerFrame) - 1,
+);
+for (const frame of [start.splash + 10, ...menuClicks, start.boards + 8]) {
   sound(frame / fps, 0.07, (t) => 0.032 * (sine(480, t) + noise()) * Math.exp(-55 * t));
 }
 

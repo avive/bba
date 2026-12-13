@@ -1,4 +1,4 @@
-// The two art files use the same 80-column terminal. The six WANTED letters below
+// The WANTED letters in the 80-column terminal
 // are negative-space cutouts in eight half-block rows of a reward poster.
 import { Screen } from "./vga.ts";
 const wantedLetters = [

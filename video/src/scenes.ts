@@ -6,35 +6,26 @@ import { Terminal, ink as c } from "./terminal";
 import { jump } from "./jump";
 import { start, clamp, selection } from "./timeline";
 
-import { Screen } from "./vga";
-import { welcome } from "./splash";
+import { bytesPerFrame, cellW, cellH, colors } from "./vga";
+import { mainMenu, welcome } from "./splash";
 const board = welcome();
 function splash(t: Terminal, age: number) {
-  if (board.draw(t, 1, age)) board.cursor(t, 48, 18, age - Math.ceil(board.stream().bytes.length / 48));
+  if (board.draw(t, 1, age + 1))
+    board.cursor(t, 48, 19, age + 1 - Math.ceil(board.stream().bytes.length / bytesPerFrame));
 }
 
+const options = mainMenu();
+const highlight = mainMenu(true);
+const boards = mainMenu(true, true);
 function menu(t: Terminal, age: number) {
-  const screen = new Screen();
-  screen.box(23, 7, 34, 11, 3);
-  screen.center(7, " HYPERGROUND ", 11);
-  screen.center(8, "░▒▓ MAIN MENU ▓▒░", 14);
-  for (const [i, name] of ["Boards", "Social & Comms", "Marketplace"].entries()) {
-    if (age < 3 * i) continue;
-    const y = 10 + 2 * i;
-    const selected = age >= 55 && i === 0;
-    if (selected) screen.write(25, y, " ".repeat(30), 15, 1);
-    screen.write(28, y, "[" + name[0] + "]", [11, 13, 14][i], selected ? 1 : 0);
-    screen.write(33, y, name, 15, selected ? 1 : 0);
-    if (selected) screen.write(52, y, "<", 11, 1);
-  }
   const chosen = t.frame >= selection.B;
-  const x = screen.write(26, 16, chosen ? "Command: B" : "Command: ", 7);
-  screen.write(49, 16, "@nova", 10);
-  screen.draw(t, 2);
-  screen.cursor(t, x, 16, chosen ? -1 : age, 2);
+  const screen = chosen ? boards : age >= 55 ? highlight : options;
+  const z = 1.76;
+  if (screen.draw(t, z, age >= 55 ? Infinity : age + 1))
+    screen.cursor(t, chosen ? 34 : 33, 17, chosen ? -1 : age, z);
 }
 export function scene(t: Terminal) {
-  t.block(0, 0, 360, 270, c.black);
+  t.block(0, 0, 360, 270, t.frame < 8 || t.frame >= start.jump ? c.black : colors[0]);
   if (t.frame >= start.end - 10) return macro(t, (t.frame - start.end + 10) / 9);
   const morning = t.frame - start.sunday;
   if (t.frame >= start.jump) {
@@ -45,19 +36,14 @@ export function scene(t: Terminal) {
   if (end >= -16) {
     sunday(t, morning);
     blinds(t, end, () => jump(t, end));
-    t.cursor(162 + 13 * clamp((end + 16) / 16), 21 + 109 * clamp((end + 16) / 16), -1, 10);
+    const move = clamp((end + 16) / 15);
+    const col = Math.round(23 + 16 * move),
+      row = Math.round(1 + 11 * move);
+    t.cursor(col * cellW, row * cellH + 4, -1, cellW);
   } else if (morning >= 14) sunday(t, morning);
   else if (morning >= -9) {
     ride(t);
-    // Render the full river before masking it. Its reflection reads the
-    // entire sky, including the portion outside the aperture.
-    const layer = document.createElement("canvas");
-    layer.width = t.ctx.canvas.width;
-    layer.height = t.ctx.canvas.height;
-    const ctx = layer.getContext("2d")!;
-    ctx.scale(4, 4);
-    sunday(new Terminal(ctx, t.frame), morning);
-    wheel(t, morning, () => t.ctx.drawImage(layer, 0, 0, 360, 270));
+    wheel(t, morning, () => sunday(t, morning));
   } else if (t.frame >= start.boards) ride(t);
   else if (t.frame >= start.menu) menu(t, t.frame - start.menu);
   else if (t.frame >= start.login) login(t, t.frame - start.login);

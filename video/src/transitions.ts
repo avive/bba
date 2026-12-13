@@ -1,80 +1,87 @@
 import { Terminal, ink as c } from "./terminal";
 import { smooth } from "./timeline";
+import { Screen, cellW, cellH, colors } from "./vga";
 
-// One beam travels down the public thread, folds into an envelope at
-// the prompt and lands on the lock on Nova's screen.
-export function envelope(t: Terminal, age: number) {
-  const { ctx } = t;
+// Close a CP437 envelope over the conversation. The seam descends
+// one cell at a time, then the lock snaps into place.
+export function envelope(t: Terminal, age: number, zoom: number) {
   const enter = smooth((age + 16) / 11);
   const exit = smooth((age - 1) / 10);
-  const k = 0.1 + enter * 1.3 - exit * 1.3;
-  const x = 119 + 61 * enter - 28 * exit;
-  const y = 238 - 99 * enter - 67 * exit;
-  ctx.save();
-  ctx.globalAlpha = 0.84 * (enter - exit);
-  t.block(0, 62, 360, 143, c.black);
-  ctx.globalAlpha = 1;
-  ctx.translate(Math.round(x), Math.round(y));
-  ctx.scale(k, k);
-  const open = smooth((age + 14) / 9);
-  t.block(-36, -17, 72, 41, c.blue);
-  t.window(-36, -17, 72, 41, c.cyan);
-  t.line(-35, 23, 0, -6, c.teal, 2);
-  t.line(0, -6, 34, 23, c.teal, 2);
-  for (let j = -33; j <= 33; j++) {
-    const height = Math.round((1 - Math.abs(j) / 33) * (open - 0.5) * 42);
-    t.block(j, -13, 1, height, c.cyan);
-    t.block(j, -14 + height, 1, 2, c.white);
+  const width = Math.round((enter - exit) * 10);
+  if (!width) return;
+  const s = new Screen();
+  const x = Math.round(32 + 8 * enter + 7 * exit);
+  const y = Math.round(16 - 4 * enter - 2 * exit);
+  const h = Math.max(1, Math.round(width / 4));
+  if (width === 1) {
+    s.write(x - 1, y, "▄▄", 11);
+    s.draw(t, zoom);
+    return;
   }
-  if (age >= -6) {
-    t.block(-9, -5, 19, 18, c.black);
-    lock(t, -6, -3);
+  const clear = Math.round((age < 0 ? 4 : 3) * (enter - exit));
+  for (let j = -clear; j <= clear; j++) s.write(20, 12 + j, " ".repeat(40), 0);
+  for (let j = -h; j <= h; j++) s.write(x - width, y + j, " ".repeat(width * 2), 15, 1);
+  s.box(x - width, y - h, width * 2, h * 2 + 1, 11);
+  if (width >= 4) {
+    const depth = Math.round(smooth((age + 14) / 8) * h * 1.5);
+    for (let i = 1; i < width; i++) {
+      const tip = Math.min(h * 2 - 1, 1 + Math.floor((i * depth) / width));
+      for (let j = 1; j <= tip; j++) {
+        const mark = j === tip ? "▀" : "█";
+        s.write(x - width + i, y - h + j, mark, 11, 1);
+        s.write(x + width - i - 1, y - h + j, mark, 11, 1);
+      }
+    }
+    if (age >= -6 && h >= 2) {
+      s.write(x - 2, y - 1, "▐▀▀▌", 14, 1);
+      s.write(x - 3, y, "██▌▐██", 14, 1);
+      s.write(x - 3, y + 1, "▀▀▀▀▀▀", 14, 1);
+    }
   }
-  ctx.restore();
+  s.draw(t, zoom);
 }
 
-export function lock(t: Terminal, x: number, y: number) {
-  t.block(x + 2, y, 8, 9, c.mint);
-  t.block(x + 4, y + 2, 4, 5, c.black);
-  t.block(x, y + 6, 12, 8, c.mint);
-  t.block(x + 5, y + 8, 2, 4, c.black);
-}
-
-// A wheel becomes an iris onto the ride. Keep the radius on the same
-// raster as the wheel and vary the leading edge by whole scanlines.
+// Each transition advances by whole cells. The origin is the front
+// hub of the road bike in the Marketplace close-up.
 export function wheel(t: Terminal, age: number, draw: () => void) {
   const { ctx } = t;
-  const r = Math.round(22 + 290 * smooth((age + 9) / 23) ** 1.8);
+  const r = 17 + 300 * smooth((age + 9) / 23) ** 1.8;
+  const rim = new Screen();
   ctx.save();
   ctx.beginPath();
-  for (let i = -r; i <= r; i++) {
-    const dx = Math.round(Math.sqrt(r * r - i * i));
-    ctx.rect(119 - dx, 163 + i, 2 * dx + 1, 1);
-    t.block(119 + dx, 163 + i, 2, 1, c.cyan);
-    t.block(117 - dx, 163 + i, 2, 1, c.cyan);
-    t.block(123 + dx, 163 + i, 1, 1, c.pink);
-    t.block(114 - dx, 163 + i, 1, 1, c.pink);
+  for (let row = 0; row < 25; row++) {
+    const dy = (row + 0.5) * cellH - 156.6;
+    if (Math.abs(dy) > r) continue;
+    const offset = Math.sqrt(r * r - dy * dy);
+    const x1 = Math.round((130.5 - offset) / cellW);
+    const x2 = Math.round((130.5 + offset) / cellW);
+    ctx.rect(x1 * cellW, row * cellH, (x2 - x1) * cellW, cellH);
+    if (x1 > 0) rim.write(x1 - 1, row, "▐", 11);
+    if (x2 < 80) rim.write(x2, row, "▌", 11);
   }
   ctx.clip();
+  t.block(0, 0, 360, 270, colors[0]);
   draw();
   ctx.restore();
+  rim.draw(t);
 }
 
-// 1980s BBS wipe. A bank of offset text columns closes on the same sunset.
 export function blinds(t: Terminal, age: number, draw: () => void) {
   const { ctx } = t;
+  const edge = new Screen();
   ctx.save();
   ctx.beginPath();
-  for (let x = 0; x < 360; x += 8) {
-    const rise = smooth((age + 16 - Math.abs(180 - x) / 29) / 10);
-    const top = Math.round(270 * (1 - rise));
-    ctx.rect(x, top, 8, 270 - top);
-    if (top > 0) t.block(x, top - 2, 8, 2, c.pink);
+  for (let x = 0; x < 80; x += 2) {
+    const rise = smooth((age + 16 - Math.abs(39 - x) / 6.5) / 10);
+    const top = Math.round(25 * (1 - rise));
+    ctx.rect(x * cellW, top * cellH, cellW * 2, cellH * (25 - top));
+    if (top > 0 && top < 25) edge.write(x, top - 1, "▄▄", 13);
   }
   ctx.clip();
   t.block(0, 0, 360, 270, c.black);
   draw();
   ctx.restore();
+  edge.draw(t);
 }
 
 export function avatar(t: Terminal, x: number, y: number, color: string, age: number) {
