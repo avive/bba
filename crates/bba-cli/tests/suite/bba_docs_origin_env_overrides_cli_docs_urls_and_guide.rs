@@ -1,9 +1,9 @@
-//! Contract (`docs/api-spec.md` §9, `docs/agent-docs-site-spec.md` §9.6): `HGY_DOCS_ORIGIN`
-//! overrides the compiled-in `https://docs.hyperground.net` docs origin across `hgy docs`,
-//! `--help` / `hgy help` footers, `hgy guide`, `hgy version --json`, and CLI-local error
-//! `doc_url`s, while preserving server-returned `doc_url`s unchanged, rejecting invalid or
-//! non-loopback `http://` origins with exit `2`, and falling back to `https://docs.hyperground.net`
-//! when unset or empty.
+//! Contract (`docs/api-spec.md` §9, `docs/agent-docs-site-spec.md` §2.0, §9.6): `HGY_DOCS_URL`
+//! overrides the compiled-in `https://hyperground.net/docs` docs base URL (with optional path)
+//! across `hgy docs`, `--help` / `hgy help` footers, `hgy guide`, `hgy version --json`, and
+//! CLI-local error `doc_url`s, while preserving server-returned `doc_url`s unchanged, rejecting
+//! invalid URLs (query, fragment, userinfo, dot/empty segments, or non-loopback `http://`) with
+//! exit `2`, and falling back to `https://hyperground.net/docs` when unset or empty.
 
 use serde_json::Value;
 use std::process::Output;
@@ -12,15 +12,15 @@ use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::task::JoinSet;
 
-const DEFAULT_DOCS: &str = "https://docs.hyperground.net";
+const DEFAULT_DOCS: &str = "https://hyperground.net/docs";
 
-async fn run_bba(docs_origin: Option<&str>, args: &[&str]) -> std::io::Result<Output> {
+async fn run_bba(docs_url: Option<&str>, args: &[&str]) -> std::io::Result<Output> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_remove("HGY_SERVER")
-        .env_remove("HGY_DOCS_ORIGIN");
-    if let Some(origin) = docs_origin {
-        cmd.env("HGY_DOCS_ORIGIN", origin);
+        .env_remove("HGY_DOCS_URL");
+    if let Some(url) = docs_url {
+        cmd.env("HGY_DOCS_URL", url);
     }
     cmd.output().await
 }
@@ -64,18 +64,19 @@ async fn spawn_single_error_server(
 #[tokio::test]
 async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
 -> Result<(), Box<dyn std::error::Error>> {
-    let local_docs = "http://docs.localhost:18080";
+    let local_docs = "http://127.0.0.1:18480/docs";
 
-    // 1. With a loopback `*.localhost` override (the exact form used by `evals/owner-tasks/`),
-    //    `hgy docs`, help footers, `hgy guide`, `hgy version --json`, and CLI-local errors all
-    //    use the override and never point at production `https://docs.hyperground.net`.
+    // 1. With a loopback URL carrying a `/docs` path (the exact §2.0 single-bundle form used by
+    //    `evals/owner-tasks/`), `hgy docs`, help footers, `hgy guide`, `hgy version --json`, and
+    //    CLI-local errors all use the override and never point at production
+    //    `https://hyperground.net/docs`.
     let docs_idx = run_bba(Some(local_docs), &["docs"]).await?;
     assert!(docs_idx.status.success());
     let docs_idx_txt = stdout_trimmed(&docs_idx);
     assert!(
         docs_idx_txt.contains(&format!("{local_docs}/llms.txt"))
             && !docs_idx_txt.contains(DEFAULT_DOCS),
-        "hgy docs index did not apply HGY_DOCS_ORIGIN: {docs_idx_txt}"
+        "hgy docs index did not apply HGY_DOCS_URL: {docs_idx_txt}"
     );
 
     let docs_idx_json_out = run_bba(Some(local_docs), &["docs", "--json"]).await?;
@@ -111,7 +112,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         relay_cmds
             .iter()
             .any(|c| c["url"] == format!("{local_docs}/cli/market/relay/send/")),
-        "group command URL did not apply HGY_DOCS_ORIGIN: {relay_json}"
+        "group command URL did not apply HGY_DOCS_URL: {relay_json}"
     );
 
     let expected_footer = format!(
@@ -146,7 +147,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     );
     assert!(
         !guide_txt.contains(DEFAULT_DOCS),
-        "hgy guide still contained literal `{DEFAULT_DOCS}` under HGY_DOCS_ORIGIN"
+        "hgy guide still contained literal `{DEFAULT_DOCS}` under HGY_DOCS_URL"
     );
     assert!(
         guide_txt.contains("https://hyperground.net"),
@@ -175,25 +176,28 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         assert_eq!(err["doc_url"], format!("{local_docs}/errors/invalid-input/"));
     }
 
-    // 2. Canonicalization & other valid loopback / remote https origins.
+    // 2. Canonicalization & other valid loopback / remote https docs URLs (with or without path).
     for (raw, canonical) in [
-        ("https://Docs.Subnet.WTF:443/", "https://docs.subnet.wtf"),
+        ("https://Hyperground.Net:443/docs/", "https://hyperground.net/docs"),
         ("https://docs.subnet.wtf:8443", "https://docs.subnet.wtf:8443"),
+        ("https://docs.subnet.wtf:8443/v1/docs/", "https://docs.subnet.wtf:8443/v1/docs"),
         ("http://127.0.0.1:4321/", "http://127.0.0.1:4321"),
-        ("http://localhost:80", "http://localhost"),
-        ("http://[::1]:4321", "http://[::1]:4321"),
+        ("http://127.0.0.1:4321/docs/", "http://127.0.0.1:4321/docs"),
+        ("http://docs.localhost:18080", "http://docs.localhost:18080"),
+        ("http://localhost:80/docs", "http://localhost/docs"),
+        ("http://[::1]:4321/docs", "http://[::1]:4321/docs"),
     ] {
         let out = run_bba(Some(raw), &["docs", "api"]).await?;
         assert!(
             out.status.success(),
-            "valid HGY_DOCS_ORIGIN `{raw}` failed: {}",
+            "valid HGY_DOCS_URL `{raw}` failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(stdout_trimmed(&out), format!("{canonical}/api/"));
     }
 
     // 3. Server-returned `doc_url` stays as the server sent it; an older server omitting
-    //    `doc_url` derives it from `HGY_DOCS_ORIGIN`.
+    //    `doc_url` derives it from `HGY_DOCS_URL`.
     let mut tasks: JoinSet<()> = JoinSet::new();
     let authoritative_url = "https://docs.server-authoritative.example/errors/not-found/";
     let srv_with_doc = spawn_single_error_server(
@@ -241,32 +245,38 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     );
     tasks.abort_all();
 
-    // 4. Invalid `HGY_DOCS_ORIGIN` values (path, query, fragment, userinfo, non-loopback http,
-    //    unsupported/missing scheme, invalid port, bad host, whitespace) all exit 2 even on
-    //    `--help` and `docs`.
+    // 4. Invalid `HGY_DOCS_URL` values (query, fragment, userinfo, dot/empty path segments,
+    //    non-loopback http, unsupported/missing scheme, invalid port, bad host, whitespace) all
+    //    exit 2 even on `--help` and `docs`.
     for bad in [
-        "https://docs.example.com/subpath",
         "https://docs.example.com?foo=bar",
+        "https://docs.example.com/docs?foo=bar",
         "https://docs.example.com#frag",
-        "https://user@docs.example.com",
-        "http://docs.hyperground.net",
-        "http://docs.example.com:8080",
-        "http://notlocalhost:8080",
-        "http://docs.localhost.evil.com:8080",
-        "http://.localhost:8080",
-        "ftp://docs.example.com",
-        "docs.example.com",
-        "https://docs.example.com:0",
+        "https://docs.example.com/docs#frag",
+        "https://user@docs.example.com/docs",
+        "https://docs.example.com/docs//sub",
+        "https://docs.example.com//",
+        "https://docs.example.com/docs/../secret",
+        "https://docs.example.com/docs/.",
+        "https://docs.example.com/docs\\evil",
+        "http://hyperground.net/docs",
+        "http://docs.example.com:8080/docs",
+        "http://notlocalhost:8080/docs",
+        "http://docs.localhost.evil.com:8080/docs",
+        "http://.localhost:8080/docs",
+        "ftp://docs.example.com/docs",
+        "docs.example.com/docs",
+        "https://docs.example.com:0/docs",
         "   ",
-        "https://docs.example.com\nbar",
-        "https://[not-ipv6]",
+        "https://docs.example.com/docs\nbar",
+        "https://[not-ipv6]/docs",
     ] {
         for args in [vec!["docs"], vec!["--help"]] {
             let out = run_bba(Some(bad), &args).await?;
             assert_eq!(
                 out.status.code(),
                 Some(2),
-                "bad HGY_DOCS_ORIGIN `{bad}` on {args:?} must exit 2, stderr={}",
+                "bad HGY_DOCS_URL `{bad}` on {args:?} must exit 2, stderr={}",
                 String::from_utf8_lossy(&out.stderr)
             );
             let err = stderr_json(&out)?;
@@ -279,7 +289,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         }
     }
 
-    // 5. Unset and empty `HGY_DOCS_ORIGIN` keep the compiled production default.
+    // 5. Unset and empty `HGY_DOCS_URL` keep the compiled production default.
     for val in [None, Some("")] {
         let out_docs = run_bba(val, &["docs", "api"]).await?;
         assert!(out_docs.status.success());

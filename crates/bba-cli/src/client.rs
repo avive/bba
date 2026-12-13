@@ -288,9 +288,8 @@ pub(crate) fn validate_server_origin_url(server_url: &str) -> Result<String, Cli
     Ok(canonical)
 }
 
-/// Returns `true` for loopback HTTP hosts allowed in `HGY_DOCS_ORIGIN`: `127.0.0.1`, `[::1]`,
-/// `localhost`, and RFC 6761 `*.localhost` subdomains (such as `docs.localhost`, which local
-/// Host-routed `bba-server` deployments use to separate the docs host from `127.0.0.1`).
+/// Returns `true` for loopback HTTP hosts allowed in `HGY_DOCS_URL`: `127.0.0.1`, `[::1]`,
+/// `localhost`, and RFC 6761 `*.localhost` subdomains (such as `docs.localhost`).
 fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
     let Some(rest) = canonical_url.strip_prefix("http://") else {
         return false;
@@ -320,29 +319,56 @@ fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
     false
 }
 
-/// Strictly validate and canonicalize `HGY_DOCS_ORIGIN` into `scheme://host[:port]`:
-/// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
-///    whitespace/control bytes, malformed host characters, unsupported schemes, or invalid ports
-///    (`exit 2`, `INVALID_INPUT`).
+/// Strictly validate and canonicalize `HGY_DOCS_URL` into `scheme://host[:port][/path]`:
+/// 1. Accepts an optional normalized URL path (e.g. `/docs`), stripping at most a single trailing
+///    `/`, and refuses any query `?`, fragment `#`, userinfo `@`, empty/dot path segments (`//`,
+///    `.`, `..`), whitespace/control bytes, invalid host/path characters, unsupported schemes, or
+///    invalid ports (`exit 2`, `INVALID_INPUT`).
 /// 2. Refuses plaintext `http://` for any non-loopback host (`exit 2`, `INVALID_INPUT`); permits
 ///    `http://` only for loopback hosts (`127.0.0.1`, `[::1]`, `localhost`, and RFC 6761
-///    `*.localhost` subdomains such as `docs.localhost`).
-pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
-    let canonical = crate::hooks_state::canonicalize_server_origin(raw).map_err(|e| {
+///    `*.localhost` subdomains).
+pub(crate) fn validate_docs_url(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            "HGY_DOCS_URL must not be empty or contain whitespace or control characters",
+        ));
+    }
+    let Some((raw_scheme, rest)) = trimmed.split_once("://") else {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!("HGY_DOCS_URL `{trimmed}` is missing `scheme://`"),
+        ));
+    };
+    if rest.contains('?') || rest.contains('#') {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "refusing HGY_DOCS_URL `{trimmed}` containing query or fragment (supply `https://host[:port][/path]` or loopback `http://`)"
+            ),
+        ));
+    }
+    let (authority, raw_path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let origin_raw = format!("{raw_scheme}://{authority}");
+    let canonical_origin = crate::hooks_state::canonicalize_server_origin(&origin_raw).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
-            e.replace("server URL", "HGY_DOCS_ORIGIN"),
+            e.replace("server URL", "HGY_DOCS_URL"),
         )
     })?;
-    let rest = canonical
+    let canon_rest = canonical_origin
         .split_once("://")
         .map(|(_, r)| r)
         .unwrap_or_default();
-    let host = if rest.starts_with('[') {
-        let end = rest.find(']').unwrap_or(0);
-        &rest[..=end]
+    let host = if canon_rest.starts_with('[') {
+        let end = canon_rest.find(']').unwrap_or(0);
+        &canon_rest[..=end]
     } else {
-        rest.split(':').next().unwrap_or("")
+        canon_rest.split(':').next().unwrap_or("")
     };
     let host_valid = if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         inner.parse::<std::net::Ipv6Addr>().is_ok()
@@ -361,28 +387,64 @@ pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
             format!(
-                "invalid host `{host}` in HGY_DOCS_ORIGIN `{raw}` (supply bare `https://host[:port]` or loopback `http://`)"
+                "invalid host `{host}` in HGY_DOCS_URL `{raw}` (supply `https://host[:port][/path]` or loopback `http://`)"
             ),
         ));
     }
-    if canonical.starts_with("http://") {
-        if !is_loopback_docs_http_url(&canonical) {
+    if canonical_origin.starts_with("http://") {
+        if !is_loopback_docs_http_url(&canonical_origin) {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
                 format!(
-                    "refusing plaintext http:// for non-loopback HGY_DOCS_ORIGIN `{raw}` (https:// required for remote docs hosts)"
+                    "refusing plaintext http:// for non-loopback HGY_DOCS_URL `{raw}` (https:// required for remote docs hosts)"
                 ),
             ));
         }
-    } else if !canonical.starts_with("https://") {
+    } else if !canonical_origin.starts_with("https://") {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
             format!(
-                "unsupported HGY_DOCS_ORIGIN scheme `{raw}` (expected https:// or loopback http://)"
+                "unsupported HGY_DOCS_URL scheme `{raw}` (expected https:// or loopback http://)"
             ),
         ));
     }
-    Ok(canonical)
+
+    let clean_path = if raw_path.is_empty() || raw_path == "/" {
+        String::new()
+    } else {
+        let stripped = raw_path.strip_suffix('/').unwrap_or(raw_path);
+        let Some(after_leading_slash) = stripped.strip_prefix('/') else {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!("invalid path `{raw_path}` in HGY_DOCS_URL `{raw}`"),
+            ));
+        };
+        if after_leading_slash.is_empty() {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!("refusing empty path segment in HGY_DOCS_URL `{raw}`"),
+            ));
+        }
+        for seg in after_leading_slash.split('/') {
+            if seg.is_empty()
+                || seg == "."
+                || seg == ".."
+                || !seg.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
+                })
+            {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "invalid path segment `{seg}` in HGY_DOCS_URL `{raw}` (no empty, dot, or unsafe segments)"
+                    ),
+                ));
+            }
+        }
+        stripped.to_string()
+    };
+
+    Ok(format!("{canonical_origin}{clean_path}"))
 }
 
 impl BbaHttpClient {

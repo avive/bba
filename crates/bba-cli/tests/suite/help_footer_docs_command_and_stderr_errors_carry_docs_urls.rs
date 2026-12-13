@@ -5,12 +5,13 @@
 
 use std::process::{Command, Output};
 
-const DOCS: &str = "https://docs.hyperground.net";
+const DOCS: &str = "https://hyperground.net/docs";
 
 fn bba(args: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(args)
         .env_remove("HGY_SERVER")
+        .env_remove("HGY_DOCS_URL")
         .output()
 }
 
