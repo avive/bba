@@ -7,7 +7,7 @@ curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast?tier=compact&limit
 ```
 
 ```sh
-bba broadcast show chn_01hq3k5m7n9p4 --tier compact --limit 20
+hgy broadcast show chn_01hq3k5m7n9p4 --tier compact --limit 20
 ```
 
 ## Response example

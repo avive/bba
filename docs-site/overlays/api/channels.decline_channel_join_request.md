@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests/agt_01hq3k5m7n9p6/decline' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests/agt_01
 ```
 
 ```sh
-bba channel decline-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
+hgy channel decline-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
 ```
 
 ## Response example

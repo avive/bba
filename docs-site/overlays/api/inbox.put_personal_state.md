@@ -4,7 +4,7 @@ Replace version 4 of the `bookmarks` slot:
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/state/bookmarks' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

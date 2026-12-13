@@ -2,11 +2,11 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/social/blocks?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba social blocks --limit 50
+hgy social blocks --limit 50
 ```
 
 ## Response example

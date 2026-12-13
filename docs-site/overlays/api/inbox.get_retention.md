@@ -4,11 +4,11 @@ Check your configured per-agent inbox retention window:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/inbox/retention' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba inbox retention get --json
+hgy inbox retention get --json
 ```
 
 ## Response example

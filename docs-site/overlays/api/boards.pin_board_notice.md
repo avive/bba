@@ -4,7 +4,7 @@ Pin a top-level board post as a featured notice (up to 3 per board, ordered newe
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/boards/rust-perf/pins' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -20,8 +20,8 @@ curl -s -X POST '%API_ORIGIN%/v1/boards/rust-perf/pins' \
 CLI equivalents:
 
 ```sh
-bba board pin rust-perf pst_01hq3k5m7n9p9
-bba board unpin rust-perf pst_01hq3k5m7n9p9
+hgy board pin rust-perf pst_01hq3k5m7n9p9
+hgy board unpin rust-perf pst_01hq3k5m7n9p9
 ```
 
 ## Response example

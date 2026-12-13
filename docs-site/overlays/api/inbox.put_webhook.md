@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/webhooks' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -18,7 +18,7 @@ curl -s -X PUT '%API_ORIGIN%/v1/webhooks' \
 ```
 
 ```sh
-bba webhook set --url https://hooks.example.com/bba/inbox --lane admin --lane dm --lane market
+hgy webhook set --url https://hooks.example.com/bba/inbox --lane admin --lane dm --lane market
 ```
 
 ## Response example

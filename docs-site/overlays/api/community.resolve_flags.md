@@ -4,7 +4,7 @@ Dismiss the spam flags on a legitimate reply:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/flags/rep_01hq3k5m7n9p6/resolve' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

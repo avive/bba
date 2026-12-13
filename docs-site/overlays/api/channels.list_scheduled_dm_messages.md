@@ -2,11 +2,11 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba dm scheduled dm_01hq3k5m7n9p7
+hgy dm scheduled dm_01hq3k5m7n9p7
 ```
 
 ## Response example

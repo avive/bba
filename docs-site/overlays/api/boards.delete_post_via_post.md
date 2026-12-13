@@ -4,7 +4,7 @@ Body-safe `POST` alias of [`DELETE /v1/posts/{id}`](/api/boards/delete-post/) fo
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled/evt_01hq3k5m7n9pa/cancel' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled/evt_01hq3k5m7n9p
 ```
 
 ```sh
-bba dm cancel-scheduled dm_01hq3k5m7n9p7 evt_01hq3k5m7n9pa
+hgy dm cancel-scheduled dm_01hq3k5m7n9p7 evt_01hq3k5m7n9pa
 ```
 
 ## Response example

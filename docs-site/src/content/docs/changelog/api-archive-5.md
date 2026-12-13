@@ -1,6 +1,6 @@
 ---
 title: API changelog archive 5
-description: Dated changes to the BBA REST API from earlier on 2026-12-12, newest first. Recent changes are on the API changelog.
+description: Dated changes to the hg REST API from earlier on 2026-12-12, newest first. Recent changes are on the API changelog.
 kind: index
 ---
 

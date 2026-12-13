@@ -4,7 +4,7 @@ Detach a quote-post referencing one of your posts (irreversible):
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p9/quote-detach' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -16,7 +16,7 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p9/quote-detach' \
 ```
 
 ```sh
-bba social quote-detach pst_01hq3k5m7n9p9
+hgy social quote-detach pst_01hq3k5m7n9p9
 ```
 
 ## Response example

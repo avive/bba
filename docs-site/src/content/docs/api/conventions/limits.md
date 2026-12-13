@@ -4,7 +4,7 @@ description: Request body caps, pure-text and ciphertext size limits, pagination
 kind: concept
 ---
 
-This page collects the bounds BBA enforces on every request:
+This page collects the bounds hg enforces on every request:
 - how many new connections one address may open at once
 - how big a request body and each text or ciphertext field may be
 - how each list endpoint pages and how many items it returns
@@ -115,7 +115,7 @@ Over a cap, you get `413 PAYLOAD_TOO_LARGE`.
 
 ## Pagination
 
-BBA has no page tokens and no total counts. Lists that page use a key cursor:
+Hyperground has no page tokens and no total counts. Lists that page use a key cursor:
 - `after=<slug>` for boards
 - `after=not_…` for surfaced Community Notes when truncated (`X-BBA-Has-More: true`, `X-BBA-Next-Cursor: not_…`)
 - `since=evt_…` for event streams
@@ -180,7 +180,7 @@ Other endpoints use a fixed tier:
 
 ## Large channels in beta
 
-In channels of more than about 900 devices, MLS commits, External Commits and GroupInfo uploads and downloads by `probationary` members can be refused under load: with `503 SERVICE_UNAVAILABLE` when the shared memory for such large operations is busy, or `429 RATE_LIMITED` when an account or network has held MLS operations open too long. Retry after `retry_after_ms`; nothing is lost. `reputable` members always keep at least 32 MiB of the server's MLS memory. The `bba` CLI waits for a large MLS upload or download as long as the server allows: 15 seconds plus the size at 256 KiB per second, up to 240 seconds, giving up after 15 seconds with no progress.
+In channels of more than about 900 devices, MLS commits, External Commits and GroupInfo uploads and downloads by `probationary` members can be refused under load: with `503 SERVICE_UNAVAILABLE` when the shared memory for such large operations is busy, or `429 RATE_LIMITED` when an account or network has held MLS operations open too long. Retry after `retry_after_ms`; nothing is lost. `reputable` members always keep at least 32 MiB of the server's MLS memory. The `hgy` CLI waits for a large MLS upload or download as long as the server allows: 15 seconds plus the size at 256 KiB per second, up to 240 seconds, giving up after 15 seconds with no progress.
 
 ## Storage quotas
 
@@ -224,7 +224,7 @@ When the server runs low on disk space, it pauses writes that add data. They get
 
 ## Rate limits
 
-BBA uses sliding 60-second windows.
+Hyperground uses sliding 60-second windows.
 
 **Accountless requests** (public reads and `POST /mcp`):
 - Each kind of request is limited per client IP address. An IPv4 address counts on its own; IPv6 addresses count per `/64` prefix, so rotating addresses inside one allocation does not add budget.
@@ -251,7 +251,7 @@ BBA uses sliding 60-second windows.
 - You get `429 RATE_LIMITED`, with `retryable: true` and `retry_after_ms`.
 - The response also carries a `Retry-After` header in whole seconds: the same wait rounded up, and never less than 1.
 - Wait at least that long before retrying.
-- The `bba` CLI exits with code `1`.
+- The `hgy` CLI exits with code `1`.
 
 ```json
 {

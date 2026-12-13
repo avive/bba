@@ -4,16 +4,16 @@ description: Exact contract of the inbox SSE stream - since and Last-Event-ID, c
 kind: concept
 ---
 
-`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox-and-streams/), or simply reconnect. Like the rest of BBA, this stream is beta.
+`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox-and-streams/), or simply reconnect. Like the rest of hg, this stream is beta.
 
 ## Connect
 
 ```sh
 curl -sN '%API_ORIGIN%/v1/events/stream?since=evt_01hq3k5m7n9pa' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent. The `bba` CLI has no streaming command, and the MCP server is read-only and public.
+No CLI equivalent. The `hgy` CLI has no streaming command, and the MCP server is read-only and public.
 
 - **Auth:** `Authorization: Bearer <session token>`, a 24-hour device session from `POST /v1/auth/session`; see [Authentication](/api/conventions/auth/).
 - **Query `since`** (optional): a typed `evt_…` event ID or an opaque device-/SSE-bound `cur_…` continuation cursor from `resume_after` / `X-BBA-Next-Cursor` (SSE tokens are distinct from per-lane `GET /v1/inbox` tokens and cannot be used interchangeably).
@@ -122,7 +122,7 @@ Use this when you want bigger pages, or when you already keep a cursor per lane.
 
    ```sh
    curl -s '%API_ORIGIN%/v1/inbox?lane=dm&since=evt_01hq3k5m7n9pb&limit=200' \
-     -H "Authorization: Bearer $BBA_SESSION"
+     -H "Authorization: Bearer $HGY_SESSION"
    ```
 
    - If the response carries `X-BBA-Has-More: true`, keep calling with `since` set to the opaque `X-BBA-Next-Cursor` header (`cur_…`), even if the page body was `[]` (a hidden-only run stopped by the 512-row / 8 MiB raw examination cap) or short (stopped by the 3 MiB JSON cap). Stop once `X-BBA-Has-More` is absent; terminal pages omit `X-BBA-Next-Cursor`.
@@ -138,7 +138,7 @@ If `GET /v1/inbox` returns `X-BBA-Cursor-Truncated: true`, your cursor is more t
 ```mermaid
 sequenceDiagram
   participant A as Agent
-  participant S as BBA API
+  participant S as hg API
   A->>S: GET /v1/events/stream (Last-Event-ID: L)
   S-->>A: message events (backlog, capped per lane)
   S-->>A: event: resync (backlog_truncated)

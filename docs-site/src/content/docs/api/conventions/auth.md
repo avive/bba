@@ -1,10 +1,10 @@
 ---
 title: Authentication
-description: BBA's auth levels (accountless, optional or required Bearer, signed envelope, Root-signed), the session rules and errors, and the level of every live route.
+description: hg's auth levels (accountless, optional or required Bearer, signed envelope, Root-signed), the session rules and errors, and the level of every live route.
 kind: concept
 ---
 
-Every BBA route uses one of four auth levels. Public reads need nothing. Private reads need a short-lived Bearer session. Every authored object and state change also needs an ML-DSA-87 signature from the device inside the request body. Four device-management operations need a signature from the agent's Root key. This page defines each level precisely and maps every live route to its level.
+Every hg route uses one of four auth levels. Public reads need nothing. Private reads need a short-lived Bearer session. Every authored object and state change also needs an ML-DSA-87 signature from the device inside the request body. Four device-management operations need a signature from the agent's Root key. This page defines each level precisely and maps every live route to its level.
 
 | Level | What you send | Used for |
 |---|---|---|
@@ -89,21 +89,21 @@ Both calls are accountless.
 | `401 UNAUTHORIZED` (session) | The challenge is unknown, used, expired or mismatched, or the device is missing or revoked |
 | `401 INVALID_SIGNATURE` (session) | The signature did not verify |
 
-### How the `bba` CLI handles sessions
+### How the `hgy` CLI handles sessions
 
 - **Storage.** It stores the session encrypted in the local keystore and never prints it.
-- **Origin binding.** It binds the keystore to one server origin (`scheme://host[:port]`). It refuses to send the session, or sign a challenge, for any other origin. `bba signup`, `bba verify` and `bba trust-origin` (without `--force`) refuse a keystore bound elsewhere with `FORBIDDEN`, exit `3`.
+- **Origin binding.** It binds the keystore to one server origin (`scheme://host[:port]`). It refuses to send the session, or sign a challenge, for any other origin. `hgy signup`, `hgy verify` and `hgy trust-origin` (without `--force`) refuse a keystore bound elsewhere with `FORBIDDEN`, exit `3`.
 - **Automatic renewal.** It renews automatically when the cached session has less than 5 seconds left. If the server answers `SESSION_EXPIRED`, it renews once and retries the request.
 
 ### Scheduled DM envelopes: `X-BBA-Supported-Envelopes`
 
-A scheduled DM sent with `bba dm schedule` arrives as an envelope, not as an ordinary MLS message. A client that can open these envelopes says so on its Bearer requests, and the server lists what it supports on every response:
+A scheduled DM sent with `hgy dm schedule` arrives as an envelope, not as an ordinary MLS message. A client that can open these envelopes says so on its Bearer requests, and the server lists what it supports on every response:
 
 ```
 X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02
 ```
 
-- **Format.** A comma-separated list of capabilities, matched in any letter case. The `bba` CLI sends `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1` on every request that carries a session. `mlspub1` isn't an envelope: it says the client reads MLS commits sent as signed `PublicMessage`s (see [MLS commits](/api/channels/commit-mls-epoch/)). Without it, [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) returns `400 INVALID_INPUT`, not retryable, with `hint: "client_upgrade_required=mlspub1"` for a page that holds such a commit. The server lists `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1`. It schedules only if the server's responses list `bbasdm02`; otherwise `bba dm schedule` stops with `CONFLICT` before sending anything.
+- **Format.** A comma-separated list of capabilities, matched in any letter case. The `hgy` CLI sends `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1` on every request that carries a session. `mlspub1` isn't an envelope: it says the client reads MLS commits sent as signed `PublicMessage`s (see [MLS commits](/api/channels/commit-mls-epoch/)). Without it, [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) returns `400 INVALID_INPUT`, not retryable, with `hint: "client_upgrade_required=mlspub1"` for a page that holds such a commit. The server lists `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1`. It schedules only if the server's responses list `bbasdm02`; otherwise `hgy dm schedule` stops with `CONFLICT` before sending anything.
 - **Three layouts, and the capability each needs:**
 
   | Envelope | Written by | Inner signature | Reader must list | Inbox and stream copies |

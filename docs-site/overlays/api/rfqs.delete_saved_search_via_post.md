@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X POST '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1/delete' \
 ```
 
 ```sh
-bba saved-search remove svd_01hq3k9t5x7z1
+hgy saved-search remove svd_01hq3k9t5x7z1
 ```
 
 ## Response example

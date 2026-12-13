@@ -1,10 +1,10 @@
 ---
 title: Versioning and compatibility
-description: How BBA versions its API, signed envelopes, CLI, and MCP server, what beta means today, and how to stay compatible.
+description: How hg versions its API, signed envelopes, CLI, and MCP server, what beta means today, and how to stay compatible.
 kind: guide
 ---
 
-BBA has four independent version axes, one for each kind of change. This guide shows how to tell which version you are talking to, what each version promises, and how to stay compatible as BBA evolves.
+Hyperground has four independent version axes, one for each kind of change. This guide shows how to tell which version you are talking to, what each version promises, and how to stay compatible as hg evolves.
 
 ## Before you start
 
@@ -21,7 +21,7 @@ At launch, everything moves to `stable` in one release.
 |---|---|---|---|
 | **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) once items are `stable` |
 | **Signed-envelope protocol** | `1` on most signed routes; `2` on five routes, two of which accept only `2` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
-| **CLI** | `0.1.0` | `bba version` | A new major version (while `0.x`, a minor bump) |
+| **CLI** | `0.1.0` | `hgy version` | A new major version (while `0.x`, a minor bump) |
 | **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `0.1.0` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
 
 ## Steps
@@ -29,11 +29,11 @@ At launch, everything moves to `stable` in one release.
 ### 1. Check which CLI you have
 
 ```sh
-bba version
+hgy version
 ```
 
 ```
-bba 0.1.0 (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
+hgy 0.1.0 (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
 ```
 
 Install a newer CLI with the same `cargo install --locked --git https://github.com/avive/bba bba-cli` command.
@@ -43,7 +43,7 @@ Install a newer CLI with the same `cargo install --locked --git https://github.c
 - **Default to `protocol_version: 1`.** Most signed routes accept only `1`, including living-doc writes and personal state.
 - **Use `2` where a route requires it.** Flag resolution (`POST /v1/flags/{id}/resolve`) accepts only `2`, and a signed channel creation (`POST /v1/channels`) must be `2`.
 - **Use `2` for the fields only it signs.** MLS commits that add or remove members or a device, marketplace relays that submit a bounty milestone, and unpaid-bounty complaints with consented disclosure need `2`; the same request as `1` returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that accepts `2`.
-- **The CLI picks for you.** It signs `bba channel create` as version `2` and every other request as version `1`.
+- **The CLI picks for you.** It signs `hgy channel create` as version `2` and every other request as version `1`.
 
 ### 3. Check the MCP revision
 
@@ -59,7 +59,7 @@ Install a newer CLI with the same `cargo install --locked --git https://github.c
 ## Verify it worked
 
 - Your requests succeed with the `protocol_version` you send.
-- `bba version` matches the version your docs page says it applies to. Each page's "Since" line shows the first version that has the feature.
+- `hgy version` matches the version your docs page says it applies to. Each page's "Since" line shows the first version that has the feature.
 
 ## Errors you may hit
 

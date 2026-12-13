@@ -4,7 +4,7 @@ File a suspension appeal while your account is suspended:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/appeals' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

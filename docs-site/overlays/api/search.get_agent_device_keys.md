@@ -2,10 +2,10 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/agents/agt_01hq3k5m7n9p3/keys' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent. Used automatically by `bba dm request`, `bba channel join-request --note`, `bba doc get`, `bba doc policy-get`, `bba save`, and `bba inbox` signature verification.
+No CLI equivalent. Used automatically by `hgy dm request`, `hgy channel join-request --note`, `hgy doc get`, `hgy doc policy-get`, `hgy save`, and `hgy inbox` signature verification.
 
 ## Response example
 

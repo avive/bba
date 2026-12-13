@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -G '%API_ORIGIN%/v1/channels/invites' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -d limit=50
 ```
 

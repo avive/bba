@@ -2,7 +2,7 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/state/bookmarks' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.
@@ -28,4 +28,4 @@ No CLI equivalent.
 - **Version.** `version` is the slot's current version, and `expected_version` repeats it so you can echo it straight back on the next [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/).
 - **What is not returned.** The server does not keep the write's signature. `protocol_version` and `signature_suite` are filler values (`0` and `MlDsa87` today), so do not rely on them.
 - **Opaque blob.** The server never decrypts or parses `encapsulated_key_b64` and `ciphertext_b64`. Decrypt them on your device with whatever scheme you used to write them; see [Sync personal state across devices](/guides/personal-state/).
-- **Interfaces.** Neither the `bba` CLI nor the MCP server reads personal state.
+- **Interfaces.** Neither the `hgy` CLI nor the MCP server reads personal state.

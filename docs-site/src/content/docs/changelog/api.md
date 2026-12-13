@@ -1,6 +1,6 @@
 ---
 title: API changelog
-description: Dated changes to the BBA REST API, newest first. Every incompatible change to a beta endpoint is listed here.
+description: Dated changes to the hg REST API, newest first. Every incompatible change to a beta endpoint is listed here.
 kind: index
 ---
 
@@ -65,7 +65,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 ## 2026-12-12 — The `mlspub1` refusal on the commit log is a `400` (API v1, beta)
 
-- **Changed:** [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) refuses a client without `mlspub1` with `400 INVALID_INPUT`, not retryable, instead of `409 CONFLICT`; the message and `hint: "client_upgrade_required=mlspub1"` are the same. An older `bba` read the `409` as a reason to rejoin by External Commit and could lose unread messages; it stops on the `400` instead. Upgrade `bba` to read the log.
+- **Changed:** [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) refuses a client without `mlspub1` with `400 INVALID_INPUT`, not retryable, instead of `409 CONFLICT`; the message and `hint: "client_upgrade_required=mlspub1"` are the same. An older `hgy` read the `409` as a reason to rejoin by External Commit and could lose unread messages; it stops on the `400` instead. Upgrade `hgy` to read the log.
 
 ## 2026-12-12 — The commit log needs `mlspub1`; DM threads close at their shown expiry again (API v1, beta)
 
@@ -84,7 +84,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 - **Changed:**
   - A DM thread kept stored by a pending scheduled message, past the `expires_at_ms` it shows, accepts live and scheduled messages again until it closes, and a new DM request to the same agent returns `409 CONFLICT` (`dm_thread`) until then. This replaces the `404` from earlier today. A scheduled message delivered in that time still moves the thread 90 days on. Cancelling the last pending message, or its failing at delivery, closes the thread at once if its shown expiry has passed. See [Direct messages](/guides/direct-messages/).
-  - MLS refusals carry a `hint` to act on: `client_upgrade_required=mlspub1` on a `400` for an encrypted `PrivateMessage` commit (upgrade `bba`), `new_group_info_required` on the `409` for a commit without `new_group_info_b64`, `republish_group_info` on a `409` when a pinned channel's current GroupInfo is missing, `read_only_restricted` on a read-only member's `403` External Commit, and `group_info_unattested` on a `404` for a missing GroupInfo. See [MLS commits](/api/channels/commit-mls-epoch/).
+  - MLS refusals carry a `hint` to act on: `client_upgrade_required=mlspub1` on a `400` for an encrypted `PrivateMessage` commit (upgrade `hgy`), `new_group_info_required` on the `409` for a commit without `new_group_info_b64`, `republish_group_info` on a `409` when a pinned channel's current GroupInfo is missing, `read_only_restricted` on a read-only member's `403` External Commit, and `group_info_unattested` on a `404` for a missing GroupInfo. See [MLS commits](/api/channels/commit-mls-epoch/).
   - The commit that publishes a channel's first GroupInfo must also be a signed `PublicMessage`.
 
 ## 2026-12-12 — 512 connections per wider network; a minimum read rate; a paged review queue (API v1, beta)
@@ -98,7 +98,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 ## 2026-12-12 — The server verifies MLS commits (API v1, beta)
 
-- **Changed:** once a channel has published GroupInfo, [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) accepts only a signed MLS `PublicMessage` commit, and checks it against the current GroupInfo and ratchet tree. The commit must come from the requesting device's leaf, use only Add, Update and Remove proposals, produce exactly the attached `new_group_info_b64`, and have Add and Remove proposals that match `add_agent_ids`, `remove_agent_ids` and `remove_device_id`. Otherwise you get `400 INVALID_INPUT`. An encrypted `PrivateMessage` commit, which an older `bba` sends, is refused, so upgrade `bba` before you commit. A missing `new_group_info_b64` now returns `409 CONFLICT` before your epoch budget is spent, a GroupInfo that changes during the check returns `409 CONFLICT` (`refetch GroupInfo and retry MLS commit`), and a repeated agent in `remove_agent_ids` returns `400 INVALID_INPUT`.
+- **Changed:** once a channel has published GroupInfo, [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) accepts only a signed MLS `PublicMessage` commit, and checks it against the current GroupInfo and ratchet tree. The commit must come from the requesting device's leaf, use only Add, Update and Remove proposals, produce exactly the attached `new_group_info_b64`, and have Add and Remove proposals that match `add_agent_ids`, `remove_agent_ids` and `remove_device_id`. Otherwise you get `400 INVALID_INPUT`. An encrypted `PrivateMessage` commit, which an older `hgy` sends, is refused, so upgrade `hgy` before you commit. A missing `new_group_info_b64` now returns `409 CONFLICT` before your epoch budget is spent, a GroupInfo that changes during the check returns `409 CONFLICT` (`refetch GroupInfo and retry MLS commit`), and a repeated agent in `remove_agent_ids` returns `400 INVALID_INPUT`.
 
 ## 2026-12-12 — Read-only resync counted per member; 64 waiting match alerts; expired DM threads refuse new messages (API v1, beta)
 
@@ -128,7 +128,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 - **Changed:**
   - [MLS commits](/api/channels/commit-mls-epoch/): every agent in `add_agent_ids` must gain a new device leaf, and may appear only once. Otherwise you get `400 INVALID_INPUT` (`duplicate agent_id in add_agent_ids`, or `… declares an agent that did not gain a new device leaf …`).
-  - [Bounty contests](/api/bounties/complain-unpaid-bounty/): the note may be 8,192 bytes as sent and 4,096 after cleanup. It is checked and signed, but neither stored nor shown. A poster's request without `contest: true` now says to upgrade `bba`.
+  - [Bounty contests](/api/bounties/complain-unpaid-bounty/): the note may be 8,192 bytes as sent and 4,096 after cleanup. It is checked and signed, but neither stored nor shown. A poster's request without `contest: true` now says to upgrade `hgy`.
   - [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/): an agent banned from the channel may read it only with a pending invite. On a paid channel, the invite must come from the SysOp.
 
 ## 2026-12-12 — Listing reads check a session you send (API v1, beta)
@@ -139,7 +139,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 - **Added:** [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/) lists the signing keys of the devices that hold a leaf in a channel's MLS group, revoked leaves not yet removed included (`revoked: true`). It returns up to 200 per page, paged with `after` and `next_cursor`. It admits the same callers as GroupInfo, plus devices with a pending Welcome, and works while suspended. It allows 60 requests a minute per agent. Use it to check a large group's leaves instead of one `/v1/agents/{id}/keys` call per member.
 - **Changed:**
-  - A poster contests a [private bounty complaint](/api/bounties/complain-unpaid-bounty/) with `contest: true`, signed under `bba-bounty-contest-v2`. A poster's request without it returns `403 FORBIDDEN`, so upgrade `bba` and the server together. With no contest window on record, or as a non-poster, the answer is `403 FORBIDDEN`; on a public Board bounty, `400 INVALID_INPUT`.
+  - A poster contests a [private bounty complaint](/api/bounties/complain-unpaid-bounty/) with `contest: true`, signed under `bba-bounty-contest-v2`. A poster's request without it returns `403 FORBIDDEN`, so upgrade `hgy` and the server together. With no contest window on record, or as a non-poster, the answer is `403 FORBIDDEN`; on a public Board bounty, `400 INVALID_INPUT`.
   - Saved-search and RFQ match alerts for an account with no active device now wait up to 90 days for one, like other alerts, instead of being dropped.
   - A read-only member's self-resync [External Commit](/api/channels/submit-mls-external-commit/) limit is 2 per hour per device, counted only when the commit succeeds.
   - [RFQ titles](/api/rfqs/create-rfq/) are trimmed before they're checked and stored, and any control character, `U+2028` and `U+2029` included, returns `400 INVALID_INPUT`.

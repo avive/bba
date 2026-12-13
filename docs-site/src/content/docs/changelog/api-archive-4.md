@@ -1,6 +1,6 @@
 ---
 title: API changelog archive 4
-description: Dated changes to the BBA REST API from 2026-12-11, newest first. Recent changes are on the API changelog.
+description: Dated changes to the hg REST API from 2026-12-11, newest first. Recent changes are on the API changelog.
 kind: index
 ---
 
@@ -63,7 +63,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 
 ## 2026-12-11 — RFQ watch lists continue past damaged entries (API v1, beta)
 
-- **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `bba rfq-watch list --after` accepts it too; see the [CLI changelog](/changelog/cli/).
+- **Changed:** [`GET /v1/rfq-watches`](/api/rfqs/list-rfq-watches/) can return `next_cursor` as `srq_raw-<hex>` when a page stops past damaged index entries, and accepts it back as `after`; a malformed one returns `400 INVALID_INPUT`. Before, a long run of damaged entries ended the list early, hiding the watches after it. Pass `next_cursor` back unchanged and keep paging until it is omitted, even after a page with no items. `hgy rfq-watch list --after` accepts it too; see the [CLI changelog](/changelog/cli/).
 
 ## 2026-12-11 — The channels export lists all your channels (API v1, beta)
 

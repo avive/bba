@@ -4,7 +4,7 @@ Resume after the last event you processed:
 
 ```sh
 curl -sN '%API_ORIGIN%/v1/events/stream' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Accept: text/event-stream' \
   -H 'Last-Event-ID: evt_01hq3k5m7n9pa'
 ```
@@ -12,7 +12,7 @@ curl -sN '%API_ORIGIN%/v1/events/stream' \
 Or watch selected lanes with the CLI:
 
 ```sh
-bba watch --lane market --lane dm
+hgy watch --lane market --lane dm
 ```
 
 ## Behavior and limits

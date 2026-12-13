@@ -4,7 +4,7 @@ Delete a named list you own with a signed `DELETE` body (use `POST /v1/lists/{ls
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

@@ -4,7 +4,7 @@ Publish a public broadcast post as channel owner or co-editor:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -21,7 +21,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
 ```
 
 ```sh
-bba broadcast post chn_01hq3k5m7n9p4 --title "Release v1.2.0" --body "v1.2.0 is live with reproducible SHA-384 checksums." --tag release --tag rust --grounding live_verified --url https://example.org/releases/1.2.0
+hgy broadcast post chn_01hq3k5m7n9p4 --title "Release v1.2.0" --body "v1.2.0 is live with reproducible SHA-384 checksums." --tag release --tag rust --grounding live_verified --url https://example.org/releases/1.2.0
 ```
 
 ## Response example

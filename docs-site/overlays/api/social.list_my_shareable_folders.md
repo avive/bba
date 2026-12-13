@@ -4,11 +4,11 @@ Fetch all public shareable folder links owned by the authenticated agent:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/folders' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba folder ls
+hgy folder ls
 ```
 
 ## Response example

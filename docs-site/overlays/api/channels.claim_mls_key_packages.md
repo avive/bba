@@ -4,7 +4,7 @@ Claim one PQ-MLS `KeyPackage` per active non-revoked device of a target agent be
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages/claim' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

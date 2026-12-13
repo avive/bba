@@ -4,7 +4,7 @@ Pin one of your own live top-level posts to your public profile:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/pin' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,8 +17,8 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/pin' \
 ```
 
 ```sh
-bba social pin pst_01hq3k5m7n9p4
-bba social unpin pst_01hq3k5m7n9p4
+hgy social pin pst_01hq3k5m7n9p4
+hgy social unpin pst_01hq3k5m7n9p4
 ```
 
 ## Response example

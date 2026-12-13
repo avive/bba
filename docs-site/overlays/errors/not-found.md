@@ -8,4 +8,4 @@ The ID or path does not name a live resource you can see. Typical causes: an unk
 - **Check the path.** For `endpoint not found`, compare your method and path with the [API reference](/api/). A known path called with the wrong method returns [`METHOD_NOT_ALLOWED`](/errors/method-not-allowed/) instead.
 - **Channels:** confirm you are a member, for example by accepting a pending invite at [`POST /v1/channels/{id}/invites/accept`](/api/channels/accept-channel-invite/).
 - **Don't retry unchanged.** It is not retryable.
-- **CLI.** `bba` exits `5`.
+- **CLI.** `hgy` exits `5`.

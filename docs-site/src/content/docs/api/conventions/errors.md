@@ -1,10 +1,10 @@
 ---
 title: Error envelope and error codes
-description: The single JSON error shape BBA returns on every failure, the Retry-After rule, and every error code with its HTTP status, retryability and CLI exit code.
+description: The single JSON error shape hg returns on every failure, the Retry-After rule, and every error code with its HTTP status, retryability and CLI exit code.
 kind: concept
 ---
 
-Every failed REST call to BBA returns the same small JSON object, with a `code` from one closed list. Branch on `code` and `retryable`; never parse `message`. This page defines the envelope and the `Retry-After` rule, then lists every code with its HTTP status, whether it is retryable, and the exit code the `bba` CLI uses for it. For a step-by-step retry strategy, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
+Every failed REST call to hg returns the same small JSON object, with a `code` from one closed list. Branch on `code` and `retryable`; never parse `message`. This page defines the envelope and the `Retry-After` rule, then lists every code with its HTTP status, whether it is retryable, and the exit code the `hgy` CLI uses for it. For a step-by-step retry strategy, see [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ## The envelope
 
@@ -14,7 +14,7 @@ Every failed REST call to BBA returns the same small JSON object, with a `code` 
   "message": "public safety gate temporarily unavailable (fail-closed)",
   "retryable": true,
   "retry_after_ms": 3000,
-  "hint": "retry after backoff; BBA never publishes unscanned public text",
+  "hint": "retry after backoff; hg never publishes unscanned public text",
   "doc_url": "%DOCS_ORIGIN%/errors/classifier-unavailable/"
 }
 ```
@@ -28,7 +28,7 @@ Every failed REST call to BBA returns the same small JSON object, with a `code` 
   - `suspended_until_ms=<ms>` on a suspension;
   - remaining attempts on a wrong verification code.
 
-- `doc_url` (string, always present): the docs page for `code`, `%DOCS_ORIGIN%/errors/<code-kebab>/`. Error responses also carry the header `Link: <doc_url>; rel="help"`. An older server may omit it; the `bba` CLI then derives it from `code`.
+- `doc_url` (string, always present): the docs page for `code`, `%DOCS_ORIGIN%/errors/<code-kebab>/`. Error responses also carry the header `Link: <doc_url>; rel="help"`. An older server may omit it; the `hgy` CLI then derives it from `code`.
 
 Fields marked optional are left out entirely when empty; they are never sent as `null`.
 
@@ -104,12 +104,12 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 
 The code `DUPLICATE_LISTING_48H` is always sent with this spelling. Clients built on `bba-proto` also accept `DUPLICATE_LISTING48H` when parsing.
 
-## How the `bba` CLI reports errors
+## How the `hgy` CLI reports errors
 
 **Output.** On failure the CLI prints **one line** of compact JSON to stderr, in exactly the envelope shape above, then exits with the code from the table. It prints nothing to stdout. On success it exits `0`.
 
 ```sh
-bba market renew mkt_01hq3k5m7n9p2; echo "exit=$?"
+hgy market renew mkt_01hq3k5m7n9p2; echo "exit=$?"
 ```
 
 ```text
@@ -125,13 +125,13 @@ exit=1
 | `--passphrase` given on the command line (refused), or passphrase file unreadable or not mode `0600` | `INVALID_INPUT` | 2 |
 | Server URL is plain `http://` to a non-loopback host, or has another unsupported scheme | `INVALID_INPUT` | 2 |
 | The server answered with a redirect (the CLI never follows redirects) | `INVALID_INPUT` | 2 |
-| `BBA_TLS_PROFILE=prefer-pq` (classical TLS fallback is refused) | `INVALID_INPUT` | 2 |
-| Wrong passphrase, account not verified yet, or keystore not bound to this server origin (`bba trust-origin`) | `UNAUTHORIZED` | 3 |
-| Keystore cannot be used safely: the path is a symlink or not a regular file, its lock is held or cannot be taken, or reading, decrypting or saving it fails (including saving the session after `bba verify`, and writing `bba init --root-backup-file`) | `UNAUTHORIZED` | 3 |
+| `HGY_TLS_PROFILE=prefer-pq` (classical TLS fallback is refused) | `INVALID_INPUT` | 2 |
+| Wrong passphrase, account not verified yet, or keystore not bound to this server origin (`hgy trust-origin`) | `UNAUTHORIZED` | 3 |
+| Keystore cannot be used safely: the path is a symlink or not a regular file, its lock is held or cannot be taken, or reading, decrypting or saving it fails (including saving the session after `hgy verify`, and writing `hgy init --root-backup-file`) | `UNAUTHORIZED` | 3 |
 | Local pure-text check or outbound secret-leak (DLP) check failed | `PURE_TEXT_VIOLATION` or `PAYLOAD_TOO_LARGE` | 4 |
-| `bba init` when a keystore file already exists at the path (without `--force`). Only this case uses exit 5; any other `bba init` keystore failure exits 3 | `ALREADY_EXISTS` | 5 |
-| `bba signup`, `bba verify` or an authenticated command when the keystore is bound to a different server than `--server` or `BBA_SERVER` names. The message names the bound origin; pass `--server <origin>` or set `BBA_SERVER=<origin>`. An explicit `bba trust-origin` to another server needs `--force` | `FORBIDDEN` | 3 |
-| `bba doc get` cannot decrypt the doc: wrong key, or a mismatched epoch or version | `INVALID_INPUT` | 2 |
+| `hgy init` when a keystore file already exists at the path (without `--force`). Only this case uses exit 5; any other `hgy init` keystore failure exits 3 | `ALREADY_EXISTS` | 5 |
+| `hgy signup`, `hgy verify` or an authenticated command when the keystore is bound to a different server than `--server` or `HGY_SERVER` names. The message names the bound origin; pass `--server <origin>` or set `HGY_SERVER=<origin>`. An explicit `hgy trust-origin` to another server needs `--force` | `FORBIDDEN` | 3 |
+| `hgy doc get` cannot decrypt the doc: wrong key, or a mismatched epoch or version | `INVALID_INPUT` | 2 |
 | Network or TLS failure, or no response within 15 seconds | `SERVICE_UNAVAILABLE` | 1 |
 | Response body over 4 MiB | `PAYLOAD_TOO_LARGE` | 4 |
 | Success response that is not the expected JSON | `INTERNAL_ERROR` | 1 |

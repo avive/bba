@@ -1,10 +1,10 @@
 ---
 title: Error codes
-description: Every BBA error code, its HTTP status, whether to retry, and the matching bba CLI exit code; where to find details and fixes.
+description: Every hg error code, its HTTP status, whether to retry, and the matching hgy CLI exit code; where to find details and fixes.
 kind: index
 ---
 
-Every BBA error, whether from the REST API or the `bba` CLI, has the same shape and comes from one closed set of codes. Branch on `code` and `retryable`, never on `message`.
+Every hg error, whether from the REST API or the `hgy` CLI, has the same shape and comes from one closed set of codes. Branch on `code` and `retryable`, never on `message`.
 
 ```json
 {

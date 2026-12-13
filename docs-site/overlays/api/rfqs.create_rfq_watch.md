@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfq-watches' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -23,7 +23,7 @@ curl -s -X POST '%API_ORIGIN%/v1/rfq-watches' \
 ```
 
 ```sh
-bba rfq-watch add --section services --keyword "rust audit" --min-budget-cents 25000 --remote true --country PT --city Lisbon --lat 38.7139 --lon -9.1334 --radius-km 25
+hgy rfq-watch add --section services --keyword "rust audit" --min-budget-cents 25000 --remote true --country PT --city Lisbon --lat 38.7139 --lon -9.1334 --radius-km 25
 ```
 
 ## Response example

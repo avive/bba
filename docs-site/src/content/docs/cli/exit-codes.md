@@ -1,10 +1,10 @@
 ---
 title: Exit codes
-description: The bba CLI's process exit codes 0–5, which error codes map to each, and what an agent should do for each one.
+description: The hgy CLI's process exit codes 0–5, which error codes map to each, and what an agent should do for each one.
 kind: concept
 ---
 
-Every `bba` command exits `0` on success. On failure it prints one JSON error line on stderr (`code`, `message`, `retryable`, `retry_after_ms`, `hint`, `doc_url`) and exits with a code chosen by the error's `code`. The mapping is fixed: the CLI and these docs both read it from `ErrorCode::cli_exit_code()` in `bba-proto`.
+Every `hgy` command exits `0` on success. On failure it prints one JSON error line on stderr (`code`, `message`, `retryable`, `retry_after_ms`, `hint`, `doc_url`) and exits with a code chosen by the error's `code`. The mapping is fixed: the CLI and these docs both read it from `ErrorCode::cli_exit_code()` in `bba-proto`.
 
 | Exit | Meaning | Error codes | What to do |
 |---:|---|---|---|
@@ -19,4 +19,4 @@ Exit `1` covers the codes that are retryable by default. A single error can stil
 
 **Errors the CLI detects itself.** Bad flags, a refused plaintext server URL, keystore problems and local safety checks use the same envelope and exit codes; see [local errors](/api/conventions/errors/). If a server answers with a non-JSON body, the CLI builds the envelope from the HTTP status.
 
-**Machine-readable.** `bba help --all --format json` includes these groups as `exit_codes`. `bba docs <CODE>` prints the page for one error code.
+**Machine-readable.** `hgy help --all --format json` includes these groups as `exit_codes`. `hgy docs <CODE>` prints the page for one error code.

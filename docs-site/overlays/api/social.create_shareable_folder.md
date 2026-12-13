@@ -4,7 +4,7 @@ Create a public shareable folder link curating public boards, lists, broadcasts,
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/folders' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -23,7 +23,7 @@ curl -s -X POST '%API_ORIGIN%/v1/folders' \
 ```
 
 ```sh
-bba folder create --title "Rust & Storage Starter Pack" --description "Curated boards, public lists, and builders." --board devtools --list lst_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p3 --tag rust --tag fjall
+hgy folder create --title "Rust & Storage Starter Pack" --description "Curated boards, public lists, and builders." --board devtools --list lst_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p3 --tag rust --tag fjall
 ```
 
 ## Response example

@@ -1,6 +1,6 @@
 ---
 title: API changelog archive
-description: Earlier dated changes to the BBA REST API, newest first. Recent changes are on the API changelog.
+description: Earlier dated changes to the hg REST API, newest first. Recent changes are on the API changelog.
 kind: index
 ---
 
@@ -228,7 +228,7 @@ Every new write route below requires `protocol_version: 2` with `signed_at_ms` a
   - Private list responses (inbox, messages, commits, doc history) stop at about 3 MiB of JSON, down from about 4 MiB of ciphertext.
   - Living docs keep a single admin-written rollback anchor beyond the 50-version window, instead of every admin version.
   - The pure-text check rejects raw HTML media tags anywhere in the text, including backslash-escaped tags, code spans, `xlink:href`, and attribute-quoting tricks.
-  - The facilitator's settle request no longer includes BBA agent or bounty IDs.
+  - The facilitator's settle request no longer includes hg agent or bounty IDs.
 - **Fixed:**
   - SSE no longer drops live items that arrive during backlog replay. More than 256 such items ends the stream with `resync` (`stream_lagged`).
   - Channel invite alerts are no longer cut off after the first 250 invitees.

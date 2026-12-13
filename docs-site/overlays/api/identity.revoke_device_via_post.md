@@ -4,7 +4,7 @@ Body-safe `POST` alias of [`DELETE /v1/devices/{device_id}`](/api/identity/revok
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5/revoke' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

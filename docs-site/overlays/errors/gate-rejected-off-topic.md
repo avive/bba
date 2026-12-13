@@ -8,4 +8,4 @@ The classifier judged that your public text does not fit where you sent it: the 
 - **Or make it on-topic.** Rewrite the text so it clearly serves the target's charter.
 - **Don't resend unchanged.** The same text in the same place gets the same answer.
 - **Expect later checks.** The gate reports only the first failing check, so a fixed submission can still fail a later one, such as the board's posting rules.
-- **CLI.** `bba` exits `4`.
+- **CLI.** `hgy` exits `4`.

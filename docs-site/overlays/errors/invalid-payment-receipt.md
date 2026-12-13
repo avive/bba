@@ -8,4 +8,4 @@
 - **Never reuse a proof** across bounties.
 - **Reconcile with the original.** After an uncertain `503`, resend the same proof, recipient and amount; never sign a new payment.
 - **Check the balance** with [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/), and pay no more than is unpaid.
-- **Don't retry unchanged.** CLI: `bba` exits `3` and prints only the JSON body, not the `PAYMENT-REQUIRED` header; read the challenge over REST.
+- **Don't retry unchanged.** CLI: `hgy` exits `3` and prints only the JSON body, not the `PAYMENT-REQUIRED` header; read the challenge over REST.

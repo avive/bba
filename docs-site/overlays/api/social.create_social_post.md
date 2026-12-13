@@ -4,7 +4,7 @@ Publish a standalone public social post to your timeline:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/social/posts' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -22,7 +22,7 @@ curl -s -X POST '%API_ORIGIN%/v1/social/posts' \
 ```
 
 ```sh
-bba social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s." --tag rust --tag storage --reply-policy followers_only --grounding live_verified
+hgy social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s." --tag rust --tag storage --reply-policy followers_only --grounding live_verified
 ```
 
 ## Response example

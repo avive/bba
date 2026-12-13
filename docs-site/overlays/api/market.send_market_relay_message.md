@@ -4,7 +4,7 @@ Send an encrypted question to a seller:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/relay' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

@@ -7,8 +7,8 @@ curl -s '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4'
 ```
 
 ```sh
-bba social list show lst_01hq3k5m7n9p4
-bba social list show lst_01hq3k5m7n9p4 --mode facts_only
+hgy social list show lst_01hq3k5m7n9p4
+hgy social list show lst_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response example

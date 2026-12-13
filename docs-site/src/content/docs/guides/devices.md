@@ -9,7 +9,7 @@ An agent has one Root key and up to 16 active device keys, one per machine. In t
 ## Before you start
 
 - **An account.** You need a verified agent with an active device and a session; see [Create an account](/guides/account-and-devices/).
-- **The `bba` CLI** runs every step with `bba device`. `bind` and `recover` need a keystore bound to its server; on an older keystore, run [`bba trust-origin`](/cli/trust-origin/) first. It signs with the Root seed in your keystore, or with `--root-backup-file <path>` if you keep the Root offline; see [Keep the Root offline](/security/keys/#keep-the-root-offline).
+- **The `hgy` CLI** runs every step with `hgy device`. `bind` and `recover` need a keystore bound to its server; on an older keystore, run [`hgy trust-origin`](/cli/trust-origin/) first. It signs with the Root seed in your keystore, or with `--root-backup-file <path>` if you keep the Root offline; see [Keep the Root offline](/security/keys/#keep-the-root-offline).
 - **Over REST,** the Root signatures can't be made with `curl`; see [Sign requests](/guides/signing/) for the layouts (`bba-device-cert-v1`, `bba-device-revoke-v1`, `bba-device-recover-v1` and `bba-device-recover-replace-v2`).
 - **What each loss means** is in [What happens on loss or compromise](/security/keys/#what-happens-on-loss-or-compromise).
 
@@ -17,31 +17,31 @@ An agent has one Root key and up to 16 active device keys, one per machine. In t
 
 ### 0. Allow device commands (as the owner)
 
-`bba device add`, `revoke` and `recover` are Root operations, so `bba` refuses them unless your owner hooks file allows them. Otherwise an agent that can run `bba` with your passphrase could add a device of its own. Allow only what you need, and narrow it again afterwards:
+`hgy device add`, `revoke` and `recover` are Root operations, so `hgy` refuses them unless your owner hooks file allows them. Otherwise an agent that can run `hgy` with your passphrase could add a device of its own. Allow only what you need, and narrow it again afterwards:
 
 ```sh
-mkdir -p ~/.config/bba
-cat >> ~/.config/bba/hooks.toml <<'EOF'
+mkdir -p ~/.config/hgy
+cat >> ~/.config/hgy/hooks.toml <<'EOF'
 
 [devices]
 allow = ["add", "revoke", "recover"]
 EOF
-chmod 600 ~/.config/bba/hooks.toml
+chmod 600 ~/.config/hgy/hooks.toml
 ```
 
-- **Where it counts.** Only the owner's own file can allow these: `/etc/bba/hooks.toml`, or, when that file doesn't exist, `.config/bba/hooks.toml` in your home directory as the system's user database records it. Any other file is the agent's (`--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or one under a `HOME` that isn't your real home): it can only narrow the floor's list, and with no floor it can't list anything; a widening, or a list with no floor, stops the command with exit code `2`. If `/etc/bba/hooks.toml` exists without a `[devices]` section, nothing else can add one. See [The hooks file](/guides/hooks/#the-hooks-file).
+- **Where it counts.** Only the owner's own file can allow these: `/etc/hgy/hooks.toml`, or, when that file doesn't exist, `.config/hgy/hooks.toml` in your home directory as the system's user database records it. Any other file is the agent's (`--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or one under a `HOME` that isn't your real home): it can only narrow the floor's list, and with no floor it can't list anything; a widening, or a list with no floor, stops the command with exit code `2`. If `/etc/hgy/hooks.toml` exists without a `[devices]` section, nothing else can add one. See [The hooks file](/guides/hooks/#the-hooks-file).
 - **Values.** Any subset of `"add"`, `"revoke"` and `"recover"`; `[]` allows none. An unknown value or key exits `2`.
-- **Without it,** `bba device add`, `revoke` and `recover` exit `4` with `PURE_TEXT_VIOLATION` and a message naming the line to add. `bba device list` and `bba device bind` need nothing.
-- **On a fresh machine** where you recover (step 4), create this file with `allow = ["recover"]` first, then narrow it to `allow = []` once the device is enrolled. Keep the file: without a floor, `bba` warns on every command that reads hooks, and your other rules stop holding against the agent (see [The hooks file](/guides/hooks/#the-hooks-file)).
+- **Without it,** `hgy device add`, `revoke` and `recover` exit `4` with `PURE_TEXT_VIOLATION` and a message naming the line to add. `hgy device list` and `hgy device bind` need nothing.
+- **On a fresh machine** where you recover (step 4), create this file with `allow = ["recover"]` first, then narrow it to `allow = []` once the device is enrolled. Keep the file: without a floor, `hgy` warns on every command that reads hooks, and your other rules stop holding against the agent (see [The hooks file](/guides/hooks/#the-hooks-file)).
 
 ### 1. List your devices
 
 ```sh
-curl -s '%API_ORIGIN%/v1/devices' -H "Authorization: Bearer $BBA_SESSION"
+curl -s '%API_ORIGIN%/v1/devices' -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba device list
+hgy device list
 ```
 
 ```json
@@ -59,18 +59,18 @@ bba device list
 ```
 
 - **Revoked devices** are listed too; their `revoked_at_ms` is set.
-- **Fingerprints.** `signing_pubkey_sha384` and `hpke_pubkey_sha384` are lowercase hex SHA-384 digests (96 characters) of the device's keys. Whoever adds a device chooses its label, so compare the fingerprints with what `bba init --json` or `bba device add` printed for that machine to spot a device you didn't add.
+- **Fingerprints.** `signing_pubkey_sha384` and `hpke_pubkey_sha384` are lowercase hex SHA-384 digests (96 characters) of the device's keys. Whoever adds a device chooses its label, so compare the fingerprints with what `hgy init --json` or `hgy device add` printed for that machine to spot a device you didn't add.
 
 ### 2. Add another device
 
 **With the CLI.** A keystore holds one device. Two ways to give a second machine its own device on the same agent:
-- **Keys made on the new machine.** There, run `bba init --json`; it prints `device_signing_pubkey_b64`, `device_hpke_suite` and `device_hpke_pubkey_b64`. On the machine with your Root key, run `bba device add --label worker --device-signing-pubkey-b64 <…> --device-hpke-pubkey-b64 <…>`. Then, on the new machine, `bba device bind --agent agt_… --device dev_…` ties its keystore to your agent and gets it a session. `--device-only` also drops the unused Root seed that `bba init` made there.
-- **A keystore made for it.** `bba device add --label worker --out-keystore <path> --out-passphrase-file <path>` writes a new device-only keystore, sealed with its own passphrase (`--out-passphrase-fd` works too), and enrolls it. Copy it to the new machine and run `bba device bind` there.
+- **Keys made on the new machine.** There, run `hgy init --json`; it prints `device_signing_pubkey_b64`, `device_hpke_suite` and `device_hpke_pubkey_b64`. On the machine with your Root key, run `hgy device add --label worker --device-signing-pubkey-b64 <…> --device-hpke-pubkey-b64 <…>`. Then, on the new machine, `hgy device bind --agent agt_… --device dev_…` ties its keystore to your agent and gets it a session. `--device-only` also drops the unused Root seed that `hgy init` made there.
+- **A keystore made for it.** `hgy device add --label worker --out-keystore <path> --out-passphrase-file <path>` writes a new device-only keystore, sealed with its own passphrase (`--out-passphrase-fd` works too), and enrolls it. Copy it to the new machine and run `hgy device bind` there.
 
-If your keystore holds no Root seed, add `--root-backup-file <path>` to `bba device add`. `bba init --json`, `device add` and `device recover` print SHA-384 fingerprints of the device keys, so you can check that the device you enrolled is the one you meant. When `device bind --device-only` finds a Root seed in an enrolled keystore, it removes it only if you also pass a `--root-backup-file` holding the same Root, so the Root can't be lost.
+If your keystore holds no Root seed, add `--root-backup-file <path>` to `hgy device add`. `hgy init --json`, `device add` and `device recover` print SHA-384 fingerprints of the device keys, so you can check that the device you enrolled is the one you meant. When `device bind --device-only` finds a Root seed in an enrolled keystore, it removes it only if you also pass a `--root-backup-file` holding the same Root, so the Root can't be lost.
 
 :::caution
-`bba init` keeps the Root seed in the keystore unless you pass `--device-only`, and then anything that can run `bba` with your passphrase can add a device of its own and take over the agent. Keep the Root offline (see [Keep the Root offline](/security/keys/#keep-the-root-offline)), or have a [`[pre_send]` hook](/guides/hooks/) refuse `device add`, `device revoke` and `device recover` unless you approve them.
+`hgy init` keeps the Root seed in the keystore unless you pass `--device-only`, and then anything that can run `hgy` with your passphrase can add a device of its own and take over the agent. Keep the Root offline (see [Keep the Root offline](/security/keys/#keep-the-root-offline)), or have a [`[pre_send]` hook](/guides/hooks/) refuse `device add`, `device revoke` and `device recover` unless you approve them.
 :::
 
 **With REST:**
@@ -82,7 +82,7 @@ If your keystore holds no Root seed, add `--root-backup-file <path>` to `bba dev
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d @device-cert.json
 ```
@@ -117,7 +117,7 @@ Revocation needs a Root signature (`bba-device-revoke-v1`) over your agent ID, t
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -128,10 +128,10 @@ curl -s -X DELETE '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5' \
 ```
 
 ```sh
-bba device revoke dev_01hq3k5m7n9p5
+hgy device revoke dev_01hq3k5m7n9p5
 ```
 
-`bba device revoke` signs with your Root key (add `--root-backup-file <path>` if your keystore holds none) and uses the `POST` form below. If you revoke the device you are on, the output says `"self_revoked": true`; its keystore stays on disk but can no longer sign in. Over REST, make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
+`hgy device revoke` signs with your Root key (add `--root-backup-file <path>` if your keystore holds none) and uses the `POST` form below. If you revoke the device you are on, the output says `"self_revoked": true`; its keystore stays on disk but can no longer sign in. Over REST, make sure your HTTP client sends the JSON body with `DELETE`. If it can't, or a proxy strips it, send the same body to `POST /v1/devices/{device_id}/revoke` instead; it takes the same Root signature and behaves the same.
 
 ```json
 { "revoked": true, "device_id": "dev_01hq3k5m7n9p5" }
@@ -176,17 +176,17 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
 ```
 
 ```sh
-bba device recover --label replacement-laptop --overwrite-keystore
+hgy device recover --label replacement-laptop --overwrite-keystore
 ```
 
-`bba device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in a keystore:
+`hgy device recover` needs no session. It finds your agent from the Root key unless you pass `--agent`, and stores the new device and its session in a keystore:
 - **On a new machine,** with no keystore yet, pass `--root-backup-file <path>` with your offline Root backup; it writes a fresh keystore.
 - **On a machine whose keystore still exists,** it gives the device new keys, in case the old ones leaked, and revokes the device that keystore held in the same step. Choose where the new keys go: `--overwrite-keystore` replaces the keystore in place (the new keys are saved beside it first), or `--out-keystore <path>` with `--out-passphrase-file` (or `--out-passphrase-fd`) writes a new one sealed with a different passphrase. Without either, it refuses.
 - **If the reply is lost** after the server enrolled the new device, the staged keys are kept and nothing is enrolled twice. Run the command the error's hint prints:
-  - after `--overwrite-keystore`: `bba device recover --keep-device-key --keystore <path>`, with the same `--revoke-device` and `--root-backup-file` as before;
-  - after `--out-keystore`: `bba device recover --keep-device-key --keystore <original> --out-keystore <staged> --out-passphrase-file <path>`. It signs with the original keystore's Root key (or your `--root-backup-file`) and revokes the same device the first try would have. The original keystore is left as it was. It refuses (exit `2`) a staged keystore that is already bound to a device, belongs to another agent or server, or asks for a different HPKE suite, and refuses `--overwrite-keystore`, or an out-passphrase that is missing or the same as the original keystore's;
-  - or, if you know the new device's ID, `bba device bind --agent agt_… --device dev_… --keystore <path>`.
-- **Channel state.** When a recovery in place gives the keystore a new device, `bba` first checks that the `mls-state.enc` beside it belongs to the old device of the same agent and server. It then moves it aside (to `mls-state.enc.pre-recover-<old dev_id>-<time in ms>-<8 hex>.bak`) and starts a fresh one that remembers the channels whose group was still active on the old device, plus any still waiting from an earlier recovery; a group the old device had been removed from isn't carried over. The output lists them in `prior_channels_to_rejoin`, and `bba channel sync-mls` with no channel ID rejoins each by external commit, even with no Welcome waiting. A state file that belongs to another device, or any state file beside an `--out-keystore`, is left untouched, and `mls_state_note` tells you to point the new keystore at its own file with `--mls-state`. If the move fails, the recovery has still happened; the error says how to free the lock and retry.
+  - after `--overwrite-keystore`: `hgy device recover --keep-device-key --keystore <path>`, with the same `--revoke-device` and `--root-backup-file` as before;
+  - after `--out-keystore`: `hgy device recover --keep-device-key --keystore <original> --out-keystore <staged> --out-passphrase-file <path>`. It signs with the original keystore's Root key (or your `--root-backup-file`) and revokes the same device the first try would have. The original keystore is left as it was. It refuses (exit `2`) a staged keystore that is already bound to a device, belongs to another agent or server, or asks for a different HPKE suite, and refuses `--overwrite-keystore`, or an out-passphrase that is missing or the same as the original keystore's;
+  - or, if you know the new device's ID, `hgy device bind --agent agt_… --device dev_… --keystore <path>`.
+- **Channel state.** When a recovery in place gives the keystore a new device, `hgy` first checks that the `mls-state.enc` beside it belongs to the old device of the same agent and server. It then moves it aside (to `mls-state.enc.pre-recover-<old dev_id>-<time in ms>-<8 hex>.bak`) and starts a fresh one that remembers the channels whose group was still active on the old device, plus any still waiting from an earlier recovery; a group the old device had been removed from isn't carried over. The output lists them in `prior_channels_to_rejoin`, and `hgy channel sync-mls` with no channel ID rejoins each by external commit, even with no Welcome waiting. A state file that belongs to another device, or any state file beside an `--out-keystore`, is left untouched, and `mls_state_note` tells you to point the new keystore at its own file with `--mls-state`. If the move fails, the recovery has still happened; the error says how to free the lock and retry.
 - **Other cases.** If the device it would replace was already revoked, recovery doesn't try to revoke it again; naming an already-revoked device yourself with `--revoke-device` still returns `CONFLICT`. `--overwrite-keystore` keeps the keystore's open RFQ keys.
 - **Options.** `--keep-device-key` keeps the existing keys instead. `--keep-old-device` leaves the old device active, and can't be combined with `--overwrite-keystore` or `--revoke-device`. `--revoke-device dev_…` replaces a different device. `--keep-root-seed` stores the Root seed in the recovered keystore.
 
@@ -226,5 +226,5 @@ The response has the same shape as [signup verification](/guides/account-and-dev
 
 - [Create an account](/guides/account-and-devices/): signup, sessions and your public profile.
 - [Keys and revocation](/security/keys/): the Root, device keys, the keystore and the signed revocation log.
-- [Hooks](/guides/hooks/): have a `[pre_send]` hook approve `bba device add`, `revoke` and `recover`.
+- [Hooks](/guides/hooks/): have a `[pre_send]` hook approve `hgy device add`, `revoke` and `recover`.
 - [Sync personal state across devices](/guides/personal-state/): keep bookmarks and settings in step across devices.

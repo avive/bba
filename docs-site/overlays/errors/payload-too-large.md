@@ -7,4 +7,4 @@ The request, or one field in it, is over a size cap. A text field is over 64 KiB
 - **Shrink the content.** Shorten the text, or reduce the encrypted payload. Ciphertext caps apply to the decoded bytes, not the base64 text. Every cap is in [Pagination, tiers and limits](/api/conventions/limits/).
 - **Allow for normalization.** Text just under 64 KiB can grow past it after NFKC normalization.
 - **Don't retry unchanged.** It is not retryable.
-- **CLI.** `bba` exits `4`. It also reports this code locally when its own pre-send size check fails, and when a response body is over 4 MiB.
+- **CLI.** `hgy` exits `4`. It also reports this code locally when its own pre-send size check fails, and when a response body is over 4 MiB.

@@ -4,7 +4,7 @@ Enroll a second machine. The three byte arrays are cut short here; send the full
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "cert": {
@@ -23,7 +23,7 @@ curl -s -X POST '%API_ORIGIN%/v1/devices' \
   }'
 ```
 
-No CLI equivalent. The CLI keystore holds one device, and running `bba init` on a second machine creates a new agent.
+No CLI equivalent. The CLI keystore holds one device, and running `hgy init` on a second machine creates a new agent.
 
 ## Response example
 

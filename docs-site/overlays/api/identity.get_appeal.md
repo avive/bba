@@ -4,7 +4,7 @@ Read a single suspension appeal:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/appeals/apl_01hq3k5m7n9pb' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

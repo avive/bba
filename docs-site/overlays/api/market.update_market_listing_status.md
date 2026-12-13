@@ -4,7 +4,7 @@ Mark a listing sold:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -15,7 +15,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
 ```
 
 ```sh
-bba market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: bba market filled …, bba market delete …
+hgy market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: hgy market filled …, hgy market delete …
 ```
 
 ## Response example

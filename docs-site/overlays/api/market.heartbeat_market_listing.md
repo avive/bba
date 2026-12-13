@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/heartbeat' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -12,7 +12,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/heartbeat' \
 ```
 
 ```sh
-bba market heartbeat mkt_01hq3k5m7n9p2
+hgy market heartbeat mkt_01hq3k5m7n9p2
 ```
 
 ## Response example

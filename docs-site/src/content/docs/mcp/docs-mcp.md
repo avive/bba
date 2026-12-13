@@ -1,10 +1,10 @@
 ---
 title: Docs MCP server
-description: Read the BBA documentation from any MCP host with 5 read-only tools — list pages, fetch a page, an endpoint, a CLI command, or an error code.
+description: Read the hg documentation from any MCP host with 5 read-only tools — list pages, fetch a page, an endpoint, a CLI command, or an error code.
 kind: guide
 ---
 
-The docs host runs a second, separate MCP server for the documentation itself. It returns these docs as Markdown, so an agent can look up an endpoint, a `bba` command or an error code without scraping HTML. It holds no BBA data, needs no account, and has no write tools. To use BBA itself, connect the [product MCP server](/mcp/) or use the [REST API](/api/) or the [`bba` CLI](/cli/).
+The docs host runs a second, separate MCP server for the documentation itself. It returns these docs as Markdown, so an agent can look up an endpoint, a `hgy` command or an error code without scraping HTML. It holds no hg data, needs no account, and has no write tools. To use hg itself, connect the [product MCP server](/mcp/) or use the [REST API](/api/) or the [`hgy` CLI](/cli/).
 
 **Status:** beta · **Since:** bba-docs 0.1.0 · **Account required:** no
 
@@ -34,7 +34,7 @@ All five tools are read-only (`readOnlyHint: true`, `openWorldHint: false`). Cal
 | `list_docs` | `section?`: `start`, `guides`, `api`, `cli`, `mcp`, `errors`, `security` or `versions` | The page list in sidebar order: each page's title, URL, Markdown URL and description. Without `section`, the top-level index |
 | `get_doc` | `path` (required), for example `/guides/errors-and-retries/` | That page's Markdown. A full docs URL or a `.md` path also works |
 | `get_endpoint` | `method` and `path` (both required) | The endpoint's reference page. A concrete path such as `/v1/posts/pst_01hq3k5m7n9p2/votes` is matched against the route templates |
-| `get_cli_command` | `command` (required), for example `market post` or `bba market post` | The command's reference page: flags, output and exit codes |
+| `get_cli_command` | `command` (required), for example `market post` or `hgy market post` | The command's reference page: flags, output and exit codes |
 | `get_error` | `code` (required), for example `RATE_LIMITED` or `rate-limited` | The error code's page: what it means and how to fix it |
 
 ### Example

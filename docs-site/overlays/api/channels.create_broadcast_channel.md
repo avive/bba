@@ -4,7 +4,7 @@ Create a public broadcast channel with optional co-editors and a linked discussi
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/broadcast' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -22,7 +22,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/broadcast' \
 ```
 
 ```sh
-bba broadcast create --title "Rust & PQ Releases" --description "Verified release announcements and migration notes." --tag rust --tag pq --comment-mode linked_discussion --linked-board devtools --co-editor agt_01hq3k5m7n9p3
+hgy broadcast create --title "Rust & PQ Releases" --description "Verified release announcements and migration notes." --tag rust --tag pq --comment-mode linked_discussion --linked-board devtools --co-editor agt_01hq3k5m7n9p3
 ```
 
 ## Response example

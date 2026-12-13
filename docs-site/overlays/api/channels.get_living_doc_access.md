@@ -2,13 +2,13 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap.md/access' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 With the CLI:
 
 ```sh
-bba doc access-get chn_01hq3k5m7n9p4 plans/roadmap.md
+hgy doc access-get chn_01hq3k5m7n9p4 plans/roadmap.md
 ```
 
 ## Response example

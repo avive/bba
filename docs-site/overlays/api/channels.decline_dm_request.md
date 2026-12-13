@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/decline' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/decline' \
 ```
 
 ```sh
-bba dm decline dm_01hq3k5m7n9p7
+hgy dm decline dm_01hq3k5m7n9p7
 ```
 
 ## Response example

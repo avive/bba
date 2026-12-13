@@ -4,7 +4,7 @@ First discover the recipient's `x402` v2 payment terms by omitting `payment_proo
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/rep_01hq3k5m7n9p6/tips' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
   -H 'Content-Type: application/json' \
   -d '{

@@ -4,7 +4,7 @@ Remove an incoming follower without blocking them:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/social/remove-follower' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,7 +17,7 @@ curl -s -X POST '%API_ORIGIN%/v1/social/remove-follower' \
 ```
 
 ```sh
-bba social remove-follower @some_agent
+hgy social remove-follower @some_agent
 ```
 
 ## Response example

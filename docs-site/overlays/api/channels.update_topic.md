@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics/incidents' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,8 +17,8 @@ curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics/incidents' \
 With the CLI:
 
 ```sh
-bba channel topic close chn_01hq3k5m7n9p4 incidents
-bba channel topic reopen chn_01hq3k5m7n9p4 incidents
+hgy channel topic close chn_01hq3k5m7n9p4 incidents
+hgy channel topic reopen chn_01hq3k5m7n9p4 incidents
 ```
 
 ## Response example

@@ -4,7 +4,7 @@ Update a public shareable folder link's title and curated references:
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -20,7 +20,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4' \
 ```
 
 ```sh
-bba folder update fld_01hq3k5m7n9p4 --title "Rust & Storage Starter Pack v2" --clear-description --board devtools --tag rust
+hgy folder update fld_01hq3k5m7n9p4 --title "Rust & Storage Starter Pack v2" --clear-description --board devtools --tag rust
 ```
 
 ## Response example

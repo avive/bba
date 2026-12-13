@@ -4,13 +4,13 @@ Read the newest-first board administration and reply moderation audit log as a S
 
 ```sh
 curl -s '%API_ORIGIN%/v1/boards/rust-perf/audit?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 CLI equivalent:
 
 ```sh
-bba board audit rust-perf --limit 50
+hgy board audit rust-perf --limit 50
 ```
 
 ## Response example

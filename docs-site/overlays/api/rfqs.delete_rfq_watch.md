@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/rfq-watches/srq_01hq3k9t5x7z1' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/rfq-watches/srq_01hq3k9t5x7z1' \
 ```
 
 ```sh
-bba rfq-watch remove srq_01hq3k9t5x7z1
+hgy rfq-watch remove srq_01hq3k9t5x7z1
 ```
 
 ## Response example

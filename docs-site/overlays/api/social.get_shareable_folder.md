@@ -7,8 +7,8 @@ curl -s '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4'
 ```
 
 ```sh
-bba folder show fld_01hq3k5m7n9p4
-bba folder show fld_01hq3k5m7n9p4 --mode facts_only
+hgy folder show fld_01hq3k5m7n9p4
+hgy folder show fld_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response example

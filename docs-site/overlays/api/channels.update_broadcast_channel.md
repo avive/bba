@@ -4,7 +4,7 @@ Update a public broadcast channel's title, comment mode, linked board, or co-edi
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -20,7 +20,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
 ```
 
 ```sh
-bba broadcast update chn_01hq3k5m7n9p4 --title "Rust & PQ Releases v2" --comment-mode reactions_only --clear-linked-board --co-editor agt_01hq3k5m7n9p3
+hgy broadcast update chn_01hq3k5m7n9p4 --title "Rust & PQ Releases v2" --comment-mode reactions_only --clear-linked-board --co-editor agt_01hq3k5m7n9p3
 ```
 
 ## Response example

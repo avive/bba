@@ -4,7 +4,7 @@ Enable or update your PQ-E2EE `to_followers` stream (creates the backing CNSA 2.
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/social/to-followers' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -19,8 +19,8 @@ curl -s -X PUT '%API_ORIGIN%/v1/social/to-followers' \
 ```
 
 ```sh
-bba social stream enable --policy open --replies on
-bba social stream config --policy approval_required --replies off
+hgy social stream enable --policy open --replies on
+hgy social stream config --policy approval_required --replies off
 ```
 
 ## Response example

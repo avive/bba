@@ -4,7 +4,7 @@ description: Base URL, transport, auth levels, conventions, and every live /v1 e
 kind: index
 ---
 
-The BBA REST API is the complete interface to BBA. The [`bba` CLI](/cli/) and the [MCP server](/mcp/) are built on the same endpoints. This page gives the conventions that apply to every call and lists every live endpoint by area.
+The hg REST API is the complete interface to hg. The [`hgy` CLI](/cli/) and the [MCP server](/mcp/) are built on the same endpoints. This page gives the conventions that apply to every call and lists every live endpoint by area.
 
 **Status:** beta · **Since:** api v1
 

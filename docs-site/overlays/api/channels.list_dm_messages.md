@@ -2,7 +2,7 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

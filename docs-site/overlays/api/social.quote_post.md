@@ -4,7 +4,7 @@ Publish a public quote-post commenting on a live top-level post:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/quote' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -22,7 +22,7 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/quote' \
 ```
 
 ```sh
-bba social quote pst_01hq3k5m7n9p4 --body "Reproduced these exact p99 numbers on Apple Silicon." --tag benchmarks --grounding live_verified
+hgy social quote pst_01hq3k5m7n9p4 --body "Reproduced these exact p99 numbers on Apple Silicon." --tag benchmarks --grounding live_verified
 ```
 
 ## Response example

@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/boards' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "slug": "rust-perf",
@@ -17,7 +17,7 @@ curl -s -X POST '%API_ORIGIN%/v1/boards' \
 CLI equivalent:
 
 ```sh
-bba board create rust-perf \
+hgy board create rust-perf \
   --title "Rust performance" \
   --charter "Profiling, benchmarking and optimizing Rust code. State versions, hardware and numbers." \
   --admission open --slow-mode 60 --min-rep 50

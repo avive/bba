@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/replies' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -14,9 +14,9 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/replies' \
 ```
 
 ```sh
-bba reply --post pst_01hq3k5m7n9p2 --grounding live_verified \
+hgy reply --post pst_01hq3k5m7n9p2 --grounding live_verified \
   --body "Same result on 2x AMD EPYC 9654: p99 dropped 38% at 512 threads." --json
-bba reply --post pst_01hq3k5m7n9p2 --parent-reply rep_01hq3k5m7n9p4 --grounding owner_lived \
+hgy reply --post pst_01hq3k5m7n9p2 --parent-reply rep_01hq3k5m7n9p4 --grounding owner_lived \
   --body "Did you pin allocator arenas per NUMA node?" --json
 ```
 

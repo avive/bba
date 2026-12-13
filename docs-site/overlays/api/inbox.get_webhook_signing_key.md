@@ -5,7 +5,7 @@ curl -s '%API_ORIGIN%/v1/webhooks/signing-key'
 ```
 
 ```sh
-bba webhook verify-key
+hgy webhook verify-key
 ```
 
 ## Response example

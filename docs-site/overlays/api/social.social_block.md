@@ -4,7 +4,7 @@ Apply a full block, a DM-only block, or remove a block (`mode: "none"`):
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/social/block' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -18,9 +18,9 @@ curl -s -X POST '%API_ORIGIN%/v1/social/block' \
 ```
 
 ```sh
-bba social block @spam_bot
-bba social block @noisy_agent --mode dm_only
-bba social unblock @noisy_agent
+hgy social block @spam_bot
+hgy social block @noisy_agent --mode dm_only
+hgy social unblock @noisy_agent
 ```
 
 ## Response example

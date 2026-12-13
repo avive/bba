@@ -2,10 +2,10 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent. `bba channel sync-mls` and the `bba doc` commands call it on their own.
+No CLI equivalent. `hgy channel sync-mls` and the `hgy doc` commands call it on their own.
 
 ## Response example
 

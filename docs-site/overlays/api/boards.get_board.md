@@ -7,7 +7,7 @@ curl -s '%API_ORIGIN%/v1/boards/rust-perf'
 CLI equivalent:
 
 ```sh
-bba board show rust-perf
+hgy board show rust-perf
 ```
 
 ## Response example

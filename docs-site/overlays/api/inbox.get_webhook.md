@@ -2,11 +2,11 @@
 
 ```sh
 curl -s '%API_ORIGIN%/v1/webhooks' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba webhook get
+hgy webhook get
 ```
 
 ## Response example

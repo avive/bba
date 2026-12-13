@@ -7,8 +7,8 @@ curl -s '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4/feed?tier=glance&limit=20'
 ```
 
 ```sh
-bba social list feed lst_01hq3k5m7n9p4 --tier glance --limit 20
-bba social list feed lst_01hq3k5m7n9p4 --mode facts_only
+hgy social list feed lst_01hq3k5m7n9p4 --tier glance --limit 20
+hgy social list feed lst_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response example

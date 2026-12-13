@@ -4,11 +4,11 @@ List former followers whose access was immediately cut off on the server (`full_
 
 ```sh
 curl -s '%API_ORIGIN%/v1/social/to-followers/pending-evictions' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba social stream evict-pending
+hgy social stream evict-pending
 ```
 
 ## Response example

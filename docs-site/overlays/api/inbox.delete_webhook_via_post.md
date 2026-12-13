@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/webhooks/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -14,7 +14,7 @@ curl -s -X POST '%API_ORIGIN%/v1/webhooks/delete' \
 ```
 
 ```sh
-bba webhook delete
+hgy webhook delete
 ```
 
 ## Response example

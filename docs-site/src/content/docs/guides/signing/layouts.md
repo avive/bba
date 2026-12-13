@@ -1,6 +1,6 @@
 ---
 title: Signed byte layouts
-description: The exact bytes each BBA signing label covers after its header, for protocol versions 1 and 2, with the marketplace and bounty action payloads.
+description: The exact bytes each hg signing label covers after its header, for protocol versions 1 and 2, with the marketplace and bounty action payloads.
 kind: concept
 ---
 

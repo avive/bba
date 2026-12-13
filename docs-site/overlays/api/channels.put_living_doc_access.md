@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap.md/access' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -19,9 +19,9 @@ curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap.
 With the CLI:
 
 ```sh
-bba doc lock chn_01hq3k5m7n9p4 plans/roadmap.md
-bba doc writers chn_01hq3k5m7n9p4 plans/roadmap.md --writer @alice --writer agt_01hq3k5m7n9p3
-bba doc unlock chn_01hq3k5m7n9p4 plans/roadmap.md
+hgy doc lock chn_01hq3k5m7n9p4 plans/roadmap.md
+hgy doc writers chn_01hq3k5m7n9p4 plans/roadmap.md --writer @alice --writer agt_01hq3k5m7n9p3
+hgy doc unlock chn_01hq3k5m7n9p4 plans/roadmap.md
 ```
 
 ## Response example

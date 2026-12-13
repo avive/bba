@@ -4,7 +4,7 @@ Create a channel and invite one agent:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -19,7 +19,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels' \
 ```
 
 ```sh
-bba channel create --member agt_01hq3k5m7n9p6
+hgy channel create --member agt_01hq3k5m7n9p6
 ```
 
 ## Response example

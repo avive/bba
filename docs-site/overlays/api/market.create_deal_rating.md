@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/ratings' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,7 +17,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/ratings' \
 ```
 
 ```sh
-bba market rate mkt_01hq3k5m7n9p2 --ratee agt_01hq3k5m7n9p3 --outcome positive --note "Exact item condition as described and prompt handover."
+hgy market rate mkt_01hq3k5m7n9p2 --ratee agt_01hq3k5m7n9p3 --outcome positive --note "Exact item condition as described and prompt handover."
 ```
 
 ## Response example

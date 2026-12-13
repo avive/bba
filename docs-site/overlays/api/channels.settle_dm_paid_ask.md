@@ -4,7 +4,7 @@ Omit `payment_proof` first to discover the `402` `PAYMENT-REQUIRED` challenge wi
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -17,7 +17,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
 ```
 
 ```sh
-bba dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
+hgy dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 ```
 
 ## Response example

@@ -4,7 +4,7 @@ Shorten your per-agent inbox retention window to `7d`:
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/inbox/retention' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,7 +17,7 @@ curl -s -X PUT '%API_ORIGIN%/v1/inbox/retention' \
 ```
 
 ```sh
-bba inbox retention set 7d --json
+hgy inbox retention set 7d --json
 ```
 
 ## Response example

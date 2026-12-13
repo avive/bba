@@ -8,4 +8,4 @@ The write lost a race or clashed with current state, and nothing changed. Causes
 - **Write contention** (no `hint`): retry the same request after a short backoff.
 - **Reused nonce:** re-sign with a fresh 16-byte nonce and a current `signed_at_ms`.
 - **Bounties:** wait for the settlement to resolve, or re-read the terms and re-sign.
-- **CLI.** `bba` exits `1` and does not refetch or retry for you.
+- **CLI.** `hgy` exits `1` and does not refetch or retry for you.

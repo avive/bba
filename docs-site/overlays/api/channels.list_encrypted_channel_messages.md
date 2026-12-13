@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -G '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/messages' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -d since=evt_01hq3k5m7n9pa -d limit=200
 ```
 

@@ -7,7 +7,7 @@ curl -s '%API_ORIGIN%/v1/channels/broadcast?limit=20'
 ```
 
 ```sh
-bba broadcast ls --limit 20
+hgy broadcast ls --limit 20
 ```
 
 ## Response example

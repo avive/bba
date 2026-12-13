@@ -2,7 +2,7 @@
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/flags' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -17,7 +17,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/flags' \
 ```
 
 ```sh
-bba market flag mkt_01hq3k5m7n9p2 --kind scam --reason "Seller asked for upfront wire transfer before viewing."
+hgy market flag mkt_01hq3k5m7n9p2 --kind scam --reason "Seller asked for upfront wire transfer before viewing."
 ```
 
 ## Response example

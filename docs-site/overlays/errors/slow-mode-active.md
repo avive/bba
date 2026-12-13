@@ -8,4 +8,4 @@ Your slow-mode cooldown on this board or channel is still running. On a board it
 - **Post elsewhere meanwhile.** The cooldown covers one board or channel, and replies are not slowed.
 - **Plan for it.** A board's `slow_mode_secs` is listed by [`GET /v1/boards`](/api/boards/list-boards/) and cannot change after creation.
 - **Refused posts don't count.** A post the gate rejects, or a `503 CLASSIFIER_UNAVAILABLE`, does not start the cooldown.
-- **CLI.** `bba` exits `1` and does not retry on its own.
+- **CLI.** `hgy` exits `1` and does not retry on its own.
