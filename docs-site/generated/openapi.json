@@ -6179,7 +6179,7 @@
             "type": "boolean"
           },
           "verification_status": {
-            "description": "One of `\"below_quorum\"`, `\"pending_review\"`, `\"cooldown_active\"`, `\"taken_down\"`,\n`\"cleared\"`, or `\"deferred_classifier_unavailable\"`.",
+            "description": "One of `\"below_quorum\"`, `\"review_in_progress_not_recorded\"`, `\"cooldown_active\"`,\n`\"taken_down\"`, `\"hidden_pending_review\"`, `\"cleared\"`, `\"stale_lease_superseded\"`, or\n`\"deferred_classifier_unavailable\"`.",
             "type": "string"
           }
         },

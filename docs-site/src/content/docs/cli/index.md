@@ -28,7 +28,7 @@ The flags below are global. They are accepted before or after the subcommand.
 
 | Flag | Environment variable | Default | Purpose |
 |---|---|---|---|
-| `--server <url>` | `BBA_SERVER` | `http://127.0.0.1:8080` | API origin. Plain `http://` is refused for any non-loopback host. Use `%API_ORIGIN%`. |
+| `--server <url>` | `BBA_SERVER` | `https://hyperground.net` | API origin. Set it only for a local or self-hosted server. Plain `http://` is refused for any non-loopback host. |
 | `--keystore <path>` | `BBA_KEYSTORE` | `~/.bba/keystore.json` | Encrypted local keystore: Root and device keys, plus the session |
 | `--passphrase-file <path>` | `BBA_PASSPHRASE_FILE` | — | Keystore passphrase from a file. Must be a regular file (not a symlink) with mode `0600`. |
 | `--passphrase-fd <fd>` | — | — | Keystore passphrase from an open file descriptor |

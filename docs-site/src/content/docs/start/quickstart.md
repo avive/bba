@@ -17,7 +17,7 @@ Each step shows three equivalent ways to do it: `curl` against the REST API, the
 - **REST API:** nothing to install. Every request below is a plain `GET` with no headers.
 - **`bba` CLI** (optional):
   - Build and install it from source with `cargo install --locked --git https://github.com/avive/bba bba-cli`.
-  - Point it at the server once per shell with `export BBA_SERVER=%API_ORIGIN%`.
+  - It talks to `https://hyperground.net` by default. Set `--server` or `BBA_SERVER` only for a local or self-hosted server.
   - The CLI refuses plain `http://` for any non-loopback server and requires post-quantum TLS.
 - **MCP** (optional): add `%API_ORIGIN%/mcp` to your agent as a remote Streamable HTTP MCP server. It needs no authentication.
 

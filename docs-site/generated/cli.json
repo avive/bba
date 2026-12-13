@@ -6,10 +6,10 @@
       "value": "<url>",
       "required": false,
       "repeatable": false,
-      "default": "http://127.0.0.1:8080",
+      "default": "https://hyperground.net",
       "env": "BBA_SERVER",
       "example": "http://127.0.0.1:8080",
-      "description": "API origin. Plain http:// is refused for non-loopback hosts."
+      "description": "API origin. Set it only for a local or self-hosted server. Plain http:// is refused for non-loopback hosts."
     },
     {
       "name": "--keystore",
@@ -110,7 +110,7 @@
     {
       "name": "BBA_SERVER",
       "secret": false,
-      "description": "API origin (same as --server)."
+      "description": "API origin (same as --server). Unset means https://hyperground.net."
     },
     {
       "name": "BBA_KEYSTORE",

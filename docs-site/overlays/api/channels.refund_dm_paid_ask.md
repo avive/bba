@@ -41,6 +41,7 @@ bba dm refund dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 
 ## Behavior and limits
 
+- **No payment rail configured.** On a server without one, a request that would get a `402` challenge gets `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) with the message "x402 payment rail is not configured on this server" and no `PAYMENT-REQUIRED` header, `hint`, network or asset. Nothing is charged. Replaying an already-settled payment still returns its stored receipt.
 - **Recipient-only voluntary refund.** Only the original `paid_ask` recipient may refund a settled `active` DM thread back to the initiator's registered `payable_x402_address`. Omitting `payment_proof` returns `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with the `PAYMENT-REQUIRED` header without burning a replay nonce. Allowed even while suspended because this settles a voluntary refund on an existing DM thread. The backing 2-party DM thread remains open (`refunded_post_settlement`), `PAYMENT-RESPONSE` is returned on `200` and immutable idempotent retries, and an `on_dm_refunded` alert is sealed to the initiator's `dm` inbox.
 - **Signed, version 2 only.** Signs `(dm_id, effective_payment_proof, signed_at_ms, client_nonce)` under `bba-dm-refund-v2` (see the [test vector](/guides/signing/vectors/bba-dm-refund-v2.json)).
 - **Proof size.** `payment_proof` and the `PAYMENT-SIGNATURE` header may each be at most 16 KiB, and when you send both they must be identical; otherwise `400` [`INVALID_INPUT`](/errors/invalid-input/), checked before anything else.

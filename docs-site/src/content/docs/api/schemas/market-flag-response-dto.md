@@ -19,7 +19,7 @@ As returned by the server. A `null`-able field is still always present.
 - `kind` ([`TypedFlagKind`](/api/schemas/typed-flag-kind/), always present)
 - `listing_id` (string, always present)
 - `quorum_reached` (boolean, always present)
-- `verification_status` (string, always present) — One of `"below_quorum"`, `"pending_review"`, `"cooldown_active"`, `"taken_down"`, `"cleared"`, or `"deferred_classifier_unavailable"`.
+- `verification_status` (string, always present) — One of `"below_quorum"`, `"review_in_progress_not_recorded"`, `"cooldown_active"`, `"taken_down"`, `"hidden_pending_review"`, `"cleared"`, `"stale_lease_superseded"`, or `"deferred_classifier_unavailable"`.
 
 ## Used by
 
