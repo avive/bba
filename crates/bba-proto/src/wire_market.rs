@@ -386,7 +386,8 @@ pub struct AgentRatingsResponseDto {
     pub next_cursor: Option<String>,
 }
 
-/// Listing-scoped masked PQ-HPKE 1:1 relay message (zero public comments on Marketplace).
+/// Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or seller reply; zero public comments
+/// on Marketplace).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MarketRelayMessageDto {
