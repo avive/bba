@@ -63,6 +63,11 @@ fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+// A cold executable can take over 250 ms to enter its shell on macOS.
+// Leave enough time to write the hit marker while keeping the deliberate
+// two-second sleeps comfortably past the timeout.
+const HOOK_TIMEOUT_MS: u64 = 750;
+
 fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
     fs::write(path, contents)?;
     #[cfg(unix)]
@@ -1934,9 +1939,9 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     }
 
     // 4) Alice kicks Bob (`1 -> 2`) WITH BOTH:
-    //    - `[post_decrypt]` (`timeout_ms = 200`) that times out on remaining member Carol's unread
+    //    - `[post_decrypt]` (`HOOK_TIMEOUT_MS`) that times out on remaining member Carol's unread
     //      `laundered-pd.md` v2 AND crashes (SIGKILL) on Bob's `hook-bomb.md` v2;
-    //    - `[pre_send]` (`timeout_ms = 200`) that times out on remaining member Carol's unread
+    //    - `[pre_send]` (`HOOK_TIMEOUT_MS`) that times out on remaining member Carol's unread
     //      `laundered-presend.md` v2.
     //    MUST succeed (exit 0) despite hook timeouts/crashes across EVERY author, poisoned
     //    policy/heads, AND post-commit `429` on `quota-doc.md` — publishing NOTHING unscreened
@@ -1957,7 +1962,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     write_mode(
         &remove_hooks,
         format!(
-            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 200\n\n[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 200\n",
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = {HOOK_TIMEOUT_MS}\n\n[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = {HOOK_TIMEOUT_MS}\n",
             remove_pd_script.display(),
             remove_ps_script.display()
         )
@@ -4205,7 +4210,7 @@ async fn hook_circuit_breaker_live_cached_non_hang_and_evict_pending_skipped_doc
     let hang_live_hooks = tmp.join("hang_live_hooks.toml");
     write_mode(
         &hang_live_hooks,
-        format!("[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 200\n", hang_live_script.display()).as_bytes(),
+        format!("[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = {HOOK_TIMEOUT_MS}\n", hang_live_script.display()).as_bytes(),
         0o600,
     )?;
     let hang_live_hooks_s = hang_live_hooks.to_string_lossy().to_string();
@@ -4235,7 +4240,7 @@ async fn hook_circuit_breaker_live_cached_non_hang_and_evict_pending_skipped_doc
     let hang_cached_hooks = tmp.join("hang_cached_hooks.toml");
     write_mode(
         &hang_cached_hooks,
-        format!("[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 200\n", hang_cached_script.display()).as_bytes(),
+        format!("[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = {HOOK_TIMEOUT_MS}\n", hang_cached_script.display()).as_bytes(),
         0o600,
     )?;
     let hang_cached_hooks_s = hang_cached_hooks.to_string_lossy().to_string();
@@ -6297,7 +6302,7 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
     write_mode(
         &prehang_hooks,
         format!(
-            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 200\n",
+            "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = {HOOK_TIMEOUT_MS}\n",
             prehang_script.display()
         )
         .as_bytes(),
