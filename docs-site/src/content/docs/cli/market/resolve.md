@@ -14,14 +14,14 @@ Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer 
 ## Synopsis
 
 ```sh
-bba market resolve [mkt_id] [--id <mkt_id>] [--restore] [--remove] [--dismiss] [--reason <text>]
+bba market resolve [<mkt_id>] [--id <mkt_id>] [--restore] [--remove] [--dismiss] [--reason <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `mkt_id` (optional) — Target Marketplace listing ID (mkt_..., or pass --id).
+- `<mkt_id>` (optional) — Target Marketplace listing ID (mkt_..., or pass --id).
 - `--id <mkt_id>` (optional) — Target Marketplace listing ID (alternative to positional <mkt_id>).
 - `--restore` (optional) — Restore a held listing back to active status and clear its pending review hold.
 - `--remove` (optional) — Confirm removal of a held listing and cancel its 72-hour auto-restore timer.

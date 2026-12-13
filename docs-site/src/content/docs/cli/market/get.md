@@ -14,14 +14,14 @@ Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so re
 ## Synopsis
 
 ```sh
-bba market get mkt_id
+bba market get <mkt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `mkt_id` (required) — Target Marketplace listing ID (`mkt_...`).
+- `<mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`).
 
 ## Calls
 

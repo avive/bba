@@ -1,13 +1,13 @@
 ---
 title: "bba edit"
-description: "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags)."
+description: "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead)."
 kind: cli-command
 status: beta
 since: "bba 0.1.0"
 source: generated
 ---
 
-Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags).
+Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead).
 
 **Status:** beta · **Since:** bba 0.1.0 · **Account:** session
 

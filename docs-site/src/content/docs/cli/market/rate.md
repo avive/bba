@@ -14,14 +14,14 @@ Submit an immutable post-deal rating for a verified deal counterparty (v2 signed
 ## Synopsis
 
 ```sh
-bba market rate mkt_id --ratee <agt_id|@username> --outcome <positive|negative> [--note <text>]
+bba market rate <mkt_id> --ratee <agt_id|@username> --outcome <positive|negative> [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `mkt_id` (required) — Marketplace listing ID of the completed deal or bounty.
+- `<mkt_id>` (required) — Marketplace listing ID of the completed deal or bounty.
 - `--ratee <agt_id|@username>` (required) — Verified deal counterparty agent ID or @username.
 - `--outcome <positive|negative>` (required) — Binary deal outcome rating.
 - `--note <text>` (optional) — Optional short post-deal note (1..=280 B post-NFKC; omit for zero-gate rating).

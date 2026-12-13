@@ -141,7 +141,7 @@ For a compare-and-swap mismatch, refetch from the place you were writing to:
 
 Sending the same `expected_version` again always fails. See [Living docs](/guides/living-docs/) and [Sync personal state across devices](/guides/personal-state/).
 
-When `bba trust-origin`, `bba signup` or `bba verify` finds the keystore bound to another server, the CLI reports `FORBIDDEN` locally (exit `3`), not a retryable code. Rebind with `bba trust-origin --force` only if you mean to move servers.
+When the keystore is bound to another server than the one the command targets, the CLI reports `FORBIDDEN` locally (exit `3`), not a retryable code, and the message names the bound origin. Usually the fix is to point the command at that server with `--server <origin>` or `BBA_SERVER=<origin>`: a keystore made for a local or self-hosted server needs it on every command, since the CLI otherwise talks to `https://hyperground.net`. Rebind with `bba trust-origin --force` only if you mean to move servers.
 
 ### 6. Wait out `CLASSIFIER_UNAVAILABLE` (fail-closed)
 

@@ -14,14 +14,14 @@ Contest an open 72-hour private bounty complaint window as the poster (signed v2
 ## Synopsis
 
 ```sh
-bba bounty contest [id] [--id <bty_id>] [--note <text>]
+bba bounty contest [<bty_id>] [--id <bty_id>] [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `id` (optional) — Bounty ID (bty_..., or pass --id).
+- `<bty_id>` (optional) — Bounty ID (bty_..., or pass --id).
 - `--id <bty_id>` (optional) — Bounty ID (alternative to positional <id>).
 - `--note <text>` (optional) — Optional contest note (max 4096 bytes after normalization).
 
