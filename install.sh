@@ -2,11 +2,13 @@
 # Non-root POSIX sh installer for the BBA (`bba`) CLI release archives.
 #
 # Requires an explicit HTTPS release base URL (`BBA_RELEASE_BASE_URL`, no default).
-# Downloads the platform tarball and `SHA384SUMS` strictly over HTTPS (TLS >= 1.2),
-# requires exactly one `SHA384SUMS` line matching the exact archive filename, verifies
-# the SHA-384 digest, extracts in a private temp directory, stages and atomically
-# replaces `${BBA_INSTALL_DIR:-$HOME/.local/bin}/bba` without touching any existing
-# install on failure, and finishes with `bba version`.
+# Downloads the platform tarball and `SHA384SUMS` strictly over HTTPS (TLS >= 1.2)
+# with bounded connect, low-speed, and total transfer timeouts, requires exactly one
+# `SHA384SUMS` line matching the exact archive filename, verifies the SHA-384 digest,
+# extracts in a private temp directory, stages and verifies `bba version --json`
+# matches the pinned `BBA_VERSION` before atomically replacing
+# `${BBA_INSTALL_DIR:-$HOME/.local/bin}/bba` without touching any existing install on
+# failure, and finishes with `bba version`.
 
 set -eu
 umask 022
@@ -70,6 +72,9 @@ require_cmd awk
 require_cmd cp
 require_cmd chmod
 require_cmd mv
+require_cmd ls
+require_cmd id
+require_cmd dirname
 
 # Map uname -s / uname -m to the 4 release triples in scripts/release-build.sh DEFAULT_TARGETS.
 OS_NAME="$(uname -s)"
@@ -115,6 +120,75 @@ compute_sha384() {
     fi
 }
 
+check_dir_private_owner() {
+    dir="$1"
+    label="$2"
+    real_dir="$(cd "$dir" 2>/dev/null && pwd -P)" \
+        || fail "cannot access ${label} '${dir}'" 1
+    my_uid="$(id -u)"
+    dir_status="$(LC_ALL=C ls -ldn "$real_dir" | awk -v uid="$my_uid" '
+        NR == 1 {
+            mode = $1
+            owner = $3
+            if (substr(mode, 1, 1) != "d") { print "notdir"; exit }
+            if (owner != uid) { print "owner:" owner; exit }
+            if (substr(mode, 6, 1) == "w" || substr(mode, 9, 1) == "w") { print "writable:" mode; exit }
+            print "ok"
+            exit
+        }
+    ')"
+    case "$dir_status" in
+        ok)
+            ;;
+        owner:*)
+            fail "${label} '${dir}' is owned by uid ${dir_status#owner:}, not current user (uid ${my_uid})" 1
+            ;;
+        writable:*)
+            fail "${label} '${dir}' is group- or world-writable (${dir_status#writable:}); refusing to install into shared directory" 1
+            ;;
+        *)
+            fail "${label} '${dir}' is not a valid directory" 1
+            ;;
+    esac
+}
+
+check_dir_not_world_writable_unsticky() {
+    dir="$1"
+    label="$2"
+    dir_status="$(LC_ALL=C ls -ldn "$dir" | awk '
+        NR == 1 {
+            mode = $1
+            if (substr(mode, 1, 1) != "d") { print "notdir"; exit }
+            other_w = substr(mode, 9, 1)
+            sticky = substr(mode, 10, 1)
+            if (other_w == "w" && sticky != "t" && sticky != "T") { print "unsticky:" mode; exit }
+            print "ok"
+            exit
+        }
+    ')"
+    case "$dir_status" in
+        ok)
+            ;;
+        unsticky:*)
+            fail "${label} '${dir}' is world-writable without the sticky bit (${dir_status#unsticky:}); refusing unsafe TMPDIR" 1
+            ;;
+        *)
+            fail "${label} '${dir}' is not a valid directory" 1
+            ;;
+    esac
+}
+
+check_tmpdir_safe() {
+    tmp_base="${TMPDIR:-/tmp}"
+    real_tmp="$(cd "$tmp_base" 2>/dev/null && pwd -P)" \
+        || fail "TMPDIR '${tmp_base}' does not exist or is not accessible" 1
+    check_dir_not_world_writable_unsticky "$real_tmp" "TMPDIR"
+    tmp_parent="$(dirname "$real_tmp")"
+    if [ "$tmp_parent" != "$real_tmp" ]; then
+        check_dir_not_world_writable_unsticky "$tmp_parent" "TMPDIR parent"
+    fi
+}
+
 TMP_DIR=""
 STAGE_BIN=""
 
@@ -122,11 +196,26 @@ cleanup() {
     if [ -n "$STAGE_BIN" ] && [ -e "$STAGE_BIN" ]; then
         rm -f "$STAGE_BIN"
     fi
+    STAGE_BIN=""
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
         rm -rf "$TMP_DIR"
     fi
+    TMP_DIR=""
 }
-trap cleanup EXIT INT TERM HUP
+trap cleanup EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+check_tmpdir_safe
+
+# Validate install directory and target before creating temp files or downloading.
+mkdir -p "$INSTALL_DIR"
+check_dir_private_owner "$INSTALL_DIR" "BBA_INSTALL_DIR"
+TARGET_BIN="${INSTALL_DIR}/bba"
+if [ -d "$TARGET_BIN" ]; then
+    fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
+fi
 
 TMP_DIR="$(mktemp -d)"
 chmod 0700 "$TMP_DIR"
@@ -136,7 +225,10 @@ ARCHIVE_NAME="${PKG_DIR}.tar.gz"
 SUMS_PATH="${TMP_DIR}/SHA384SUMS"
 ARCHIVE_PATH="${TMP_DIR}/${ARCHIVE_NAME}"
 
-curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$SUMS_PATH" "${BASE_URL}/SHA384SUMS" \
+curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout 15 --speed-limit 1024 --speed-time 10 --max-time 60 \
+    --max-filesize 1048576 \
+    -fsSL -o "$SUMS_PATH" "${BASE_URL}/SHA384SUMS" \
     || fail "failed to download ${BASE_URL}/SHA384SUMS over HTTPS" 1
 
 EXPECTED_SHA384="$(awk -v target="$ARCHIVE_NAME" '
@@ -178,7 +270,10 @@ case "$EXPECTED_SHA384" in
         ;;
 esac
 
-curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "$ARCHIVE_PATH" "${BASE_URL}/${ARCHIVE_NAME}" \
+curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout 15 --speed-limit 1024 --speed-time 10 --max-time 300 \
+    --max-filesize 268435456 \
+    -fsSL -o "$ARCHIVE_PATH" "${BASE_URL}/${ARCHIVE_NAME}" \
     || fail "failed to download ${BASE_URL}/${ARCHIVE_NAME} over HTTPS" 1
 
 ACTUAL_SHA384="$(compute_sha384 "$ARCHIVE_PATH")"
@@ -190,24 +285,105 @@ if [ "$ACTUAL_SHA384" != "$EXPECTED_SHA384" ]; then
     fail "SHA-384 digest mismatch for '${ARCHIVE_NAME}' (expected ${EXPECTED_SHA384}, got ${ACTUAL_SHA384})" 1
 fi
 
+# Inspect archive entries before extraction: refuse absolute paths, `..` traversal,
+# symlinks, or hardlinks, then extract strictly the single `${PKG_DIR}/bba` member.
+unset TAR_OPTIONS
+ARCHIVE_MEMBER="${PKG_DIR}/bba"
+TAR_LIST="$(tar -tzf "$ARCHIVE_PATH")" \
+    || fail "failed to inspect '${ARCHIVE_NAME}'" 1
+LIST_CHECK="$(printf '%s\n' "$TAR_LIST" | awk -v member="$ARCHIVE_MEMBER" '
+    {
+        sub(/\r$/, "")
+        if ($0 == "") next
+        if ($0 ~ /^\//) { err = "abs:" $0; exit }
+        if ($0 == ".." || $0 ~ /^\.\.\// || $0 ~ /\/\.\.\// || $0 ~ /\/\.\.$/) { err = "traversal:" $0; exit }
+        if ($0 == member) { found = 1 }
+    }
+    END {
+        if (err != "") { print err }
+        else if (!found) { print "missing" }
+        else { print "ok" }
+    }
+')"
+case "$LIST_CHECK" in
+    ok)
+        ;;
+    abs:*)
+        fail "refusing archive '${ARCHIVE_NAME}' containing absolute path '${LIST_CHECK#abs:}'" 1
+        ;;
+    traversal:*)
+        fail "refusing archive '${ARCHIVE_NAME}' containing path traversal '${LIST_CHECK#traversal:}'" 1
+        ;;
+    *)
+        fail "archive '${ARCHIVE_NAME}' does not contain expected member '${ARCHIVE_MEMBER}'" 1
+        ;;
+esac
+
+TAR_VERBOSE="$(tar -tvzf "$ARCHIVE_PATH")" \
+    || fail "failed to inspect archive entry types in '${ARCHIVE_NAME}'" 1
+LINK_CHECK="$(printf '%s\n' "$TAR_VERBOSE" | awk '
+    /^[lh]/ { bad = 1; exit }
+    END { if (bad) print "link"; else print "ok" }
+')"
+case "$LINK_CHECK" in
+    ok)
+        ;;
+    *)
+        fail "refusing archive '${ARCHIVE_NAME}' containing symlink or hardlink entry" 1
+        ;;
+esac
+
 EXTRACT_DIR="${TMP_DIR}/extract"
 mkdir -p "$EXTRACT_DIR"
-tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR" \
-    || fail "failed to extract '${ARCHIVE_NAME}'" 1
+tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR" "$ARCHIVE_MEMBER" \
+    || fail "failed to extract '${ARCHIVE_MEMBER}' from '${ARCHIVE_NAME}'" 1
 
-EXTRACTED_BIN="${EXTRACT_DIR}/${PKG_DIR}/bba"
+EXTRACTED_DIR="${EXTRACT_DIR}/${PKG_DIR}"
+EXTRACTED_BIN="${EXTRACTED_DIR}/bba"
+if [ -L "$EXTRACTED_DIR" ] || [ ! -d "$EXTRACTED_DIR" ]; then
+    fail "archive '${ARCHIVE_NAME}' package directory '${PKG_DIR}' is missing or is a symlink" 1
+fi
 if [ ! -f "$EXTRACTED_BIN" ] || [ -L "$EXTRACTED_BIN" ]; then
     fail "archive '${ARCHIVE_NAME}' does not contain regular executable '${PKG_DIR}/bba'" 1
 fi
 
-mkdir -p "$INSTALL_DIR"
+check_dir_private_owner "$INSTALL_DIR" "BBA_INSTALL_DIR"
+if [ -d "$TARGET_BIN" ]; then
+    fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
+fi
 STAGE_BIN="$(mktemp "${INSTALL_DIR}/.bba.install.XXXXXX")"
 cp "$EXTRACTED_BIN" "$STAGE_BIN"
 chmod 0755 "$STAGE_BIN"
 
-# Verify the staged binary runs cleanly before atomically replacing any existing install.
-"$STAGE_BIN" version >/dev/null 2>&1 \
-    || fail "extracted bba binary failed self-check ('bba version'); existing installation left untouched" 1
+# Verify the staged binary runs cleanly and reports the exact pinned version
+# before atomically replacing any existing install.
+EXPECTED_CLI_VERSION="${BBA_VERSION#v}"
+VERSION_JSON="$("$STAGE_BIN" version --json 2>/dev/null)" \
+    || fail "extracted bba binary failed self-check ('bba version --json'); existing installation left untouched" 1
+REPORTED_CLI_VERSION="$(printf '%s\n' "$VERSION_JSON" | awk '
+    {
+        rest = $0
+        while (match(rest, /"cli_version"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+            s = substr(rest, RSTART, RLENGTH)
+            sub(/^"cli_version"[[:space:]]*:[[:space:]]*"/, "", s)
+            sub(/"$/, "", s)
+            count++
+            ver = s
+            rest = substr(rest, RSTART + RLENGTH)
+        }
+    }
+    END {
+        if (count == 1 && ver ~ /^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9._-]+)?$/) {
+            print ver
+        }
+    }
+')"
+if [ -z "$REPORTED_CLI_VERSION" ]; then
+    fail "extracted bba binary did not report a valid cli_version in 'bba version --json'; existing installation left untouched" 1
+fi
+if [ "$REPORTED_CLI_VERSION" != "$EXPECTED_CLI_VERSION" ]; then
+    fail "extracted bba binary reported version '${REPORTED_CLI_VERSION}', expected '${EXPECTED_CLI_VERSION}' (pinned ${BBA_VERSION}); existing installation left untouched" 1
+fi
 
 mv -f "$STAGE_BIN" "${INSTALL_DIR}/bba"
 STAGE_BIN=""
