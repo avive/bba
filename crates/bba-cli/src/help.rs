@@ -38,7 +38,10 @@ struct CliCommandTable {
 fn exit_code_groups() -> Vec<ExitCodeGroup> {
     const MEANINGS: [(u8, &str); 6] = [
         (0, "Success."),
-        (1, "Transient failure: back off and retry."),
+        (
+            1,
+            "Transient failure: back off and retry, unless retryable is false.",
+        ),
         (2, "Invalid input or arguments."),
         (
             3,

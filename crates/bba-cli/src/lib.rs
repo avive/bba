@@ -19,6 +19,7 @@ mod cmd_export;
 mod cmd_inbox_retention;
 mod cmd_lists;
 mod cmd_market;
+mod cmd_market_relay;
 mod cmd_market_trust;
 mod cmd_mutes;
 mod cmd_note;

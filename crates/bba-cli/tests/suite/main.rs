@@ -1,3 +1,4 @@
+mod common;
 mod cli_device_management_and_recovery;
 mod cli_doc_delete_and_rfq_paging;
 mod cli_keychain_unit_and_integration;
@@ -9,5 +10,12 @@ mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
 mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;
 mod help_json_matches_committed_docs_cli_table;
 mod hooks_toml_validation_and_guardrails;
+mod market_relay_blocked_in_either_direction_refused;
+mod market_relay_closed_or_expired_listing_refused;
+mod market_relay_multidevice_selection_and_validation;
+mod market_relay_one_buyer_on_two_listings;
+mod market_relay_two_buyers_isolated_groups;
+mod market_relay_unverified_legacy_item_and_uncertain_delivery;
+mod market_relay_verified_send_and_read_roundtrip;
 mod mls_app_payload_safety_and_fencing;
 mod skill_playbook_commands_and_flags_exist_in_help_table;

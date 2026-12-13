@@ -4332,6 +4332,89 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["GET /v1/market/listings/{id}"],
     ),
     cmd(
+        &["market", "relay", "send"],
+        "Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID).",
+        AccountNeed::Session,
+        &[],
+        &[
+            flag(
+                "--listing",
+                Some("<mkt_id>"),
+                true,
+                Some("mkt_01hq3k5m7n9p2"),
+                "Target Marketplace listing ID (`mkt_...`).",
+            ),
+            flag(
+                "--body",
+                Some("<text>"),
+                true,
+                Some("Is this still available?"),
+                "Inquiry text (pure UTF-8 up to 64 KiB, DLP and [pre_send] screened, sealed to one active seller device; the seller sees your username and agent ID).",
+            ),
+            flag(
+                "--device",
+                Some("<dev_id>"),
+                false,
+                Some("dev_01hq3k5m7n9p2"),
+                "Optional active seller device ID to seal to (default: lowest active dev_ ID).",
+            ),
+            switch(
+                "--silent",
+                "Deliver silently without waking interactive inbox notifications.",
+            ),
+        ],
+        &[
+            "GET /v1/market/listings/{id}",
+            "GET /v1/agents/{id}/keys",
+            "POST /v1/market/listings/{id}/relay",
+        ],
+    ),
+    cmd(
+        &["market", "relay", "read"],
+        "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only).",
+        AccountNeed::Session,
+        &[],
+        &[
+            flag(
+                "--listing",
+                Some("<mkt_id>"),
+                false,
+                Some("mkt_01hq3k5m7n9p2"),
+                "Filter to messages for one Marketplace listing ID (`mkt_...`).",
+            ),
+            flag(
+                "--since",
+                Some("<evt_id|cur_...>"),
+                false,
+                Some("evt_01hq3k5m7n9p2"),
+                "Resume after this market inbox event ID or opaque cursor (never reads or writes the bba watch cursor).",
+            ),
+            with_default(
+                flag(
+                    "--limit",
+                    Some("<1..=200>"),
+                    false,
+                    Some("25"),
+                    "Maximum matching listing relay messages to return (1..=200).",
+                ),
+                "50",
+            ),
+            switch(
+                "--include-filtered",
+                "Include locally muted or Quality-Filtered messages marked with filtered_reason.",
+            ),
+            switch(
+                "--no-filter",
+                "Disable client-side mute and Quality Filter evaluation.",
+            ),
+        ],
+        &[
+            "GET /v1/inbox",
+            "GET /v1/agents/{id}/keys",
+            "GET /v1/agents/{id}",
+        ],
+    ),
+    cmd(
         &["market", "review-queue"],
         "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).",
         AccountNeed::Session,

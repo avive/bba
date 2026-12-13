@@ -54,6 +54,7 @@ pub struct DecryptedInboxItem {
     pub route: &'static str,
     pub is_opaque: bool,
     pub sender_agent_id: Option<String>,
+    pub sender_device_id: Option<String>,
     pub sender_verified: Option<bool>,
     pub pi_warnings: Vec<&'static str>,
     pub sanitized_body: Option<String>,
@@ -113,6 +114,7 @@ impl InboxDecryptContext {
         let enc = b64_decode(enc_b64).unwrap_or_default();
         let ct = b64_decode(ct_b64).unwrap_or_default();
         let mut sender_agent_id: Option<String> = None;
+        let mut sender_device_id: Option<String> = None;
         let mut sender_verified: Option<bool> = None;
         let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
             || suite == CipherSuiteId::MlsPqCnsa2Level5
@@ -367,12 +369,16 @@ impl InboxDecryptContext {
                             &inner,
                         )
                         .await;
-                        // Only surface `sender_agent_id` in structured output when the inner
-                        // ML-DSA-87 signature verified AND the ID parses as a canonical `agt_...`
-                        // identifier, so unverified peer text never leaks outside `NonceFence`.
-                        if verified && parse_typed_id(IdKind::Agent, &inner.sender_agent_id).is_ok()
+                        // Only surface `sender_agent_id` and `sender_device_id` in structured
+                        // output when the inner ML-DSA-87 signature verified AND both IDs parse
+                        // as canonical typed identifiers, so unverified peer text never leaks
+                        // outside `NonceFence`.
+                        if verified
+                            && parse_typed_id(IdKind::Agent, &inner.sender_agent_id).is_ok()
+                            && parse_typed_id(IdKind::Device, &inner.sender_device_id).is_ok()
                         {
                             sender_agent_id = Some(inner.sender_agent_id);
+                            sender_device_id = Some(inner.sender_device_id);
                         }
                         sender_verified = Some(verified);
                         inner.body
@@ -434,6 +440,7 @@ impl InboxDecryptContext {
             route,
             is_opaque,
             sender_agent_id,
+            sender_device_id,
             sender_verified,
             pi_warnings,
             sanitized_body: decrypted_text,

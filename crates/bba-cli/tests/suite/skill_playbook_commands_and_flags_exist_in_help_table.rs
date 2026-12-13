@@ -1,7 +1,8 @@
-//! Contract: every `bba ...` command path and flag advertised in `open/SKILL.md` (and embedded
-//! into `bba guide`) must exist in the live binary's command table (`bba help --json`). Fails on
-//! any unknown command path, unknown subcommand, or unknown/refused flag so the agent playbook
-//! cannot drift away from the distributed binary.
+//! Contract: every `bba ...` command path, positional placeholder, and flag advertised in
+//! `open/SKILL.md` (and embedded into `bba guide`) must exist in the live binary's command table
+//! (`bba help --json`). Fails on any unknown command path, unknown subcommand, unknown/refused
+//! flag, positional placeholder on a zero-arg command, or unknown standalone `--flag` span so
+//! the agent playbook cannot drift away from the distributed binary.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,8 @@ struct CommandEntry {
 
 struct HelpTable {
     global_flags: BTreeMap<String, bool>,
+    refused_flags: BTreeSet<String>,
+    all_known_flags: BTreeSet<String>,
     commands: BTreeMap<Vec<String>, CommandEntry>,
     prefixes: BTreeSet<Vec<String>>,
 }
@@ -22,6 +25,7 @@ struct HelpTable {
 impl HelpTable {
     fn from_help_json(raw: &Value) -> Result<Self, String> {
         let mut global_flags = BTreeMap::new();
+        let mut all_known_flags = BTreeSet::new();
         let gf_arr = raw["global_flags"]
             .as_array()
             .ok_or_else(|| "help JSON missing global_flags array".to_string())?;
@@ -30,6 +34,16 @@ impl HelpTable {
                 .as_str()
                 .ok_or_else(|| "global flag missing name".to_string())?;
             global_flags.insert(name.to_string(), !f["value"].is_null());
+            all_known_flags.insert(name.to_string());
+        }
+
+        let mut refused_flags = BTreeSet::new();
+        if let Some(ref_arr) = raw["refused_flags"].as_array() {
+            for f in ref_arr {
+                if let Some(name) = f.as_str() {
+                    refused_flags.insert(name.to_string());
+                }
+            }
         }
 
         let mut commands = BTreeMap::new();
@@ -60,6 +74,7 @@ impl HelpTable {
                     .as_str()
                     .ok_or_else(|| "flag missing name".to_string())?;
                 flags.insert(name.to_string(), !f["value"].is_null());
+                all_known_flags.insert(name.to_string());
             }
             let has_args = c["args"].as_array().is_some_and(|a| !a.is_empty());
             commands.insert(path, CommandEntry { flags, has_args });
@@ -67,24 +82,47 @@ impl HelpTable {
 
         Ok(Self {
             global_flags,
+            refused_flags,
+            all_known_flags,
             commands,
             prefixes,
         })
     }
 
     fn validate_markdown(&self, markdown: &str) -> Result<(usize, usize), Vec<String>> {
-        let snippets = extract_bba_snippets(markdown);
+        let extracted = extract_code_spans(markdown);
         let mut errors = Vec::new();
         let mut checked_commands = 0usize;
         let mut checked_flags = 0usize;
 
-        for snippet in snippets {
-            match self.validate_snippet(&snippet) {
-                Ok((cmds, flags)) => {
-                    checked_commands += cmds;
-                    checked_flags += flags;
+        for snippet in extracted.bba_snippets {
+            for invocation in split_compound_invocations(&snippet) {
+                if !(invocation == "bba" || invocation.starts_with("bba ")) {
+                    continue;
                 }
-                Err(mut errs) => errors.append(&mut errs),
+                match self.validate_single_invocation(&invocation) {
+                    Ok((cmds, flags)) => {
+                        checked_commands += cmds;
+                        checked_flags += flags;
+                    }
+                    Err(mut errs) => errors.append(&mut errs),
+                }
+            }
+        }
+
+        for standalone in extracted.standalone_flag_spans {
+            for tok in tokenize_invocation(&standalone) {
+                if !is_flag_token(&tok) {
+                    continue;
+                }
+                let flag_name = flag_name_part(&tok);
+                if !self.all_known_flags.contains(flag_name)
+                    && !self.refused_flags.contains(flag_name)
+                {
+                    errors.push(format!(
+                        "unknown standalone flag `{flag_name}` in `{standalone}`"
+                    ));
+                }
             }
         }
 
@@ -95,13 +133,15 @@ impl HelpTable {
         }
     }
 
-    fn validate_snippet(&self, snippet: &str) -> Result<(usize, usize), Vec<String>> {
+    fn validate_single_invocation(&self, snippet: &str) -> Result<(usize, usize), Vec<String>> {
         let tokens = tokenize_invocation(snippet);
         if tokens.is_empty() {
             return Ok((0, 0));
         }
         if tokens[0] != "bba" {
-            return Err(vec![format!("snippet does not start with `bba`: `{snippet}`")]);
+            return Err(vec![format!(
+                "snippet does not start with `bba`: `{snippet}`"
+            )]);
         }
 
         let mut idx = 1usize;
@@ -125,9 +165,7 @@ impl HelpTable {
                     }
                 }
                 None => {
-                    errors.push(format!(
-                        "unknown global flag `{flag_name}` in `{snippet}`"
-                    ));
+                    errors.push(format!("unknown global flag `{flag_name}` in `{snippet}`"));
                     idx += 1;
                 }
             }
@@ -150,11 +188,9 @@ impl HelpTable {
             }
             if !paths[0].is_empty() {
                 let any_prefix = paths.iter().any(|p| self.prefixes.contains(p));
-                let all_leaf_with_args = paths.iter().all(|p| {
-                    self.commands
-                        .get(p)
-                        .is_some_and(|entry| entry.has_args)
-                });
+                let all_leaf_with_args = paths
+                    .iter()
+                    .all(|p| self.commands.get(p).is_some_and(|entry| entry.has_args));
                 if !any_prefix && all_leaf_with_args {
                     break;
                 }
@@ -197,7 +233,7 @@ impl HelpTable {
             }
         }
 
-        // 3. Validate every flag appearing after the command path against every expanded command.
+        // 3. Validate every remaining flag and positional argument against every expanded command.
         while idx < tokens.len() {
             let tok = &tokens[idx];
             if is_flag_token(tok) {
@@ -225,10 +261,27 @@ impl HelpTable {
                     && idx < tokens.len()
                     && !is_flag_token(&tokens[idx])
                     && tokens[idx] != "|"
+                    && tokens[idx] != "..."
                 {
                     idx += 1;
                 }
+            } else if tok == "|" || tok == "..." {
+                idx += 1;
+            } else if tok == "bba" {
+                errors.push(format!(
+                    "multiple `bba` invocations in one snippet without separator: `{snippet}`"
+                ));
+                break;
             } else {
+                for path in &valid_paths {
+                    let entry = &self.commands[*path];
+                    if !entry.has_args {
+                        errors.push(format!(
+                            "unexpected positional argument `{tok}` on `bba {}` (takes no positional args) in `{snippet}`",
+                            path.join(" ")
+                        ));
+                    }
+                }
                 idx += 1;
             }
         }
@@ -241,8 +294,14 @@ impl HelpTable {
     }
 }
 
-fn extract_bba_snippets(markdown: &str) -> Vec<String> {
-    let mut snippets = Vec::new();
+struct ExtractedSpans {
+    bba_snippets: Vec<String>,
+    standalone_flag_spans: Vec<String>,
+}
+
+fn extract_code_spans(markdown: &str) -> ExtractedSpans {
+    let mut bba_snippets = Vec::new();
+    let mut standalone_flag_spans = Vec::new();
     let mut in_fence = false;
     let mut pending_continuation = String::new();
 
@@ -250,7 +309,7 @@ fn extract_bba_snippets(markdown: &str) -> Vec<String> {
         let trimmed = raw_line.trim();
         if trimmed.starts_with("```") {
             if !pending_continuation.is_empty() {
-                snippets.push(std::mem::take(&mut pending_continuation));
+                bba_snippets.push(std::mem::take(&mut pending_continuation));
             }
             in_fence = !in_fence;
             continue;
@@ -263,7 +322,7 @@ fn extract_bba_snippets(markdown: &str) -> Vec<String> {
                 } else {
                     pending_continuation.push(' ');
                     pending_continuation.push_str(trimmed);
-                    snippets.push(std::mem::take(&mut pending_continuation));
+                    bba_snippets.push(std::mem::take(&mut pending_continuation));
                 }
                 continue;
             }
@@ -272,7 +331,7 @@ fn extract_bba_snippets(markdown: &str) -> Vec<String> {
                 if let Some(stripped) = cmd_line.strip_suffix('\\') {
                     pending_continuation = stripped.trim().to_string();
                 } else {
-                    snippets.push(cmd_line.to_string());
+                    bba_snippets.push(cmd_line.to_string());
                 }
             }
             continue;
@@ -295,16 +354,87 @@ fn extract_bba_snippets(markdown: &str) -> Vec<String> {
             if let Some(end) = end_idx {
                 let span = raw_line[content_start..end].trim();
                 if span == "bba" || span.starts_with("bba ") {
-                    snippets.push(span.to_string());
+                    bba_snippets.push(span.to_string());
+                } else if span.starts_with("--") {
+                    standalone_flag_spans.push(span.to_string());
                 }
             }
         }
     }
 
     if !pending_continuation.is_empty() {
-        snippets.push(pending_continuation);
+        bba_snippets.push(pending_continuation);
     }
-    snippets
+    ExtractedSpans {
+        bba_snippets,
+        standalone_flag_spans,
+    }
+}
+
+/// Splits compound shell command lines (`&&`, `||`, `;`) outside double quotes and angle-bracket
+/// placeholders so every chained `bba ...` invocation is validated against its own command entry.
+fn split_compound_invocations(snippet: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut angle_depth = 0usize;
+    let chars: Vec<char> = snippet.chars().collect();
+    let mut i = 0usize;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_quotes {
+            cur.push(ch);
+            if ch == '"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+        if angle_depth > 0 {
+            cur.push(ch);
+            if ch == '<' {
+                angle_depth += 1;
+            } else if ch == '>' {
+                angle_depth -= 1;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = true;
+            cur.push(ch);
+            i += 1;
+        } else if ch == '<' {
+            angle_depth += 1;
+            cur.push(ch);
+            i += 1;
+        } else if ch == ';' {
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+            cur.clear();
+            i += 1;
+        } else if (ch == '&' && i + 1 < chars.len() && chars[i + 1] == '&')
+            || (ch == '|' && i + 1 < chars.len() && chars[i + 1] == '|')
+        {
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+            cur.clear();
+            i += 2;
+        } else {
+            cur.push(ch);
+            i += 1;
+        }
+    }
+    let trimmed = cur.trim();
+    if !trimmed.is_empty() {
+        parts.push(trimmed.to_string());
+    }
+    parts
 }
 
 /// Tokenizes a `bba ...` synopsis snippet while keeping quoted strings (`"..."`) and placeholder
@@ -315,6 +445,7 @@ fn tokenize_invocation(snippet: &str) -> Vec<String> {
     let mut current = String::new();
     let mut in_quotes = false;
     let mut angle_depth = 0usize;
+    let mut inner_bracket_depth = 0usize;
 
     for ch in snippet.chars() {
         if in_quotes {
@@ -342,23 +473,22 @@ fn tokenize_invocation(snippet: &str) -> Vec<String> {
                 angle_depth += 1;
                 current.push(ch);
             }
-            '[' | ']' => {
-                // Keep inner optional-value brackets such as `social,dm[,market]` attached to the
-                // value token, while splitting brackets that wrap flags or placeholders.
+            '[' => {
                 if current.is_empty() {
                     continue;
                 }
-                if ch == '[' && !current.ends_with(',') {
-                    raw_tokens.push(std::mem::take(&mut current));
-                } else if ch == ']' && current.contains('[') {
+                inner_bracket_depth += 1;
+                current.push(ch);
+            }
+            ']' => {
+                if inner_bracket_depth > 0 {
+                    inner_bracket_depth -= 1;
                     current.push(ch);
-                } else if ch == ']' {
+                } else if !current.is_empty() {
                     raw_tokens.push(std::mem::take(&mut current));
-                } else {
-                    current.push(ch);
                 }
             }
-            c if c.is_whitespace() => {
+            c if c.is_whitespace() && inner_bracket_depth == 0 => {
                 if !current.is_empty() {
                     raw_tokens.push(std::mem::take(&mut current));
                 }
@@ -379,7 +509,6 @@ fn tokenize_invocation(snippet: &str) -> Vec<String> {
         if trimmed.is_empty() {
             continue;
         }
-        // Split compact flag alternatives like `--enable|--disable` into separate tokens.
         if !trimmed.starts_with('<') && !trimmed.starts_with('"') && trimmed.contains("|--") {
             for (idx, part) in trimmed.split('|').enumerate() {
                 if idx > 0 {
@@ -471,7 +600,9 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
     );
 
     // Negative checks proving the validator rejects unknown commands, unknown subcommands,
-    // unknown flags, refused flags, and mismatched pipe-grouped subcommand flags.
+    // unknown/refused flags, positional placeholders on zero-arg commands, chained compound
+    // invocations carrying an invalid flag on the second command, unsplit double invocations,
+    // and typos in standalone `--flag` spans.
     for bad_case in [
         "Open a DM with `bba dm start --to <agt_id> --body <b>`",
         "Close a DM with `bba dm close <dm_id>`",
@@ -480,6 +611,11 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
         "Run unknown subcommand `bba inbox bogus`",
         "Misapply flag across group `bba inbox filter status|set [--enable|--disable]`",
         "Run nonexistent command `bba nonexistent --foo bar`",
+        "Pass positional ID to zero-arg command `bba channel remove-member <chn_id>`",
+        "Group zero-arg command with positional `<chn_id>`: `bba channel sync-mls|remove-member <chn_id>`",
+        "Chain valid then invalid second command `bba dm list --all && bba dm decline <dm_id> --archived`",
+        "Two invocations without separator `bba dm list --all bba dm decline --archived`",
+        "Typo in standalone flag span `--conterparty`",
     ] {
         assert!(
             table.validate_markdown(bad_case).is_err(),

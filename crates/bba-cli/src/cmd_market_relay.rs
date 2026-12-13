@@ -1,0 +1,727 @@
+//! Open-source `bba` CLI subcommands for two-way Marketplace listing relays:
+//! `bba market relay send` (buyer inquiry & follow-up) and `bba market relay read`
+//! (received market inbox view grouped by listing and verified peer).
+//!
+//! Every outbound body runs Stage-0 pure-text validation (<= 64 KiB raw & post-NFKC),
+//! outbound DLP screening, and the `[pre_send]` hook before sealing into a verified-sender
+//! inner envelope (`bba-market-inner-auth-v1`) inside one PQ-HPKE seal (`bba-listing-relay-v1`,
+//! AAD `mkt:<mkt_id>`). Uncertain send outcomes (post-connect transport/timeout/body-read/decode
+//! errors or HTTP `5xx`) never auto-retry and exit `1` with `retryable: false`.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_runtime::{
+    enforce_pre_send_hook, load_hooks_config_for_opts, now_unix_ms,
+};
+use crate::inbox_decrypt::InboxDecryptContext;
+use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
+use crate::keystore::{LocalKeystoreState, load_keystore};
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
+};
+use bba_crypto::{
+    HpkePublicKey, PqHpkeBox, canonical_inner_market_payload_bytes,
+    canonical_market_relay_v2_bytes, random_bytes,
+};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, MarketListingStatus,
+    MarketListingViewDto, MarketRelayMessageDto, MarketRelayResponseDto, PublicAgentProfileDto,
+    PublicDeviceKeyDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
+};
+use bba_safety::{normalize_and_validate_username, sanitize_pure_text, scan_outbound_dlp};
+use lexopt::prelude::*;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
+
+const MAX_RELAY_READ_FOLLOW_PAGES: usize = 64;
+const RELAY_INBOX_PAGE_SIZE: usize = 200;
+
+pub(crate) async fn cmd_market_relay(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
+        return Err(bad_input("usage: bba market relay <send|read> ..."));
+    };
+    match action.to_string_lossy().as_ref() {
+        "send" => cmd_market_relay_send(opts, parser).await,
+        "read" => cmd_market_relay_read(opts, parser).await,
+        other => Err(bad_input(format!(
+            "unknown market relay action `{other}` (use send|read)"
+        ))),
+    }
+}
+
+fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
+    random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+pub(crate) fn uncertain_relay_delivery_error() -> CliError {
+    let mut body = ApiErrorBody::new(
+        ErrorCode::ServiceUnavailable,
+        "Delivery is uncertain. This message may already have arrived. Resending may deliver it twice.",
+    );
+    body.retryable = false;
+    CliError {
+        body,
+        payment_required: None,
+        server_http_status: None,
+        parsed_from_api_error: false,
+        hooks_floor_warning: None,
+        hook_runtime_failure: false,
+        hook_hang_failure: false,
+        delivery_uncertain: true,
+    }
+}
+
+/// Select the recipient device to seal a listing relay to:
+/// - Explicit `--device` must match one of `active_devices` (otherwise exit 2).
+/// - Otherwise pick the lowest `dev_` ID among `active_devices` (exit 2 when none are active).
+pub(crate) fn select_recipient_device<'a>(
+    active_devices: &'a [PublicDeviceKeyDto],
+    requested_device_id: Option<&str>,
+    recipient_label: &str,
+) -> Result<&'a PublicDeviceKeyDto, CliError> {
+    if active_devices.is_empty() {
+        return Err(bad_input(format!(
+            "{recipient_label} has no active devices to receive an encrypted listing relay"
+        )));
+    }
+    if let Some(req_id) = requested_device_id {
+        return active_devices
+            .iter()
+            .find(|d| d.device_id == req_id)
+            .ok_or_else(|| {
+                let mut avail: Vec<&str> = active_devices
+                    .iter()
+                    .map(|d| d.device_id.as_str())
+                    .collect();
+                avail.sort_unstable();
+                bad_input(format!(
+                    "--device `{req_id}` is not an active device for {recipient_label} (active devices: {})",
+                    avail.join(", ")
+                ))
+            });
+    }
+    let mut best: Option<(u64, &'a PublicDeviceKeyDto)> = None;
+    for dev in active_devices {
+        let raw_id = parse_typed_id(IdKind::Device, &dev.device_id)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if best.is_none_or(|(min_id, _)| raw_id < min_id) {
+            best = Some((raw_id, dev));
+        }
+    }
+    best.map(|(_, dev)| dev).ok_or_else(|| {
+        bad_input(format!(
+            "{recipient_label} has no active devices to receive an encrypted listing relay"
+        ))
+    })
+}
+
+/// Build the verified-sender inner JSON payload (`bba-market-inner-auth-v1`) and seal it once
+/// under PQ-HPKE (`info = b"bba-listing-relay-v1"`, `aad = "mkt:<mkt_id>"`) to the chosen
+/// active recipient device.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds listing ID, recipient HPKE key/suite, sender identity, device signer, and sanitized body"
+)]
+pub(crate) fn seal_verified_listing_relay_payload(
+    listing_raw: u64,
+    canonical_mkt_id: &str,
+    recipient_device: &PublicDeviceKeyDto,
+    sender_agent_id: &str,
+    sender_agent_raw: u64,
+    sender_device_id: &str,
+    sender_device_raw: u64,
+    ks: &LocalKeystoreState,
+    clean_body: &str,
+) -> Result<(Vec<u8>, Vec<u8>), CliError> {
+    let recipient_pk_bytes = b64_decode(&recipient_device.hpke_pubkey_b64).map_err(|_| {
+        CliError::local(
+            ErrorCode::InternalError,
+            "recipient device carries invalid hpke_pubkey_b64",
+        )
+    })?;
+    let inner_sign = canonical_inner_market_payload_bytes(
+        "listing_relay",
+        listing_raw,
+        &recipient_pk_bytes,
+        sender_agent_raw,
+        sender_device_raw,
+        clean_body,
+    );
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let inner_sig = dev_signer
+        .sign_bytes(&inner_sign)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let inner_plaintext = serde_json::to_vec(&json!({
+        "v": 1,
+        "sender_agent_id": sender_agent_id,
+        "sender_device_id": sender_device_id,
+        "body": clean_body,
+        "inner_sig_b64": b64_encode(&inner_sig),
+    }))
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let mut hpke = PqHpkeBox::for_suite(recipient_device.hpke_suite)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let aad = format!("mkt:{canonical_mkt_id}");
+    hpke.seal_oneshot(
+        &HpkePublicKey::new(recipient_pk_bytes),
+        b"bba-listing-relay-v1",
+        aad.as_bytes(),
+        &inner_plaintext,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+}
+
+/// Dispatch `POST /v1/market/listings/{id}/relay` with at most one automatic re-auth retry on
+/// `401 SESSION_EXPIRED`. Any post-connect transport/timeout/body-read/decode failure or `5xx`
+/// on the relay POST itself is returned without retry as an uncertain-delivery error (`exit 1`,
+/// `SERVICE_UNAVAILABLE`, `retryable: false`, preserving `doc_url`).
+pub(crate) async fn post_listing_relay_once(
+    client: &BbaHttpClient,
+    canonical_mkt_id: &str,
+    req: &MarketRelayMessageDto,
+    ks: &mut LocalKeystoreState,
+    ks_path: &Path,
+    pass: &[u8],
+) -> Result<MarketRelayResponseDto, CliError> {
+    let path = format!(
+        "/v1/market/listings/{}/relay",
+        percent_encode(canonical_mkt_id)
+    );
+    // Ensure a live session BEFORE sending the relay so auth failures never look like uncertain
+    // relay delivery.
+    let token = client.ensure_session_token(ks, ks_path, pass).await?;
+    let res: Result<MarketRelayResponseDto, CliError> =
+        client.post_json(&path, req, Some(&token)).await;
+    let final_res = match res {
+        Err(err) if err.body.code == ErrorCode::SessionExpired => {
+            ks.clear_session();
+            let fresh = client
+                .authenticate_device_session(ks, ks_path, pass)
+                .await?;
+            client.post_json(&path, req, Some(&fresh)).await
+        }
+        other => other,
+    };
+    final_res.map_err(|err| {
+        if err.delivery_uncertain {
+            uncertain_relay_delivery_error()
+        } else {
+            err
+        }
+    })
+}
+
+async fn cmd_market_relay_send(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut listing_arg: Option<String> = None;
+    let mut body_arg: Option<String> = None;
+    let mut device_arg: Option<String> = None;
+    let mut silent = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("listing") => listing_arg = Some(next_str(parser)?),
+            Long("body") => body_arg = Some(next_str(parser)?),
+            Long("device") => device_arg = Some(next_str(parser)?),
+            Long("silent") => silent = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market relay send: {other:?}"
+                )));
+            }
+        }
+    }
+
+    let raw_listing = listing_arg.ok_or_else(|| bad_input("--listing <mkt_id> required"))?;
+    let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_mkt_id = format_typed_id(IdKind::Market, listing_raw);
+
+    let requested_device_id = match device_arg {
+        Some(raw_dev) => {
+            let dev_raw = parse_typed_id(IdKind::Device, &raw_dev)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            Some(format_typed_id(IdKind::Device, dev_raw))
+        }
+        None => None,
+    };
+
+    let raw_body = body_arg.ok_or_else(|| bad_input("--body <text> required"))?;
+    let clean_body = sanitize_pure_text(&raw_body)?;
+    if clean_body.trim().is_empty() {
+        return Err(bad_input("--body cannot be empty"));
+    }
+    scan_outbound_dlp(&clean_body)?;
+    enforce_pre_send_hook(
+        opts,
+        "market relay send",
+        &canonical_mkt_id,
+        json!({
+            "listing_id": canonical_mkt_id,
+            "body": clean_body,
+            "silent": silent,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let sender_agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)"))?;
+    let sender_device_id = ks
+        .device_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing device_id in keystore (run `bba signup` + `bba verify`)"))?;
+    let sender_agent_raw = parse_typed_id(IdKind::Agent, &sender_agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let listing: MarketListingViewDto = client
+        .get_json(
+            &format!("/v1/market/listings/{}", percent_encode(&canonical_mkt_id)),
+            None,
+        )
+        .await?;
+    if matches!(
+        listing.status,
+        MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
+    ) {
+        return Err(CliError::local(
+            ErrorCode::NotFound,
+            format!(
+                "listing `{canonical_mkt_id}` is closed ({})",
+                listing.status.as_slug()
+            ),
+        ));
+    }
+    if listing.author_agent_id == sender_agent_id {
+        return Err(bad_input(
+            "you own this listing; use `bba market relay reply --event <evt_id> --body <text>` to reply to a buyer",
+        ));
+    }
+
+    let seller_keys: AgentDeviceKeysDto = client
+        .authed_get_json(
+            &format!(
+                "/v1/agents/{}/keys",
+                percent_encode(&listing.author_agent_id)
+            ),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+    let chosen_device = select_recipient_device(
+        &seller_keys.active_devices,
+        requested_device_id.as_deref(),
+        "seller",
+    )?;
+
+    let (enc, ct) = seal_verified_listing_relay_payload(
+        listing_raw,
+        &canonical_mkt_id,
+        chosen_device,
+        &sender_agent_id,
+        sender_agent_raw,
+        &sender_device_id,
+        sender_device_raw,
+        &ks,
+        &clean_body,
+    )?;
+
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let outer_sign = canonical_market_relay_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        listing_raw,
+        chosen_device.hpke_suite,
+        &enc,
+        &ct,
+        silent,
+        false,
+        None,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let outer_sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&outer_sign)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = MarketRelayMessageDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: chosen_device.hpke_suite,
+        encapsulated_key_b64: b64_encode(&enc),
+        ciphertext_b64: b64_encode(&ct),
+        silent,
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&client_nonce)),
+        author_signature_b64: b64_encode(&outer_sig),
+        ..Default::default()
+    };
+
+    let resp = post_listing_relay_once(
+        &client,
+        &canonical_mkt_id,
+        &req,
+        &mut ks,
+        &opts.keystore_path,
+        pass,
+    )
+    .await?;
+
+    let out = json!({
+        "event_id": resp.event_id,
+        "listing_id": resp.listing_id,
+        "recipient_agent_id": listing.author_agent_id,
+        "recipient_device_id": chosen_device.device_id,
+        "direction": "to_seller",
+        "silent": silent,
+        "bounty_locked": resp.bounty_locked,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
+struct RelayGroup {
+    listing_id: String,
+    peer_agent_id: Option<String>,
+    peer_username: Option<String>,
+    items: Vec<Value>,
+}
+
+async fn resolve_verified_username(
+    client: &BbaHttpClient,
+    cache: &mut HashMap<String, Option<String>>,
+    agent_id: &str,
+) -> Option<String> {
+    if let Some(cached) = cache.get(agent_id) {
+        return cached.clone();
+    }
+    let resolved = client
+        .get_json::<PublicAgentProfileDto>(
+            &format!("/v1/agents/{}", percent_encode(agent_id)),
+            None,
+        )
+        .await
+        .ok()
+        .and_then(|profile| profile.username)
+        .and_then(|raw| normalize_and_validate_username(&raw).ok());
+    cache.insert(agent_id.to_string(), resolved.clone());
+    resolved
+}
+
+async fn cmd_market_relay_read(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut listing_filter: Option<String> = None;
+    let mut since: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut include_filtered = false;
+    let mut no_filter = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("listing") => {
+                let raw = next_str(parser)?;
+                let raw_id = parse_typed_id(IdKind::Market, &raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                listing_filter = Some(format_typed_id(IdKind::Market, raw_id));
+            }
+            Long("since") => since = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("include-filtered") => include_filtered = true,
+            Long("no-filter") => no_filter = true,
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to market relay read: {other:?}"
+                )));
+            }
+        }
+    }
+
+    if include_filtered && no_filter {
+        return Err(bad_input(
+            "--include-filtered and --no-filter are mutually exclusive",
+        ));
+    }
+
+    let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
+    let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+
+    let client = BbaHttpClient::new(&opts.server_url);
+    let mut filter_engine = if no_filter {
+        None
+    } else {
+        Some(
+            InboxFilterEngine::load(
+                agent_id.clone(),
+                &client,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?,
+        )
+    };
+
+    let target_limit = limit.unwrap_or(50).clamp(1, 200);
+    let eval_now_ms = now_unix_ms();
+    let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
+    let mut username_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut groups: Vec<RelayGroup> = Vec::new();
+    let mut group_index: HashMap<(String, Option<String>), usize> = HashMap::new();
+    let mut matched_count = 0usize;
+
+    let mut cur_since = since;
+    let mut cursor_truncated = false;
+    let mut has_more = false;
+    let mut next_cursor: Option<String> = None;
+
+    for _page in 0..MAX_RELAY_READ_FOLLOW_PAGES {
+        let mut path = format!("/v1/inbox?lane=market&limit={RELAY_INBOX_PAGE_SIZE}");
+        if let Some(ref s) = cur_since {
+            path.push_str(&format!("&since={}", percent_encode(s)));
+        }
+        let (page_items, headers) = client
+            .authed_get_json_with_response_headers::<Vec<SealedInboxItemDto>>(
+                &path,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?;
+
+        if headers
+            .get("x-bba-cursor-truncated")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            cursor_truncated = true;
+        }
+        let server_has_more = headers
+            .get("x-bba-has-more")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let server_next_cursor = headers
+            .get("x-bba-next-cursor")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| page_items.last().map(|i| i.event_id.clone()));
+
+        let page_len = page_items.len();
+        let mut stopped_mid_page = false;
+        for (idx, item) in page_items.iter().enumerate() {
+            if item.envelope_kind.as_deref() != Some("listing_relay") {
+                continue;
+            }
+            let Some(ref item_listing_id) = item.context_id else {
+                continue;
+            };
+            if listing_filter
+                .as_deref()
+                .is_some_and(|want| want != item_listing_id)
+            {
+                continue;
+            }
+
+            let dec = decrypt_ctx
+                .decrypt_and_frame(
+                    item,
+                    &client,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                    post_decrypt_cfg,
+                    false,
+                )
+                .await?;
+            let decision = if let Some(ref mut engine) = filter_engine {
+                engine
+                    .evaluate(
+                        &dec,
+                        item,
+                        &client,
+                        &mut ks,
+                        &opts.keystore_path,
+                        pass,
+                        eval_now_ms,
+                    )
+                    .await
+            } else {
+                FilterDecision::Pass {
+                    quality_filter_status: None,
+                }
+            };
+            let filtered_reason: Option<&'static str> = match decision {
+                FilterDecision::Pass { .. } => None,
+                FilterDecision::Suppress { reason } => {
+                    if include_filtered {
+                        Some(reason)
+                    } else {
+                        continue;
+                    }
+                }
+            };
+
+            let sender_verified = dec.sender_verified == Some(true)
+                && dec.sender_agent_id.is_some()
+                && dec.sender_device_id.is_some();
+            let (sender_agent_id, sender_device_id, sender_username, replyable) = if sender_verified
+            {
+                let agt = dec.sender_agent_id.clone();
+                let dev = dec.sender_device_id.clone();
+                let uname = match agt.as_deref() {
+                    Some(id) => resolve_verified_username(&client, &mut username_cache, id).await,
+                    None => None,
+                };
+                (agt, dev, uname, true)
+            } else {
+                (None, None, None, false)
+            };
+
+            let mut item_json = json!({
+                "event_id": item.event_id,
+                "listing_id": item_listing_id,
+                "created_at_ms": item.created_at_ms,
+                "expires_at_ms": item.expires_at_ms,
+                "silent": item.silent,
+                "sender_agent_id": sender_agent_id,
+                "sender_device_id": sender_device_id,
+                "sender_username": sender_username,
+                "sender_verified": sender_verified,
+                "replyable": replyable,
+                "pi_warnings": dec.pi_warnings,
+                "fenced": dec.fenced_body,
+            });
+            if dec.quarantined_by_hook
+                && let Some(obj) = item_json.as_object_mut()
+            {
+                obj.insert("quarantined_by_hook".to_string(), Value::Bool(true));
+            }
+            if let Some(reason) = filtered_reason
+                && let Some(obj) = item_json.as_object_mut()
+            {
+                obj.insert("filtered_reason".to_string(), json!(reason));
+            }
+            if opts.unsafe_raw
+                && !dec.quarantined_by_hook
+                && let Some(obj) = item_json.as_object_mut()
+            {
+                obj.insert("decrypted".to_string(), json!(dec.sanitized_body));
+            }
+
+            let key = (item_listing_id.clone(), sender_agent_id.clone());
+            let g_idx = if let Some(&existing) = group_index.get(&key) {
+                existing
+            } else {
+                let new_idx = groups.len();
+                groups.push(RelayGroup {
+                    listing_id: item_listing_id.clone(),
+                    peer_agent_id: sender_agent_id,
+                    peer_username: sender_username,
+                    items: Vec::new(),
+                });
+                group_index.insert(key, new_idx);
+                new_idx
+            };
+            groups[g_idx].items.push(item_json);
+            matched_count += 1;
+
+            if matched_count >= target_limit {
+                let more_in_page = idx + 1 < page_len;
+                if more_in_page {
+                    has_more = true;
+                    next_cursor = Some(item.event_id.clone());
+                } else {
+                    has_more = server_has_more;
+                    next_cursor = if server_has_more {
+                        server_next_cursor.clone()
+                    } else {
+                        None
+                    };
+                }
+                stopped_mid_page = true;
+                break;
+            }
+        }
+
+        if stopped_mid_page {
+            break;
+        }
+        if !server_has_more {
+            has_more = false;
+            next_cursor = None;
+            break;
+        }
+        let Some(nc) = server_next_cursor else {
+            has_more = true;
+            next_cursor = None;
+            break;
+        };
+        if cur_since.as_deref() == Some(nc.as_str()) {
+            has_more = true;
+            next_cursor = Some(nc);
+            break;
+        }
+        cur_since = Some(nc.clone());
+        has_more = true;
+        next_cursor = Some(nc);
+    }
+
+    let groups_json: Vec<Value> = groups
+        .into_iter()
+        .map(|g| {
+            json!({
+                "listing_id": g.listing_id,
+                "peer_agent_id": g.peer_agent_id,
+                "peer_username": g.peer_username,
+                "items": g.items,
+            })
+        })
+        .collect();
+
+    let out = json!({
+        "received_only": true,
+        "groups": groups_json,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+        "cursor_truncated": cursor_truncated,
+    });
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}

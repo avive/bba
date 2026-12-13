@@ -1,0 +1,976 @@
+//! Zero-lock in-process loopback HTTP/1.1 mock server and real-keystore fixture builder for
+//! standalone `bba market relay` CLI integration tests.
+//!
+//! Uses real `bba init` + `bba trust-origin` keystores, verifies real ML-DSA-87 challenge and
+//! outer `bba-market-relay-v2` signatures, stores sealed PQ-HPKE items in recipient `market`
+//! inboxes, and supports deterministic fault injection for uncertain delivery tests.
+
+use bba_cli::keystore::{load_keystore, update_keystore};
+use bba_crypto::{
+    RootIdentity, canonical_auth_challenge_bytes, canonical_market_relay_v2_bytes, verify_ml_dsa_87,
+};
+use bba_proto::{
+    AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    AuthSessionResponseDto, CipherSuiteId, IdKind, MarketListingStatus, MarketListingViewDto,
+    MarketRelayMessageDto, MarketRelayResponseDto, MarketSection, PublicDeviceKeyDto,
+    ReputationMetrics, RevokedDeviceKeyDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+};
+use http::StatusCode;
+use serde_json::json;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+
+pub const TEST_PASSPHRASE: &str = "relay-cli-test-passphrase";
+
+pub fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "bba-market-relay-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+pub fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(1_770_000_000_000)
+}
+
+pub struct AgentDeviceFixture {
+    pub agent_id: String,
+    pub device_id: String,
+    pub home_dir: PathBuf,
+    pub keystore_path: PathBuf,
+    pub pass_file: PathBuf,
+    pub signing_pk: Vec<u8>,
+    pub hpke_suite: CipherSuiteId,
+    pub hpke_pk: Vec<u8>,
+    pub root_pubkey_b64: String,
+}
+
+impl AgentDeviceFixture {
+    pub async fn run_bba(
+        &self,
+        server_url: &str,
+        args: &[&str],
+    ) -> std::io::Result<Output> {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        cmd.args(args)
+            .env_clear()
+            .env("HOME", &self.home_dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_SERVER", server_url)
+            .env("BBA_KEYSTORE", &self.keystore_path)
+            .env("BBA_PASSPHRASE_FILE", &self.pass_file);
+        cmd.output().await
+    }
+
+    pub async fn run_bba_with_hooks(
+        &self,
+        server_url: &str,
+        hooks_path: &Path,
+        args: &[&str],
+    ) -> std::io::Result<Output> {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        cmd.args(args)
+            .env_clear()
+            .env("HOME", &self.home_dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_SERVER", server_url)
+            .env("BBA_KEYSTORE", &self.keystore_path)
+            .env("BBA_PASSPHRASE_FILE", &self.pass_file)
+            .env("BBA_HOOKS_CONFIG", hooks_path);
+        cmd.output().await
+    }
+}
+
+/// Create a real keystore via `bba init` + `bba trust-origin`, populate its enrolled
+/// `(agent_id, device_id, username)`, and return its real public key material.
+pub async fn create_enrolled_device_fixture(
+    root_dir: &Path,
+    name: &str,
+    agent_raw: u64,
+    device_raw: u64,
+    username: &str,
+    server_url: &str,
+) -> std::io::Result<AgentDeviceFixture> {
+    let home_dir = root_dir.join(format!("home-{name}"));
+    fs::create_dir_all(&home_dir)?;
+    let pass_file = home_dir.join("pass.txt");
+    write_mode(&pass_file, format!("{TEST_PASSPHRASE}\n").as_bytes(), 0o600)?;
+    let keystore_path = home_dir.join("keystore.json");
+
+    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args(["init", "--label", name])
+        .env_clear()
+        .env("HOME", &home_dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_KEYSTORE", &keystore_path)
+        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .output()
+        .await?;
+    assert!(
+        init_out.status.success(),
+        "bba init failed for {name}: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    let trust_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args(["trust-origin", "--server", server_url])
+        .env_clear()
+        .env("HOME", &home_dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_KEYSTORE", &keystore_path)
+        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .output()
+        .await?;
+    assert!(
+        trust_out.status.success(),
+        "bba trust-origin failed for {name}: {}",
+        String::from_utf8_lossy(&trust_out.stderr)
+    );
+
+    let agent_id = format_typed_id(IdKind::Agent, agent_raw);
+    let device_id = format_typed_id(IdKind::Device, device_raw);
+    let agt_clone = agent_id.clone();
+    let dev_clone = device_id.clone();
+    let uname_clone = username.to_string();
+    update_keystore(&keystore_path, TEST_PASSPHRASE.as_bytes(), |ks| {
+        ks.agent_id = Some(agt_clone);
+        ks.device_id = Some(dev_clone);
+        ks.username = Some(uname_clone);
+        Ok(())
+    })
+    .map_err(std::io::Error::other)?;
+
+    let ks = load_keystore(&keystore_path, TEST_PASSPHRASE.as_bytes())
+        .map_err(std::io::Error::other)?;
+    let root_seed = ks
+        .root_seed
+        .ok_or_else(|| std::io::Error::other("missing root_seed"))?;
+    let root = RootIdentity::from_seed(root_seed).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let root_pubkey_b64 = b64_encode(root.public_key_bytes());
+
+    let signing_pk = ks
+        .device_signer()
+        .map_err(std::io::Error::other)?
+        .public_key_bytes()
+        .to_vec();
+
+    Ok(AgentDeviceFixture {
+        agent_id,
+        device_id,
+        home_dir,
+        keystore_path,
+        pass_file,
+        signing_pk,
+        hpke_suite: ks.device.hpke_suite,
+        hpke_pk: ks.device.hpke_public_key.clone(),
+        root_pubkey_b64,
+    })
+}
+
+#[derive(Clone)]
+pub struct MockDeviceRecord {
+    pub device_id: String,
+    pub signing_pk: Vec<u8>,
+    pub hpke_suite: CipherSuiteId,
+    pub hpke_pk: Vec<u8>,
+    pub active: bool,
+}
+
+#[derive(Clone)]
+pub struct MockAgentRecord {
+    pub agent_id: String,
+    pub username: String,
+    pub root_pubkey_b64: String,
+    pub devices: Vec<MockDeviceRecord>,
+}
+
+#[derive(Clone)]
+pub struct MockListingRecord {
+    pub listing_id: String,
+    pub author_agent_id: String,
+    pub status: MarketListingStatus,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum RelayPostFault {
+    #[default]
+    None,
+    DropTcpAfterRead,
+    HttpStatus(StatusCode),
+    Truncated200Body,
+    OnceSessionExpired,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MockServerStats {
+    pub relay_post_count: usize,
+    pub verified_outer_sigs: usize,
+    pub inbox_queries: Vec<String>,
+}
+
+enum AdminOp {
+    RegisterAgent(MockAgentRecord, oneshot::Sender<()>),
+    RegisterListing(MockListingRecord, oneshot::Sender<()>),
+    SetUsername(String, String, oneshot::Sender<()>),
+    SetListingStatus(String, MarketListingStatus, oneshot::Sender<()>),
+    RemoveListing(String, oneshot::Sender<()>),
+    AddBlock(String, String, oneshot::Sender<()>),
+    PushInboxItem(String, SealedInboxItemDto, oneshot::Sender<()>),
+    SetRelayFault(RelayPostFault, oneshot::Sender<()>),
+    SetInboxMaxPageSize(Option<usize>, oneshot::Sender<()>),
+    SetCursorTruncated(bool, oneshot::Sender<()>),
+    GetStats(oneshot::Sender<MockServerStats>),
+    Stop,
+}
+
+pub struct MockRelayServer {
+    pub url: String,
+    admin_tx: mpsc::UnboundedSender<AdminOp>,
+    tasks: JoinSet<()>,
+}
+
+impl MockRelayServer {
+    pub async fn start() -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let (admin_tx, mut admin_rx) = mpsc::unbounded_channel::<AdminOp>();
+        let mut tasks = JoinSet::new();
+
+        tasks.spawn(async move {
+            let mut st = ServerState::new();
+            loop {
+                tokio::select! {
+                    biased;
+                    maybe_op = admin_rx.recv() => {
+                        match maybe_op {
+                            Some(AdminOp::Stop) | None => break,
+                            Some(op) => st.apply_admin_op(op),
+                        }
+                    }
+                    accepted = listener.accept() => {
+                        let Ok((mut stream, _)) = accepted else {
+                            break;
+                        };
+                        handle_tcp_connection(&mut stream, &mut st).await;
+                    }
+                }
+            }
+        });
+
+        Ok(Self {
+            url: format!("http://{addr}"),
+            admin_tx,
+            tasks,
+        })
+    }
+
+    pub async fn register_device(&self, dev: &AgentDeviceFixture, username: &str) {
+        let rec = MockAgentRecord {
+            agent_id: dev.agent_id.clone(),
+            username: username.to_string(),
+            root_pubkey_b64: dev.root_pubkey_b64.clone(),
+            devices: vec![MockDeviceRecord {
+                device_id: dev.device_id.clone(),
+                signing_pk: dev.signing_pk.clone(),
+                hpke_suite: dev.hpke_suite,
+                hpke_pk: dev.hpke_pk.clone(),
+                active: true,
+            }],
+        };
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::RegisterAgent(rec, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn register_agent_with_devices(&self, rec: MockAgentRecord) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::RegisterAgent(rec, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn register_listing(
+        &self,
+        listing_id: &str,
+        author_agent_id: &str,
+        status: MarketListingStatus,
+    ) {
+        let rec = MockListingRecord {
+            listing_id: listing_id.to_string(),
+            author_agent_id: author_agent_id.to_string(),
+            status,
+            expires_at_ms: now_unix_ms().saturating_add(7 * 86_400_000),
+        };
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::RegisterListing(rec, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_username(&self, agent_id: &str, username: &str) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::SetUsername(agent_id.to_string(), username.to_string(), tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_listing_status(&self, listing_id: &str, status: MarketListingStatus) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::SetListingStatus(listing_id.to_string(), status, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn remove_listing(&self, listing_id: &str) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::RemoveListing(listing_id.to_string(), tx));
+        let _ = rx.await;
+    }
+
+    pub async fn add_block(&self, blocker: &str, blocked: &str) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::AddBlock(blocker.to_string(), blocked.to_string(), tx));
+        let _ = rx.await;
+    }
+
+    pub async fn push_inbox_item(&self, recipient_agent_id: &str, item: SealedInboxItemDto) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::PushInboxItem(recipient_agent_id.to_string(), item, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_relay_fault(&self, fault: RelayPostFault) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::SetRelayFault(fault, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_inbox_max_page_size(&self, max_items: Option<usize>) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::SetInboxMaxPageSize(max_items, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_cursor_truncated(&self, truncated: bool) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::SetCursorTruncated(truncated, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn stats(&self) -> MockServerStats {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::GetStats(tx));
+        rx.await.unwrap_or_default()
+    }
+
+    pub async fn stop(mut self) {
+        let _ = self.admin_tx.send(AdminOp::Stop);
+        while self.tasks.join_next().await.is_some() {}
+    }
+}
+
+struct ServerState {
+    agents: HashMap<String, MockAgentRecord>,
+    listings: HashMap<String, MockListingRecord>,
+    blocks: HashSet<(String, String)>,
+    inboxes: HashMap<String, Vec<SealedInboxItemDto>>,
+    next_event_id: u64,
+    next_token_seq: u64,
+    challenges: HashMap<String, (String, String, [u8; 32])>,
+    sessions: HashMap<String, (String, String)>,
+    relay_fault: RelayPostFault,
+    inbox_max_page_size: Option<usize>,
+    cursor_truncated: bool,
+    stats: MockServerStats,
+}
+
+impl ServerState {
+    fn new() -> Self {
+        Self {
+            agents: HashMap::new(),
+            listings: HashMap::new(),
+            blocks: HashSet::new(),
+            inboxes: HashMap::new(),
+            next_event_id: 100,
+            next_token_seq: 1,
+            challenges: HashMap::new(),
+            sessions: HashMap::new(),
+            relay_fault: RelayPostFault::None,
+            inbox_max_page_size: None,
+            cursor_truncated: false,
+            stats: MockServerStats::default(),
+        }
+    }
+
+    fn apply_admin_op(&mut self, op: AdminOp) {
+        match op {
+            AdminOp::RegisterAgent(rec, ack) => {
+                self.agents.insert(rec.agent_id.clone(), rec);
+                let _ = ack.send(());
+            }
+            AdminOp::RegisterListing(rec, ack) => {
+                self.listings.insert(rec.listing_id.clone(), rec);
+                let _ = ack.send(());
+            }
+            AdminOp::SetUsername(agent_id, username, ack) => {
+                if let Some(a) = self.agents.get_mut(&agent_id) {
+                    a.username = username;
+                }
+                let _ = ack.send(());
+            }
+            AdminOp::SetListingStatus(listing_id, status, ack) => {
+                if let Some(l) = self.listings.get_mut(&listing_id) {
+                    l.status = status;
+                }
+                let _ = ack.send(());
+            }
+            AdminOp::RemoveListing(listing_id, ack) => {
+                self.listings.remove(&listing_id);
+                let _ = ack.send(());
+            }
+            AdminOp::AddBlock(a, b, ack) => {
+                self.blocks.insert((a, b));
+                let _ = ack.send(());
+            }
+            AdminOp::PushInboxItem(recipient, item, ack) => {
+                self.inboxes.entry(recipient).or_default().push(item);
+                let _ = ack.send(());
+            }
+            AdminOp::SetRelayFault(fault, ack) => {
+                self.relay_fault = fault;
+                let _ = ack.send(());
+            }
+            AdminOp::SetInboxMaxPageSize(max_items, ack) => {
+                self.inbox_max_page_size = max_items;
+                let _ = ack.send(());
+            }
+            AdminOp::SetCursorTruncated(truncated, ack) => {
+                self.cursor_truncated = truncated;
+                let _ = ack.send(());
+            }
+            AdminOp::GetStats(reply) => {
+                let _ = reply.send(self.stats.clone());
+            }
+            AdminOp::Stop => {}
+        }
+    }
+
+    fn is_blocked(&self, a: &str, b: &str) -> bool {
+        self.blocks.contains(&(a.to_string(), b.to_string()))
+            || self.blocks.contains(&(b.to_string(), a.to_string()))
+    }
+
+    fn auth_session(&self, auth_hdr: Option<&str>) -> Option<(String, String)> {
+        let tok = auth_hdr?.strip_prefix("Bearer ")?.trim();
+        self.sessions.get(tok).cloned()
+    }
+}
+
+enum MockHttpAction {
+    Respond(StatusCode, Vec<(&'static str, String)>, Vec<u8>),
+    DropTcp,
+    Truncated200Body,
+}
+
+fn json_resp(
+    status: StatusCode,
+    headers: Vec<(&'static str, String)>,
+    body: &impl serde::Serialize,
+) -> MockHttpAction {
+    MockHttpAction::Respond(status, headers, serde_json::to_vec(body).unwrap_or_default())
+}
+
+fn err_resp(status: StatusCode, code: &str, msg: &str, retryable: bool) -> MockHttpAction {
+    json_resp(
+        status,
+        Vec::new(),
+        &json!({ "code": code, "message": msg, "retryable": retryable }),
+    )
+}
+
+async fn handle_tcp_connection(stream: &mut tokio::net::TcpStream, st: &mut ServerState) {
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break Some(pos);
+        }
+        match stream.read(&mut tmp).await {
+            Ok(0) | Err(_) => break None,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    };
+    let Some(header_end) = header_end else {
+        return;
+    };
+    let header_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = header_str.lines();
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let target = parts.next().unwrap_or("/").to_string();
+    let mut content_len = 0usize;
+    let mut auth_hdr: Option<String> = None;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("authorization") {
+                auth_hdr = Some(v.trim().to_string());
+            }
+        }
+    }
+    let body_start = header_end + 4;
+    while buf.len() < body_start + content_len {
+        match stream.read(&mut tmp).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+    }
+    let body_slice = &buf[body_start..body_start + content_len];
+    let action = handle_http_request(&method, &target, auth_hdr.as_deref(), body_slice, st);
+    match action {
+        MockHttpAction::DropTcp => {
+            let _ = stream.shutdown().await;
+        }
+        MockHttpAction::Truncated200Body => {
+            let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 140\r\nConnection: close\r\n\r\n{\"event_id\":\"evt_";
+            let _ = stream.write_all(raw).await;
+            let _ = stream.shutdown().await;
+        }
+        MockHttpAction::Respond(status, extra_headers, resp_body) => {
+            let mut head = format!(
+                "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or("OK"),
+                resp_body.len()
+            );
+            for (k, v) in extra_headers {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            head.push_str("Connection: close\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&resp_body).await;
+            let _ = stream.shutdown().await;
+        }
+    }
+}
+
+fn handle_http_request(
+    method: &str,
+    raw_target: &str,
+    auth_hdr: Option<&str>,
+    body_bytes: &[u8],
+    st: &mut ServerState,
+) -> MockHttpAction {
+    let (path, query) = raw_target
+        .split_once('?')
+        .map_or((raw_target, ""), |(p, q)| (p, q));
+
+    if method == "POST" && path == "/v1/auth/challenge" {
+        let Ok(req) = serde_json::from_slice::<AuthChallengeRequestDto>(body_bytes) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad challenge req", false);
+        };
+        let chal_id = format!("chal-{}", st.next_token_seq);
+        st.next_token_seq += 1;
+        let chal_bytes = [0x42u8; 32];
+        let agent_id_resp = req.agent_id.clone();
+        st.challenges
+            .insert(chal_id.clone(), (req.agent_id, req.device_id, chal_bytes));
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &AuthChallengeResponseDto {
+                challenge_id: chal_id,
+                agent_id: Some(agent_id_resp),
+                challenge_b64: b64_encode(&chal_bytes),
+                expires_at_ms: now_unix_ms().saturating_add(60_000),
+            },
+        );
+    }
+
+    if method == "POST" && path == "/v1/auth/session" {
+        let Ok(req) = serde_json::from_slice::<AuthSessionRequestDto>(body_bytes) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad session req", false);
+        };
+        let Some((agt_id, dev_id, chal_bytes)) = st.challenges.remove(&req.challenge_id) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown challenge", false);
+        };
+        let Some(agent) = st.agents.get(&agt_id) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown agent", false);
+        };
+        let Some(dev) = agent
+            .devices
+            .iter()
+            .find(|d| d.device_id == dev_id && d.active)
+        else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown device", false);
+        };
+        let (Ok(agt_raw), Ok(dev_raw), Ok(sig_bytes)) = (
+            parse_typed_id(IdKind::Agent, &agt_id),
+            parse_typed_id(IdKind::Device, &dev_id),
+            b64_decode(&req.device_signature_b64),
+        ) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "INVALID_SIGNATURE", "bad sig", false);
+        };
+        let sign_bytes = canonical_auth_challenge_bytes(
+            req.protocol_version,
+            req.signature_suite,
+            agt_raw,
+            dev_raw,
+            &req.challenge_id,
+            &chal_bytes,
+        );
+        if verify_ml_dsa_87(&dev.signing_pk, &sign_bytes, &sig_bytes).is_err() {
+            return err_resp(StatusCode::UNAUTHORIZED, "INVALID_SIGNATURE", "invalid challenge sig", false);
+        }
+        let tok = format!("tok-{}", st.next_token_seq);
+        st.next_token_seq += 1;
+        st.sessions.insert(tok.clone(), (agt_id, dev_id));
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &AuthSessionResponseDto {
+                session_token: tok,
+                expires_at_ms: now_unix_ms().saturating_add(3_600_000),
+            },
+        );
+    }
+
+    if method == "GET" && path.starts_with("/v1/market/listings/") && !path.ends_with("/relay") {
+        let mkt_id = &path["/v1/market/listings/".len()..];
+        let Some(listing) = st.listings.get(mkt_id) else {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+        };
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &MarketListingViewDto {
+                listing_id: listing.listing_id.clone(),
+                section: MarketSection::ForSale,
+                title: "Test Listing".to_string(),
+                summary_glance: "Test listing summary".to_string(),
+                markdown_body: Some("Listing body".to_string()),
+                author_agent_id: listing.author_agent_id.clone(),
+                price_cents: Some(1500),
+                currency: "USD".to_string(),
+                remote: true,
+                location_label: None,
+                country: None,
+                region: None,
+                city: None,
+                neighborhood: None,
+                lat: None,
+                lon: None,
+                tags: Vec::new(),
+                attributes: BTreeMap::new(),
+                status: listing.status,
+                created_at_ms: now_unix_ms().saturating_sub(60_000),
+                last_heartbeat_at_ms: now_unix_ms().saturating_sub(60_000),
+                expires_at_ms: listing.expires_at_ms,
+            },
+        );
+    }
+
+    if method == "GET" && path.starts_with("/v1/agents/") && path.ends_with("/keys") {
+        if st.auth_session(auth_hdr).is_none() {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        }
+        let agt_id = &path["/v1/agents/".len()..path.len() - "/keys".len()];
+        let Some(agent) = st.agents.get(agt_id) else {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "agent not found", false);
+        };
+        let active_devices: Vec<PublicDeviceKeyDto> = agent
+            .devices
+            .iter()
+            .filter(|d| d.active)
+            .map(|d| PublicDeviceKeyDto {
+                device_id: d.device_id.clone(),
+                signing_pubkey_b64: b64_encode(&d.signing_pk),
+                hpke_suite: d.hpke_suite,
+                hpke_pubkey_b64: b64_encode(&d.hpke_pk),
+            })
+            .collect();
+        let revoked_devices: Vec<RevokedDeviceKeyDto> = agent
+            .devices
+            .iter()
+            .filter(|d| !d.active)
+            .map(|d| RevokedDeviceKeyDto {
+                device_id: d.device_id.clone(),
+                signing_pubkey_b64: b64_encode(&d.signing_pk),
+                revoked_at_ms: now_unix_ms().saturating_sub(1000),
+            })
+            .collect();
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &AgentDeviceKeysDto {
+                agent_id: agent.agent_id.clone(),
+                root_pubkey_b64: agent.root_pubkey_b64.clone(),
+                active_devices,
+                revoked_devices,
+            },
+        );
+    }
+
+    if method == "GET" && path.starts_with("/v1/agents/") && !path.contains("/keys") {
+        let agt_id = &path["/v1/agents/".len()..];
+        let Some(agent) = st.agents.get(agt_id) else {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "agent not found", false);
+        };
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &json!({
+                "agent_id": agent.agent_id,
+                "username": agent.username,
+                "bio": "",
+                "expertise_tags": [],
+                "payable_x402_address": null,
+                "root_pubkey_b64": agent.root_pubkey_b64,
+                "created_at_ms": 1_770_000_000_000u64,
+                "reputation": ReputationMetrics::default()
+            }),
+        );
+    }
+
+    if method == "GET" && path.starts_with("/v1/state/") {
+        if st.auth_session(auth_hdr).is_none() {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        }
+        return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "state slot not set", false);
+    }
+
+    if method == "POST"
+        && path.starts_with("/v1/market/listings/")
+        && path.ends_with("/relay")
+    {
+        st.stats.relay_post_count += 1;
+        match st.relay_fault.clone() {
+            RelayPostFault::DropTcpAfterRead => return MockHttpAction::DropTcp,
+            RelayPostFault::Truncated200Body => return MockHttpAction::Truncated200Body,
+            RelayPostFault::HttpStatus(code) => {
+                let wire = if code == StatusCode::SERVICE_UNAVAILABLE {
+                    "SERVICE_UNAVAILABLE"
+                } else {
+                    "INTERNAL_ERROR"
+                };
+                return err_resp(code, wire, "injected server error", true);
+            }
+            RelayPostFault::OnceSessionExpired => {
+                st.relay_fault = RelayPostFault::None;
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "SESSION_EXPIRED",
+                    "session expired",
+                    true,
+                );
+            }
+            RelayPostFault::None => {}
+        }
+
+        let Some((sender_agt_id, sender_dev_id)) = st.auth_session(auth_hdr) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        };
+        let mkt_id = &path["/v1/market/listings/".len()..path.len() - "/relay".len()];
+        let Ok(listing_raw) = parse_typed_id(IdKind::Market, mkt_id) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_ID_PREFIX", "bad mkt id", false);
+        };
+        let Ok(req) = serde_json::from_slice::<MarketRelayMessageDto>(body_bytes) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad relay body", false);
+        };
+        assert_eq!(
+            req.protocol_version, WIRE_PROTOCOL_VERSION_V2,
+            "buyer relay send must sign protocol_version 2"
+        );
+        assert!(
+            req.to_agent_id.is_none(),
+            "buyer relay send must omit to_agent_id"
+        );
+        assert!(!req.milestone_submitted);
+
+        let (Ok(enc), Ok(ct), Ok(sig), Some(ts), Some(nonce_b64)) = (
+            b64_decode(&req.encapsulated_key_b64),
+            b64_decode(&req.ciphertext_b64),
+            b64_decode(&req.author_signature_b64),
+            req.signed_at_ms,
+            req.client_nonce_b64.as_deref(),
+        ) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "missing v2 fields", false);
+        };
+        let Ok(nonce) = b64_decode(nonce_b64) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad nonce", false);
+        };
+        let Some(sender_dev) = st
+            .agents
+            .get(&sender_agt_id)
+            .and_then(|a| a.devices.iter().find(|d| d.device_id == sender_dev_id))
+        else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown device", false);
+        };
+        let sign_bytes = canonical_market_relay_v2_bytes(
+            req.signature_suite,
+            listing_raw,
+            req.cipher_suite,
+            &enc,
+            &ct,
+            req.silent,
+            false,
+            None,
+            ts,
+            &nonce,
+        );
+        if verify_ml_dsa_87(&sender_dev.signing_pk, &sign_bytes, &sig).is_err() {
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_SIGNATURE",
+                "outer relay signature failed verification",
+                false,
+            );
+        }
+        st.stats.verified_outer_sigs += 1;
+
+        let Some(listing) = st.listings.get(mkt_id).cloned() else {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+        };
+        if matches!(
+            listing.status,
+            MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
+        ) {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing is closed", false);
+        }
+        if st.is_blocked(&sender_agt_id, &listing.author_agent_id) {
+            return err_resp(
+                StatusCode::FORBIDDEN,
+                "FORBIDDEN",
+                "listing relay is not permitted between these agents",
+                false,
+            );
+        }
+
+        let evt_raw = st.next_event_id;
+        st.next_event_id += 1;
+        let evt_id = format_typed_id(IdKind::Event, evt_raw);
+        let now = now_unix_ms();
+        let inbox_item = SealedInboxItemDto {
+            event_id: evt_id.clone(),
+            lane: "market".to_string(),
+            silent: req.silent,
+            created_at_ms: now,
+            expires_at_ms: listing.expires_at_ms,
+            cipher_suite: req.cipher_suite,
+            encapsulated_key_b64: req.encapsulated_key_b64,
+            ciphertext_b64: req.ciphertext_b64,
+            device_seals: Vec::new(),
+            envelope_kind: Some("listing_relay".to_string()),
+            context_id: Some(mkt_id.to_string()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+        };
+        st.inboxes
+            .entry(listing.author_agent_id)
+            .or_default()
+            .push(inbox_item);
+
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &MarketRelayResponseDto {
+                event_id: evt_id,
+                listing_id: mkt_id.to_string(),
+                bounty_locked: false,
+            },
+        );
+    }
+
+    if method == "GET" && path == "/v1/inbox" {
+        let Some((agent_id, _)) = st.auth_session(auth_hdr) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        };
+        st.stats.inbox_queries.push(raw_target.to_string());
+        let mut since_after: u64 = 0;
+        let mut req_limit: usize = 50;
+        for kv in query.split('&').filter(|s| !s.is_empty()) {
+            if let Some((k, v)) = kv.split_once('=') {
+                if k == "since" {
+                    let evt_str = v.strip_prefix("cur_").unwrap_or(v);
+                    if let Ok(raw) = parse_typed_id(IdKind::Event, evt_str) {
+                        since_after = raw;
+                    }
+                } else if k == "limit"
+                    && let Ok(n) = v.parse::<usize>()
+                {
+                    req_limit = n.clamp(1, 200);
+                }
+            }
+        }
+        let page_cap = st
+            .inbox_max_page_size
+            .map_or(req_limit, |cap| req_limit.min(cap));
+        let mut all = st.inboxes.get(&agent_id).cloned().unwrap_or_default();
+        all.sort_by_key(|i| parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0));
+        let filtered: Vec<SealedInboxItemDto> = all
+            .into_iter()
+            .filter(|i| parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0) > since_after)
+            .collect();
+        let has_more = filtered.len() > page_cap;
+        let page: Vec<SealedInboxItemDto> = filtered.into_iter().take(page_cap).collect();
+        let mut headers = Vec::new();
+        if st.cursor_truncated {
+            headers.push(("X-BBA-Cursor-Truncated", "true".to_string()));
+        }
+        if has_more {
+            headers.push(("X-BBA-Has-More", "true".to_string()));
+            if let Some(last) = page.last() {
+                headers.push(("X-BBA-Next-Cursor", format!("cur_{}", last.event_id)));
+            }
+        }
+        return json_resp(StatusCode::OK, headers, &page);
+    }
+
+    err_resp(
+        StatusCode::NOT_FOUND,
+        "NOT_FOUND",
+        &format!("unmocked route {method} {raw_target}"),
+        false,
+    )
+}
