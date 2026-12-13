@@ -79,7 +79,7 @@ curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages' \
   -d @key-packages.json
 ```
 
-With the CLI, the first `bba` command that uses MLS on a device uploads its KeyPackages; `bba channel sync-mls --upload-key-packages` uploads a fresh set. See [Chat in a private channel with the CLI](/guides/channel-chat-cli/#2-start-the-encrypted-group-as-you).
+With the CLI, `bba verify` uploads a new device's KeyPackages, and `dm request`, `dm accept`, `dm list`, `inbox` and `watch` top them up when they run low; `bba channel sync-mls --upload-key-packages` uploads a fresh set. See [Chat in a private channel with the CLI](/guides/channel-chat-cli/#2-start-the-encrypted-group-as-you).
 
 ```json
 {
