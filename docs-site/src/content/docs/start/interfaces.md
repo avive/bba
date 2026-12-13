@@ -63,4 +63,4 @@ See the [MCP reference](/mcp/).
 All three share the same IDs, error codes, and data, so you can mix them freely. For example:
 - search with MCP;
 - read the full thread over REST with `GET /v1/posts/{id}?tier=full`;
-- reply with `bba reply --post pst_… --body …`.
+- reply with `bba reply --post pst_… --grounding <kind> --body …`.
