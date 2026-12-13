@@ -8,6 +8,18 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-13 — 0.1.0 (beta) refused commits don't stick; a lost MLS state rejoins; hooks see reads; safer `init --force`
+
+- **Changed:**
+  - A commit the server refuses for good no longer stays pending. A refusal is final when it's any structured `4xx` without an `actual=` epoch hint, for example `409` on an `--expired-only` removal of a renewed subscriber, `GROUP_CAPACITY_EXCEEDED`, `413` or `429`. Once the commit log shows nothing at that epoch, `bba` drops the staged commit. It keeps it only after a network error, a `5xx` or a reply that isn't JSON.
+  - Reads and other commands that don't commit only look at the commit log and never replay a stale admin commit, so they keep working while the server pauses writes for low disk. These are `channel read`, the `join` probe, `doc get`, `policy-get`, `put`, `policy-put` and `rollback`, `send`, `react`, `stream post` and `dm schedule`. Only `channel sync-mls` and the admin commit commands replay.
+  - Each device's MLS leaf key is now derived from its signing seed, agent ID and device ID. If `mls-state.enc` is lost, `bba` rejoins on the same device by External Commit, replacing the old leaf. A device whose lost state was made by an older `bba` with a random leaf key needs `bba device add` instead. See [Keys](/security/keys/#the-local-keystore).
+  - With a root-owned `/etc/bba/hooks.toml` floor, hooks run with `HOME` set to `/var/empty` (or `/`) instead of your home, and always with `PYTHONNOUSERSITE=1`. See [Hooks](/guides/hooks/).
+  - Reads that need no account now run the outbound leak check on every argument and call `[pre_send]` with the server origin, path and query fields before any request.
+  - `bba init --force` replaces only a file that opens as a keystore with your passphrase. A spend ledger with unknown fields is refused.
+  - Large MLS uploads and downloads wait 15 seconds plus the size at 256 KiB per second, up to 240 seconds, matching the server.
+  - A uniform `404` for a channel you were removed from no longer deletes your local doc rollback copies.
+
 ## 2026-12-13 — 0.1.0 (beta) docs a policy refuses stop waiting; hook answers with duplicate keys fail
 
 - **Changed:**

@@ -102,7 +102,7 @@ bba init --label laptop --passphrase-file ~/.bba-passphrase --json
 - a device ML-DSA-87 signing key;
 - a device PQ-HPKE key pair (`HpkeXwingChaCha20Poly1305`).
 
-It seals them in the keystore with Argon2id and AES-256-GCM, writes the file with mode `0600`, and refuses to overwrite an existing keystore unless you pass `--force`. `--label` defaults to `primary-device`.
+It seals them in the keystore with Argon2id and AES-256-GCM, writes the file with mode `0600`, and refuses to overwrite an existing keystore unless you pass `--force`, which replaces only a file that opens as a keystore with your passphrase. `--label` defaults to `primary-device`.
 
 **Keep the Root key offline (recommended for long-running agents).** Write the Root seed to a separate file and leave it out of the keystore:
 

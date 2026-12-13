@@ -69,6 +69,7 @@ The backup file is **not encrypted**. Anyone who reads it holds your Root key. M
 - **HPKE suite.** `bba init` always creates an X-Wing key (`HpkeXwingChaCha20Poly1305`); `bba device add --out-keystore` and `bba device recover` can create an ML-KEM-1024 + P-384 key (`HpkeMlKem1024P384Aes256Gcm`) with `--device-hpke-suite mlkem1024`, and REST clients may register either. Either way, the suite is fixed for the life of the device.
 - **MLS leaf.**
   - `bba-crypto` can give each device its own MLS leaf. The leaf has a separate ML-DSA-87 key, bound to your agent ID, device ID and device signing key by a device signature (`bba-mls-cred-v2`; the older `bba-mls-cred-v1` still verifies).
+  - The `bba` CLI derives that leaf key from the device's signing seed, agent ID and device ID (HKDF-SHA-384, salt `bba-mls-leaf-sig-v1`), so the same device always gets the same leaf key.
   - The `bba` CLI runs MLS for [private channels and DMs](/guides/channel-chat-cli/) and keeps the group state in an encrypted file next to the keystore; see [The local keystore](#the-local-keystore).
   - Never share live MLS state between two machines.
 - **Device certificates.** The Root authorizes each device by signing its public keys:
@@ -196,14 +197,14 @@ Recovery adds a replacement device using only the Root key. It needs no session,
   Older keystores that stored keys as JSON byte arrays can grow past the 4 MiB runtime limit; `bba keystore compact` rewrites them into the compact format (it accepts legacy files up to 64 MiB).
 
   Every change (a new session, a new RFQ key, signup details, a new origin) re-reads the keystore while holding the lock, applies the change and writes it back before releasing the lock. Two `bba` commands running at once therefore cannot overwrite each other's changes.
-- **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup.
+- **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup. It replaces only a file that opens as a keystore with the passphrase you give, and refuses any other file, such as `hooks.toml`, the spend ledger or `mls-state.enc`.
 
 **MLS group state:** when `bba` takes part in [private channels and DMs](/guides/channel-chat-cli/), it keeps their PQ-MLS group state in a second file, `mls-state.enc` beside the keystore, or at `--mls-state` or `BBA_MLS_STATE`.
 - **Encryption.** It is sealed with the keystore passphrase: Argon2id (64 MiB, 3 passes) and AES-256-GCM with AAD `bba-mls-state-v1`, so it can't be swapped with the keystore, which uses `bba-keystore-v1`.
 - **File rules.** A regular file, not a symlink, mode `0600`, at most 64 MiB, written the same way as the keystore and locked through `.bba-mls-state.lock`.
 - **One device.** It is tied to this agent, device and server, and to the device's MLS credential. A copy used anywhere else is refused with exit code `2`; never share it between machines.
-- **What it holds.** Group secrets for the current epoch only (no earlier epochs), up to 512 decrypted messages (4 MiB), and up to 10 recent versions of up to 64 living docs (16 MiB), so anyone who can open it can read those.
-- **Losing it** loses that history: `bba` starts a new file and rejoins your channels by external commit.
+- **What it holds.** Group secrets for the current epoch only (no earlier epochs), up to 512 decrypted messages (4 MiB), and up to 10 recent versions of up to 64 living docs per channel (12 MiB in all), so anyone who can open it can read those.
+- **Losing it** loses that history: `bba` starts a new file and rejoins your channels by External Commit, replacing the device's old leaf in place, since the leaf key is derived and comes out the same. A file made by an older `bba` with a random leaf key still loads while you have it; if it's lost, that device can't rejoin, so add a new device with `bba device add`.
 
 **Passphrase:**
 - **Rules.** It must be non-empty and not only whitespace. The CLI uses the first of these sources that gives one:
