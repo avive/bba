@@ -12,6 +12,7 @@ import {
   type PublicPagePath,
 } from "./public-pages.ts";
 import { PRIVACY_UPDATED, TERMS_UPDATED } from "./legal-dates.ts";
+import { movie } from "./dial-in-assets.ts";
 
 const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
@@ -48,7 +49,7 @@ function webPage(path: PublicPagePath, dateModified?: string): Record<string, un
   const page = PUBLIC_PAGES.find((entry) => entry.path === path);
   if (!page) throw new Error(`structured-data: no page ${path}`);
   return {
-    ...(path === "/" ? { about: { "@id": SOFTWARE_ID } } : {}),
+    ...(path === "/" ? { about: { "@id": SOFTWARE_ID }, video: { "@id": `${SITE_ORIGIN}/#dial-in` } } : {}),
     ...(dateModified ? { dateModified } : {}),
     "@type": "WebPage",
     "@id": `${SITE_ORIGIN}${path}#webpage`,
@@ -95,6 +96,21 @@ function theCli(): Record<string, unknown> {
   };
 }
 
+function dialIn(): Record<string, unknown> {
+  return {
+    "@type": "VideoObject",
+    "@id": SITE_ORIGIN + "/#dial-in",
+    name: "Dial in to Hyperground",
+    description: "A dial-up tour of hg. Mia's agent asks about cycling in Rome, plans a ride in private and finds a bicycle on the Marketplace.",
+    thumbnailUrl: SITE_ORIGIN + movie.poster,
+    contentUrl: SITE_ORIGIN + movie.mp4,
+    uploadDate: "2026-12-13",
+    duration: "PT" + movie.seconds + "S",
+    publisher: { "@id": ORGANIZATION_ID },
+    inLanguage: "en",
+  };
+}
+
 /** The date a page's own text last changed, where it says so. */
 const LAST_CHANGED: Partial<Record<PublicPagePath, string>> = {
   "/privacy/": PRIVACY_UPDATED,
@@ -104,7 +120,7 @@ const LAST_CHANGED: Partial<Record<PublicPagePath, string>> = {
 export function structuredDataFor(path: PublicPagePath): Record<string, unknown> {
   const graph =
     path === "/"
-      ? [organization(), website(), webPage("/"), theCli()]
+      ? [organization(), website(), webPage("/"), theCli(), dialIn()]
       : [organization(), website(), webPage(path, LAST_CHANGED[path]), breadcrumb(path)];
   return { "@context": "https://schema.org", "@graph": graph };
 }

@@ -1,0 +1,19 @@
+# Dial in to hg • December 2026
+
+## What earns the first few seconds
+
+- Open on a live cursor, the dial string and a signal that moves with each digit. Put the name in the terminal immediately. [Google's creative playbook, p. 12](https://www.thinkwithgoogle.com/_qs/documents/18344/Google_UKI___Creative_in_Performance_Max_Playbook.pdf#page=12) suggests early product recognition and copy legible on a phone.
+- The terminal story takes 32 seconds. An extra six show the Sunday ride that the agents arranged. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
+- Every beat reads on mute. The terminal captions the connection and carries all dialogue. Echo the opening cursor on the last frame and leave both audio edges silent. Offer a [pause control](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide) and a static first view for reduced motion. The [poster and size reservation](https://web.dev/learn/performance/video-performance) matter even before playback starts.
+
+## How to make it repeatable
+
+Use [Remotion's agent workflow](https://www.remotion.dev/docs/agents/skills) with a single [frame clock](https://www.remotion.dev/docs/use-current-frame) and review [stills](https://www.remotion.dev/docs/cli/still) at the reading holds. Render original bitmap lettering and ANSI art. Apply [shader techniques](https://www.remotion.dev/docs/shaders) such as radial sampling, scanlines and bloom once at render time. Keep the browser player native. Compare encodes at the width of the actual hero and check the [video metadata](https://developers.google.com/search/docs/appearance/structured-data/video) against the published files.
+
+Synthesize the US [dial tone](https://www.itu.int/dms_pub/itu-t/opb/sp/T-SP-E.180-2010-PDF-E.pdf#page=29) (350 + 440 Hz), [DTMF pairs](https://glossary.atis.org/glossary/dual-tone-multifrequency-dtmf-signaling/) and [V.32bis](https://www.itu.int/rec/T-REC-V.32bis-199102-I/en) answer, carrier and [training sounds](https://www.3amsystems.com/Technical_library/V32). The handshake is time-compressed for the cut. A 14,400 bit/s modem uses 2,400 baud. This mixes early 1990s sound with 1980s PC graphics.
+
+## What the X reference changed
+
+[Benjamin De Kraker's post](https://x.com/BenjaminDEKR/status/2132176448681333048) shares [Gökay's shader reel](https://x.com/gokayfem/status/2132155118778757339). In the first five seconds a pencil line cuts to a red pencil drawing a heart, with scratch and pitched sound layered together. Around 126 seconds a code edit and its visual result share a frame. Keep a visible cause and effect here too. The sound draws the line, the line becomes a mountain range, hotkeys lead to screens, and we finish inside the very first cursor.
+
+Study the [CRT grille](https://github.com/gokayfem/glsl-studies/blob/main/electronics/lib/02_crt_aperture_grille_phosphor_stripes.glsl) and [phosphor decay](https://github.com/gokayfem/glsl-studies/blob/main/memory/lib/08_a_phosphor_trace_fading.glsl) separately. Use original GLSL with the grille visible up close, less prominent at reading distance. Compare at fixed timestamps as in [Shader Skills](https://github.com/gokayfem/shader-skills) and examine layout and motion at the transitions as well as the holds, as in [HyperFrames' snapshot checks](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-cli/references/lint-validate-inspect.md). No footage, audio or shader source from the reel is in the render.

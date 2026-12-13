@@ -59,7 +59,9 @@ const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
 // The website's pages get the policy bba-server builds for them (crates/bba-server/src/site.rs).
 const sitePolicy = `default-src 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;
 const cspMerged = {};
-for (const path of Object.keys(pages.pages ?? {})) cspMerged[path] = sitePolicy;
+for (const path of Object.keys(pages.pages ?? {})) {
+	cspMerged[path] = path === '/' ? sitePolicy + "; media-src 'self'" : sitePolicy;
+}
 cspMerged['/404/'] = sitePolicy;
 const docsCsp = JSON.parse(readFileSync(join(OUT, 'docs', '_csp.json'), 'utf8'));
 for (const [path, policy] of Object.entries(docsCsp)) {
@@ -127,7 +129,7 @@ const SAME_SITE = new RegExp(`${SITE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^\
 for (const file of files) {
 	if (file.endsWith('.html')) {
 		const html = readFileSync(join(OUT, file), 'utf8');
-		for (const [, raw] of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) checkLink(file, raw);
+		for (const [, raw] of html.matchAll(/\s(?:href|src|poster)="([^"]*)"/g)) checkLink(file, raw);
 	} else if (file.endsWith('.md') || file.endsWith('llms.txt')) {
 		const text = readFileSync(join(OUT, file), 'utf8');
 		for (const [, raw] of text.matchAll(/\]\(([^)\s]+)\)/g)) {

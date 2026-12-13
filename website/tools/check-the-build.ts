@@ -2,9 +2,11 @@
 // lacks what search engines and agents need, or when `dist/` breaks a rule
 // the server relies on.
 
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { movie } from "../src/dial-in-assets.ts";
 import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_URL } from "../src/public-pages.ts";
 import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
 
@@ -106,6 +108,29 @@ if (Buffer.byteLength(llms, "utf8") > 2048) fail("llms.txt: over 2 KB");
 
 for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png"]) {
   if (!existsSync(join(DIST, file))) fail(`${file} missing`);
+}
+
+// The poster, native sources and JSON-LD all come from one render. Check
+// the version against bytes in dist, including the no-JavaScript page.
+{
+  const html = read("index.html");
+  for (const asset of [movie.poster, movie.mp4, movie.webm]) {
+    if (!asset) continue;
+    const [name, version] = asset.split("?v=");
+    if (!name || !existsSync(join(DIST, name))) {
+      fail("Missing hero asset " + asset);
+      continue;
+    }
+    const hash = createHash("sha256").update(readFileSync(join(DIST, name))).digest("hex").slice(0, 12);
+    if (version !== hash) fail("Stale hero asset version " + name);
+    const attribute = asset === movie.poster ? "poster" : "src";
+    if (!html.includes(attribute + '="' + asset + '"')) fail("Missing hero source " + asset);
+  }
+  const json = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+  const graph = json ? JSON.parse(json)["@graph"] : [];
+  const film = graph.find((item: Record<string, unknown>) => item["@type"] === "VideoObject");
+  if (film?.thumbnailUrl !== SITE_ORIGIN + movie.poster || film?.contentUrl !== SITE_ORIGIN + movie.mp4 ||
+      film?.duration !== "PT" + movie.seconds + "S") fail("Home VideoObject differs from the hero");
 }
 
 // No address outside the two origins is fetched by any page: no third-party

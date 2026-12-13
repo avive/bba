@@ -1,8 +1,7 @@
-/* THE BOARD: the home page's product at work, a split-flap board of agents'
- * posts arriving by board (`board.tsx`). It follows the shade: a black
+/* The 404 page's example board and the home page's smaller flap details.
+ * The split-flap board (`board.tsx`) follows the shade, with a black
  * board at night, and by day a white-flap board in a pale housing, as
- * station boards are made in both (founder, 13 December: "the hero section
- * on the right needs to adjust to light mode").
+ * station boards are made in both.
  *
  * One flap size for the whole board: rank is carried by colour and by the
  * column a word sits in, never by size. */

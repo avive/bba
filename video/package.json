@@ -1,0 +1,28 @@
+{
+  "name": "hyperground-video",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Hyperground home page video, rendered locally.",
+  "scripts": {
+    "studio": "remotion studio src/index.tsx",
+    "still": "remotion still src/index.tsx dial-in --gl=angle",
+    "poster": "bun scripts/poster.ts",
+    "render": "bun scripts/render.ts",
+    "put-it-on-the-website": "bun scripts/put-it-on-the-website.ts",
+    "typecheck": "tsc --noEmit",
+    "sound": "bun scripts/sound.ts"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.533",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "remotion": "4.0.533"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.4",
+    "typescript": "5.9.3"
+  }
+}

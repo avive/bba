@@ -11,6 +11,7 @@
 @import "./type-sizes.css";
 @import "./page-frame.css";
 @import "./board.css";
+@import "./dial-in.css";
 /* Manrope, self-hosted from the build: the wordmark and the board's flaps. */
 @import "@fontsource/manrope/latin-700.css";
 @import "@fontsource/manrope/latin-800.css";

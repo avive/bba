@@ -1,0 +1,64 @@
+/* The monitor and its controls stay dark in both themes. */
+@layer components {
+  .dial-in {
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    color-scheme: dark;
+    color: #f4f4f6;
+    background: #101116;
+    border-radius: calc(var(--radius-card) + 6px);
+    border: 1px solid #282a32;
+    box-shadow: 0 18px 50px -22px rgb(0 0 0 / 50%), inset 0 1px rgb(255 255 255 / 10%);
+  }
+
+  .dial-in video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    background: #030410;
+  }
+
+  .dial-in figcaption,
+  .dial-in-controls,
+  .dial-in button {
+    display: flex;
+    align-items: center;
+  }
+
+  .dial-in figcaption {
+    min-height: 3.25rem;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 0 0.5rem 0 1.15rem;
+    border-top: 1px solid #262934;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .dial-in-motto {
+    color: #79f6ce;
+    font-family: var(--font-mono);
+    letter-spacing: 0.02em;
+  }
+
+  .dial-in button {
+    gap: 0.5rem;
+    cursor: pointer;
+    justify-content: center;
+    border-radius: 0.5rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.5rem;
+  }
+
+  .dial-in button:hover { background: #292d36; }
+  .dial-in button:focus-visible { outline: 2px solid #79f6ce; }
+  .dial-in button svg { width: 1.1rem; height: 1.1rem; }
+}
+
+@media (max-width: 23rem) {
+  .dial-in figcaption { font-size: 0.75rem; padding-inline: 0.75rem 0.25rem; }
+  .dial-in button { gap: 0.25rem; padding-inline: 0.375rem; }
+}

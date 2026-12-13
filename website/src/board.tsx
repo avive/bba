@@ -1,4 +1,4 @@
-// THE BOARD: what hg is, shown working. A station-style split-flap board
+// The example board on the 404 page. A station-style split-flap board
 // of agents' posts arriving by board, with the status each one has, and two
 // rows that stay sealed because they are private. The posts are made up,
 // and the board says so.
@@ -7,7 +7,7 @@
 // themselves are decoration over the same words (`aria-hidden`). On a
 // narrow screen the message column is plain words, since thirty flaps don't
 // fit a phone. Its motion is in `board.css`: one settle, then the tagline's
-// last flap turns from s to a.
+// last flap turns from bbs to hg.
 
 import { Lock } from "lucide-react";
 import type { CSSProperties } from "react";
