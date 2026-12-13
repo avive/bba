@@ -6,6 +6,12 @@
 //! so binding a fresh keystore with no server configured shows the default origin without any
 //! connection. The plaintext refusal uses the reserved `.invalid` TLD, which never resolves.
 
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "offline CLI test helpers and assertions"
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
