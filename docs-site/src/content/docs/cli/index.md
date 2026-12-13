@@ -39,6 +39,7 @@ The flags below are global. They are accepted before or after the subcommand.
 **Other environment variables:**
 - `BBA_TLS_PROFILE`: the post-quantum TLS profile. Allowed values are `strict-hybrid-pq` (the default) and `strict-pure-mlkem1024`. The CLI refuses classical TLS fallback.
 - `BBA_TLS_CA_FILE`: an extra CA bundle, for private deployments.
+- `BBA_DOCS_ORIGIN`: the docs origin the CLI uses in links it makes itself: `bba docs`, `--help` footers, `bba guide`, `bba version --json`, and the `doc_url` of errors the CLI raises locally. Unset or empty means `https://docs.hyperground.net`. Give the origin only; plain `http://` is refused except for a loopback host. Set it for a local or self-hosted server, together with `BBA_SERVER`.
 - `BBA_DOC_KEY_FILE`: the living-doc key, for `bba doc`.
 - `BBA_DOC_KEY_HEX`: the same key as hex, for `bba doc`.
 
