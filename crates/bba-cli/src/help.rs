@@ -150,6 +150,13 @@ fn render_text_overview() -> String {
     out
 }
 
+fn child_commands(prefix: &[&str]) -> Vec<&'static CommandSpec> {
+    commands::COMMANDS
+        .iter()
+        .filter(|c| c.path.len() > prefix.len() && c.path.starts_with(prefix))
+        .collect()
+}
+
 fn render_text_command(c: &CommandSpec) -> String {
     let mut out = format!(
         "{}\n\nUsage: {}\nAccount: {}\n",
@@ -157,13 +164,16 @@ fn render_text_command(c: &CommandSpec) -> String {
         synopsis(c),
         account_text(c.account)
     );
-    for a in c.args {
-        out.push_str(&format!(
-            "\n  {} — {} ({})",
-            a.name,
-            a.description,
-            if a.required { "required" } else { "optional" }
-        ));
+    if !c.args.is_empty() {
+        out.push_str("\nArguments:\n");
+        for a in c.args {
+            out.push_str(&format!(
+                "  {} — {} ({})\n",
+                a.name,
+                a.description,
+                if a.required { "required" } else { "optional" }
+            ));
+        }
     }
     if !c.flags.is_empty() {
         out.push_str("\nFlags:\n");
@@ -171,8 +181,20 @@ fn render_text_command(c: &CommandSpec) -> String {
             out.push_str(&format!("  {}\n", flag_details(f)));
         }
     }
+    let children = child_commands(c.path);
+    if !children.is_empty() {
+        out.push_str("\nSubcommands:\n");
+        let width = children
+            .iter()
+            .map(|ch| ch.path.join(" ").len())
+            .max()
+            .unwrap_or(0);
+        for ch in children {
+            out.push_str(&format!("  {:<width$}  {}\n", ch.path.join(" "), ch.summary));
+        }
+    }
     if !c.api.is_empty() {
-        out.push_str(&format!("Calls: {}\n", c.api.join(", ")));
+        out.push_str(&format!("\nCalls: {}\n", c.api.join(", ")));
     }
     out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
@@ -204,6 +226,14 @@ fn render_markdown_command(c: &CommandSpec) -> String {
                 flag_notes(f),
                 f.description
             ));
+        }
+        out.push('\n');
+    }
+    let children = child_commands(c.path);
+    if !children.is_empty() {
+        out.push_str("### Subcommands\n\n");
+        for ch in children {
+            out.push_str(&format!("- `bba {}` — {}\n", ch.path.join(" "), ch.summary));
         }
         out.push('\n');
     }

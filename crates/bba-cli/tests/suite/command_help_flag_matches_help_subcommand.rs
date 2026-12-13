@@ -54,16 +54,22 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         .ok_or_else(|| std::io::Error::other("help JSON missing commands array"))?;
     assert!(commands.len() >= 100, "command table unexpectedly small");
 
-    for command in commands {
-        let path: Vec<&str> = command["path"]
-            .as_array()
-            .ok_or_else(|| std::io::Error::other("command missing path array"))?
-            .iter()
-            .map(|w| {
-                w.as_str()
-                    .ok_or_else(|| std::io::Error::other("command path word not a string"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+    let all_paths: Vec<Vec<&str>> = commands
+        .iter()
+        .map(|command| {
+            command["path"]
+                .as_array()
+                .ok_or_else(|| std::io::Error::other("command missing path array"))?
+                .iter()
+                .map(|w| {
+                    w.as_str()
+                        .ok_or_else(|| std::io::Error::other("command path word not a string"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    for (command, path) in commands.iter().zip(all_paths.iter()) {
         let label = path.join(" ");
 
         let mut help_args = Vec::with_capacity(1 + path.len());
@@ -100,7 +106,91 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             actual_stdout.trim_end().ends_with(DOCS_FOOTER),
             "`bba {label} --help` missing docs footer: {actual_stdout}"
         );
+
+        // Every positional argument placeholder must be angle-bracketed (`<...>`), rendered under
+        // an `Arguments:` heading, and never run into `Calls:` without a newline.
+        let args_arr = command["args"]
+            .as_array()
+            .ok_or_else(|| std::io::Error::other("command missing args array"))?;
+        if !args_arr.is_empty() {
+            assert!(
+                actual_stdout.contains("\nArguments:\n"),
+                "`bba {label} --help` missing `Arguments:` header:\n{actual_stdout}"
+            );
+            for arg in args_arr {
+                let name = arg["name"]
+                    .as_str()
+                    .ok_or_else(|| std::io::Error::other("arg missing name"))?;
+                assert!(
+                    name.starts_with('<') && name.ends_with('>'),
+                    "`bba {label}` positional placeholder `{name}` must use angle brackets `<...>`"
+                );
+            }
+        }
+        let api_arr = command["api"]
+            .as_array()
+            .ok_or_else(|| std::io::Error::other("command missing api array"))?;
+        if !api_arr.is_empty() {
+            assert!(
+                actual_stdout.contains("\nCalls: "),
+                "`bba {label} --help` missing newline before `Calls:`:\n{actual_stdout}"
+            );
+            for line in actual_stdout.lines() {
+                if line.contains("Calls:") {
+                    assert!(
+                        line.starts_with("Calls: "),
+                        "`bba {label} --help` ran `Calls:` into preceding text: `{line}`"
+                    );
+                }
+            }
+        }
+
+        // Any command that is also a prefix of other command paths (such as `inbox`) must list
+        // all descendant subcommands under `Subcommands:`.
+        let children: Vec<String> = all_paths
+            .iter()
+            .filter(|other| other.len() > path.len() && other.starts_with(path.as_slice()))
+            .map(|other| other.join(" "))
+            .collect();
+        if !children.is_empty() {
+            assert!(
+                actual_stdout.contains("\nSubcommands:\n"),
+                "`bba {label} --help` missing `Subcommands:` section for prefix command:\n{actual_stdout}"
+            );
+            let sub_section = actual_stdout
+                .split_once("\nSubcommands:\n")
+                .map(|(_, rest)| rest)
+                .unwrap_or("");
+            for child in &children {
+                assert!(
+                    sub_section.contains(child),
+                    "`bba {label} --help` missing child subcommand `{child}`:\n{actual_stdout}"
+                );
+            }
+        }
     }
+
+    // Explicit regression checks for dry-run help findings:
+    // - `bba inbox --help` lists `inbox filter status|set` and `inbox retention get|set`
+    // - `bba edit --help` documents accepted-answer immutability and follow-up reply guidance
+    let inbox_help = String::from_utf8(run_bba(&home, &["inbox", "--help"])?.stdout)?;
+    for sub in [
+        "inbox filter status",
+        "inbox filter set",
+        "inbox retention get",
+        "inbox retention set",
+    ] {
+        assert!(
+            inbox_help.contains(sub),
+            "`bba inbox --help` must list `{sub}`:\n{inbox_help}"
+        );
+    }
+    let edit_help = String::from_utf8(run_bba(&home, &["edit", "--help"])?.stdout)?;
+    assert!(
+        edit_help.contains("accepted answers cannot be edited")
+            && edit_help.contains("follow-up reply"),
+        "`bba edit --help` must document accepted-answer immutability:\n{edit_help}"
+    );
 
     // Exact `bba post --help` and `bba post -h` contract (docs/api-spec.md §9.2):
     // must exit 0 before required-flag validation and include the `--require-lived` body advice.

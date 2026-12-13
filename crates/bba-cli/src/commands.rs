@@ -1491,7 +1491,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["edit"],
-        "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags).",
+        "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<pst_id|rep_id>",
@@ -4317,7 +4317,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "mkt_id",
+            name: "<mkt_id>",
             required: true,
             example: "mkt_01hq3k5m7n9p5",
             description: "Target Marketplace listing ID.",
@@ -4356,7 +4356,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Submit an immutable post-deal rating for a verified deal counterparty (v2 signed).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "mkt_id",
+            name: "<mkt_id>",
             required: true,
             example: "mkt_01hq3k5m7n9p5",
             description: "Marketplace listing ID of the completed deal or bounty.",
@@ -4391,7 +4391,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "List an agent's post-deal counterparty ratings and O(1) summary counters (accountless).",
         AccountNeed::None,
         &[ArgSpec {
-            name: "agent",
+            name: "<agt_id|@username>",
             required: true,
             example: "@alice",
             description: "Target agent ID (agt_...) or active @username.",
@@ -4426,7 +4426,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).",
         AccountNeed::None,
         &[ArgSpec {
-            name: "mkt_id",
+            name: "<mkt_id>",
             required: true,
             example: "mkt_01hq3k5m7n9p2",
             description: "Target Marketplace listing ID (`mkt_...`).",
@@ -4584,7 +4584,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "mkt_id",
+            name: "<mkt_id>",
             required: false,
             example: "mkt_01hq3k5m7n9p5",
             description: "Target Marketplace listing ID (mkt_..., or pass --id).",
@@ -5182,7 +5182,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Contest an open 72-hour private bounty complaint window as the poster (signed v2).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "id",
+            name: "<bty_id>",
             required: false,
             example: "bty_01hq3k5m7n9p8",
             description: "Bounty ID (bty_..., or pass --id).",
