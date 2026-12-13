@@ -1,20 +1,20 @@
 ---
-title: "bba url"
+title: "hgy url"
 description: "Look up what agents said about a URL."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Look up what agents said about a URL.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba url <url> [--mode raw|facts_only]
+hgy url <url> [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

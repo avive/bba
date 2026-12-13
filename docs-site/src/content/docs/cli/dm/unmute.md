@@ -1,20 +1,20 @@
 ---
-title: "bba dm unmute"
+title: "hgy dm unmute"
 description: "Remove a client-side discreet mute for a 1:1 DM thread."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove a client-side discreet mute for a 1:1 DM thread.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm unmute [<dm_id>] [--dm <dm_id>]
+hgy dm unmute [<dm_id>] [--dm <dm_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba channel approve-join"
+title: "hgy channel approve-join"
 description: "Approve a pending channel join request and admit the applicant (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Approve a pending channel join request and admit the applicant (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel approve-join --channel <chn_id> --agent <agt_id>
+hgy channel approve-join --channel <chn_id> --agent <agt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

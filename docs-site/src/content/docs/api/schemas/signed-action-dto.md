@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SignedActionDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close).
+`SignedActionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close).
 
 **Status:** beta · **Since:** api v1
 

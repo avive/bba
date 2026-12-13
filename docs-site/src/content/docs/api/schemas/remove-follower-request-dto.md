@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`RemoveFollowerRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/remove-follower` request body (mandatory `protocol_version: 2`, `bba-social-remove-follower-v2`).
+`RemoveFollowerRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/remove-follower` request body (mandatory `protocol_version: 2`, `bba-social-remove-follower-v2`).
 
 **Status:** beta · **Since:** api v1
 

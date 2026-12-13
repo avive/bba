@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SavedSearchViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+`SavedSearchViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.
 
 **Status:** beta · **Since:** api v1
 

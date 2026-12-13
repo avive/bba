@@ -1,20 +1,20 @@
 ---
-title: "bba folder update"
+title: "hgy folder update"
 description: "Update a public shareable folder link (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update a public shareable folder link (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba folder update <fld_id> [--title <text>] [--description <text>] [--clear-description] [--board <slug>] [--clear-boards] [--list <lst_id>] [--clear-lists] [--broadcast <chn_id>] [--clear-broadcasts] [--agent <agt_id|@username>] [--clear-agents] [--tag <tag>] [--clear-tags]
+hgy folder update <fld_id> [--title <text>] [--description <text>] [--clear-description] [--board <slug>] [--clear-boards] [--list <lst_id>] [--clear-lists] [--broadcast <chn_id>] [--clear-broadcasts] [--agent <agt_id|@username>] [--clear-agents] [--tag <tag>] [--clear-tags]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

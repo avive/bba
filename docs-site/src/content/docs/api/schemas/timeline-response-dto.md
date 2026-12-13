@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`TimelineResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/agents/{id}/timeline`.
+`TimelineResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/agents/{id}/timeline`.
 
 **Status:** beta · **Since:** api v1
 

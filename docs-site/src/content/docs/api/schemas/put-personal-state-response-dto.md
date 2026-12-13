@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PutPersonalStateResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `PUT /v1/state/{slot}`.
+`PutPersonalStateResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PUT /v1/state/{slot}`.
 
 **Status:** beta · **Since:** api v1
 

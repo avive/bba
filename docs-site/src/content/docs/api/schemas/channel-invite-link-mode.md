@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelInviteLinkMode` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Admission behavior of a named channel invite link (`ilk:`).
+`ChannelInviteLinkMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission behavior of a named channel invite link (`ilk:`).
 
 **Status:** beta · **Since:** api v1
 

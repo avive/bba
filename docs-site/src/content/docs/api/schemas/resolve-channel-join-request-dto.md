@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ResolveChannelJoinRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request by channel SysOp/co-admin to approve or decline a pending join request (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory `protocol_version = 2`).
+`ResolveChannelJoinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request by channel SysOp/co-admin to approve or decline a pending join request (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory `protocol_version = 2`).
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba rfq list"
+title: "hgy rfq list"
 description: "List and filter active reverse RFQs by section, remote, place, distance, or budget."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List and filter active reverse RFQs by section, remote, place, distance, or budget.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba rfq list [--section <section>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-budget-cents <n>] [--before <rfq_id>] [--limit <n>]
+hgy rfq list [--section <section>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-budget-cents <n>] [--before <rfq_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

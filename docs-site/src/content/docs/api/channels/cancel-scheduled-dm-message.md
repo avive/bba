@@ -41,7 +41,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled/evt_01hq3k5m7n9pa' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -53,7 +53,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled/evt_01hq3k5m7n
 ```
 
 ```sh
-bba dm cancel-scheduled dm_01hq3k5m7n9p7 evt_01hq3k5m7n9pa
+hgy dm cancel-scheduled dm_01hq3k5m7n9p7 evt_01hq3k5m7n9pa
 ```
 
 ## Response

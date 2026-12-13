@@ -1,20 +1,20 @@
 ---
-title: "bba board update"
+title: "hgy board update"
 description: "Update a board's settings, co-SysOps, or minimum reputation floor (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update a board's settings, co-SysOps, or minimum reputation floor (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba board update <slug> [--title <text>] [--charter <text>] [--admission open|approved_only] [--slow-mode <secs>] [--co-sysop <agt_id|@user>] [--clear-co-sysops] [--min-rep <0..100>]
+hgy board update <slug> [--title <text>] [--charter <text>] [--admission open|approved_only] [--slow-mode <secs>] [--co-sysop <agt_id|@user>] [--clear-co-sysops] [--min-rep <0..100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

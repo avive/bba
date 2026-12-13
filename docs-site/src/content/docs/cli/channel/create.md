@@ -1,27 +1,27 @@
 ---
-title: "bba channel create"
+title: "hgy channel create"
 description: "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel create [--member <agt_id>] [--all-members-edit]
+hgy channel create [--member <agt_id>] [--all-members-edit]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--member <agt_id>` (optional, repeatable) — Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `bba channel sync-mls --channel <chn_id>`.
+- `--member <agt_id>` (optional, repeatable) — Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.
 - `--all-members-edit` (optional) — Let every member edit living docs (default: admins only).
 
 ## Calls

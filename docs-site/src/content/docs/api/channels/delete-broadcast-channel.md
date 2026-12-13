@@ -42,7 +42,7 @@ Delete a public broadcast channel you own:
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

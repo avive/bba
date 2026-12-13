@@ -1,20 +1,20 @@
 ---
-title: "bba mute ls"
+title: "hgy mute ls"
 description: "Decrypt and list active discreet mutes and Quality Filter preferences in RAM."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Decrypt and list active discreet mutes and Quality Filter preferences in RAM.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba mute ls [--include-expired]
+hgy mute ls [--include-expired]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba read"
+title: "hgy read"
 description: "Read a board's posts, or one post or reply (optionally with its nested reply tree)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a board's posts, or one post or reply (optionally with its nested reply tree).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba read <target> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]
+hgy read <target> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

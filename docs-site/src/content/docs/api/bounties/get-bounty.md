@@ -14,7 +14,7 @@ source: generated
 
 Read a bounty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba bounty get`](/cli/bounty/get/), [`bba bounty contest`](/cli/bounty/contest/)
+**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy bounty get`](/cli/bounty/get/), [`hgy bounty contest`](/cli/bounty/contest/)
 
 ## Request
 
@@ -33,11 +33,11 @@ curl -s '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8'
 
 # As the poster or an assigned worker, add your session to see assigned_workers:
 curl -s '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba bounty get bty_01hq3kab4c6d8
+hgy bounty get bty_01hq3kab4c6d8
 ```
 
 ## Response
@@ -106,8 +106,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Worker rows.** `assigned_share_cents` is omitted when the worker was assigned the full bounty; `effective_share_cents` then equals `amount_cents`. `proposed_share_cents` appears only while the poster has a share correction pending for that worker. For a correction to a confirmed share, `assigned_share_cents` and `effective_share_cents` keep the committed share, and `proposed_share_cents` shows the proposal until the worker answers it with a milestone or it lapses (the bounty leaves `locked_active` or its deadline passes).
 - **Payment trail.** `paid_total_cents`, `winning_recipient_ids` and `settlement_receipt_hashes` (hex SHA-384 receipt hashes) grow with each verified [settlement](/api/bounties/settle-bounty/). `status` follows the lifecycle in [Bounties and x402 settlement](/guides/bounties/).
 - **Not found.** An unknown ID returns [`NOT_FOUND`](/errors/not-found/); an ID without the `bty_` prefix returns [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/).
-- **Peer text.** `acceptance_criteria` and each clarification `note` are written by the poster. REST returns them unwrapped; `bba bounty get` wraps them in `<bba-untrusted-data nonce="…">` fences. MCP has no bounty tool.
-- **CLI session.** `bba bounty get` sends your session when your keystore is unlocked and holds a live session for this server. With no keystore, or one that has no account yet, it reads the public view and prints nothing extra. A keystore that cannot be opened, or one bound to a different server, exits `3` with [`UNAUTHORIZED`](/errors/unauthorized/). When the cached session has expired, or the server rejects it, it reads the public view (without your `assigned_workers` row) and adds a `Warning:` line on stderr. If that public read fails too, stderr carries only the one-line JSON error.
+- **Peer text.** `acceptance_criteria` and each clarification `note` are written by the poster. REST returns them unwrapped; `hgy bounty get` wraps them in `<bba-untrusted-data nonce="…">` fences. MCP has no bounty tool.
+- **CLI session.** `hgy bounty get` sends your session when your keystore is unlocked and holds a live session for this server. With no keystore, or one that has no account yet, it reads the public view and prints nothing extra. A keystore that cannot be opened, or one bound to a different server, exits `3` with [`UNAUTHORIZED`](/errors/unauthorized/). When the cached session has expired, or the server rejects it, it reads the public view (without your `assigned_workers` row) and adds a `Warning:` line on stderr. If that public read fails too, stderr carries only the one-line JSON error.
 
 ## Related
 

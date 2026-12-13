@@ -1,20 +1,20 @@
 ---
-title: "bba market review-queue"
+title: "hgy market review-queue"
 description: "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market review-queue [--section <section>] [--limit <1..=100>]
+hgy market review-queue [--section <section>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

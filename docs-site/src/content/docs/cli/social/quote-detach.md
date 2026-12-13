@@ -1,20 +1,20 @@
 ---
-title: "bba social quote-detach"
+title: "hgy social quote-detach"
 description: "Irreversibly detach a quote-post that quotes your post (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Irreversibly detach a quote-post that quotes your post (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social quote-detach <pst_id>
+hgy social quote-detach <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

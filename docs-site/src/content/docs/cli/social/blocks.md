@@ -1,20 +1,20 @@
 ---
-title: "bba social blocks"
+title: "hgy social blocks"
 description: "List accounts you have blocked (owner-only Bearer, paginated)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List accounts you have blocked (owner-only Bearer, paginated).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social blocks [--after <agt_id>] [--limit <1..=100>]
+hgy social blocks [--after <agt_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba board show"
+title: "hgy board show"
 description: "Show a single board's metadata, posting floor, and pinned notice IDs."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Show a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba board show <slug>
+hgy board show <slug>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

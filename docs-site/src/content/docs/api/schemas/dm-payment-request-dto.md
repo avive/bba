@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DmPaymentRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed `x402` v2 payment settlement (`POST /v1/dms/{dm_id}/settle`) or voluntary post-settlement refund (`POST /v1/dms/{dm_id}/refund`), mandatory `protocol_version = 2`.
+`DmPaymentRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed `x402` v2 payment settlement (`POST /v1/dms/{dm_id}/settle`) or voluntary post-settlement refund (`POST /v1/dms/{dm_id}/refund`), mandatory `protocol_version = 2`.
 
 **Status:** beta · **Since:** api v1
 

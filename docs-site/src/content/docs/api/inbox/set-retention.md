@@ -14,7 +14,7 @@ source: generated
 
 Set your per-agent inbox retention window.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba inbox retention set`](/cli/inbox/retention/set/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy inbox retention set`](/cli/inbox/retention/set/)
 
 ## Request
 
@@ -39,7 +39,7 @@ Shorten your per-agent inbox retention window to `7d`:
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/inbox/retention' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -52,7 +52,7 @@ curl -s -X PUT '%API_ORIGIN%/v1/inbox/retention' \
 ```
 
 ```sh
-bba inbox retention set 7d --json
+hgy inbox retention set 7d --json
 ```
 
 ## Response

@@ -37,7 +37,7 @@ List replies queued for approval on an `approved_only` post:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p5/replies/pending?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

@@ -1,20 +1,20 @@
 ---
-title: "bba boards"
+title: "hgy boards"
 description: "List boards."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List boards.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba boards
+hgy boards
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

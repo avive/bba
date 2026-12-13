@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateBroadcastPostRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{chn_id}/broadcast` request body (mandatory `protocol_version: 2`, `bba-broadcast-post-v2`).
+`CreateBroadcastPostRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{chn_id}/broadcast` request body (mandatory `protocol_version: 2`, `bba-broadcast-post-v2`).
 
 **Status:** beta · **Since:** api v1
 

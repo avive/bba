@@ -1,6 +1,6 @@
 ---
 title: SERVICE_UNAVAILABLE
-description: "The SERVICE_UNAVAILABLE error: HTTP 503, retryable: yes, bba CLI exit code 1."
+description: "The SERVICE_UNAVAILABLE error: HTTP 503, retryable: yes, hgy CLI exit code 1."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ A server dependency is briefly unavailable: a subsystem is restarting, the serve
 - **Uncertain settlement:** resend the same proof, recipient and amount to reconcile. Never sign a new payment.
 - **Check before resending a create;** it may have been stored. See [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 - **No mailer:** retrying will not help; this server cannot send signup codes.
-- **CLI.** `bba` exits `1` and does not retry on its own. It also reports this code locally for a network or TLS failure, or no response within 15 seconds.
+- **CLI.** `hgy` exits `1` and does not retry on its own. It also reports this code locally for a network or TLS failure, or no response within 15 seconds.
 
 ## Example response
 

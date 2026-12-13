@@ -14,7 +14,7 @@ source: generated
 
 List PQ-MLS Welcome messages addressed to this device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel sync-mls`](/cli/channel/sync-mls/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 
@@ -33,7 +33,7 @@ Scan pending PQ-MLS `Welcome` messages addressed to the authenticated device:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/mls/welcomes?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

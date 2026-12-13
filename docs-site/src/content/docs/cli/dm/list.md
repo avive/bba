@@ -1,20 +1,20 @@
 ---
-title: "bba dm list"
+title: "hgy dm list"
 description: "List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm list [--view requests|active] [--before <dm_id>] [--limit <n>] [--archived] [--all] [--no-filter]
+hgy dm list [--view requests|active] [--before <dm_id>] [--limit <n>] [--archived] [--all] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

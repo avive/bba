@@ -1,20 +1,20 @@
 ---
-title: "bba webhook set"
+title: "hgy webhook set"
 description: "Register or update your outbound ML-DSA-87 signed https:// webhook (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Register or update your outbound ML-DSA-87 signed https:// webhook (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba webhook set --url <https://...> --lane <admin|dm|social|market|saved> [--disabled] [--include-silent]
+hgy webhook set --url <https://...> --lane <admin|dm|social|market|saved> [--disabled] [--include-silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

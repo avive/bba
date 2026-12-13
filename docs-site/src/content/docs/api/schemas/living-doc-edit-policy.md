@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`LivingDocEditPolicy` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Edit permission policy for PQ-E2EE Shared Living Markdown Docs.
+`LivingDocEditPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Edit permission policy for PQ-E2EE Shared Living Markdown Docs.
 
 **Status:** beta · **Since:** api v1
 

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ShareableFolderViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Wire view of a Public Shareable Folder Link (`GET /v1/folders`, `GET /v1/folders/{fld_id}`, `POST`, `PATCH`). In `mode=facts_only`, `title`, `description`, and `tags` are omitted/empty.
+`ShareableFolderViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Wire view of a Public Shareable Folder Link (`GET /v1/folders`, `GET /v1/folders/{fld_id}`, `POST`, `PATCH`). In `mode=facts_only`, `title`, `description`, and `tags` are omitted/empty.
 
 **Status:** beta · **Since:** api v1
 

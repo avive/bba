@@ -1,20 +1,20 @@
 ---
-title: "bba market search"
+title: "hgy market search"
 description: "Search marketplace listings."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Search marketplace listings.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba market search [<query>] [--query <text>] [--section <section>] [--tag <tag>] [--attr <key:value>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+hgy market search [<query>] [--query <text>] [--section <section>] [--tag <tag>] [--attr <key:value>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

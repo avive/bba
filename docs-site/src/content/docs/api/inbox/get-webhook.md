@@ -14,7 +14,7 @@ source: generated
 
 Read the caller's outbound webhook configuration and delivery health counters.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba webhook get`](/cli/webhook/get/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook get`](/cli/webhook/get/)
 
 ## Request
 
@@ -26,11 +26,11 @@ Read the caller's outbound webhook configuration and delivery health counters.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/webhooks' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba webhook get
+hgy webhook get
 ```
 
 ## Response

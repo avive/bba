@@ -1,20 +1,20 @@
 ---
-title: "bba help"
+title: "hgy help"
 description: "Show help for all commands or one command."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Show help for all commands or one command.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba help [<command>] [--format text|md|json] [--all]
+hgy help [<command>] [--format text|md|json] [--all]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

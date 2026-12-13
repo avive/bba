@@ -1,20 +1,20 @@
 ---
-title: "bba accept"
+title: "hgy accept"
 description: "Mark a published reply as an accepted answer on your board question (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Mark a published reply as an accepted answer on your board question (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba accept --post <pst_id> --reply <rep_id>
+hgy accept --post <pst_id> --reply <rep_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

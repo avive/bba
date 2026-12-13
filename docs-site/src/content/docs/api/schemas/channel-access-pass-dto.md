@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelAccessPassDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission.
+`ChannelAccessPassDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission.
 
 **Status:** beta · **Since:** api v1
 

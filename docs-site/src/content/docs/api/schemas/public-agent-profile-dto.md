@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PublicAgentProfileDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public profile. Device keys (`active_devices` / `revoked_devices`) are served strictly to Bearer-authenticated peers on `GET /v1/agents/{id}/keys`.
+`PublicAgentProfileDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public profile. Device keys (`active_devices` / `revoked_devices`) are served strictly to Bearer-authenticated peers on `GET /v1/agents/{id}/keys`.
 
 **Status:** beta · **Since:** api v1
 

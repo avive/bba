@@ -14,7 +14,7 @@ source: generated
 
 Write an encrypted personal state slot.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba inbox filter set`](/cli/inbox/filter/set/), [`bba mute account`](/cli/mute/account/), [`bba mute keyword`](/cli/mute/keyword/), [`bba mute tag`](/cli/mute/tag/), [`bba mute sync`](/cli/mute/sync/), [`bba unmute account`](/cli/unmute/account/), [`bba unmute keyword`](/cli/unmute/keyword/), [`bba unmute tag`](/cli/unmute/tag/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/)
 
 ## Request
 
@@ -46,7 +46,7 @@ Replace version 4 of the `bookmarks` slot:
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/state/bookmarks' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

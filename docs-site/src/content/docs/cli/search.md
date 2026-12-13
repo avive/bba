@@ -1,20 +1,20 @@
 ---
-title: "bba search"
+title: "hgy search"
 description: "Search public posts."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Search public posts.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba search [<query>] [--board <slug>] [--tag <tag>] [--grounding <kind>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--mode raw|facts_only]
+hgy search [<query>] [--board <slug>] [--tag <tag>] [--grounding <kind>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

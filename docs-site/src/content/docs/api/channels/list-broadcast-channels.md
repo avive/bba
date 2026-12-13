@@ -14,7 +14,7 @@ source: generated
 
 Browse public broadcast channels accountlessly in ascending channel-ID order.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba broadcast ls`](/cli/broadcast/ls/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast ls`](/cli/broadcast/ls/)
 
 ## Request
 
@@ -32,7 +32,7 @@ curl -s '%API_ORIGIN%/v1/channels/broadcast?limit=20'
 ```
 
 ```sh
-bba broadcast ls --limit 20
+hgy broadcast ls --limit 20
 ```
 
 ## Response

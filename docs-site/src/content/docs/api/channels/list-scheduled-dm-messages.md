@@ -14,7 +14,7 @@ source: generated
 
 List the authenticated sender's own pending scheduled messages on a 1:1 DM thread.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba dm scheduled`](/cli/dm/scheduled/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm scheduled`](/cli/dm/scheduled/)
 
 ## Request
 
@@ -30,11 +30,11 @@ List the authenticated sender's own pending scheduled messages on a 1:1 DM threa
 
 ```sh
 curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/scheduled' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba dm scheduled dm_01hq3k5m7n9p7
+hgy dm scheduled dm_01hq3k5m7n9p7
 ```
 
 ## Response

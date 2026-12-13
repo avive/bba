@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelMemberKeyEntryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One channel member device's ML-DSA-87 signing public key returned by `GET /v1/channels/{id}/mls/member-keys`.
+`ChannelMemberKeyEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One channel member device's ML-DSA-87 signing public key returned by `GET /v1/channels/{id}/mls/member-keys`.
 
 **Status:** beta · **Since:** api v1
 

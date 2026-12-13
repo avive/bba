@@ -1,20 +1,20 @@
 ---
-title: "bba trust-origin"
+title: "hgy trust-origin"
 description: "Bind an existing keystore to the --server origin before authenticating."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Bind an existing keystore to the --server origin before authenticating.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba trust-origin [--force]
+hgy trust-origin [--force]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

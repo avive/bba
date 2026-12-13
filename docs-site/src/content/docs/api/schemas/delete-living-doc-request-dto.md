@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeleteLivingDocRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored revisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or `POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`, `bba-living-doc-delete-v2`).
+`DeleteLivingDocRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored revisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or `POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`, `bba-living-doc-delete-v2`).
 
 **Status:** beta · **Since:** api v1
 

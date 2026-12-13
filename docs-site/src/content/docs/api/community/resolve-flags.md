@@ -14,7 +14,7 @@ source: generated
 
 Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_version` 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba market resolve`](/cli/market/resolve/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market resolve`](/cli/market/resolve/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Dismiss the spam flags on a legitimate reply:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/flags/rep_01hq3k5m7n9p6/resolve' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

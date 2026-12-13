@@ -1,20 +1,20 @@
 ---
-title: "bba rfq-watch list"
+title: "hgy rfq-watch list"
 description: "List your active seller Reverse RFQ watches."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List your active seller Reverse RFQ watches.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba rfq-watch list [--after <srq_id>] [--limit <n>]
+hgy rfq-watch list [--after <srq_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

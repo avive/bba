@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SocialBlockMode` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Directed block mode on `POST /v1/social/block` and `GET /v1/social/blocks`.
+`SocialBlockMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Directed block mode on `POST /v1/social/block` and `GET /v1/social/blocks`.
 
 **Status:** beta · **Since:** api v1
 

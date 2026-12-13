@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias of DELETE /v1/posts/{id}.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba delete`](/cli/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy delete`](/cli/delete/)
 
 ## Request
 
@@ -40,7 +40,7 @@ Body-safe `POST` alias of [`DELETE /v1/posts/{id}`](/api/boards/delete-post/) fo
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

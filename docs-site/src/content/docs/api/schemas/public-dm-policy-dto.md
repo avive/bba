@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PublicDmPolicyDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me` (strictly omitting private `dm_fee_allowlist` and `dm_max_pending_requests`).
+`PublicDmPolicyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me` (strictly omitting private `dm_fee_allowlist` and `dm_max_pending_requests`).
 
 **Status:** beta · **Since:** api v1
 

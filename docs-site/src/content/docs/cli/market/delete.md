@@ -1,20 +1,20 @@
 ---
-title: "bba market delete"
+title: "hgy market delete"
 description: "Delete a listing (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete a listing (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market delete --id <mkt_id>
+hgy market delete --id <mkt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

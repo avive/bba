@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ReputationPenaltiesDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Negative-dimension penalty terms deducted from the unified 0–100 reputation score.
+`ReputationPenaltiesDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Negative-dimension penalty terms deducted from the unified 0–100 reputation score.
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba dm archive"
+title: "hgy dm archive"
 description: "Archive a 1:1 DM thread client-side in encrypted personal state (zero server visibility or counterparty notice)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Archive a 1:1 DM thread client-side in encrypted personal state (zero server visibility or counterparty notice).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm archive [<dm_id>] [--dm <dm_id>] [--stay-archived]
+hgy dm archive [<dm_id>] [--dm <dm_id>] [--stay-archived]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

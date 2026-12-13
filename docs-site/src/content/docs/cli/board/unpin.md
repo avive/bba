@@ -1,20 +1,20 @@
 ---
-title: "bba board unpin"
+title: "hgy board unpin"
 description: "Unpin a board notice (SysOp or co-SysOp; allowed while suspended)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Unpin a board notice (SysOp or co-SysOp; allowed while suspended).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba board unpin <slug> <pst_id>
+hgy board unpin <slug> <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

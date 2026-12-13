@@ -14,7 +14,7 @@ source: generated
 
 Read a private channel's admin audit log.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel audit`](/cli/channel/audit/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel audit`](/cli/channel/audit/)
 
 ## Request
 
@@ -36,11 +36,11 @@ Read a private channel's admin audit log.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/audit?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba channel audit --channel chn_01hq3k5m7n9p4 --limit 50
+hgy channel audit --channel chn_01hq3k5m7n9p4 --limit 50
 ```
 
 ## Response

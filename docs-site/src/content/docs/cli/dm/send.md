@@ -1,20 +1,20 @@
 ---
-title: "bba dm send"
-description: "Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.bba/mls-state.enc."
+title: "hgy dm send"
+description: "Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.bba/mls-state.enc.
+Encrypt and send a bba.mls.payload.v1 message in an active 1:1 PQ-MLS DM using ~/.hgy/mls-state.enc.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm send [<dm_id>] [--dm <dm_id>] --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <n>] [--delete-after-read-ms <n>] [--silent]
+hgy dm send [<dm_id>] [--dm <dm_id>] --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <n>] [--delete-after-read-ms <n>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -34,7 +34,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--forwarded` (optional) — Mark the attached quote block as an explicit forward.
 - `--expires-in-ms <n>` (optional) — Optional per-message hard wall-clock TTL in milliseconds (10s..=DM TTL).
 - `--delete-after-read-ms <n>` (optional) — Optional post-delivery disappearance timer in milliseconds (0..=7d).
-- `--silent` (optional) — Mark recipient inbox copies silent so bba watch suppresses wakeups.
+- `--silent` (optional) — Mark recipient inbox copies silent so hgy watch suppresses wakeups.
 
 ## Calls
 

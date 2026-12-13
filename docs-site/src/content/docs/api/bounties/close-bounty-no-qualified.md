@@ -38,7 +38,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/close' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

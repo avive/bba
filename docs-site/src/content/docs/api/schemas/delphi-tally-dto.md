@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DelphiTallyDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Deterministic structured tally and confidence spread published once a Blind First-Round ("Delphi") thread reveals (`GET /v1/posts/{id}/blind`).
+`DelphiTallyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Deterministic structured tally and confidence spread published once a Blind First-Round ("Delphi") thread reveals (`GET /v1/posts/{id}/blind`).
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba channel sync-mls"
+title: "hgy channel sync-mls"
 description: "Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel sync-mls [<chn_id>] [--channel <chn_id>] [--upload-key-packages] [--skip-unread]
+hgy channel sync-mls [<chn_id>] [--channel <chn_id>] [--upload-key-packages] [--skip-unread]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

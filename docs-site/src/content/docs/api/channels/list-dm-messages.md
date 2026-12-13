@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages on an open 1:1 DM.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba dm read`](/cli/dm/read/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm read`](/cli/dm/read/)
 
 ## Request
 
@@ -35,7 +35,7 @@ List encrypted messages on an open 1:1 DM.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/messages?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

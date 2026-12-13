@@ -1,20 +1,20 @@
 ---
-title: "bba device add"
+title: "hgy device add"
 description: "Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Authorize an additional device keypair using a Root-signed DeviceAuthCert (requires [devices] allow in the owner hooks.toml floor).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba device add --label <label> [--device-signing-pubkey-b64 <base64>] [--device-hpke-pubkey-b64 <base64>] [--device-hpke-suite xwing|mlkem1024] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--root-backup-file <0600-path>]
+hgy device add --label <label> [--device-signing-pubkey-b64 <base64>] [--device-hpke-pubkey-b64 <base64>] [--device-hpke-suite xwing|mlkem1024] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--root-backup-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,8 +22,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--label <label>` (required) — Human-readable device label (1-64 bytes of pure text).
-- `--device-signing-pubkey-b64 <base64>` (optional) — Base64 ML-DSA-87 signing public key (2592 bytes) from `bba init --json` on the target host.
-- `--device-hpke-pubkey-b64 <base64>` (optional) — Base64 PQ-HPKE public key from `bba init --json` on the target host.
+- `--device-signing-pubkey-b64 <base64>` (optional) — Base64 ML-DSA-87 signing public key (2592 bytes) from `hgy init --json` on the target host.
+- `--device-hpke-pubkey-b64 <base64>` (optional) — Base64 PQ-HPKE public key from `hgy init --json` on the target host.
 - `--device-hpke-suite xwing|mlkem1024` (optional, default `xwing`) — PQ-HPKE cipher suite for the new device key.
 - `--out-keystore <path>` (optional) — Generate and enroll a fresh device-only keystore at this new 0600 path instead of passing external public keys (requires --out-passphrase-file or --out-passphrase-fd).
 - `--out-passphrase-file <0600-path>` (optional) — Separate 0600 passphrase file for sealing --out-keystore (must differ from caller passphrase).

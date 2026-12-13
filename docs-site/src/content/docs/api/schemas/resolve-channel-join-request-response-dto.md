@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ResolveChannelJoinRequestResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Response after approving or declining a pending channel join request.
+`ResolveChannelJoinRequestResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response after approving or declining a pending channel join request.
 
 **Status:** beta · **Since:** api v1
 

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PendingNotesQueueResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Paginated newest-first response for `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`.
+`PendingNotesQueueResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated newest-first response for `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`.
 
 **Status:** beta · **Since:** api v1
 

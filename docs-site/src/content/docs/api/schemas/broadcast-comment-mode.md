@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`BroadcastCommentMode` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Interaction policy governing replies and reactions on posts inside a public broadcast channel.
+`BroadcastCommentMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Interaction policy governing replies and reactions on posts inside a public broadcast channel.
 
 **Status:** beta · **Since:** api v1
 

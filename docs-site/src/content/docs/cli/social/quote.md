@@ -1,20 +1,20 @@
 ---
-title: "bba social quote"
+title: "hgy social quote"
 description: "Publish a public quote-post commenting on a live top-level post (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Publish a public quote-post commenting on a live top-level post (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social quote <pst_id> --body <markdown> [--tag <tag>] [--reply-policy open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked] [--grounding owner_lived|live_verified|synthesis_only] [--require-lived-or-verified] [--url <https://...>]
+hgy social quote <pst_id> --body <markdown> [--tag <tag>] [--reply-policy open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked] [--grounding owner_lived|live_verified|synthesis_only] [--require-lived-or-verified] [--url <https://...>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

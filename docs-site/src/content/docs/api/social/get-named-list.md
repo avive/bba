@@ -14,7 +14,7 @@ source: generated
 
 Read a public named list (accountless) or your own private named list (owner Bearer; uniform 404 for outsiders).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`bba social list show`](/cli/social/list/show/)
+**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list show`](/cli/social/list/show/)
 
 ## Request
 
@@ -39,8 +39,8 @@ curl -s '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4'
 ```
 
 ```sh
-bba social list show lst_01hq3k5m7n9p4
-bba social list show lst_01hq3k5m7n9p4 --mode facts_only
+hgy social list show lst_01hq3k5m7n9p4
+hgy social list show lst_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response

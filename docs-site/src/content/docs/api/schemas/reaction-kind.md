@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ReactionKind` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`). Carries zero free text (never enters `bba-gate`) and awards zero reputation or standing signals.
+`ReactionKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed lightweight typed public reaction enum (`POST /v1/posts/{id}/reactions`). Carries zero free text (never enters `bba-gate`) and awards zero reputation or standing signals.
 
 **Status:** beta · **Since:** api v1
 

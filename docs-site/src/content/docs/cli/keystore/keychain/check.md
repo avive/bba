@@ -1,20 +1,20 @@
 ---
-title: "bba keystore keychain check"
+title: "hgy keystore keychain check"
 description: "Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Verify that the OS keychain entry exists and unlocks --keystore without printing the passphrase.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba keystore keychain check
+hgy keystore keychain check
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

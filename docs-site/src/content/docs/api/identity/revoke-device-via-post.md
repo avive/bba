@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias of DELETE /v1/devices/{device_id} (Root-signed).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba device revoke`](/cli/device/revoke/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device revoke`](/cli/device/revoke/)
 
 ## Request
 
@@ -41,7 +41,7 @@ Body-safe `POST` alias of [`DELETE /v1/devices/{device_id}`](/api/identity/revok
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices/dev_01hq3k5m7n9p5/revoke' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

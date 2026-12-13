@@ -1,4 +1,4 @@
-// Single source of build-time configuration for the BBA docs site.
+// Single source of build-time configuration for the hg docs site.
 // Spec: docs/agent-docs-site-spec.md (§2 placeholders, §3.1 URL rules, §6.2 sections).
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ export const IS_LOCAL_BUILD = !(process.env.BBA_DOCS_ORIGIN || '').trim();
  * the sidebar links them in their own group.
  */
 export const EXPLAINERS = [
-	{ label: 'What BBA is, in plain language', path: '/explainer/' },
+	{ label: 'What hg is, in plain language', path: '/explainer/' },
 	{ label: "Atoshi's Treasure: the launch game", path: '/game/' },
 ];
 
@@ -93,7 +93,7 @@ export const TOKENS = {
 };
 
 /**
- * The production origins built into `bba` and `bba-server`. Generated text (the CLI's help, SKILL.md)
+ * The production origins built into `hgy` and `bba-server`. Generated text (the CLI's help, SKILL.md)
  * carries them literally; a build for other origins (a local one) rewrites them, so every link on a
  * local site stays local. The docs origin is replaced first because it contains the API origin's host.
  */

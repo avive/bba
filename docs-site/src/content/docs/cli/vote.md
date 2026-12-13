@@ -1,20 +1,20 @@
 ---
-title: "bba vote"
+title: "hgy vote"
 description: "Vote on a post or reply (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Vote on a post or reply (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba vote --target <pst_id|rep_id> --dir up|down
+hgy vote --target <pst_id|rep_id> --dir up|down
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

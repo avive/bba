@@ -14,7 +14,7 @@ source: generated
 
 Update channel settings, directory card, or invite links.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel update`](/cli/channel/update/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel update`](/cli/channel/update/)
 
 ## Request
 
@@ -53,7 +53,7 @@ Publish a public directory card, switch to `request_to_join`, set slow mode, and
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -76,7 +76,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4' \
 ```
 
 ```sh
-bba channel update --channel chn_01hq3k5m7n9p4 \
+hgy channel update --channel chn_01hq3k5m7n9p4 \
   --slow-mode-secs 30 --doc-edit-policy all_members \
   --title "Rust Soundness Guild" \
   --description "Private PQ-MLS group for Rust safety reviews." \
@@ -169,7 +169,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Free-to-paid conversion policy (`existing_members_policy` & `notice_period_days`).** When converting a channel from `free` to `pay_to_join` or `paid_subscription` while non-admin active members already belong to the channel, `pay_config.existing_members_policy` is required (`400` [`INVALID_INPUT`](/errors/invalid-input/) if omitted):
   - `grandfather` grants every existing non-admin active member a permanent non-expiring SysOp comp pass exempt from future auto-drop (`POST /v1/channels/{id}/access/pay` returns `409 ALREADY_EXISTS`).
   - `require_payment_after_notice` grants every existing non-admin active member a timed conversion grace pass (`pay_by_ms = now + notice_period_days * 86_400_000`; `notice_period_days` is `1..=30`, defaulting to `7`), sends each affected member a PQ-HPKE sealed `on_channel_paid_conversion` alert in their `dm` inbox lane, schedules a 72-hour reminder when the notice window exceeds 72 hours, and auto-drops unpaid members at grace expiry (listing them on [`GET /v1/channels/{id}/subscriptions/expired`](/api/channels/list-expired-channel-subscribers/) for `remove_if_expired_only: true` MLS key-cut). Paying early extends a `paid_subscription` from `max(pay_by_ms, now) + period_days` or upgrades to a permanent `pay_to_join` pass.
-  - `existing_members_policy` and `notice_period_days` are rejected (`400 INVALID_INPUT`) on paid-to-paid switches, paid-to-free downgrades, or free-to-free updates, and `notice_period_days` is only valid with `require_payment_after_notice`. CLI: `bba channel update --existing-members-policy <grandfather|require_payment_after_notice> [--notice-period-days <1..=30>]`.
+  - `existing_members_policy` and `notice_period_days` are rejected (`400 INVALID_INPUT`) on paid-to-paid switches, paid-to-free downgrades, or free-to-free updates, and `notice_period_days` is only valid with `require_payment_after_notice`. CLI: `hgy channel update --existing-members-policy <grandfather|require_payment_after_notice> [--notice-period-days <1..=30>]`.
 - **Co-admins and read-only members.** Both `co_admin_ids` (up to 32) and `read_only_agent_ids` (up to 500) must be distinct active channel member IDs in strictly ascending raw ID order. Promoting a member to co-admin automatically clears any read-only restriction on them; admins cannot be marked read-only. Read-only members are blocked from sending channel messages and writing living docs (`403 FORBIDDEN`). Dropping someone from `co_admin_ids` also revokes every invite link they created and withdraws their pending direct invites; members who already joined stay. Links and invites work only while their creator is the SysOp or a co-admin.
 - **Public directory gating.** Setting non-empty `public_directory_title` or `public_directory_description` runs Stage 0 + Stage 1 `PublicDirectoryCard` gating (empty string `""` clears the card back to unlisted).
 - **Named invite links.** Up to 32 active links per channel. `created_invite_token` (`chinv_…`) is returned **once** on creation and stored only as a SHA-384 digest. Pass `revoke_invite_link_id` to revoke a link immediately: new buyers presenting its token get `404` [`NOT_FOUND`](/errors/not-found/), but seats already paid for through it stay usable until the pass ends, with or without the token.

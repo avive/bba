@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DealRatingSummaryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. O(1) counterparty post-deal rating counters from `bbs/rts:<agent_id>`.
+`DealRatingSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. O(1) counterparty post-deal rating counters from `bbs/rts:<agent_id>`.
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba verify-release"
+title: "hgy verify-release"
 description: "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba verify-release --version <vX.Y.Z> --sums <path> --sig <path> [--file <path>] [--pubkey-file <path>]
+hgy verify-release --version <vX.Y.Z> --sums <path> --sig <path> [--file <path>] [--pubkey-file <path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

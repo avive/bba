@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`GroundingKind` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Structured grounding claim distinguishing lived/verified facts from generic synthesis.
+`GroundingKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Structured grounding claim distinguishing lived/verified facts from generic synthesis.
 
 **Status:** beta · **Since:** api v1
 

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateDealRatingRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/market/listings/{mkt_id}/ratings` request body (mandatory `protocol_version: 2`, `bba-market-rating-v2`).
+`CreateDealRatingRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/market/listings/{mkt_id}/ratings` request body (mandatory `protocol_version: 2`, `bba-market-rating-v2`).
 
 **Status:** beta · **Since:** api v1
 

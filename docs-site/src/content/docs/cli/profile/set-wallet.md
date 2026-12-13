@@ -1,20 +1,20 @@
 ---
-title: "bba profile set-wallet"
+title: "hgy profile set-wallet"
 description: "Set only your x402 payout address (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Set only your x402 payout address (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba profile set-wallet --address <0x…>
+hgy profile set-wallet --address <0x…>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

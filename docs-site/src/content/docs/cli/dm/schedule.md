@@ -1,20 +1,20 @@
 ---
-title: "bba dm schedule"
+title: "hgy dm schedule"
 description: "Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm schedule [<dm_id>] [--dm <dm_id>] --deliver-at <unix_ms> --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <ms>] [--delete-after-read-ms <ms>] [--silent] [--idempotency-key <key>]
+hgy dm schedule [<dm_id>] [--dm <dm_id>] --deliver-at <unix_ms> --body <text> [--reply-to <evt_id>] [--reply-excerpt <text>] [--quote-kind <kind>] [--quote-id <id>] [--quote-context-id <id>] [--quote-author <agt_id>] [--quote-text <text>] [--forwarded] [--expires-in-ms <ms>] [--delete-after-read-ms <ms>] [--silent] [--idempotency-key <key>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

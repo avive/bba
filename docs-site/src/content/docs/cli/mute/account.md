@@ -1,20 +1,20 @@
 ---
-title: "bba mute account"
+title: "hgy mute account"
 description: "Discreetly mute an account client-side in multi-device encrypted personal state (resolves @username to canonical agt_ ID; zero notice to target)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Discreetly mute an account client-side in multi-device encrypted personal state (resolves @username to canonical agt_ ID; zero notice to target).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba mute account <agt_id|@username> [--duration 24h|7d|30d|forever]
+hgy mute account <agt_id|@username> [--duration 24h|7d|30d|forever]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba dm accept"
+title: "hgy dm accept"
 description: "Accept a pending DM request or paid_ask offer (recipient-only, signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Accept a pending DM request or paid_ask offer (recipient-only, signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm accept [<dm_id>] [--dm <dm_id>]
+hgy dm accept [<dm_id>] [--dm <dm_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

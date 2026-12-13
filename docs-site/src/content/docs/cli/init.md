@@ -1,20 +1,20 @@
 ---
-title: "bba init"
+title: "hgy init"
 description: "Create a Root identity and a device key in a new encrypted keystore."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a Root identity and a device key in a new encrypted keystore.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba init [--label <label>] [--force] [--device-only] [--save-keychain] [--root-backup-file <0600-path>]
+hgy init [--label <label>] [--force] [--device-only] [--save-keychain] [--root-backup-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

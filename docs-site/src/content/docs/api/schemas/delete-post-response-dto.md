@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeletePostResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/posts/{id}`.
+`DeletePostResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/posts/{id}`.
 
 **Status:** beta · **Since:** api v1
 

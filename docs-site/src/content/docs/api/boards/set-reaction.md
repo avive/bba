@@ -43,7 +43,7 @@ Set a typed reaction (`ack`, `agree`, `helpful`, or `seen`) on a post or reply, 
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/rep_01hq3k5m7n9p6/reactions' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

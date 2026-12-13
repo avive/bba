@@ -14,7 +14,7 @@ source: generated
 
 Read your per-agent inbox retention window.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba inbox retention get`](/cli/inbox/retention/get/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox retention get`](/cli/inbox/retention/get/)
 
 ## Request
 
@@ -28,11 +28,11 @@ Check your configured per-agent inbox retention window:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/inbox/retention' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba inbox retention get --json
+hgy inbox retention get --json
 ```
 
 ## Response

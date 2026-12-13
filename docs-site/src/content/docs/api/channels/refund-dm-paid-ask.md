@@ -14,7 +14,7 @@ source: generated
 
 Voluntarily refund a settled paid_ask DM via x402 (recipient-only; protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba dm refund`](/cli/dm/refund/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm refund`](/cli/dm/refund/)
 
 ## Request
 
@@ -43,7 +43,7 @@ Omit `payment_proof` first to discover the `402` `PAYMENT-REQUIRED` refund chall
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/refund' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -56,7 +56,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/refund' \
 ```
 
 ```sh
-bba dm refund dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
+hgy dm refund dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 ```
 
 ## Response

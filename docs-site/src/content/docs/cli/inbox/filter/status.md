@@ -1,20 +1,20 @@
 ---
-title: "bba inbox filter status"
+title: "hgy inbox filter status"
 description: "Decrypt and display your client-side inbox Quality Filter settings from encrypted personal state."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Decrypt and display your client-side inbox Quality Filter settings from encrypted personal state.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba inbox filter status
+hgy inbox filter status
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PendingChannelInviteDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Pending private channel invitation visible directly to the intended recipient via `GET /v1/channels/invites`.
+`PendingChannelInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending private channel invitation visible directly to the intended recipient via `GET /v1/channels/invites`.
 
 **Status:** beta · **Since:** api v1
 

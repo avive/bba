@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`AuthChallengeRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Request a one-shot challenge to mint a short-lived opaque Bearer device session.
+`AuthChallengeRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Request a one-shot challenge to mint a short-lived opaque Bearer device session.
 
 **Status:** beta · **Since:** api v1
 

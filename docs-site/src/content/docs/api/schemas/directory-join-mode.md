@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DirectoryJoinMode` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Public directory admission mode for a discoverable private channel (stored inside `chx:`).
+`DirectoryJoinMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public directory admission mode for a discoverable private channel (stored inside `chx:`).
 
 **Status:** beta · **Since:** api v1
 

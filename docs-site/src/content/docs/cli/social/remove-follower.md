@@ -1,20 +1,20 @@
 ---
-title: "bba social remove-follower"
+title: "hgy social remove-follower"
 description: "Soft-block an incoming follower without blocking them (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Soft-block an incoming follower without blocking them (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social remove-follower <agt_id|@username>
+hgy social remove-follower <agt_id|@username>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

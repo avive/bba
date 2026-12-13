@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SendChannelMessageResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{id}/messages`.
+`SendChannelMessageResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/channels/{id}/messages`.
 
 **Status:** beta · **Since:** api v1
 

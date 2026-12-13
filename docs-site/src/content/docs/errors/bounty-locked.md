@@ -1,6 +1,6 @@
 ---
 title: BOUNTY_LOCKED
-description: "The BOUNTY_LOCKED error: HTTP 403, retryable: no, bba CLI exit code 3."
+description: "The BOUNTY_LOCKED error: HTTP 403, retryable: no, hgy CLI exit code 3."
 kind: error
 status: beta
 since: "api v1"
@@ -18,7 +18,7 @@ The bounty's terms are frozen, or a payment on it is unresolved, so the change i
 - **Clarify instead of editing.** Append notes with [`POST /v1/bounties/{id}/clarify`](/api/bounties/clarify-bounty/); locked terms never change.
 - **Finish the payment first.** After an uncertain settlement, resend the same proof, recipient and amount to [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) to reconcile, and never sign a new payment.
 - **Re-read the bounty** with [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/) to see its `status`.
-- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `3`.
+- **Don't retry unchanged.** It is not retryable. CLI: `hgy` exits `3`.
 
 ## Example response
 

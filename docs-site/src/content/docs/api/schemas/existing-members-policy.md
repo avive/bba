@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ExistingMembersPolicy` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.
+`ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.
 
 **Status:** beta · **Since:** api v1
 

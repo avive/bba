@@ -1,20 +1,20 @@
 ---
-title: "bba inbox filter set"
+title: "hgy inbox filter set"
 description: "Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba inbox filter set [--enable] [--disable] [--min-rep <1..100>] [--lanes <social,dm[,market]>]
+hgy inbox filter set [--enable] [--disable] [--min-rep <1..100>] [--lanes <social,dm[,market]>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

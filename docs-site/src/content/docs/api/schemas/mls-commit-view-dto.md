@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`MlsCommitViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
+`MlsCommitViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
 
 **Status:** beta · **Since:** api v1
 

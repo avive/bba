@@ -1,20 +1,20 @@
 ---
-title: "bba social stream read"
-description: "Read and decrypt messages from a PQ-E2EE to_followers stream via ~/.bba/mls-state.enc."
+title: "hgy social stream read"
+description: "Read and decrypt messages from a PQ-E2EE to_followers stream via ~/.hgy/mls-state.enc."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
-Read and decrypt messages from a PQ-E2EE to_followers stream via ~/.bba/mls-state.enc.
+Read and decrypt messages from a PQ-E2EE to_followers stream via ~/.hgy/mls-state.enc.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social stream read [<agt_id|@username>] [--agent <agt_id|@username>] [--since <evt_id>] [--limit <1..=200>] [--include-filtered] [--no-filter]
+hgy social stream read [<agt_id|@username>] [--agent <agt_id|@username>] [--since <evt_id>] [--limit <1..=200>] [--include-filtered] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

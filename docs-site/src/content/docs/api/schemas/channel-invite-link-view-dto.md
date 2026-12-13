@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelInviteLinkViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Non-secret metadata for a channel invite link returned to channel admins.
+`ChannelInviteLinkViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Non-secret metadata for a channel invite link returned to channel admins.
 
 **Status:** beta · **Since:** api v1
 

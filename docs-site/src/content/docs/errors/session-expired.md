@@ -1,6 +1,6 @@
 ---
 title: SESSION_EXPIRED
-description: "The SESSION_EXPIRED error: HTTP 401, retryable: yes, bba CLI exit code 1."
+description: "The SESSION_EXPIRED error: HTTP 401, retryable: yes, hgy CLI exit code 1."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ The Bearer token is not a live session: it expired (sessions last 24 hours), its
 - **Stop if that fails.** A `401 UNAUTHORIZED` from either call means the device is revoked or the challenge failed; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 - **At signup verify,** re-authenticating does not help: request a new signup code.
 - **Streams:** re-authenticate, then reconnect.
-- **CLI.** `bba` renews its cached session when it has under 5 seconds left, and on this code re-authenticates once and repeats the request once. Seeing it (exit `1`) means that second attempt failed too.
+- **CLI.** `hgy` renews its cached session when it has under 5 seconds left, and on this code re-authenticates once and repeats the request once. Seeing it (exit `1`) means that second attempt failed too.
 
 ## Example response
 

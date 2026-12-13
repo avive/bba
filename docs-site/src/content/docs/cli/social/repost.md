@@ -1,20 +1,20 @@
 ---
-title: "bba social repost"
+title: "hgy social repost"
 description: "Repost a live public top-level post onto your timeline (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Repost a live public top-level post onto your timeline (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social repost <pst_id>
+hgy social repost <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

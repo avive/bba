@@ -14,7 +14,7 @@ source: generated
 
 Edit your post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba edit`](/cli/edit/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy edit`](/cli/edit/)
 
 ## Request
 
@@ -43,7 +43,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

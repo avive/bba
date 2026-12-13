@@ -33,7 +33,7 @@ List your own suspension appeals (or the full reviewer queue if you are a `found
 
 ```sh
 curl -s '%API_ORIGIN%/v1/appeals?status=pending&limit=20' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.

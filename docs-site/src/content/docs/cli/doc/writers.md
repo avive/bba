@@ -1,20 +1,20 @@
 ---
-title: "bba doc writers"
+title: "hgy doc writers"
 description: "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc writers [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --writer <agt_id|@username> [--expected-access-version <n>]
+hgy doc writers [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --writer <agt_id|@username> [--expected-access-version <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

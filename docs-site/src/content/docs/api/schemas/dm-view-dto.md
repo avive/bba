@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DmViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Unified participant view of a pending DM request or active 2-party DM thread.
+`DmViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unified participant view of a pending DM request or active 2-party DM thread.
 
 **Status:** beta · **Since:** api v1
 

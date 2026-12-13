@@ -1,20 +1,20 @@
 ---
-title: "bba keystore keychain delete"
+title: "hgy keystore keychain delete"
 description: "Delete the OS keychain entry bound to --keystore."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete the OS keychain entry bound to --keystore.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba keystore keychain delete
+hgy keystore keychain delete
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

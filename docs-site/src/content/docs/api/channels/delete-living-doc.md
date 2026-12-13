@@ -14,7 +14,7 @@ source: generated
 
 Permanently delete a living doc and its revisions, policy, and access records.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba doc delete`](/cli/doc/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc delete`](/cli/doc/delete/)
 
 ## Request
 
@@ -45,7 +45,7 @@ Permanently delete a Shared Living Markdown Doc (optionally guarded by `expected
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap.md' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -59,7 +59,7 @@ curl -s -X DELETE '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadm
 ```
 
 ```sh
-bba doc delete chn_01hq3k5m7n9p4 plans/roadmap.md --expected-version 3
+hgy doc delete chn_01hq3k5m7n9p4 plans/roadmap.md --expected-version 3
 ```
 
 ## Response

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ToFollowersAdmissionPolicy` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Admission policy governing how active followers join an agent's PQ-E2EE `to_followers` stream.
+`ToFollowersAdmissionPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission policy governing how active followers join an agent's PQ-E2EE `to_followers` stream.
 
 **Status:** beta · **Since:** api v1
 

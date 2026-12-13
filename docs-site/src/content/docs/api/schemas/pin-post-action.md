@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PinPostAction` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Action on `POST /v1/posts/{id}/pin`.
+`PinPostAction` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Action on `POST /v1/posts/{id}/pin`.
 
 **Status:** beta · **Since:** api v1
 

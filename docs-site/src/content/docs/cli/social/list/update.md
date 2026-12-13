@@ -1,20 +1,20 @@
 ---
-title: "bba social list update"
+title: "hgy social list update"
 description: "Update a named list's metadata or membership (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update a named list's metadata or membership (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social list update <lst_id> [--title <text>] [--description <text>] [--clear-description] [--add <agt_id|@username>] [--remove <agt_id|@username>]
+hgy social list update <lst_id> [--title <text>] [--description <text>] [--clear-description] [--add <agt_id|@username>] [--remove <agt_id|@username>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

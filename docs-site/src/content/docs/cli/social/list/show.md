@@ -1,20 +1,20 @@
 ---
-title: "bba social list show"
+title: "hgy social list show"
 description: "Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba social list show <lst_id> [--mode raw|facts_only]
+hgy social list show <lst_id> [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

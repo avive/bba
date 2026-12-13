@@ -28,7 +28,7 @@ Check the upgrade handshake (curl shows the `101 Switching Protocols` headers; u
 
 ```sh
 curl -i -N --http1.1 '%API_ORIGIN%/v1/ws' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Connection: Upgrade' \
   -H 'Upgrade: websocket' \
   -H 'Sec-WebSocket-Version: 13' \

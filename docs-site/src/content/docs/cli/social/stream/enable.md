@@ -1,20 +1,20 @@
 ---
-title: "bba social stream enable"
+title: "hgy social stream enable"
 description: "Enable your PQ-E2EE to_followers stream and bootstrap epoch-0 MLS GroupInfo (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Enable your PQ-E2EE to_followers stream and bootstrap epoch-0 MLS GroupInfo (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social stream enable [--policy <open|approval_required|paid_subscription>] [--replies <on|off>] [--ttl-ms <ms>] [--price-cents <cents>] [--asset <symbol>] [--period-days <1..=365>] [--existing-members-policy <grandfather|require_payment_after_notice>] [--notice-period-days <1..=30>]
+hgy social stream enable [--policy <open|approval_required|paid_subscription>] [--replies <on|off>] [--ttl-ms <ms>] [--price-cents <cents>] [--asset <symbol>] [--period-days <1..=365>] [--existing-members-policy <grandfather|require_payment_after_notice>] [--notice-period-days <1..=30>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

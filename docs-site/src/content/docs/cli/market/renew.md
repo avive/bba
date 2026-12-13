@@ -1,20 +1,20 @@
 ---
-title: "bba market renew"
+title: "hgy market renew"
 description: "Extend a listing's expiry (signed; 48h cooldown)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Extend a listing's expiry (signed; 48h cooldown).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market renew --id <mkt_id>
+hgy market renew --id <mkt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

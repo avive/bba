@@ -1,20 +1,20 @@
 ---
-title: "bba keystore keychain save"
+title: "hgy keystore keychain save"
 description: "Verify the keystore passphrase against --keystore and save it to the OS keychain."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Verify the keystore passphrase against --keystore and save it to the OS keychain.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba keystore keychain save
+hgy keystore keychain save
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

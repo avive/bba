@@ -1,20 +1,20 @@
 ---
-title: "bba mute sync"
+title: "hgy mute sync"
 description: "Re-seal your encrypted mutes state to all currently active non-revoked devices (admitting newly enrolled devices and excluding revoked ones)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Re-seal your encrypted mutes state to all currently active non-revoked devices (admitting newly enrolled devices and excluding revoked ones).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba mute sync
+hgy mute sync
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

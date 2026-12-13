@@ -14,7 +14,7 @@ source: generated
 
 Set an admin-signed edit_instructions policy on a living doc.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba doc policy-put`](/cli/doc/policy-put/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc policy-put`](/cli/doc/policy-put/)
 
 ## Request
 
@@ -45,7 +45,7 @@ Set or update the separate admin-signed PQ-E2EE `edit_instructions` policy for `
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md/policy' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -59,8 +59,8 @@ curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md/policy' 
 ```
 
 ```sh
-bba doc policy-put --channel chn_01hq3k5m7n9p4 --name plan.md \
-  --key-file ~/.bba/plan.key --epoch 1 --expected-policy-version 0 \
+hgy doc policy-put --channel chn_01hq3k5m7n9p4 --name plan.md \
+  --key-file ~/.hgy/plan.key --epoch 1 --expected-policy-version 0 \
   --body 'Append-only changelog; never delete prior entries.'
 ```
 

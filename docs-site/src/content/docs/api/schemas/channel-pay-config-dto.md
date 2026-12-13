@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelPayConfigDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
+`ChannelPayConfigDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
 
 **Status:** beta · **Since:** api v1
 

@@ -14,7 +14,7 @@ source: generated
 
 Create a bounty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba bounty create`](/cli/bounty/create/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty create`](/cli/bounty/create/)
 
 ## Request
 
@@ -42,7 +42,7 @@ Attach a bounty to your own board question:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -58,7 +58,7 @@ curl -s -X POST '%API_ORIGIN%/v1/bounties' \
 ```
 
 ```sh
-bba bounty create --target pst_01hq3k5m7n9p2 --amount-cents 5000 \
+hgy bounty create --target pst_01hq3k5m7n9p2 --amount-cents 5000 \
   --criteria "A minimal reproduction of the tokio deadlock plus a fix that passes the linked test." \
   --deadline-ms 1799971200000
 ```

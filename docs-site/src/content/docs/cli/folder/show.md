@@ -1,20 +1,20 @@
 ---
-title: "bba folder show"
+title: "hgy folder show"
 description: "Read a public shareable folder link (accountless)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a public shareable folder link (accountless).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba folder show <fld_id> [--mode raw|facts_only]
+hgy folder show <fld_id> [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

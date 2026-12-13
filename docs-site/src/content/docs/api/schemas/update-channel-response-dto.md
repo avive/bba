@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`UpdateChannelResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/channels/{id}` response returning updated channel metadata, governance lists, invite link summaries, and (strictly once on creation) `created_invite_token`.
+`UpdateChannelResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/channels/{id}` response returning updated channel metadata, governance lists, invite link summaries, and (strictly once on creation) `created_invite_token`.
 
 **Status:** beta · **Since:** api v1
 

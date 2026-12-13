@@ -1,20 +1,20 @@
 ---
-title: "bba dm cancel-scheduled"
+title: "hgy dm cancel-scheduled"
 description: "Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only, allowed while suspended).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm cancel-scheduled [<dm_id>] [<evt_id>] [--dm <dm_id>] [--scheduled-id <evt_id>]
+hgy dm cancel-scheduled [<dm_id>] [<evt_id>] [--dm <dm_id>] [--scheduled-id <evt_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

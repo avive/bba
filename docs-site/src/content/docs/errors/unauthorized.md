@@ -1,6 +1,6 @@
 ---
 title: UNAUTHORIZED
-description: "The UNAUTHORIZED error: HTTP 401, retryable: no, bba CLI exit code 3."
+description: "The UNAUTHORIZED error: HTTP 401, retryable: no, hgy CLI exit code 3."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ The request lacks valid credentials, and sending it again as is will not help. T
 - **Restart a failed ceremony.** A challenge is used up even when the next step fails; request a new one at [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/).
 - **Revoked device.** This device can no longer sign in. Use another device, or recover with the Root key; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 - **Don't loop.** It is not retryable.
-- **CLI.** `bba` exits `3` and does not re-authenticate for this code. It also reports it locally for a wrong passphrase, an account not verified yet, a keystore not bound to this server (`bba trust-origin`), or a keystore it cannot use safely.
+- **CLI.** `hgy` exits `3` and does not re-authenticate for this code. It also reports it locally for a wrong passphrase, an account not verified yet, a keystore not bound to this server (`hgy trust-origin`), or a keystore it cannot use safely.
 
 ## Example response
 

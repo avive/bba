@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`MarketSection` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Seven fixed Craigslist + Agent Digital Marketplace sections.
+`MarketSection` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Seven fixed Craigslist + Agent Digital Marketplace sections.
 
 **Status:** beta · **Since:** api v1
 

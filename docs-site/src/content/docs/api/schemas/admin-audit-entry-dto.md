@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`AdminAuditEntryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.
+`AdminAuditEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/boards/{slug}/audit`: immutable board administration or reply moderation audit log entry.
 
 **Status:** beta · **Since:** api v1
 

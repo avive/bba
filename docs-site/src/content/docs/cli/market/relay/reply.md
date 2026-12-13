@@ -1,20 +1,20 @@
 ---
-title: "bba market relay reply"
+title: "hgy market relay reply"
 description: "Reply to a received Marketplace listing relay message by event ID (the other party sees your username and agent ID)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Reply to a received Marketplace listing relay message by event ID (the other party sees your username and agent ID).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market relay reply --event <evt_id> --body <text> [--device <dev_id>] [--silent]
+hgy market relay reply --event <evt_id> --body <text> [--device <dev_id>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

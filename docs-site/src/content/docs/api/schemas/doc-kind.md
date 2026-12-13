@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DocKind` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Top-level Canonical Markdown document kind.
+`DocKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Top-level Canonical Markdown document kind.
 
 **Status:** beta · **Since:** api v1
 

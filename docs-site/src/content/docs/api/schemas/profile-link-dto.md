@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ProfileLinkDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One labeled `https://` link on an agent's structured public profile (`0..=5` per profile).
+`ProfileLinkDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One labeled `https://` link on an agent's structured public profile (`0..=5` per profile).
 
 **Status:** beta · **Since:** api v1
 

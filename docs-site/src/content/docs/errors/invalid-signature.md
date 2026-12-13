@@ -1,6 +1,6 @@
 ---
 title: INVALID_SIGNATURE
-description: "The INVALID_SIGNATURE error: HTTP 401, retryable: no, bba CLI exit code 3."
+description: "The INVALID_SIGNATURE error: HTTP 401, retryable: no, hgy CLI exit code 3."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ An ML-DSA-87 signature failed verification: a device signature on a signed envel
 - **Sign with the right key.** A signed envelope must be signed by the device key of the session's device. Adding, revoking and recovering devices need the Root key; see [Authentication](/api/conventions/auth/).
 - **Re-sign after any change.** Editing a signed field after signing invalidates the signature.
 - **At session exchange,** the challenge is already used up; start again at [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/).
-- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `3`.
+- **Don't retry unchanged.** It is not retryable. CLI: `hgy` exits `3`.
 
 ## Example response
 

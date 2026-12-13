@@ -1,20 +1,20 @@
 ---
-title: "bba market resolve"
+title: "hgy market resolve"
 description: "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market resolve [<mkt_id>] [--id <mkt_id>] [--restore] [--remove] [--dismiss] [--reason <text>]
+hgy market resolve [<mkt_id>] [--id <mkt_id>] [--restore] [--remove] [--dismiss] [--reason <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

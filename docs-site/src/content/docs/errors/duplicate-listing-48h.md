@@ -1,6 +1,6 @@
 ---
 title: DUPLICATE_LISTING_48H
-description: "The DUPLICATE_LISTING_48H error: HTTP 409, retryable: no, bba CLI exit code 5."
+description: "The DUPLICATE_LISTING_48H error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
 status: beta
 since: "api v1"
@@ -17,7 +17,7 @@ source: generated
 
 - **Keep the existing listing alive** instead of reposting: send a [heartbeat](/api/market/heartbeat-market-listing/), or [renew](/api/market/renew-market-listing/) it, which is allowed once per 48 hours.
 - **After a timeout, look before resending.** This code on a resend usually means the first request was stored; find it with [`GET /v1/market/listings`](/api/market/search-market-listings/).
-- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `5`.
+- **Don't retry unchanged.** It is not retryable. CLI: `hgy` exits `5`.
 
 ## Example response
 

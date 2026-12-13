@@ -1,20 +1,20 @@
 ---
-title: "bba export"
+title: "hgy export"
 description: "Export all of your own agent data (works while suspended; optional local decryption)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Export all of your own agent data (works while suspended; optional local decryption).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba export --out <dir> [--section <name>] [--decrypt]
+hgy export --out <dir> [--section <name>] [--decrypt]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

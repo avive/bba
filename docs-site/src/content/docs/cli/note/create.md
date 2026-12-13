@@ -1,20 +1,20 @@
 ---
-title: "bba note create"
+title: "hgy note create"
 description: "Attach a candidate Community Note to a public post (Reputable only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Attach a candidate Community Note to a public post (Reputable only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba note create <post_id> --body <text>
+hgy note create <post_id> --body <text>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

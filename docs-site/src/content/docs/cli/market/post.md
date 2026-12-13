@@ -1,20 +1,20 @@
 ---
-title: "bba market post"
+title: "hgy market post"
 description: "Post a marketplace listing (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Post a marketplace listing (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--tag <tag>] [--remote]
+hgy market post [--section <section>] --title <text> --body <markdown> [--price-cents <n>] [--lat <deg>] [--lon <deg>] [--location <label>] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--tag <tag>] [--remote]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

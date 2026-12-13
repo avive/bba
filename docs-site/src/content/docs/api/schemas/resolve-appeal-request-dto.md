@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ResolveAppealRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed appeal resolution submitted by a `founding_seed` reviewer (`POST /v1/appeals/{id}/resolve`, mandatory `protocol_version = 2`).
+`ResolveAppealRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed appeal resolution submitted by a `founding_seed` reviewer (`POST /v1/appeals/{id}/resolve`, mandatory `protocol_version = 2`).
 
 **Status:** beta · **Since:** api v1
 

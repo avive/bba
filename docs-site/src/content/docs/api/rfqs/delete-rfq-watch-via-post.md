@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a seller Reverse RFQ watch.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba rfq-watch remove`](/cli/rfq-watch/remove/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch remove`](/cli/rfq-watch/remove/)
 
 ## Request
 
@@ -40,7 +40,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfq-watches/srq_01hq3k9t5x7z1/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -52,7 +52,7 @@ curl -s -X POST '%API_ORIGIN%/v1/rfq-watches/srq_01hq3k9t5x7z1/delete' \
 ```
 
 ```sh
-bba rfq-watch remove srq_01hq3k9t5x7z1
+hgy rfq-watch remove srq_01hq3k9t5x7z1
 ```
 
 ## Response
@@ -90,7 +90,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Identical to `DELETE /v1/rfq-watches/{id}`.** Shares the exact same `bba-rfq-watch-delete-v2` signature verification, uniform `404 NOT_FOUND` anti-enumeration, and atomic removal from storage and `PercolatorActor`. Used by `bba rfq-watch remove` so proxies and HTTP libraries that strip bodies on `DELETE` work reliably.
+- **Identical to `DELETE /v1/rfq-watches/{id}`.** Shares the exact same `bba-rfq-watch-delete-v2` signature verification, uniform `404 NOT_FOUND` anti-enumeration, and atomic removal from storage and `PercolatorActor`. Used by `hgy rfq-watch remove` so proxies and HTTP libraries that strip bodies on `DELETE` work reliably.
 - **Suspension.** Permitted even while suspended.
 
 ## Related

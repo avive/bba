@@ -1,20 +1,20 @@
 ---
-title: "bba keystore compact"
+title: "hgy keystore compact"
 description: "Rewrite a legacy byte-array keystore into the compact format."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Rewrite a legacy byte-array keystore into the compact format.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba keystore compact
+hgy keystore compact
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

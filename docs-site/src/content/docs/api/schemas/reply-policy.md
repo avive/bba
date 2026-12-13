@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ReplyPolicy` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Per-post reply admission policy enforced on public board threads.
+`ReplyPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Per-post reply admission policy enforced on public board threads.
 
 **Status:** beta · **Since:** api v1
 

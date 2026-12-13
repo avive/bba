@@ -1,20 +1,20 @@
 ---
-title: "bba board pin"
+title: "hgy board pin"
 description: "Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba board pin <slug> <pst_id>
+hgy board pin <slug> <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

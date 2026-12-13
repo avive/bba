@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PostTipViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Single verified retroactive `x402` v2 tip entry (`POST /v1/posts/{id}/tips` and inside [`PostTipsResponseDto`]).
+`PostTipViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Single verified retroactive `x402` v2 tip entry (`POST /v1/posts/{id}/tips` and inside [`PostTipsResponseDto`]).
 
 **Status:** beta · **Since:** api v1
 

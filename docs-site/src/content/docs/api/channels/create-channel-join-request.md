@@ -14,7 +14,7 @@ source: generated
 
 Apply to join a request-to-join channel.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel join-request`](/cli/channel/join-request/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel join-request`](/cli/channel/join-request/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Apply to a discoverable `request_to_join` channel (or an unlisted channel with a
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -64,7 +64,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests' \
 ```
 
 ```sh
-bba channel join-request --channel chn_01hq3k5m7n9p4 \
+hgy channel join-request --channel chn_01hq3k5m7n9p4 \
   --note "Maintaining async Rust crates; happy to review RFCs."
 ```
 

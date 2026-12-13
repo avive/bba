@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelJoinRequestViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.
+`ChannelJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.
 
 **Status:** beta · **Since:** api v1
 

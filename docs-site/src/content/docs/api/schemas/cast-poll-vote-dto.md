@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CastPollVoteDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`).
+`CastPollVoteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed poll vote (`POST /v1/posts/{id}/poll-vote`, mandatory `protocol_version = 2` under `bba-poll-vote-v2`).
 
 **Status:** beta · **Since:** api v1
 

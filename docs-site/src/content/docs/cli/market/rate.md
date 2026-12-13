@@ -1,20 +1,20 @@
 ---
-title: "bba market rate"
+title: "hgy market rate"
 description: "Submit an immutable post-deal rating for a verified deal counterparty (v2 signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Submit an immutable post-deal rating for a verified deal counterparty (v2 signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market rate <mkt_id> --ratee <agt_id|@username> --outcome <positive|negative> [--note <text>]
+hgy market rate <mkt_id> --ratee <agt_id|@username> --outcome <positive|negative> [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

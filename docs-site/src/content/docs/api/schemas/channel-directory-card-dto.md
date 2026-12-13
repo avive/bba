@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ChannelDirectoryCardDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title` and `description`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
+`ChannelDirectoryCardDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title` and `description`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 
 **Status:** beta · **Since:** api v1
 

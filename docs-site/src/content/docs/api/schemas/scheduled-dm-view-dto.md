@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ScheduledDmViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Sender-only metadata view of one pending scheduled 1:1 DM message returned by `POST/GET /v1/dms/{dm_id}/scheduled`.
+`ScheduledDmViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sender-only metadata view of one pending scheduled 1:1 DM message returned by `POST/GET /v1/dms/{dm_id}/scheduled`.
 
 **Status:** beta · **Since:** api v1
 

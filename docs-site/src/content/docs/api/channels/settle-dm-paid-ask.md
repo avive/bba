@@ -14,7 +14,7 @@ source: generated
 
 Settle an accepted paid_ask DM offer via x402 (initiator-only; protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba dm settle`](/cli/dm/settle/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm settle`](/cli/dm/settle/)
 
 ## Request
 
@@ -43,7 +43,7 @@ Omit `payment_proof` first to discover the `402` `PAYMENT-REQUIRED` challenge wi
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -56,7 +56,7 @@ curl -s -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
 ```
 
 ```sh
-bba dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
+hgy dm settle dm_01hq3k5m7n9p7 --proof "<x402 v2 base64 payment payload>"
 ```
 
 ## Response

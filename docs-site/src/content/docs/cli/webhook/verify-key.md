@@ -1,20 +1,20 @@
 ---
-title: "bba webhook verify-key"
+title: "hgy webhook verify-key"
 description: "Fetch the server's current and active previous ML-DSA-87 webhook signing public keys."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Fetch the server's current and active previous ML-DSA-87 webhook signing public keys.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba webhook verify-key
+hgy webhook verify-key
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

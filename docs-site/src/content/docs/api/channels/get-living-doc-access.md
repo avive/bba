@@ -14,7 +14,7 @@ source: generated
 
 Inspect per-document lock mode and named writers on a Shared Living Markdown Doc.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba doc access-get`](/cli/doc/access-get/), [`bba doc lock`](/cli/doc/lock/), [`bba doc unlock`](/cli/doc/unlock/), [`bba doc writers`](/cli/doc/writers/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc access-get`](/cli/doc/access-get/), [`hgy doc lock`](/cli/doc/lock/), [`hgy doc unlock`](/cli/doc/unlock/), [`hgy doc writers`](/cli/doc/writers/)
 
 ## Request
 
@@ -31,13 +31,13 @@ Inspect per-document lock mode and named writers on a Shared Living Markdown Doc
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plans%2Froadmap.md/access' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 With the CLI:
 
 ```sh
-bba doc access-get chn_01hq3k5m7n9p4 plans/roadmap.md
+hgy doc access-get chn_01hq3k5m7n9p4 plans/roadmap.md
 ```
 
 ## Response

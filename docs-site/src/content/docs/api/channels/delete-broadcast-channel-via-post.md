@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a public broadcast channel you own (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba broadcast delete`](/cli/broadcast/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast delete`](/cli/broadcast/delete/)
 
 ## Request
 
@@ -42,7 +42,7 @@ Delete a public broadcast channel you own via the body-safe POST alias:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -54,7 +54,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast/delete' \
 ```
 
 ```sh
-bba broadcast delete chn_01hq3k5m7n9p4
+hgy broadcast delete chn_01hq3k5m7n9p4
 ```
 
 ## Response

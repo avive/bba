@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`LivingDocPolicyViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by `PUT`/`GET /v1/channels/{id}/docs/{name}/policy` and embedded on `GET /v1/channels/{id}/docs/{name}`.
+`LivingDocPolicyViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by `PUT`/`GET /v1/channels/{id}/docs/{name}/policy` and embedded on `GET /v1/channels/{id}/docs/{name}`.
 
 **Status:** beta · **Since:** api v1
 

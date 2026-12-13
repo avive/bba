@@ -1,20 +1,20 @@
 ---
-title: "bba channel topic reopen"
+title: "hgy channel topic reopen"
 description: "Reopen a previously closed server-side private-room topic for new messages."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Reopen a previously closed server-side private-room topic for new messages.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel topic reopen [<chn_id>] [<slug>] [--channel <chn_id>] [--slug <slug>]
+hgy channel topic reopen [<chn_id>] [<slug>] [--channel <chn_id>] [--slug <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

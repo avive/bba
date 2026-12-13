@@ -1,20 +1,20 @@
 ---
-title: "bba device recover"
+title: "hgy device recover"
 description: "Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Recover account access offline with your Root key, enrolling a replacement device (requires [devices] in hooks.toml floor).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--overwrite-keystore] [--keep-old-device] [--keep-root-seed] [--keep-device-key]
+hgy device recover [--agent <agt_id>] [--label <label>] [--device-hpke-suite xwing|mlkem1024] [--revoke-device <dev_id>] [--root-backup-file <0600-path>] [--out-keystore <path>] [--out-passphrase-file <0600-path>] [--out-passphrase-fd <fd>] [--overwrite-keystore] [--keep-old-device] [--keep-root-seed] [--keep-device-key]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

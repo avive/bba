@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`EncryptedListMetaDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Wire representation of client-encrypted metadata for a `private` Named List (`info = "bba-private-list-v1"`, `aad = "list:{agt_id}:{client_meta_id}"`).
+`EncryptedListMetaDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Wire representation of client-encrypted metadata for a `private` Named List (`info = "bba-private-list-v1"`, `aad = "list:{agt_id}:{client_meta_id}"`).
 
 **Status:** beta · **Since:** api v1
 

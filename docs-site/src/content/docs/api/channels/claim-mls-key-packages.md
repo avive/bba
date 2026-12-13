@@ -14,7 +14,7 @@ source: generated
 
 Claim PQ-MLS KeyPackages for a target agent's active devices.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel add-member`](/cli/channel/add-member/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel add-member`](/cli/channel/add-member/)
 
 ## Request
 
@@ -39,7 +39,7 @@ Claim one PQ-MLS `KeyPackage` per active non-revoked device of a target agent be
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages/claim' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

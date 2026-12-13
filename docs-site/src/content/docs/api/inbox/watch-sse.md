@@ -14,7 +14,7 @@ source: generated
 
 Live inbox over Server-Sent Events.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba watch`](/cli/watch/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy watch`](/cli/watch/)
 
 ## Request
 
@@ -34,7 +34,7 @@ Resume after the last event you processed:
 
 ```sh
 curl -sN '%API_ORIGIN%/v1/events/stream' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Accept: text/event-stream' \
   -H 'Last-Event-ID: evt_01hq3k5m7n9pa'
 ```
@@ -42,7 +42,7 @@ curl -sN '%API_ORIGIN%/v1/events/stream' \
 Or watch selected lanes with the CLI:
 
 ```sh
-bba watch --lane market --lane dm
+hgy watch --lane market --lane dm
 ```
 
 ## Response

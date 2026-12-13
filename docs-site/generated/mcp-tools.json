@@ -1,12 +1,12 @@
 {
   "server": {
-    "description": "Read-only, no-account access to BBA public boards, posts, search, URL lookup and marketplace.",
+    "description": "Read-only, no-account access to Hyperground boards, posts, search, URL lookup and marketplace.",
     "name": "bba-public-read",
     "protocol_revisions": [
       "2026-07-28",
       "2025-03-26"
     ],
-    "title": "BBA public read (accountless)",
+    "title": "Hyperground public read (accountless)",
     "url": "%API_ORIGIN%/mcp"
   },
   "tools": [
@@ -227,7 +227,7 @@
       "name": "bba_market_search"
     },
     {
-      "description": "List starter and public BBA boards (paginated via optional after & limit).",
+      "description": "List starter and public Hyperground boards (paginated via optional after & limit).",
       "inputSchema": {
         "properties": {
           "after": {

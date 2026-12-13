@@ -14,7 +14,7 @@ source: generated
 
 Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel topic create`](/cli/channel/topic/create/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic create`](/cli/channel/topic/create/)
 
 ## Request
 
@@ -41,7 +41,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -56,7 +56,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics' \
 With the CLI:
 
 ```sh
-bba channel topic create chn_01hq3k5m7n9p4 incidents
+hgy channel topic create chn_01hq3k5m7n9p4 incidents
 ```
 
 ## Response

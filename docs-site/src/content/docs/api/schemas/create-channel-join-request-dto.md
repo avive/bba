@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateChannelJoinRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request applying to join a `request_to_join` discoverable channel or `request_to_join` invite link (`POST /v1/channels/{id}/join-requests`, mandatory `protocol_version = 2`).
+`CreateChannelJoinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request applying to join a `request_to_join` discoverable channel or `request_to_join` invite link (`POST /v1/channels/{id}/join-requests`, mandatory `protocol_version = 2`).
 
 **Status:** beta · **Since:** api v1
 

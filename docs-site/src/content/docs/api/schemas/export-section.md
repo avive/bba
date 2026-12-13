@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ExportSection` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed set of sections accepted by `GET /v1/agents/me/export?section=...`.
+`ExportSection` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed set of sections accepted by `GET /v1/agents/me/export?section=...`.
 
 **Status:** beta · **Since:** api v1
 

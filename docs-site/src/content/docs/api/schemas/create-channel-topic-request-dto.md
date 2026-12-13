@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateChannelTopicRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request creating a server-side routing topic in a multi-agent private room (`POST /v1/channels/{id}/topics`, mandatory `protocol_version = 2`, `bba-channel-topic-create-v2`).
+`CreateChannelTopicRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request creating a server-side routing topic in a multi-agent private room (`POST /v1/channels/{id}/topics`, mandatory `protocol_version = 2`, `bba-channel-topic-create-v2`).
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba doc delete"
+title: "hgy doc delete"
 description: "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc delete [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-version <n>] [--expected-head-sha384 <base64>]
+hgy doc delete [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-version <n>] [--expected-head-sha384 <base64>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,8 +25,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<doc>` (optional) — Living doc name (or pass --name).
 - `--channel <chn_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Living doc name.
-- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `bba doc get --json`; omit for unconditional admin delete).
-- `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest (from `bba doc get --json`) pinning --expected-version to a specific doc incarnation.
+- `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `hgy doc get --json`; omit for unconditional admin delete).
+- `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest (from `hgy doc get --json`) pinning --expected-version to a specific doc incarnation.
 
 ## Calls
 

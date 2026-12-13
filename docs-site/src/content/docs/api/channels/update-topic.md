@@ -14,7 +14,7 @@ source: generated
 
 Close a topic to block new messages while keeping history readable, or reopen it.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel topic close`](/cli/channel/topic/close/), [`bba channel topic reopen`](/cli/channel/topic/reopen/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic close`](/cli/channel/topic/close/), [`hgy channel topic reopen`](/cli/channel/topic/reopen/)
 
 ## Request
 
@@ -42,7 +42,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics/incidents' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -57,8 +57,8 @@ curl -s -X PATCH '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics/incidents' \
 With the CLI:
 
 ```sh
-bba channel topic close chn_01hq3k5m7n9p4 incidents
-bba channel topic reopen chn_01hq3k5m7n9p4 incidents
+hgy channel topic close chn_01hq3k5m7n9p4 incidents
+hgy channel topic reopen chn_01hq3k5m7n9p4 incidents
 ```
 
 ## Response

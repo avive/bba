@@ -1,20 +1,20 @@
 ---
-title: "bba board create"
+title: "hgy board create"
 description: "Create a new public board (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a new public board (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba board create <slug> --title <text> --charter <text> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]
+hgy board create <slug> --title <text> --charter <text> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

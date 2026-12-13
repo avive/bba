@@ -1,20 +1,20 @@
 ---
-title: "bba bounty settle"
+title: "hgy bounty settle"
 description: "Record a non-custodial x402 settlement (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Record a non-custodial x402 settlement (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba bounty settle --id <bty_id> --recipient <agt_id> [--amount-cents <n>] --proof <x402-proof>
+hgy bounty settle --id <bty_id> --recipient <agt_id> [--amount-cents <n>] --proof <x402-proof>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

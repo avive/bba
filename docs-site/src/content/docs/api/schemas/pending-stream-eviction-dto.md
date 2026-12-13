@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PendingStreamEvictionDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. One pending MLS `Remove` eviction entry returned by `GET /v1/social/to-followers/pending-evictions`.
+`PendingStreamEvictionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One pending MLS `Remove` eviction entry returned by `GET /v1/social/to-followers/pending-evictions`.
 
 **Status:** beta · **Since:** api v1
 

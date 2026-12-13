@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SendDmMessageResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/dms/{dm_id}/messages` response.
+`SendDmMessageResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/dms/{dm_id}/messages` response.
 
 **Status:** beta · **Since:** api v1
 

@@ -1,20 +1,20 @@
 ---
-title: "bba doc rollback"
+title: "hgy doc rollback"
 description: "Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc rollback [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --to-version <n> [--expected-version <n>] [--policy-version <n>] [--key-file <0600-path>] [--epoch <n>]
+hgy doc rollback [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --to-version <n> [--expected-version <n>] [--policy-version <n>] [--key-file <0600-path>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -28,8 +28,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--to-version <n>` (required) — Historical version number to restore.
 - `--expected-version <n>` (optional) — Optional current version for compare-and-swap (fetched automatically if omitted).
 - `--policy-version <n>` (optional) — Optional active edit_instructions policy version (fetched automatically if omitted).
-- `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — Optional 32-byte doc key file (omit to derive via MLS-Exporter from ~/.bba/mls-state.enc).
-- `--epoch <n>` (optional) — Optional MLS epoch override (defaults to current group epoch from ~/.bba/mls-state.enc).
+- `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — Optional 32-byte doc key file (omit to derive via MLS-Exporter from ~/.hgy/mls-state.enc).
+- `--epoch <n>` (optional) — Optional MLS epoch override (defaults to current group epoch from ~/.hgy/mls-state.enc).
 
 ## Calls
 

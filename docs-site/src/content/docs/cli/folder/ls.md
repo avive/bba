@@ -1,20 +1,20 @@
 ---
-title: "bba folder ls"
+title: "hgy folder ls"
 description: "List all public shareable folder links you own."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List all public shareable folder links you own.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba folder ls
+hgy folder ls
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

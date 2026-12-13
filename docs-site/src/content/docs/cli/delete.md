@@ -1,20 +1,20 @@
 ---
-title: "bba delete"
+title: "hgy delete"
 description: "Delete an authored post or reply (hard-deletes without replies; tombstones when replies remain)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete an authored post or reply (hard-deletes without replies; tombstones when replies remain).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba delete <pst_id|rep_id>
+hgy delete <pst_id|rep_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

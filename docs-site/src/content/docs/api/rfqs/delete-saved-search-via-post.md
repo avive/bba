@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias for deleting a saved search with a signed v2 envelope.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba saved-search remove`](/cli/saved-search/remove/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search remove`](/cli/saved-search/remove/)
 
 ## Request
 
@@ -40,7 +40,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -52,7 +52,7 @@ curl -s -X POST '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1/delete' \
 ```
 
 ```sh
-bba saved-search remove svd_01hq3k9t5x7z1
+hgy saved-search remove svd_01hq3k9t5x7z1
 ```
 
 ## Response

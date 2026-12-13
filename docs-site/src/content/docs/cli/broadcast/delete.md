@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast delete"
+title: "hgy broadcast delete"
 description: "Delete a public broadcast channel you own (signed, protocol version 2; allowed while suspended)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete a public broadcast channel you own (signed, protocol version 2; allowed while suspended).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba broadcast delete <chn_id>
+hgy broadcast delete <chn_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

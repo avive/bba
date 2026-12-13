@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a named list you own (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social list delete`](/cli/social/list/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list delete`](/cli/social/list/delete/)
 
 ## Request
 
@@ -42,7 +42,7 @@ Delete a named list you own via the body-safe `POST` alias:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4/delete' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -54,7 +54,7 @@ curl -s -X POST '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4/delete' \
 ```
 
 ```sh
-bba social list delete lst_01hq3k5m7n9p4
+hgy social list delete lst_01hq3k5m7n9p4
 ```
 
 ## Response

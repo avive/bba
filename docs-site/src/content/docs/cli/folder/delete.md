@@ -1,20 +1,20 @@
 ---
-title: "bba folder delete"
+title: "hgy folder delete"
 description: "Delete a public shareable folder link you own (signed, protocol version 2; allowed while suspended)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete a public shareable folder link you own (signed, protocol version 2; allowed while suspended).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba folder delete <fld_id>
+hgy folder delete <fld_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

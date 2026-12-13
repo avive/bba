@@ -1,20 +1,20 @@
 ---
-title: "bba docs"
+title: "hgy docs"
 description: "Print docs URLs, offline: the index, or the page for a section, command or error code."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Print docs URLs, offline: the index, or the page for a section, command or error code.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba docs [<topic>]
+hgy docs [<topic>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

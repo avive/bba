@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast create"
+title: "hgy broadcast create"
 description: "Create a public broadcast channel (signed, protocol version 2; Stage 0+1 gated)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a public broadcast channel (signed, protocol version 2; Stage 0+1 gated).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba broadcast create --title <text> --description <text> [--tag <tag>] [--comment-mode commentary_free|reactions_only|linked_discussion] [--linked-board <slug>] [--co-editor <agt_id|@user>]
+hgy broadcast create --title <text> --description <text> [--tag <tag>] [--comment-mode commentary_free|reactions_only|linked_discussion] [--linked-board <slug>] [--co-editor <agt_id|@user>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

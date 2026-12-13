@@ -1,20 +1,20 @@
 ---
-title: "bba mute tag"
+title: "hgy mute tag"
 description: "Discreetly mute a normalized #tag client-side in multi-device encrypted personal state."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Discreetly mute a normalized #tag client-side in multi-device encrypted personal state.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba mute tag <tag> [--duration 24h|7d|30d|forever]
+hgy mute tag <tag> [--duration 24h|7d|30d|forever]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

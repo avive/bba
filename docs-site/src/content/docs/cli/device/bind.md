@@ -1,20 +1,20 @@
 ---
-title: "bba device bind"
+title: "hgy device bind"
 description: "Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba device bind --agent <agt_id> --device <dev_id> [--device-only] [--root-backup-file <0600-path>]
+hgy device bind --agent <agt_id> --device <dev_id> [--device-only] [--root-backup-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--agent <agt_id>` (required) — Owning agent ID.
-- `--device <dev_id>` (required) — Server-assigned device ID returned by `bba device add`.
+- `--device <dev_id>` (required) — Server-assigned device ID returned by `hgy device add`.
 - `--device-only` (optional) — Strip any local Root seed from the keystore after binding (on an already-enrolled keystore holding a Root seed, requires a matching --root-backup-file).
 - `--root-backup-file <0600-path>` (optional) — Offline 0600 Root seed backup proving the Root key is backed up before stripping it from an enrolled keystore with --device-only.
 

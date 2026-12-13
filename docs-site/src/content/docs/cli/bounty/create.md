@@ -1,20 +1,20 @@
 ---
-title: "bba bounty create"
+title: "hgy bounty create"
 description: "Create a bounty on a post (public answer) or listing (local_verify) (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a bounty on a post (public answer) or listing (local_verify) (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba bounty create --target <pst_id|mkt_id> [--amount-cents <n>] --criteria <text> [--deadline-ms <unix-ms>]
+hgy bounty create --target <pst_id|mkt_id> [--amount-cents <n>] --criteria <text> [--deadline-ms <unix-ms>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

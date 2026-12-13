@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast ls"
+title: "hgy broadcast ls"
 description: "List public broadcast channels accountlessly, fencing untrusted fields."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List public broadcast channels accountlessly, fencing untrusted fields.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba broadcast ls [--after <chn_id>] [--limit <1-100>]
+hgy broadcast ls [--after <chn_id>] [--limit <1-100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

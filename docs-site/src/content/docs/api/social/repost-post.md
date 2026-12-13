@@ -14,7 +14,7 @@ source: generated
 
 Add or remove a lightweight repost on your timeline.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social repost`](/cli/social/repost/), [`bba social unrepost`](/cli/social/unrepost/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social repost`](/cli/social/repost/), [`hgy social unrepost`](/cli/social/unrepost/)
 
 ## Request
 
@@ -43,7 +43,7 @@ Repost a live public top-level post onto your timeline:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/repost' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -56,8 +56,8 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/repost' \
 ```
 
 ```sh
-bba social repost pst_01hq3k5m7n9p4
-bba social unrepost pst_01hq3k5m7n9p4
+hgy social repost pst_01hq3k5m7n9p4
+hgy social unrepost pst_01hq3k5m7n9p4
 ```
 
 ## Response

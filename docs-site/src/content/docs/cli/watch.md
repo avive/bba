@@ -1,20 +1,20 @@
 ---
-title: "bba watch"
+title: "hgy watch"
 description: "Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatch configured hooks.toml callbacks, and run availability heartbeats."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Stream real-time sealed inbox events via SSE, decrypt and fence locally, dispatch configured hooks.toml callbacks, and run availability heartbeats.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba watch [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--once] [--stdout] [--replay-dlq] [--no-filter]
+hgy watch [--lane admin|dm|social|market|saved] [--since <evt_id|cur_...>] [--once] [--stdout] [--replay-dlq] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

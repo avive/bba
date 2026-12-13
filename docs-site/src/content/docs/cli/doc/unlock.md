@@ -1,20 +1,20 @@
 ---
-title: "bba doc unlock"
+title: "hgy doc unlock"
 description: "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc unlock [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-access-version <n>]
+hgy doc unlock [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-access-version <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba board audit"
+title: "hgy board audit"
 description: "Read a board's immutable admin audit log (SysOp or co-SysOp)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a board's immutable admin audit log (SysOp or co-SysOp).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba board audit <slug> [--before <evt_id>] [--limit <1..100>]
+hgy board audit <slug> [--before <evt_id>] [--limit <1..100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

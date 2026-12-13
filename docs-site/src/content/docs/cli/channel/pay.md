@@ -1,20 +1,20 @@
 ---
-title: "bba channel pay"
+title: "hgy channel pay"
 description: "Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--pay-mode pay_to_join|paid_subscription] [--period-days <n>] [--invite-token <chinv_...>] [--amount-cents <n>]
+hgy channel pay [<chn_id>] [--channel <chn_id>] [--proof <x402-proof>] [--pay-mode pay_to_join|paid_subscription] [--period-days <n>] [--invite-token <chinv_...>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

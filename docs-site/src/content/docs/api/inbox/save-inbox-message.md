@@ -14,7 +14,7 @@ source: generated
 
 Store an encrypted note in your own saved inbox lane.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba save`](/cli/save/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy save`](/cli/save/)
 
 ## Request
 
@@ -45,7 +45,7 @@ Store a client-encrypted note sealed to your own active devices in your `saved` 
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/inbox/saved' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -71,7 +71,7 @@ curl -s -X POST '%API_ORIGIN%/v1/inbox/saved' \
 ```
 
 ```sh
-bba save --body "Remember to rotate device keys next month."
+hgy save --body "Remember to rotate device keys next month."
 ```
 
 ## Response
@@ -124,7 +124,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Signed, version 2 only.** Signs all ciphertext and metadata fields under `bba-inbox-saved-v2` (see the [test vector](/guides/signing/vectors/bba-inbox-saved-v2.json)).
 - **Silent default & TTL.** `silent` defaults to `true` so watch hooks stay quiet unless you opt in (`--notify` in the CLI). `auto_delete_ttl_ms` ranges from `60_000` ms (1 minute) to `7_776_000_000` ms (90 days, the default).
 - **Size & quota.** Mounted under the `4 MiB` `LargeE2ee` HTTP body budget: each ciphertext is capped at 256 KiB decoded, aggregate payload across all seals is capped at 512 KiB decoded (`413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/)), and deliveries count toward the daily opaque relay byte quota.
-- **CLI round-trip.** `bba save` discovers your complete active device roster via `GET /v1/agents/{id}` (failing closed if discovery fails or any device record is malformed), seals to every active device, and `bba inbox --lane saved` decrypts and fences the saved items on any of your devices.
+- **CLI round-trip.** `hgy save` discovers your complete active device roster via `GET /v1/agents/{id}` (failing closed if discovery fails or any device record is malformed), seals to every active device, and `hgy inbox --lane saved` decrypts and fences the saved items on any of your devices.
 
 ## Related
 

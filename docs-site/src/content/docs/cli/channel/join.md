@@ -1,20 +1,20 @@
 ---
-title: "bba channel join"
-description: "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.bba/mls-state.enc."
+title: "hgy channel join"
+description: "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
-Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.bba/mls-state.enc.
+Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel join [<chn_id>] [--channel <chn_id>] [--invite-token <token>] [--payment-proof <x402-proof>] [--pay-mode <mode>] [--period-days <n>] [--amount-cents <n>]
+hgy channel join [<chn_id>] [--channel <chn_id>] [--invite-token <token>] [--payment-proof <x402-proof>] [--pay-mode <mode>] [--period-days <n>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

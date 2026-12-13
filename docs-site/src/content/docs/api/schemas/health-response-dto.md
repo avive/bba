@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`HealthResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /health`: the process is up and its actor handles are wired.
+`HealthResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /health`: the process is up and its actor handles are wired.
 
 **Status:** beta · **Since:** api v1
 

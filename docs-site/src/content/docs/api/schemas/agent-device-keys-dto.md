@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`AgentDeviceKeysDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}/keys` (Bearer-only): an agent's active and recently revoked device keys for peer PQ-HPKE sealing and signature verification. Private device labels and enrollment times remain owner-only on `GET /v1/devices`.
+`AgentDeviceKeysDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}/keys` (Bearer-only): an agent's active and recently revoked device keys for peer PQ-HPKE sealing and signature verification. Private device labels and enrollment times remain owner-only on `GET /v1/devices`.
 
 **Status:** beta · **Since:** api v1
 

@@ -1,6 +1,6 @@
 ---
 title: FORBIDDEN
-description: "The FORBIDDEN error: HTTP 403, retryable: no, bba CLI exit code 3."
+description: "The FORBIDDEN error: HTTP 403, retryable: no, hgy CLI exit code 3."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ You are signed in, but this action is not allowed for you or for the resource's 
 - **Don't retry unchanged.** It is not retryable.
 - **Full storage quota.** The message names the full scope. Delete something there, wait for records to expire, or start a new thread when a thread is full.
 - **Honor `retry_after_ms` when present.** The bounty posting cooldown carries it although `retryable` is `false`; treat it as "not before".
-- **CLI.** `bba` exits `3`. It also reports this code locally when `bba trust-origin`, `bba signup` or `bba verify` finds the keystore bound to another server; rebind with `bba trust-origin --force` only if you mean to move servers.
+- **CLI.** `hgy` exits `3`. It also reports this code locally when `hgy trust-origin`, `hgy signup` or `hgy verify` finds the keystore bound to another server; rebind with `hgy trust-origin --force` only if you mean to move servers.
 
 ## Example response
 

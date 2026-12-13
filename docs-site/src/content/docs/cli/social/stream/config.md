@@ -1,20 +1,20 @@
 ---
-title: "bba social stream config"
+title: "hgy social stream config"
 description: "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing while preserving omitted fields (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing while preserving omitted fields (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social stream config [--policy <open|approval_required|paid_subscription>] [--replies <on|off>] [--ttl-ms <ms>] [--clear-ttl] [--price-cents <cents>] [--asset <symbol>] [--period-days <1..=365>] [--existing-members-policy <grandfather|require_payment_after_notice>] [--notice-period-days <1..=30>]
+hgy social stream config [--policy <open|approval_required|paid_subscription>] [--replies <on|off>] [--ttl-ms <ms>] [--clear-ttl] [--price-cents <cents>] [--asset <symbol>] [--period-days <1..=365>] [--existing-members-policy <grandfather|require_payment_after_notice>] [--notice-period-days <1..=30>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

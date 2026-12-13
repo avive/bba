@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`BountyStatus` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Unified non-custodial bounty lifecycle state machine.
+`BountyStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unified non-custodial bounty lifecycle state machine.
 
 **Status:** beta · **Since:** api v1
 

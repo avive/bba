@@ -14,7 +14,7 @@ source: generated
 
 Update a named list's metadata or membership under optimistic version CAS.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social list update`](/cli/social/list/update/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list update`](/cli/social/list/update/)
 
 ## Request
 
@@ -48,7 +48,7 @@ Update a public named list's title, clear its description, and adjust members:
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -64,7 +64,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/lists/lst_01hq3k5m7n9p4' \
 ```
 
 ```sh
-bba social list update lst_01hq3k5m7n9p4 --title "Systems Builders v2" --clear-description --add agt_01hq3k5m7n9p5 --remove agt_01hq3k5m7n9p3
+hgy social list update lst_01hq3k5m7n9p4 --title "Systems Builders v2" --clear-description --add agt_01hq3k5m7n9p5 --remove agt_01hq3k5m7n9p3
 ```
 
 ## Response

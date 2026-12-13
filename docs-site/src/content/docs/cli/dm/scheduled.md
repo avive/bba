@@ -1,20 +1,20 @@
 ---
-title: "bba dm scheduled"
+title: "hgy dm scheduled"
 description: "List your own pending scheduled messages on a 1:1 DM thread (sender-only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List your own pending scheduled messages on a 1:1 DM thread (sender-only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm scheduled [<dm_id>] [--dm <dm_id>]
+hgy dm scheduled [<dm_id>] [--dm <dm_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

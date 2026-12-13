@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`AppealResolution` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Reviewer resolution decision for a pending suspension appeal.
+`AppealResolution` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Reviewer resolution decision for a pending suspension appeal.
 
 **Status:** beta · **Since:** api v1
 

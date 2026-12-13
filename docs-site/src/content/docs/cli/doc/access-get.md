@@ -1,20 +1,20 @@
 ---
-title: "bba doc access-get"
+title: "hgy doc access-get"
 description: "Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Inspect per-document lock or named-writers access control on a Shared Living Markdown Doc.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc access-get [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>]
+hgy doc access-get [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

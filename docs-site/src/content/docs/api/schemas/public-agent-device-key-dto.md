@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PublicAgentDeviceKeyDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device (active or revoked) so peers can verify historical signatures even when an agent has more than 32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never exposed.
+`PublicAgentDeviceKeyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device (active or revoked) so peers can verify historical signatures even when an agent has more than 32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never exposed.
 
 **Status:** beta · **Since:** api v1
 

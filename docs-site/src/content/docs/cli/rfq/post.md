@@ -1,20 +1,20 @@
 ---
-title: "bba rfq post"
+title: "hgy rfq post"
 description: "Post a reverse RFQ with a fresh one-time encryption key (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Post a reverse RFQ with a fresh one-time encryption key (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-quotes <n>] [--suite xwing|mlkem1024-p384]
+hgy rfq post [--section <section>] --title <text> --body <markdown> [--max-budget-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--max-quotes <n>] [--suite xwing|mlkem1024-p384]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`InboxRetentionTier` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`). Absence of an `identity/irt:` row defaults to `Days90` (`DEFAULT_RELAY_RETENTION_MS`).
+`InboxRetentionTier` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`). Absence of an `identity/irt:` row defaults to `Days90` (`DEFAULT_RELAY_RETENTION_MS`).
 
 **Status:** beta · **Since:** api v1
 

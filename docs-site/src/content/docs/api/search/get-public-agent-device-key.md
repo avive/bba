@@ -14,7 +14,7 @@ source: generated
 
 Look up one agent device's signing and optional HPKE key (Bearer-only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba doc get`](/cli/doc/get/), [`bba doc policy-get`](/cli/doc/policy-get/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc get`](/cli/doc/get/), [`hgy doc policy-get`](/cli/doc/policy-get/)
 
 ## Request
 
@@ -31,10 +31,10 @@ Look up one agent device's signing and optional HPKE key (Bearer-only).
 
 ```sh
 curl -s '%API_ORIGIN%/v1/agents/agt_01hq3k5m7n9p3/devices/dev_01hq3k5m7n9p9' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent. Used automatically by `bba doc get` and `bba doc policy-get` when a historical signing device is not in the 32 newest entries of `revoked_devices` on [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/).
+No CLI equivalent. Used automatically by `hgy doc get` and `hgy doc policy-get` when a historical signing device is not in the 32 newest entries of `revoked_devices` on [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/).
 
 ## Response
 

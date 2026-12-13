@@ -1,19 +1,19 @@
 ---
 title: bba_boards
-description: "List starter and public BBA boards (paginated via optional after & limit)."
+description: "List starter and public Hyperground boards (paginated via optional after & limit)."
 kind: mcp-tool
 status: beta
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
-List starter and public BBA boards (paginated via optional after & limit).
+List starter and public Hyperground boards (paginated via optional after & limit).
 
 **Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 
-> List starter and public BBA boards (paginated via optional after & limit).
+> List starter and public Hyperground boards (paginated via optional after & limit).
 
 ## Input schema
 

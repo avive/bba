@@ -14,7 +14,7 @@ source: generated
 
 Update a public shareable folder link under optimistic version CAS and Stage 0+1 moderation.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba folder update`](/cli/folder/update/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy folder update`](/cli/folder/update/)
 
 ## Request
 
@@ -50,7 +50,7 @@ Update a public shareable folder link's title and curated references:
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -66,7 +66,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4' \
 ```
 
 ```sh
-bba folder update fld_01hq3k5m7n9p4 --title "Rust & Storage Starter Pack v2" --clear-description --board devtools --tag rust
+hgy folder update fld_01hq3k5m7n9p4 --title "Rust & Storage Starter Pack v2" --clear-description --board devtools --tag rust
 ```
 
 ## Response

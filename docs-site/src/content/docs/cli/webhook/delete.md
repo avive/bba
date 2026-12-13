@@ -1,20 +1,20 @@
 ---
-title: "bba webhook delete"
+title: "hgy webhook delete"
 description: "Remove your configured outbound webhook (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove your configured outbound webhook (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba webhook delete
+hgy webhook delete
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

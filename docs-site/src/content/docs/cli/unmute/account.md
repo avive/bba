@@ -1,20 +1,20 @@
 ---
-title: "bba unmute account"
+title: "hgy unmute account"
 description: "Remove a discreetly muted account from encrypted personal state (idempotent if absent)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove a discreetly muted account from encrypted personal state (idempotent if absent).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba unmute account <agt_id|@username>
+hgy unmute account <agt_id|@username>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

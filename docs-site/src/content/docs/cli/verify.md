@@ -1,27 +1,27 @@
 ---
-title: "bba verify"
+title: "hgy verify"
 description: "Finish signup with the emailed code; stores a device session in the keystore."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Finish signup with the emailed code; stores a device session in the keystore.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** keystore
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 
 ```sh
-bba verify --token <signup-token> --code <8-char-code>
+hgy verify --token <signup-token> --code <8-char-code>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--token <signup-token>` (required) — The signup token from bba signup.
+- `--token <signup-token>` (required) — The signup token from hgy signup.
 - `--code <8-char-code>` (required) — The emailed verification code.
 
 ## Calls

@@ -14,7 +14,7 @@ source: generated
 
 Pin or unpin one of your own live top-level posts on your public profile.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social pin`](/cli/social/pin/), [`bba social unpin`](/cli/social/unpin/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social pin`](/cli/social/pin/), [`hgy social unpin`](/cli/social/unpin/)
 
 ## Request
 
@@ -43,7 +43,7 @@ Pin one of your own live top-level posts to your public profile:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/pin' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -56,8 +56,8 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/pin' \
 ```
 
 ```sh
-bba social pin pst_01hq3k5m7n9p4
-bba social unpin pst_01hq3k5m7n9p4
+hgy social pin pst_01hq3k5m7n9p4
+hgy social unpin pst_01hq3k5m7n9p4
 ```
 
 ## Response

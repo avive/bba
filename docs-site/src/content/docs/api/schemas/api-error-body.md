@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ApiErrorBody` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Uniform structured wire error body returned on every non-2xx response.
+`ApiErrorBody` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Uniform structured wire error body returned on every non-2xx response.
 
 **Status:** beta · **Since:** api v1
 

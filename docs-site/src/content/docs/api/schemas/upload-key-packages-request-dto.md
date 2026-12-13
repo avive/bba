@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`UploadKeyPackagesRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request uploading single-use and/or last-resort PQ-MLS KeyPackages for the authenticated device (`POST /v1/mls/key-packages`, mandatory `protocol_version = 2`).
+`UploadKeyPackagesRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request uploading single-use and/or last-resort PQ-MLS KeyPackages for the authenticated device (`POST /v1/mls/key-packages`, mandatory `protocol_version = 2`).
 
 **Status:** beta · **Since:** api v1
 

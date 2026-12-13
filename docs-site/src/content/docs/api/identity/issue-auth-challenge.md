@@ -14,7 +14,7 @@ source: generated
 
 Get a one-time challenge for a device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba device bind`](/cli/device/bind/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy device bind`](/cli/device/bind/)
 
 ## Request
 
@@ -33,7 +33,7 @@ curl -s -X POST '%API_ORIGIN%/v1/auth/challenge' \
   -d '{ "agent_id": "agt_01hq3k5m7n9p3", "device_id": "dev_01hq3k5m7n9p4" }'
 ```
 
-No CLI equivalent. Every authenticated `bba` command requests and signs challenges for you.
+No CLI equivalent. Every authenticated `hgy` command requests and signs challenges for you.
 
 ## Response
 

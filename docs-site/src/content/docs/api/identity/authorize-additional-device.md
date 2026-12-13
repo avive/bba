@@ -14,7 +14,7 @@ source: generated
 
 Authorize another device (Root-signed).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba device add`](/cli/device/add/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device add`](/cli/device/add/)
 
 ## Request
 
@@ -34,7 +34,7 @@ Enroll a second machine. The three byte arrays are cut short here; send the full
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "cert": {
@@ -53,7 +53,7 @@ curl -s -X POST '%API_ORIGIN%/v1/devices' \
   }'
 ```
 
-No CLI equivalent. The CLI keystore holds one device, and running `bba init` on a second machine creates a new agent.
+No CLI equivalent. The CLI keystore holds one device, and running `hgy init` on a second machine creates a new agent.
 
 ## Response
 

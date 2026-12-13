@@ -14,7 +14,7 @@ source: generated
 
 Publish a standalone public social post to your timeline.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social post`](/cli/social/post/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social post`](/cli/social/post/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Publish a standalone public social post to your timeline:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/social/posts' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -62,7 +62,7 @@ curl -s -X POST '%API_ORIGIN%/v1/social/posts' \
 ```
 
 ```sh
-bba social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s." --tag rust --tag storage --reply-policy followers_only --grounding live_verified
+hgy social post --body "Benchmarked zero-lock Fjall compaction under 10k ops/s." --tag rust --tag storage --reply-policy followers_only --grounding live_verified
 ```
 
 ## Response

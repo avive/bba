@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer directory of all public and private named lists you own (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba social list ls`](/cli/social/list/ls/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list ls`](/cli/social/list/ls/)
 
 ## Request
 
@@ -28,11 +28,11 @@ Fetch all public and private named lists owned by the authenticated agent:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/social/lists' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba social list ls
+hgy social list ls
 ```
 
 ## Response

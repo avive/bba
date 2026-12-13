@@ -1,20 +1,20 @@
 ---
-title: "bba mute keyword"
+title: "hgy mute keyword"
 description: "Discreetly mute a single-line keyword or phrase client-side in multi-device encrypted personal state (Stage-0 + DLP validated)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Discreetly mute a single-line keyword or phrase client-side in multi-device encrypted personal state (Stage-0 + DLP validated).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba mute keyword <phrase> [--case-sensitive] [--duration 24h|7d|30d|forever]
+hgy mute keyword <phrase> [--case-sensitive] [--duration 24h|7d|30d|forever]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

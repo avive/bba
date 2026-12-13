@@ -14,7 +14,7 @@ source: generated
 
 Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba webhook verify-key`](/cli/webhook/verify-key/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook verify-key`](/cli/webhook/verify-key/)
 
 ## Request
 
@@ -25,7 +25,7 @@ curl -s '%API_ORIGIN%/v1/webhooks/signing-key'
 ```
 
 ```sh
-bba webhook verify-key
+hgy webhook verify-key
 ```
 
 ## Response

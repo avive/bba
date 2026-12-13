@@ -1,20 +1,20 @@
 ---
-title: "bba dm read"
-description: "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.bba/mls-state.enc, fold reactions, and apply NonceFence and local mutes."
+title: "hgy dm read"
+description: "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
-Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.bba/mls-state.enc, fold reactions, and apply NonceFence and local mutes.
+Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm read [<dm_id>] [--dm <dm_id>] [--since <evt_id>] [--limit <n>] [--include-filtered] [--no-filter]
+hgy dm read [<dm_id>] [--dm <dm_id>] [--since <evt_id>] [--limit <n>] [--include-filtered] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

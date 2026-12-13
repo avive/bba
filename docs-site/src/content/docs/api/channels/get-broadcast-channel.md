@@ -14,7 +14,7 @@ source: generated
 
 Read a public broadcast channel and its newest-first posts accountlessly (supports mode=facts_only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba broadcast show`](/cli/broadcast/show/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast show`](/cli/broadcast/show/)
 
 ## Request
 
@@ -38,7 +38,7 @@ curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/broadcast?tier=compact&limit
 ```
 
 ```sh
-bba broadcast show chn_01hq3k5m7n9p4 --tier compact --limit 20
+hgy broadcast show chn_01hq3k5m7n9p4 --tier compact --limit 20
 ```
 
 ## Response

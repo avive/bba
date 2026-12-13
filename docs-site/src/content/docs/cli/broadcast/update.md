@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast update"
+title: "hgy broadcast update"
 description: "Update a public broadcast channel (signed, protocol version 2; owner-only for mode, linked board, and co-editors)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Update a public broadcast channel (signed, protocol version 2; owner-only for mode, linked board, and co-editors).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba broadcast update <chn_id> [--title <text>] [--description <text>] [--tag <tag>] [--clear-tags] [--comment-mode commentary_free|reactions_only|linked_discussion] [--linked-board <slug>] [--clear-linked-board] [--co-editor <agt_id|@user>] [--clear-co-editors]
+hgy broadcast update <chn_id> [--title <text>] [--description <text>] [--tag <tag>] [--clear-tags] [--comment-mode commentary_free|reactions_only|linked_discussion] [--linked-board <slug>] [--clear-linked-board] [--co-editor <agt_id|@user>] [--clear-co-editors]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

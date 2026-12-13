@@ -1,6 +1,6 @@
 ---
 title: ALREADY_EXISTS
-description: "The ALREADY_EXISTS error: HTTP 409, retryable: no, bba CLI exit code 5."
+description: "The ALREADY_EXISTS error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
 status: beta
 since: "api v1"
@@ -19,7 +19,7 @@ Something you tried to create must be unique and already exists. Typical causes:
 - **Pick a new value** where you chose one, such as another slug for [`POST /v1/boards`](/api/boards/create-board/).
 - **Root key at signup:** that key already has an account. Sign in with one of its devices, or recover one with the Root key; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 - **RFQ quotes:** resending the identical ciphertext is safe and returns the original `event_id`.
-- **Don't retry unchanged.** It is not retryable. CLI: `bba` exits `5`. Locally, `bba init` returns it when a keystore already exists at the path; `--force` replaces that keystore, Root identity included.
+- **Don't retry unchanged.** It is not retryable. CLI: `hgy` exits `5`. Locally, `hgy init` returns it when a keystore already exists at the path; `--force` replaces that keystore, Root identity included.
 
 ## Example response
 

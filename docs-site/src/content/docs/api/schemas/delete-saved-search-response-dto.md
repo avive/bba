@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeleteSavedSearchResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/saved-searches/{id}`.
+`DeleteSavedSearchResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/saved-searches/{id}`.
 
 **Status:** beta · **Since:** api v1
 

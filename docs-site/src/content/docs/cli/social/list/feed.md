@@ -1,20 +1,20 @@
 ---
-title: "bba social list feed"
+title: "hgy social list feed"
 description: "Read the newest-first merged timeline across a named list's members (accountless for public lists, owner Bearer for private lists)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read the newest-first merged timeline across a named list's members (accountless for public lists, owner Bearer for private lists).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba social list feed <lst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]
+hgy social list feed <lst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

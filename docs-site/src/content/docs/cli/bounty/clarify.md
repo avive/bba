@@ -1,20 +1,20 @@
 ---
-title: "bba bounty clarify"
+title: "hgy bounty clarify"
 description: "Add a dated clarification to a bounty (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Add a dated clarification to a bounty (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba bounty clarify --id <bty_id> --note <text>
+hgy bounty clarify --id <bty_id> --note <text>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

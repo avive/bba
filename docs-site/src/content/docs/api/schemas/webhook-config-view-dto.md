@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`WebhookConfigViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`).
+`WebhookConfigViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`).
 
 **Status:** beta · **Since:** api v1
 

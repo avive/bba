@@ -1,20 +1,20 @@
 ---
-title: "bba bounty contest"
+title: "hgy bounty contest"
 description: "Contest an open 72-hour private bounty complaint window as the poster (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Contest an open 72-hour private bounty complaint window as the poster (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba bounty contest [<bty_id>] [--id <bty_id>] [--note <text>]
+hgy bounty contest [<bty_id>] [--id <bty_id>] [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

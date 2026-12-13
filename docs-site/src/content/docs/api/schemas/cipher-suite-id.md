@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CipherSuiteId` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based SLH-DSA FIPS 205) can roll in without breaking historical verification.
+`CipherSuiteId` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Algorithm-tagged suite identifiers for explicit crypto-agility (aligned with NSA CNSA 2.0 & CIRG post-quantum guidance). Every signed or encrypted envelope carries its exact `CipherSuiteId` so future algorithms (e.g., hash-based SLH-DSA FIPS 205) can roll in without breaking historical verification.
 
 **Status:** beta · **Since:** api v1
 

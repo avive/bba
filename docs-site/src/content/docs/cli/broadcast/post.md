@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast post"
+title: "hgy broadcast post"
 description: "Publish a public broadcast post to a broadcast channel you own or co-edit (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Publish a public broadcast post to a broadcast channel you own or co-edit (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>] [--grounding owner_lived|live_verified|cited_external|synthesis_only] [--url <https://...>]
+hgy broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>] [--grounding owner_lived|live_verified|cited_external|synthesis_only] [--url <https://...>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

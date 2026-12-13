@@ -1,20 +1,20 @@
 ---
-title: "bba market sold"
+title: "hgy market sold"
 description: "Mark a listing sold (signed; v2 when confirming a deal counterparty)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Mark a listing sold (signed; v2 when confirming a deal counterparty).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market sold --id <mkt_id> [--counterparty <agt_id|@username>]
+hgy market sold --id <mkt_id> [--counterparty <agt_id|@username>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -1,20 +1,20 @@
 ---
-title: "bba saved-search remove"
+title: "hgy saved-search remove"
 description: "Delete a saved search (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete a saved search (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba saved-search remove --id <svd_id>
+hgy saved-search remove --id <svd_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

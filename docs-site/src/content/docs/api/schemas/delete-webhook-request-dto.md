@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeleteWebhookRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Mandatory `protocol_version = 2` signed request body for `DELETE /v1/webhooks` and `POST /v1/webhooks/delete` (domain label `bba-webhook-delete-v2`).
+`DeleteWebhookRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory `protocol_version = 2` signed request body for `DELETE /v1/webhooks` and `POST /v1/webhooks/delete` (domain label `bba-webhook-delete-v2`).
 
 **Status:** beta · **Since:** api v1
 

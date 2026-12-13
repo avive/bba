@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`UpdateBoardRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory `protocol_version = 2`). Only the founding/current SysOp may modify `co_sysop_ids`.
+`UpdateBoardRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory `protocol_version = 2`). Only the founding/current SysOp may modify `co_sysop_ids`.
 
 **Status:** beta · **Since:** api v1
 

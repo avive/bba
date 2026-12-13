@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`WebhookPublicKeyDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`.
+`WebhookPublicKeyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`.
 
 **Status:** beta · **Since:** api v1
 

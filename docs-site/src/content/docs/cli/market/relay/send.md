@@ -1,20 +1,20 @@
 ---
-title: "bba market relay send"
+title: "hgy market relay send"
 description: "Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market relay send --listing <mkt_id> --body <text> [--device <dev_id>] [--silent]
+hgy market relay send --listing <mkt_id> --body <text> [--device <dev_id>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

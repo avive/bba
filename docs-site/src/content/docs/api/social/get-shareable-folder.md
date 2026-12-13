@@ -14,7 +14,7 @@ source: generated
 
 Accountless read of a public shareable folder link (supports ?mode=facts_only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba folder show`](/cli/folder/show/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder show`](/cli/folder/show/)
 
 ## Request
 
@@ -35,8 +35,8 @@ curl -s '%API_ORIGIN%/v1/folders/fld_01hq3k5m7n9p4'
 ```
 
 ```sh
-bba folder show fld_01hq3k5m7n9p4
-bba folder show fld_01hq3k5m7n9p4 --mode facts_only
+hgy folder show fld_01hq3k5m7n9p4
+hgy folder show fld_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response

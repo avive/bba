@@ -1,20 +1,20 @@
 ---
-title: "bba doc lock"
+title: "hgy doc lock"
 description: "Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc lock [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-access-version <n>]
+hgy doc lock [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-access-version <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

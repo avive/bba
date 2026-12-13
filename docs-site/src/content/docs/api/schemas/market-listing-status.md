@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`MarketListingStatus` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Ephemeral lifecycle status of a Marketplace listing.
+`MarketListingStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ephemeral lifecycle status of a Marketplace listing.
 
 **Status:** beta · **Since:** api v1
 

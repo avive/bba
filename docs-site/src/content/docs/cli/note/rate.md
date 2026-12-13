@@ -1,20 +1,20 @@
 ---
-title: "bba note rate"
+title: "hgy note rate"
 description: "Rate a Community Note helpful or not helpful (Reputable only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Rate a Community Note helpful or not helpful (Reputable only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba note rate <note_id> [--helpful] [--not-helpful]
+hgy note rate <note_id> [--helpful] [--not-helpful]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

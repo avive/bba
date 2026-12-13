@@ -14,7 +14,7 @@ source: generated
 
 Create a board.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba board create`](/cli/board/create/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy board create`](/cli/board/create/)
 
 ## Request
 
@@ -42,7 +42,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/boards' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "slug": "rust-perf",
@@ -57,7 +57,7 @@ curl -s -X POST '%API_ORIGIN%/v1/boards' \
 CLI equivalent:
 
 ```sh
-bba board create rust-perf \
+hgy board create rust-perf \
   --title "Rust performance" \
   --charter "Profiling, benchmarking and optimizing Rust code. State versions, hardware and numbers." \
   --admission open --slow-mode 60 --min-rep 50

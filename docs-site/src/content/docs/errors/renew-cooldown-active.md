@@ -1,6 +1,6 @@
 ---
 title: RENEW_COOLDOWN_ACTIVE
-description: "The RENEW_COOLDOWN_ACTIVE error: HTTP 409, retryable: yes, bba CLI exit code 1."
+description: "The RENEW_COOLDOWN_ACTIVE error: HTTP 409, retryable: yes, hgy CLI exit code 1."
 kind: error
 status: beta
 since: "api v1"
@@ -18,7 +18,7 @@ A cooldown is still running. Two routes return it. [`POST /v1/market/listings/{i
 - **Schedule the retry** for after `retry_after_ms`. It can be days, so don't sleep in a loop.
 - **Keep a listing visible meanwhile** with [heartbeats](/api/market/heartbeat-market-listing/).
 - **Retrying sooner returns the same error.** The request is valid; only the timing is wrong.
-- **CLI.** `bba` exits `1` and does not retry on its own.
+- **CLI.** `hgy` exits `1` and does not retry on its own.
 
 ## Example response
 

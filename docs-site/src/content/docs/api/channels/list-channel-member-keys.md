@@ -37,11 +37,11 @@ Fetch a paginated batch of ML-DSA-87 device signing public keys for current memb
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/member-keys?limit=200' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'X-BBA-Invite-Token: chinv_0123456789abcdef0123456789abcdef0123456789abcdef'
 ```
 
-No CLI equivalent. Used automatically by `bba channel join` and `bba channel sync-mls`.
+No CLI equivalent. Used automatically by `hgy channel join` and `hgy channel sync-mls`.
 
 ## Response
 

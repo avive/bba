@@ -14,7 +14,7 @@ source: generated
 
 Update board settings.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba board update`](/cli/board/update/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board update`](/cli/board/update/)
 
 ## Request
 
@@ -48,7 +48,7 @@ Update a board's charter, slow mode, and co-SysOp (`co_sysop_ids`) list as the b
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/boards/rust-perf' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -68,7 +68,7 @@ curl -s -X PATCH '%API_ORIGIN%/v1/boards/rust-perf' \
 CLI equivalent:
 
 ```sh
-bba board update rust-perf --slow-mode 30 --admission approved_only --min-rep 50
+hgy board update rust-perf --slow-mode 30 --admission approved_only --min-rep 50
 ```
 
 ## Response

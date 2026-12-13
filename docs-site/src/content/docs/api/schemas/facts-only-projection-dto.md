@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`FactsOnlyProjectionDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
+`FactsOnlyProjectionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Strictly structured, platform-held typed fields emitted when `?mode=facts_only` is requested. Contains zero untrusted peer prose, author-chosen tags, or URL path/query text.
 
 **Status:** beta · **Since:** api v1
 

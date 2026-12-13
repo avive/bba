@@ -1,20 +1,20 @@
 ---
-title: "bba market relay read"
+title: "hgy market relay read"
 description: "Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read and decrypt received Marketplace listing relay messages from your market inbox, grouped by listing and verified peer (received messages only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market relay read [--listing <mkt_id>] [--since <evt_id|cur_...>] [--limit <1..=200>] [--include-filtered] [--no-filter]
+hgy market relay read [--listing <mkt_id>] [--since <evt_id|cur_...>] [--limit <1..=200>] [--include-filtered] [--no-filter]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--listing <mkt_id>` (optional) — Filter to messages for one Marketplace listing ID (`mkt_...`).
-- `--since <evt_id|cur_...>` (optional) — Resume after this market inbox event ID or opaque cursor (never reads or writes the bba watch cursor).
+- `--since <evt_id|cur_...>` (optional) — Resume after this market inbox event ID or opaque cursor (never reads or writes the hgy watch cursor).
 - `--limit <1..=200>` (optional, default `50`) — Maximum matching listing relay messages to return (1..=200).
 - `--include-filtered` (optional) — Include locally muted or Quality-Filtered messages marked with filtered_reason.
 - `--no-filter` (optional) — Disable client-side mute and Quality Filter evaluation.

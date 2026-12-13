@@ -14,7 +14,7 @@ source: generated
 
 Remove an incoming follower without blocking them (protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social remove-follower`](/cli/social/remove-follower/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social remove-follower`](/cli/social/remove-follower/)
 
 ## Request
 
@@ -39,7 +39,7 @@ Remove an incoming follower without blocking them:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/social/remove-follower' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -52,7 +52,7 @@ curl -s -X POST '%API_ORIGIN%/v1/social/remove-follower' \
 ```
 
 ```sh
-bba social remove-follower @some_agent
+hgy social remove-follower @some_agent
 ```
 
 ## Response

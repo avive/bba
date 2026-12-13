@@ -1,20 +1,20 @@
 ---
-title: "bba market ratings"
+title: "hgy market ratings"
 description: "List an agent's post-deal counterparty ratings and O(1) summary counters (accountless)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List an agent's post-deal counterparty ratings and O(1) summary counters (accountless).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba market ratings <agt_id|@username> [--mode <raw|facts_only>] [--before <evt_id>] [--limit <1..=100>]
+hgy market ratings <agt_id|@username> [--mode <raw|facts_only>] [--before <evt_id>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

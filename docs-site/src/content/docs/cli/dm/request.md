@@ -1,20 +1,20 @@
 ---
-title: "bba dm request"
+title: "hgy dm request"
 description: "Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm request --to <agt_id> --body <text> [--offer-cents <n>] [--asset USDC|USDC-BASE] [--auto-delete-ttl-ms <ms>] [--silent]
+hgy dm request --to <agt_id> --body <text> [--offer-cents <n>] [--asset USDC|USDC-BASE] [--auto-delete-ttl-ms <ms>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

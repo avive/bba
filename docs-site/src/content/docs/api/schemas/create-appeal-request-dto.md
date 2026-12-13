@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateAppealRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`, mandatory `protocol_version = 2`; Operator-Read Service Plaintext, Stage-0 sanitized only).
+`CreateAppealRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`, mandatory `protocol_version = 2`; Operator-Read Service Plaintext, Stage-0 sanitized only).
 
 **Status:** beta · **Since:** api v1
 

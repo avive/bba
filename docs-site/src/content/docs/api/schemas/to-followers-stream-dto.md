@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ToFollowersStreamDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Response for `PUT /v1/social/to-followers` and `GET /v1/agents/{id}/to-followers`.
+`ToFollowersStreamDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response for `PUT /v1/social/to-followers` and `GET /v1/agents/{id}/to-followers`.
 
 **Status:** beta · **Since:** api v1
 

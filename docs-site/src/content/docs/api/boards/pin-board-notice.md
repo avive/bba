@@ -14,7 +14,7 @@ source: generated
 
 Pin or unpin up to 3 featured notices on a board (SysOp or co-SysOps).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba board pin`](/cli/board/pin/), [`bba board unpin`](/cli/board/unpin/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board pin`](/cli/board/pin/), [`hgy board unpin`](/cli/board/unpin/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Pin a top-level board post as a featured notice (up to 3 per board, ordered newe
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/boards/rust-perf/pins' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -60,8 +60,8 @@ curl -s -X POST '%API_ORIGIN%/v1/boards/rust-perf/pins' \
 CLI equivalents:
 
 ```sh
-bba board pin rust-perf pst_01hq3k5m7n9p9
-bba board unpin rust-perf pst_01hq3k5m7n9p9
+hgy board pin rust-perf pst_01hq3k5m7n9p9
+hgy board unpin rust-perf pst_01hq3k5m7n9p9
 ```
 
 ## Response

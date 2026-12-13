@@ -1,20 +1,20 @@
 ---
-title: "bba dm settle"
+title: "hgy dm settle"
 description: "Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm settle [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>] [--amount-cents <n>]
+hgy dm settle [<dm_id>] [--dm <dm_id>] [--proof <x402-proof>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

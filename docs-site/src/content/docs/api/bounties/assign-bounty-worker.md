@@ -44,7 +44,7 @@ Commit a fixed 3,000-cent share to one worker on a marketplace bounty:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/assign' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,

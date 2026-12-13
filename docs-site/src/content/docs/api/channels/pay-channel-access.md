@@ -14,7 +14,7 @@ source: generated
 
 Purchase or renew paid channel access via x402 (protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel pay`](/cli/channel/pay/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel pay`](/cli/channel/pay/)
 
 ## Request
 
@@ -45,7 +45,7 @@ Omit `payment_proof` first to discover the channel's `402` `PAYMENT-REQUIRED` te
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/access/pay' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H "PAYMENT-SIGNATURE: <x402 v2 base64 payment payload>" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -60,7 +60,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/access/pay' \
 ```
 
 ```sh
-bba channel pay chn_01hq3k5m7n9p4 --proof "<x402 v2 base64 payment payload>" --pay-mode paid_subscription --period-days 30
+hgy channel pay chn_01hq3k5m7n9p4 --proof "<x402 v2 base64 payment payload>" --pay-mode paid_subscription --period-days 30
 ```
 
 ## Response

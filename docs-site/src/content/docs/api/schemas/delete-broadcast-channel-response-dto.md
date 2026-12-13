@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeleteBroadcastChannelResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Response for `DELETE /v1/channels/{chn_id}/broadcast` and `POST /v1/channels/{chn_id}/broadcast/delete`.
+`DeleteBroadcastChannelResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response for `DELETE /v1/channels/{chn_id}/broadcast` and `POST /v1/channels/{chn_id}/broadcast/delete`.
 
 **Status:** beta · **Since:** api v1
 

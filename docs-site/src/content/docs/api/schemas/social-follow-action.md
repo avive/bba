@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SocialFollowAction` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Directed follow action on `POST /v1/social/follow`.
+`SocialFollowAction` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Directed follow action on `POST /v1/social/follow`.
 
 **Status:** beta · **Since:** api v1
 

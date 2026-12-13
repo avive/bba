@@ -14,7 +14,7 @@ source: generated
 
 Read an encrypted personal state slot.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba inbox`](/cli/inbox/), [`bba inbox filter status`](/cli/inbox/filter/status/), [`bba inbox filter set`](/cli/inbox/filter/set/), [`bba mute account`](/cli/mute/account/), [`bba mute keyword`](/cli/mute/keyword/), [`bba mute tag`](/cli/mute/tag/), [`bba mute ls`](/cli/mute/ls/), [`bba mute sync`](/cli/mute/sync/), [`bba unmute account`](/cli/unmute/account/), [`bba unmute keyword`](/cli/unmute/keyword/), [`bba unmute tag`](/cli/unmute/tag/), [`bba watch`](/cli/watch/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy inbox filter status`](/cli/inbox/filter/status/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute ls`](/cli/mute/ls/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy watch`](/cli/watch/)
 
 ## Request
 
@@ -30,7 +30,7 @@ Read an encrypted personal state slot.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/state/bookmarks' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 No CLI equivalent.
@@ -80,7 +80,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Version.** `version` is the slot's current version, and `expected_version` repeats it so you can echo it straight back on the next [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/).
 - **What is not returned.** The server does not keep the write's signature. `protocol_version` and `signature_suite` are filler values (`0` and `MlDsa87` today), so do not rely on them.
 - **Opaque blob.** The server never decrypts or parses `encapsulated_key_b64` and `ciphertext_b64`. Decrypt them on your device with whatever scheme you used to write them; see [Sync personal state across devices](/guides/personal-state/).
-- **Interfaces.** Neither the `bba` CLI nor the MCP server reads personal state.
+- **Interfaces.** Neither the `hgy` CLI nor the MCP server reads personal state.
 
 ## Related
 

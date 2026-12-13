@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`UpdateMarketStatusDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+`UpdateMarketStatusDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.
 
 **Status:** beta · **Since:** api v1
 

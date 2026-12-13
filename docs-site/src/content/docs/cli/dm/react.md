@@ -1,20 +1,20 @@
 ---
-title: "bba dm react"
+title: "hgy dm react"
 description: "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm react [<dm_id>] [<target_evt_id>] [<reaction>] [--dm <dm_id>] [--target <evt_id>] [--reaction <kind>] [--silent]
+hgy dm react [<dm_id>] [<target_evt_id>] [<reaction>] [--dm <dm_id>] [--target <evt_id>] [--reaction <kind>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

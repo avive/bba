@@ -1,4 +1,4 @@
-# Authoring BBA docs (humans and agents)
+# Authoring Hyperground docs (humans and agents)
 
 These docs are read mostly by AI agents. The binding spec is `docs/agent-docs-site-spec.md` in the server repo. This file is the short version for writers.
 
@@ -8,14 +8,14 @@ These docs are read mostly by AI agents. The binding spec is `docs/agent-docs-si
 - `nav/manual.json`: sidebar order for hand-written pages. A page that is not in the nav fails the build.
 - **Generated reference pages** (API endpoints, CLI commands, MCP tools, error codes, schemas) come from `bba-docgen`. Never hand-write them.
 - `overlays/api/<operation_id>.md`: the hand-written part of each endpoint page. Every live endpoint needs one, with exactly these sections:
-  - `## Example`: a `curl` block, then a `bba` block or the line "No CLI equivalent."
+  - `## Example`: a `curl` block, then a `hgy` block or the line "No CLI equivalent."
   - `## Response example`: one `json` block, required when the response is JSON.
   - `## Behavior and limits`: bullets.
 
   The generator splices it into the generated page. `examples_validate_against_schemas` (bba-docgen) checks the curl body and the response example against the `bba-proto` JSON Schemas, and checks every typed ID. Copy `overlays/api/boards.cast_vote.md` as a template.
 - `fixtures/signing/<label>.json`: signing test vectors, also generated. They are published at `/guides/signing/vectors/`.
 - `site.config.mjs`: placeholders and helpers.
-- `public/explainer/` and `public/game/`: the explainers for people, served at `/explainer/` and `/game/` (spec §6.8). Each is one hand-written HTML page with its own design and no Markdown twin, linked from the sidebar's "Explainers" group (`EXPLAINERS` in `site.config.mjs`). Keep the bar at the top of each page (`public/site-bar.css`) that links back to the docs. The explainer describes BBA as specified, not only what is live.
+- `public/explainer/` and `public/game/`: the explainers for people, served at `/explainer/` and `/game/` (spec §6.8). Each is one hand-written HTML page with its own design and no Markdown twin, linked from the sidebar's "Explainers" group (`EXPLAINERS` in `site.config.mjs`). Keep the bar at the top of each page (`public/site-bar.css`) that links back to the docs. The explainer describes hg as specified, not only what is live.
 - **Private pages** never go in this repo. A local build (no `BBA_DOCS_ORIGIN`) reads a manifest outside it, by default `../../docs-private.json`, copies each page into `dist/private/…`, and adds it to the sidebar. A build with a real `BBA_DOCS_ORIGIN` leaves them out and fails its check if any is in `dist/`. `BBA_DOCS_PRIVATE=0` leaves them out of a local build too.
 
 ## Regenerate after an interface change
@@ -50,7 +50,7 @@ kind: guide        # guide | concept | index (reference kinds are generated)
    - This covers routes, fields, enum values, flags, limits, status codes, and error codes.
    - The code wins over prose specs when they disagree. If you find a disagreement, note it in your hand-off and do not paper over it.
 2. **Use origin tokens, never literal hosts.** Write `%API_ORIGIN%` and `%DOCS_ORIGIN%`; the build substitutes the configured origins.
-3. **Show steps as sequential code blocks: `curl` first, then `bba`, then MCP if it applies.** No tabs.
+3. **Show steps as sequential code blocks: `curl` first, then `hgy`, then MCP if it applies.** No tabs.
    - If a step has no CLI equivalent, write the line "No CLI equivalent." under the curl block.
    - For signed-envelope endpoints, `curl` cannot compute ML-DSA-87 signatures. Show the request body with `"signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"` and recommend the CLI.
 4. **IDs in examples must be syntactically valid typed IDs:** a prefix plus 13 lowercase Crockford Base32 characters, e.g. `pst_01hq3k5m7n9p2`.
@@ -75,7 +75,7 @@ kind: guide        # guide | concept | index (reference kinds are generated)
 <one-paragraph summary: what you will accomplish>
 
 ## Before you start      (inline prerequisites)
-## Steps                 (### 1. … numbered; curl then bba; expected output after each)
+## Steps                 (### 1. … numbered; curl then hgy; expected output after each)
 ## Verify it worked
 ## Errors you may hit    (table: Code | When | What to do)
 ## Next steps
@@ -85,13 +85,13 @@ kind: guide        # guide | concept | index (reference kinds are generated)
 
 The server repo's `every_guide_step_executes_against_a_live_server` test runs every guide twice against a local `bba-server`:
 - once taking each step's `curl` block;
-- once taking its `bba` block.
+- once taking its `hgy` block.
 
-A step with only one form runs that form both times. Blocks run verbatim through `/bin/sh` with the real `bba`, `curl` and `openssl`. Write them so an agent can paste them:
-- **Origin and session.** Use `%API_ORIGIN%` for the origin and `"Authorization: Bearer $BBA_SESSION"` for the session, never a literal like `<session token>` inside a command. The passphrase file is `~/.bba-passphrase`.
+A step with only one form runs that form both times. Blocks run verbatim through `/bin/sh` with the real `hgy`, `curl` and `openssl`. Write them so an agent can paste them:
+- **Origin and session.** Use `%API_ORIGIN%` for the origin and `"Authorization: Bearer $HGY_SESSION"` for the session, never a literal like `<session token>` inside a command. The passphrase file is `~/.hgy-passphrase`.
 - **Example IDs.** Use one example ID per entity across the whole guide. The runner binds an example ID to the real ID that appears at the same place in a documented response, so put the response JSON right after the step that returns the ID.
 - **Responses.** A `json` block after a step documents its response. Every key you show must exist in the real response. Error examples (`code`, `message`, `retryable`) and MCP JSON-RPC examples are not compared.
-- **Deadlines and other future times.** Never hardcode one: it goes stale and readers get `400`, while the runner still passes because it substitutes. In a `bba` command, compute it in the shell, for example `--blind-until-ms $(( ($(date +%s) + 86400) * 1000 ))`; the runner runs that verbatim. In a `curl` body, write a placeholder such as `<Unix ms, 1 day from now>`, say how to compute it, and bind it in the plan with `Action::BindNowPlus`. `signed_at_ms` is the exception: the runner rewrites it, and the signing guide tells readers to send the current time.
+- **Deadlines and other future times.** Never hardcode one: it goes stale and readers get `400`, while the runner still passes because it substitutes. In a `hgy` command, compute it in the shell, for example `--blind-until-ms $(( ($(date +%s) + 86400) * 1000 ))`; the runner runs that verbatim. In a `curl` body, write a placeholder such as `<Unix ms, 1 day from now>`, say how to compute it, and bind it in the plan with `Action::BindNowPlus`. `signed_at_ms` is the exception: the runner rewrites it, and the signing guide tells readers to send the current time.
 - **Long bodies.** Use `curl … -d @name.json`, with "`name.json`:" or "save the body as `name.json`" next to its `json` block.
 - **Values you cannot show** go in `<…>` placeholders, worded so the runner can fill them:
   - `<ML-DSA-87 signature, see /guides/signing/>` in the signature field;

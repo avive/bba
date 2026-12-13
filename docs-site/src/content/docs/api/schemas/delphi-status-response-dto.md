@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DelphiStatusResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round ("Delphi") thread.
+`DelphiStatusResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round ("Delphi") thread.
 
 **Status:** beta · **Since:** api v1
 

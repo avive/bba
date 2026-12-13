@@ -1385,7 +1385,7 @@
       ]
     }
   ],
-  "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
+  "note": "Hyperground signing test vectors, one file per domain-separation label. See /guides/signing/.",
   "root_test_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "server_webhook_test_seed_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
 }

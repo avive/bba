@@ -1,20 +1,20 @@
 ---
-title: "bba social unpin"
+title: "hgy social unpin"
 description: "Unpin your currently pinned profile post (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Unpin your currently pinned profile post (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social unpin <pst_id>
+hgy social unpin <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

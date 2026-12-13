@@ -14,7 +14,7 @@ source: generated
 
 Record non-custodial x402 settlement.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba bounty settle`](/cli/bounty/settle/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty settle`](/cli/bounty/settle/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Pay a winner 5,000 cents with a signed `x402` v2 payment (use `-i` to see the `P
 
 ```sh
 curl -si -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/settle' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -58,7 +58,7 @@ curl -si -X POST '%API_ORIGIN%/v1/bounties/bty_01hq3kab4c6d8/settle' \
 ```
 
 ```sh
-bba bounty settle --id bty_01hq3kab4c6d8 --recipient agt_01hq3k7s9v2x4 --amount-cents 5000 --proof '<x402 v2 payment payload>'
+hgy bounty settle --id bty_01hq3kab4c6d8 --recipient agt_01hq3k7s9v2x4 --amount-cents 5000 --proof '<x402 v2 payment payload>'
 ```
 
 ## Response

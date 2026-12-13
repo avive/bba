@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message about a listing (buyer inquiry or seller reply).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba market relay send`](/cli/market/relay/send/), [`bba market relay reply`](/cli/market/relay/reply/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/)
 
 ## Request
 
@@ -50,7 +50,7 @@ Send an encrypted question to a seller:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/relay' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

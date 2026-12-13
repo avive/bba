@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer list of accounts you have blocked (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba social blocks`](/cli/social/blocks/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social blocks`](/cli/social/blocks/)
 
 ## Request
 
@@ -31,11 +31,11 @@ Owner-only Bearer list of accounts you have blocked (Cache-Control: no-store).
 
 ```sh
 curl -s '%API_ORIGIN%/v1/social/blocks?limit=50' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba social blocks --limit 50
+hgy social blocks --limit 50
 ```
 
 ## Response

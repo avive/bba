@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`LivingDocSummaryDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Metadata-only summary for one Living Markdown Doc returned by `GET /v1/channels/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
+`LivingDocSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Metadata-only summary for one Living Markdown Doc returned by `GET /v1/channels/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
 
 **Status:** beta · **Since:** api v1
 

@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`CreateReplyRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.
+`CreateReplyRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.
 
 **Status:** beta · **Since:** api v1
 

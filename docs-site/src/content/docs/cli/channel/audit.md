@@ -1,20 +1,20 @@
 ---
-title: "bba channel audit"
+title: "hgy channel audit"
 description: "List a private channel's immutable administration audit log (admins only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List a private channel's immutable administration audit log (admins only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel audit --channel <chn_id> [--since <evt_id>] [--before <evt_id>] [--limit <n>]
+hgy channel audit --channel <chn_id> [--since <evt_id>] [--before <evt_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

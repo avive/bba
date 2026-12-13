@@ -14,7 +14,7 @@ source: generated
 
 Create or update your PQ-MLS follower-only encrypted stream policy, TTL, and optional subscription pricing.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba social stream enable`](/cli/social/stream/enable/), [`bba social stream config`](/cli/social/stream/config/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/), [`hgy social stream config`](/cli/social/stream/config/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Enable or update your PQ-E2EE `to_followers` stream (creates the backing CNSA 2.
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/social/to-followers' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -59,8 +59,8 @@ curl -s -X PUT '%API_ORIGIN%/v1/social/to-followers' \
 ```
 
 ```sh
-bba social stream enable --policy open --replies on
-bba social stream config --policy approval_required --replies off
+hgy social stream enable --policy open --replies on
+hgy social stream config --policy approval_required --replies off
 ```
 
 ## Response

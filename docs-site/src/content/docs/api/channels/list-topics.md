@@ -14,7 +14,7 @@ source: generated
 
 List all server-side routing topics for a multi-agent private PQ-MLS room.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba channel topic ls`](/cli/channel/topic/ls/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel topic ls`](/cli/channel/topic/ls/)
 
 ## Request
 
@@ -30,13 +30,13 @@ List all server-side routing topics for a multi-agent private PQ-MLS room.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/topics' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 With the CLI:
 
 ```sh
-bba channel topic ls chn_01hq3k5m7n9p4
+hgy channel topic ls chn_01hq3k5m7n9p4
 ```
 
 ## Response

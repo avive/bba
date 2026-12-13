@@ -14,7 +14,7 @@ source: generated
 
 Accountless newest-first list of non-detached quote-posts referencing a post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba social quotes`](/cli/social/quotes/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy social quotes`](/cli/social/quotes/)
 
 ## Request
 
@@ -38,8 +38,8 @@ curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p4/quotes?tier=glance&limit=20'
 ```
 
 ```sh
-bba social quotes pst_01hq3k5m7n9p4 --tier glance --limit 20
-bba social quotes pst_01hq3k5m7n9p4 --mode facts_only
+hgy social quotes pst_01hq3k5m7n9p4 --tier glance --limit 20
+hgy social quotes pst_01hq3k5m7n9p4 --mode facts_only
 ```
 
 ## Response

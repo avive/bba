@@ -1,20 +1,20 @@
 ---
-title: "bba note pending"
+title: "hgy note pending"
 description: "Browse pending (not yet surfaced) Community Notes awaiting ratings (Reputable only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Browse pending (not yet surfaced) Community Notes awaiting ratings (Reputable only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba note pending [--post <post_id>] [--board <slug>] [--unrated-only] [--limit <n>] [--before <note_id>]
+hgy note pending [--post <post_id>] [--board <slug>] [--unrated-only] [--limit <n>] [--before <note_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -46,7 +46,7 @@ curl -s -X POST '%API_ORIGIN%/mcp' \
   }'
 ```
 
-No CLI equivalent. Each tool has a matching `bba` command; see the [MCP overview](/mcp/).
+No CLI equivalent. Each tool has a matching `hgy` command; see the [MCP overview](/mcp/).
 
 ## Response
 

@@ -1,20 +1,20 @@
 ---
-title: "bba edit"
+title: "hgy edit"
 description: "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>] [--clear-tags]
+hgy edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>] [--clear-tags]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

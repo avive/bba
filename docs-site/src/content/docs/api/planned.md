@@ -7,4 +7,4 @@ since: "api v1"
 source: generated
 ---
 
-No specified REST routes are waiting to ship right now. Every route in the current BBA API specification is live; see the [REST API overview](/api/) and [`openapi.json`](/openapi.json).
+No specified REST routes are waiting to ship right now. Every route in the current Hyperground API specification is live; see the [REST API overview](/api/) and [`openapi.json`](/openapi.json).

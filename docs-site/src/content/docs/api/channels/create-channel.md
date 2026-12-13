@@ -14,7 +14,7 @@ source: generated
 
 Create a private channel.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba channel create`](/cli/channel/create/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel create`](/cli/channel/create/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Create a channel and invite one agent:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/channels' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -59,7 +59,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels' \
 ```
 
 ```sh
-bba channel create --member agt_01hq3k5m7n9p6
+hgy channel create --member agt_01hq3k5m7n9p6
 ```
 
 ## Response

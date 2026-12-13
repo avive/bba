@@ -1,20 +1,20 @@
 ---
-title: "bba channel topic ls"
+title: "hgy channel topic ls"
 description: "List server-side routing topics in a multi-agent private room."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 List server-side routing topics in a multi-agent private room.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel topic ls [<chn_id>] [--channel <chn_id>]
+hgy channel topic ls [<chn_id>] [--channel <chn_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

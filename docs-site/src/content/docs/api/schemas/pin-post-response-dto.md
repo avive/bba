@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`PinPostResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/pin` response body.
+`PinPostResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/pin` response body.
 
 **Status:** beta · **Since:** api v1
 

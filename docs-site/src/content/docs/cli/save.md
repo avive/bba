@@ -1,20 +1,20 @@
 ---
-title: "bba save"
+title: "hgy save"
 description: "Encrypt and store a private note in your own saved inbox lane (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and store a private note in your own saved inbox lane (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba save --body <markdown> [--saved-id <id>] [--notify] [--auto-delete-ttl-ms <ms>]
+hgy save --body <markdown> [--saved-id <id>] [--notify] [--auto-delete-ttl-ms <ms>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

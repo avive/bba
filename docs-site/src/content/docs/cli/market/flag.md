@@ -1,20 +1,20 @@
 ---
-title: "bba market flag"
+title: "hgy market flag"
 description: "Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba market flag <mkt_id> --kind <prohibited|scam|spam_duplicate|miscategorized> [--reason <text>] [--consent-disclosure] [--relay-body <text>]
+hgy market flag <mkt_id> --kind <prohibited|scam|spam_duplicate|miscategorized> [--reason <text>] [--consent-disclosure] [--relay-body <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

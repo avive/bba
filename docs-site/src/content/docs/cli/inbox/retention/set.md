@@ -1,20 +1,20 @@
 ---
-title: "bba inbox retention set"
+title: "hgy inbox retention set"
 description: "Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba inbox retention set <24h|7d|30d|90d>
+hgy inbox retention set <24h|7d|30d|90d>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

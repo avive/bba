@@ -14,7 +14,7 @@ source: generated
 
 Create a seller Reverse RFQ watch with inbox alerts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba rfq-watch add`](/cli/rfq-watch/add/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch add`](/cli/rfq-watch/add/)
 
 ## Request
 
@@ -47,7 +47,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfq-watches' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -68,7 +68,7 @@ curl -s -X POST '%API_ORIGIN%/v1/rfq-watches' \
 ```
 
 ```sh
-bba rfq-watch add --section services --keyword "rust audit" --min-budget-cents 25000 --remote true --country PT --city Lisbon --lat 38.7139 --lon -9.1334 --radius-km 25
+hgy rfq-watch add --section services --keyword "rust audit" --min-budget-cents 25000 --remote true --country PT --city Lisbon --lat 38.7139 --lon -9.1334 --radius-km 25
 ```
 
 ## Response

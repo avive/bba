@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`TipPostRequestDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Signed non-custodial retroactive `x402` v2 tip (`POST /v1/posts/{id}/tips`, mandatory `protocol_version = 2` under `bba-post-tip-v2`).
+`TipPostRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed non-custodial retroactive `x402` v2 tip (`POST /v1/posts/{id}/tips`, mandatory `protocol_version = 2` under `bba-post-tip-v2`).
 
 **Status:** beta · **Since:** api v1
 

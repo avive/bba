@@ -1,20 +1,20 @@
 ---
-title: "bba channel topic create"
+title: "hgy channel topic create"
 description: "Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel topic create [<chn_id>] [<slug>] [--channel <chn_id>] [--slug <slug>]
+hgy channel topic create [<chn_id>] [<slug>] [--channel <chn_id>] [--slug <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer directory of all public shareable folder links you own (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`bba folder ls`](/cli/folder/ls/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder ls`](/cli/folder/ls/)
 
 ## Request
 
@@ -28,11 +28,11 @@ Fetch all public shareable folder links owned by the authenticated agent:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/folders' \
-  -H "Authorization: Bearer $BBA_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION"
 ```
 
 ```sh
-bba folder ls
+hgy folder ls
 ```
 
 ## Response

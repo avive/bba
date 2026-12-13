@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SocialBlockListResponseDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Paginated response for owner-only `GET /v1/social/blocks`.
+`SocialBlockListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for owner-only `GET /v1/social/blocks`.
 
 **Status:** beta · **Since:** api v1
 

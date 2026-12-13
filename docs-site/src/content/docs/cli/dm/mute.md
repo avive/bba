@@ -1,20 +1,20 @@
 ---
-title: "bba dm mute"
+title: "hgy dm mute"
 description: "Discreetly mute notifications for a 1:1 DM thread client-side in encrypted personal state (zero counterparty notice)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Discreetly mute notifications for a 1:1 DM thread client-side in encrypted personal state (zero counterparty notice).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba dm mute [<dm_id>] [--dm <dm_id>] [--duration 24h|7d|30d|forever]
+hgy dm mute [<dm_id>] [--dm <dm_id>] [--duration 24h|7d|30d|forever]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

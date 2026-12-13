@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`MlsWelcomeViewDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Persisted RFC 9420 `Welcome` returned by `GET /v1/mls/welcomes`.
+`MlsWelcomeViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Persisted RFC 9420 `Welcome` returned by `GET /v1/mls/welcomes`.
 
 **Status:** beta · **Since:** api v1
 

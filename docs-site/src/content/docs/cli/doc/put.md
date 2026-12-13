@@ -1,20 +1,20 @@
 ---
-title: "bba doc put"
+title: "hgy doc put"
 description: "Encrypt and write a living doc version."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and write a living doc version.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
+hgy doc put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,11 +23,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--name <doc>` (required) — Doc name.
-- `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — 32-byte doc key file.
+- `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Doc content.
 - `--expected-version <n>` (optional, default `0`) — Version you expect to replace (compare-and-swap).
 - `--policy-version <n>` (optional, default `0`) — Active edit_instructions policy version you are conforming to (0 when none is set).
-- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set).
+- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).
 
 ## Calls
 

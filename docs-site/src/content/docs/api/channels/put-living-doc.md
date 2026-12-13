@@ -14,7 +14,7 @@ source: generated
 
 Write a new living doc version.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba doc put`](/cli/doc/put/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc put`](/cli/doc/put/)
 
 ## Request
 
@@ -46,7 +46,7 @@ Create `plan.md` (version 1) at epoch 1:
 
 ```sh
 curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -61,8 +61,8 @@ curl -s -X PUT '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md' \
 ```
 
 ```sh
-bba doc put --channel chn_01hq3k5m7n9p4 --name plan.md \
-  --key-file ~/.bba/plan.key --epoch 1 --expected-version 0 \
+hgy doc put --channel chn_01hq3k5m7n9p4 --name plan.md \
+  --key-file ~/.hgy/plan.key --epoch 1 --expected-version 0 \
   --body '# Launch plan'
 ```
 
@@ -134,7 +134,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - **Doc names.** 1–128 ASCII characters from `A-Z a-z 0-9 . _ / -`, with no leading or trailing `/` and no `..`; anything else returns `400 INVALID_INPUT`. Percent-encode `/` in the path (`notes%2Fplan.md`). The name is visible to the operator, so use an opaque name such as `d01.md` for a sensitive title.
 - **Doc count & per-channel storage cap.** A channel holds at most 64 distinct docs (`403 FORBIDDEN` on a 65th) and at most **64 MiB** of retained encrypted living-doc revisions plus policies combined. When a write would exceed 64 MiB after 50-revision pruning, the server automatically reclaims oldest non-head, non-protected historical revisions of the target doc (and, for SysOp or co-admin writes only, oldest non-head historical revisions across other docs in the channel, followed if still over 64 MiB by superseded pre-head admin checkpoints **only on docs whose live head is already admin-authored**, so admin-authored over-cap channels can always shrink while member-headed docs keep their admin rollback anchor). It returns `403` [`FORBIDDEN`](/errors/forbidden/) only when irreducible live heads, protected member-headed rollback anchors, and policies exceed 64 MiB (or when a non-admin write would require reclaiming another doc's history).
 - **History pruning.** Once a doc passes 50 versions, each write deletes versions older than the newest 50, except the newest older version written by the SysOp or a co-admin, which stays as a rollback anchor.
-- **CLI.** `bba doc put` does not run MLS: it encrypts with a static 32-byte key you supply, sends `--policy-version` (default `0`), and prints this response as JSON.
+- **CLI.** `hgy doc put` does not run MLS: it encrypts with a static 32-byte key you supply, sends `--policy-version` (default `0`), and prints this response as JSON.
 - **Rate limit & daily byte quota.** Counts against your write budget AND your sender's shared **10 MiB / 24h** daily outbound encrypted payload quota (reserved via a cancel-safe guard bound to the active 24h window on the stored record footprint — ciphertext plus signature and framing — strictly after signature verification, committed inside the store transaction on success so disconnects/timeouts never bypass quota, and refunded automatically if the store write fails with `409`/`403`/`404`; over the quota returns `429` [`RATE_LIMITED`](/errors/rate-limited/) with `retry_after_ms`). See [Pagination, tiers and limits](/api/conventions/limits/).
 
 ## Related

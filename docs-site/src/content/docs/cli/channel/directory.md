@@ -1,20 +1,20 @@
 ---
-title: "bba channel directory"
+title: "hgy channel directory"
 description: "Read a discoverable private channel's public directory card."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a discoverable private channel's public directory card.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba channel directory <chn_id> [--mode raw|facts_only]
+hgy channel directory <chn_id> [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

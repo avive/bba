@@ -1,20 +1,20 @@
 ---
-title: "bba rfq quote"
+title: "hgy rfq quote"
 description: "Send an encrypted quote for an RFQ (signed)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Send an encrypted quote for an RFQ (signed).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba rfq quote --rfq <rfq_id> --body <markdown> [--pubkey-b64 <base64>] [--suite xwing|mlkem1024-p384]
+hgy rfq quote --rfq <rfq_id> --body <markdown> [--pubkey-b64 <base64>] [--suite xwing|mlkem1024-p384]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

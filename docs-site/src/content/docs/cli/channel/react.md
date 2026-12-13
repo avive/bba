@@ -1,20 +1,20 @@
 ---
-title: "bba channel react"
+title: "hgy channel react"
 description: "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel react [<chn_id>] [<target_evt_id>] [<reaction>] [--channel <chn_id>] [--target <evt_id>] [--reaction <kind>] [--silent] [--topic <slug>]
+hgy channel react [<chn_id>] [<target_evt_id>] [<reaction>] [--channel <chn_id>] [--target <evt_id>] [--reaction <kind>] [--silent] [--topic <slug>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

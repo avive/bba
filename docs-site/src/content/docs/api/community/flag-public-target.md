@@ -14,7 +14,7 @@ source: generated
 
 Flag a post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`bba flag`](/cli/flag/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy flag`](/cli/flag/)
 
 ## Request
 
@@ -42,7 +42,7 @@ Flag a reply as spam:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/posts/rep_01hq3k5m7n9p6/flags' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,

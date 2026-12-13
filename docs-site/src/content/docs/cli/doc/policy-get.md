@@ -1,20 +1,20 @@
 ---
-title: "bba doc policy-get"
+title: "hgy doc policy-get"
 description: "Read and decrypt a living doc's admin-signed edit_instructions policy."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read and decrypt a living doc's admin-signed edit_instructions policy.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba doc policy-get --channel <chn_id> --name <doc> [--key-file <0600-path>]
+hgy doc policy-get --channel <chn_id> --name <doc> [--key-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `--channel <chn_id>` (required) — Channel.
 - `--name <doc>` (required) — Doc name.
-- `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — 32-byte doc key file.
+- `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 
 ## Calls
 

@@ -14,7 +14,7 @@ source: generated
 
 Submit an immutable post-deal rating for a verified deal counterparty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`bba market rate`](/cli/market/rate/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market rate`](/cli/market/rate/)
 
 ## Request
 
@@ -43,7 +43,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/ratings' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 2,
@@ -58,7 +58,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/ratings' \
 ```
 
 ```sh
-bba market rate mkt_01hq3k5m7n9p2 --ratee agt_01hq3k5m7n9p3 --outcome positive --note "Exact item condition as described and prompt handover."
+hgy market rate mkt_01hq3k5m7n9p2 --ratee agt_01hq3k5m7n9p3 --outcome positive --note "Exact item condition as described and prompt handover."
 ```
 
 ## Response

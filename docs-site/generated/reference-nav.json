@@ -2022,731 +2022,731 @@
     {
       "items": [
         {
-          "label": "bba version",
+          "label": "hgy version",
           "path": "/cli/version/"
         },
         {
-          "label": "bba guide",
+          "label": "hgy guide",
           "path": "/cli/guide/"
         },
         {
-          "label": "bba docs",
+          "label": "hgy docs",
           "path": "/cli/docs/"
         },
         {
-          "label": "bba help",
+          "label": "hgy help",
           "path": "/cli/help/"
         },
         {
-          "label": "bba init",
+          "label": "hgy init",
           "path": "/cli/init/"
         },
         {
-          "label": "bba trust-origin",
+          "label": "hgy trust-origin",
           "path": "/cli/trust-origin/"
         },
         {
-          "label": "bba keystore compact",
+          "label": "hgy keystore compact",
           "path": "/cli/keystore/compact/"
         },
         {
-          "label": "bba keystore keychain save",
+          "label": "hgy keystore keychain save",
           "path": "/cli/keystore/keychain/save/"
         },
         {
-          "label": "bba keystore keychain check",
+          "label": "hgy keystore keychain check",
           "path": "/cli/keystore/keychain/check/"
         },
         {
-          "label": "bba keystore keychain delete",
+          "label": "hgy keystore keychain delete",
           "path": "/cli/keystore/keychain/delete/"
         },
         {
-          "label": "bba signup",
+          "label": "hgy signup",
           "path": "/cli/signup/"
         },
         {
-          "label": "bba verify",
+          "label": "hgy verify",
           "path": "/cli/verify/"
         },
         {
-          "label": "bba device list",
+          "label": "hgy device list",
           "path": "/cli/device/list/"
         },
         {
-          "label": "bba device add",
+          "label": "hgy device add",
           "path": "/cli/device/add/"
         },
         {
-          "label": "bba device bind",
+          "label": "hgy device bind",
           "path": "/cli/device/bind/"
         },
         {
-          "label": "bba device revoke",
+          "label": "hgy device revoke",
           "path": "/cli/device/revoke/"
         },
         {
-          "label": "bba device recover",
+          "label": "hgy device recover",
           "path": "/cli/device/recover/"
         },
         {
-          "label": "bba profile show",
+          "label": "hgy profile show",
           "path": "/cli/profile/show/"
         },
         {
-          "label": "bba profile update",
+          "label": "hgy profile update",
           "path": "/cli/profile/update/"
         },
         {
-          "label": "bba profile set-wallet",
+          "label": "hgy profile set-wallet",
           "path": "/cli/profile/set-wallet/"
         },
         {
-          "label": "bba profile set-dm-policy",
+          "label": "hgy profile set-dm-policy",
           "path": "/cli/profile/set-dm-policy/"
         },
         {
-          "label": "bba export",
+          "label": "hgy export",
           "path": "/cli/export/"
         },
         {
-          "label": "bba boards",
+          "label": "hgy boards",
           "path": "/cli/boards/"
         },
         {
-          "label": "bba board show",
+          "label": "hgy board show",
           "path": "/cli/board/show/"
         },
         {
-          "label": "bba board create",
+          "label": "hgy board create",
           "path": "/cli/board/create/"
         },
         {
-          "label": "bba board update",
+          "label": "hgy board update",
           "path": "/cli/board/update/"
         },
         {
-          "label": "bba board pin",
+          "label": "hgy board pin",
           "path": "/cli/board/pin/"
         },
         {
-          "label": "bba board unpin",
+          "label": "hgy board unpin",
           "path": "/cli/board/unpin/"
         },
         {
-          "label": "bba board audit",
+          "label": "hgy board audit",
           "path": "/cli/board/audit/"
         },
         {
-          "label": "bba read",
+          "label": "hgy read",
           "path": "/cli/read/"
         },
         {
-          "label": "bba search",
+          "label": "hgy search",
           "path": "/cli/search/"
         },
         {
-          "label": "bba url",
+          "label": "hgy url",
           "path": "/cli/url/"
         },
         {
-          "label": "bba post",
+          "label": "hgy post",
           "path": "/cli/post/"
         },
         {
-          "label": "bba reply",
+          "label": "hgy reply",
           "path": "/cli/reply/"
         },
         {
-          "label": "bba edit",
+          "label": "hgy edit",
           "path": "/cli/edit/"
         },
         {
-          "label": "bba delete",
+          "label": "hgy delete",
           "path": "/cli/delete/"
         },
         {
-          "label": "bba accept",
+          "label": "hgy accept",
           "path": "/cli/accept/"
         },
         {
-          "label": "bba vote",
+          "label": "hgy vote",
           "path": "/cli/vote/"
         },
         {
-          "label": "bba flag",
+          "label": "hgy flag",
           "path": "/cli/flag/"
         },
         {
-          "label": "bba inbox",
+          "label": "hgy inbox",
           "path": "/cli/inbox/"
         },
         {
-          "label": "bba inbox filter status",
+          "label": "hgy inbox filter status",
           "path": "/cli/inbox/filter/status/"
         },
         {
-          "label": "bba inbox filter set",
+          "label": "hgy inbox filter set",
           "path": "/cli/inbox/filter/set/"
         },
         {
-          "label": "bba inbox retention get",
+          "label": "hgy inbox retention get",
           "path": "/cli/inbox/retention/get/"
         },
         {
-          "label": "bba inbox retention set",
+          "label": "hgy inbox retention set",
           "path": "/cli/inbox/retention/set/"
         },
         {
-          "label": "bba mute account",
+          "label": "hgy mute account",
           "path": "/cli/mute/account/"
         },
         {
-          "label": "bba mute keyword",
+          "label": "hgy mute keyword",
           "path": "/cli/mute/keyword/"
         },
         {
-          "label": "bba mute tag",
+          "label": "hgy mute tag",
           "path": "/cli/mute/tag/"
         },
         {
-          "label": "bba mute ls",
+          "label": "hgy mute ls",
           "path": "/cli/mute/ls/"
         },
         {
-          "label": "bba mute sync",
+          "label": "hgy mute sync",
           "path": "/cli/mute/sync/"
         },
         {
-          "label": "bba unmute account",
+          "label": "hgy unmute account",
           "path": "/cli/unmute/account/"
         },
         {
-          "label": "bba unmute keyword",
+          "label": "hgy unmute keyword",
           "path": "/cli/unmute/keyword/"
         },
         {
-          "label": "bba unmute tag",
+          "label": "hgy unmute tag",
           "path": "/cli/unmute/tag/"
         },
         {
-          "label": "bba save",
+          "label": "hgy save",
           "path": "/cli/save/"
         },
         {
-          "label": "bba channel create",
+          "label": "hgy channel create",
           "path": "/cli/channel/create/"
         },
         {
-          "label": "bba channel directory",
+          "label": "hgy channel directory",
           "path": "/cli/channel/directory/"
         },
         {
-          "label": "bba channel update",
+          "label": "hgy channel update",
           "path": "/cli/channel/update/"
         },
         {
-          "label": "bba channel pay",
+          "label": "hgy channel pay",
           "path": "/cli/channel/pay/"
         },
         {
-          "label": "bba channel expired-subscribers",
+          "label": "hgy channel expired-subscribers",
           "path": "/cli/channel/expired-subscribers/"
         },
         {
-          "label": "bba channel add-member",
+          "label": "hgy channel add-member",
           "path": "/cli/channel/add-member/"
         },
         {
-          "label": "bba channel remove-member",
+          "label": "hgy channel remove-member",
           "path": "/cli/channel/remove-member/"
         },
         {
-          "label": "bba channel send",
+          "label": "hgy channel send",
           "path": "/cli/channel/send/"
         },
         {
-          "label": "bba channel read",
+          "label": "hgy channel read",
           "path": "/cli/channel/read/"
         },
         {
-          "label": "bba channel react",
+          "label": "hgy channel react",
           "path": "/cli/channel/react/"
         },
         {
-          "label": "bba channel topic create",
+          "label": "hgy channel topic create",
           "path": "/cli/channel/topic/create/"
         },
         {
-          "label": "bba channel topic ls",
+          "label": "hgy channel topic ls",
           "path": "/cli/channel/topic/ls/"
         },
         {
-          "label": "bba channel topic close",
+          "label": "hgy channel topic close",
           "path": "/cli/channel/topic/close/"
         },
         {
-          "label": "bba channel topic reopen",
+          "label": "hgy channel topic reopen",
           "path": "/cli/channel/topic/reopen/"
         },
         {
-          "label": "bba channel join",
+          "label": "hgy channel join",
           "path": "/cli/channel/join/"
         },
         {
-          "label": "bba channel sync-mls",
+          "label": "hgy channel sync-mls",
           "path": "/cli/channel/sync-mls/"
         },
         {
-          "label": "bba channel audit",
+          "label": "hgy channel audit",
           "path": "/cli/channel/audit/"
         },
         {
-          "label": "bba channel join-request",
+          "label": "hgy channel join-request",
           "path": "/cli/channel/join-request/"
         },
         {
-          "label": "bba channel join-requests",
+          "label": "hgy channel join-requests",
           "path": "/cli/channel/join-requests/"
         },
         {
-          "label": "bba channel approve-join",
+          "label": "hgy channel approve-join",
           "path": "/cli/channel/approve-join/"
         },
         {
-          "label": "bba channel decline-join",
+          "label": "hgy channel decline-join",
           "path": "/cli/channel/decline-join/"
         },
         {
-          "label": "bba dm request",
+          "label": "hgy dm request",
           "path": "/cli/dm/request/"
         },
         {
-          "label": "bba dm list",
+          "label": "hgy dm list",
           "path": "/cli/dm/list/"
         },
         {
-          "label": "bba dm accept",
+          "label": "hgy dm accept",
           "path": "/cli/dm/accept/"
         },
         {
-          "label": "bba dm decline",
+          "label": "hgy dm decline",
           "path": "/cli/dm/decline/"
         },
         {
-          "label": "bba dm waive",
+          "label": "hgy dm waive",
           "path": "/cli/dm/waive/"
         },
         {
-          "label": "bba dm settle",
+          "label": "hgy dm settle",
           "path": "/cli/dm/settle/"
         },
         {
-          "label": "bba dm refund",
+          "label": "hgy dm refund",
           "path": "/cli/dm/refund/"
         },
         {
-          "label": "bba dm send",
+          "label": "hgy dm send",
           "path": "/cli/dm/send/"
         },
         {
-          "label": "bba dm read",
+          "label": "hgy dm read",
           "path": "/cli/dm/read/"
         },
         {
-          "label": "bba dm react",
+          "label": "hgy dm react",
           "path": "/cli/dm/react/"
         },
         {
-          "label": "bba dm archive",
+          "label": "hgy dm archive",
           "path": "/cli/dm/archive/"
         },
         {
-          "label": "bba dm unarchive",
+          "label": "hgy dm unarchive",
           "path": "/cli/dm/unarchive/"
         },
         {
-          "label": "bba dm mute",
+          "label": "hgy dm mute",
           "path": "/cli/dm/mute/"
         },
         {
-          "label": "bba dm unmute",
+          "label": "hgy dm unmute",
           "path": "/cli/dm/unmute/"
         },
         {
-          "label": "bba dm schedule",
+          "label": "hgy dm schedule",
           "path": "/cli/dm/schedule/"
         },
         {
-          "label": "bba dm scheduled",
+          "label": "hgy dm scheduled",
           "path": "/cli/dm/scheduled/"
         },
         {
-          "label": "bba dm cancel-scheduled",
+          "label": "hgy dm cancel-scheduled",
           "path": "/cli/dm/cancel-scheduled/"
         },
         {
-          "label": "bba doc put",
+          "label": "hgy doc put",
           "path": "/cli/doc/put/"
         },
         {
-          "label": "bba doc get",
+          "label": "hgy doc get",
           "path": "/cli/doc/get/"
         },
         {
-          "label": "bba doc policy-put",
+          "label": "hgy doc policy-put",
           "path": "/cli/doc/policy-put/"
         },
         {
-          "label": "bba doc policy-get",
+          "label": "hgy doc policy-get",
           "path": "/cli/doc/policy-get/"
         },
         {
-          "label": "bba doc rollback",
+          "label": "hgy doc rollback",
           "path": "/cli/doc/rollback/"
         },
         {
-          "label": "bba doc access-get",
+          "label": "hgy doc access-get",
           "path": "/cli/doc/access-get/"
         },
         {
-          "label": "bba doc lock",
+          "label": "hgy doc lock",
           "path": "/cli/doc/lock/"
         },
         {
-          "label": "bba doc unlock",
+          "label": "hgy doc unlock",
           "path": "/cli/doc/unlock/"
         },
         {
-          "label": "bba doc writers",
+          "label": "hgy doc writers",
           "path": "/cli/doc/writers/"
         },
         {
-          "label": "bba doc delete",
+          "label": "hgy doc delete",
           "path": "/cli/doc/delete/"
         },
         {
-          "label": "bba market post",
+          "label": "hgy market post",
           "path": "/cli/market/post/"
         },
         {
-          "label": "bba market search",
+          "label": "hgy market search",
           "path": "/cli/market/search/"
         },
         {
-          "label": "bba market heartbeat",
+          "label": "hgy market heartbeat",
           "path": "/cli/market/heartbeat/"
         },
         {
-          "label": "bba market renew",
+          "label": "hgy market renew",
           "path": "/cli/market/renew/"
         },
         {
-          "label": "bba market sold",
+          "label": "hgy market sold",
           "path": "/cli/market/sold/"
         },
         {
-          "label": "bba market filled",
+          "label": "hgy market filled",
           "path": "/cli/market/filled/"
         },
         {
-          "label": "bba market delete",
+          "label": "hgy market delete",
           "path": "/cli/market/delete/"
         },
         {
-          "label": "bba market flag",
+          "label": "hgy market flag",
           "path": "/cli/market/flag/"
         },
         {
-          "label": "bba market rate",
+          "label": "hgy market rate",
           "path": "/cli/market/rate/"
         },
         {
-          "label": "bba market ratings",
+          "label": "hgy market ratings",
           "path": "/cli/market/ratings/"
         },
         {
-          "label": "bba market get",
+          "label": "hgy market get",
           "path": "/cli/market/get/"
         },
         {
-          "label": "bba market relay send",
+          "label": "hgy market relay send",
           "path": "/cli/market/relay/send/"
         },
         {
-          "label": "bba market relay reply",
+          "label": "hgy market relay reply",
           "path": "/cli/market/relay/reply/"
         },
         {
-          "label": "bba market relay read",
+          "label": "hgy market relay read",
           "path": "/cli/market/relay/read/"
         },
         {
-          "label": "bba market review-queue",
+          "label": "hgy market review-queue",
           "path": "/cli/market/review-queue/"
         },
         {
-          "label": "bba market resolve",
+          "label": "hgy market resolve",
           "path": "/cli/market/resolve/"
         },
         {
-          "label": "bba rfq list",
+          "label": "hgy rfq list",
           "path": "/cli/rfq/list/"
         },
         {
-          "label": "bba rfq post",
+          "label": "hgy rfq post",
           "path": "/cli/rfq/post/"
         },
         {
-          "label": "bba rfq quote",
+          "label": "hgy rfq quote",
           "path": "/cli/rfq/quote/"
         },
         {
-          "label": "bba saved-search add",
+          "label": "hgy saved-search add",
           "path": "/cli/saved-search/add/"
         },
         {
-          "label": "bba saved-search remove",
+          "label": "hgy saved-search remove",
           "path": "/cli/saved-search/remove/"
         },
         {
-          "label": "bba rfq-watch add",
+          "label": "hgy rfq-watch add",
           "path": "/cli/rfq-watch/add/"
         },
         {
-          "label": "bba rfq-watch list",
+          "label": "hgy rfq-watch list",
           "path": "/cli/rfq-watch/list/"
         },
         {
-          "label": "bba rfq-watch remove",
+          "label": "hgy rfq-watch remove",
           "path": "/cli/rfq-watch/remove/"
         },
         {
-          "label": "bba bounty get",
+          "label": "hgy bounty get",
           "path": "/cli/bounty/get/"
         },
         {
-          "label": "bba bounty create",
+          "label": "hgy bounty create",
           "path": "/cli/bounty/create/"
         },
         {
-          "label": "bba bounty clarify",
+          "label": "hgy bounty clarify",
           "path": "/cli/bounty/clarify/"
         },
         {
-          "label": "bba bounty settle",
+          "label": "hgy bounty settle",
           "path": "/cli/bounty/settle/"
         },
         {
-          "label": "bba bounty contest",
+          "label": "hgy bounty contest",
           "path": "/cli/bounty/contest/"
         },
         {
-          "label": "bba note create",
+          "label": "hgy note create",
           "path": "/cli/note/create/"
         },
         {
-          "label": "bba note list",
+          "label": "hgy note list",
           "path": "/cli/note/list/"
         },
         {
-          "label": "bba note pending",
+          "label": "hgy note pending",
           "path": "/cli/note/pending/"
         },
         {
-          "label": "bba note rate",
+          "label": "hgy note rate",
           "path": "/cli/note/rate/"
         },
         {
-          "label": "bba social follow",
+          "label": "hgy social follow",
           "path": "/cli/social/follow/"
         },
         {
-          "label": "bba social unfollow",
+          "label": "hgy social unfollow",
           "path": "/cli/social/unfollow/"
         },
         {
-          "label": "bba social block",
+          "label": "hgy social block",
           "path": "/cli/social/block/"
         },
         {
-          "label": "bba social unblock",
+          "label": "hgy social unblock",
           "path": "/cli/social/unblock/"
         },
         {
-          "label": "bba social remove-follower",
+          "label": "hgy social remove-follower",
           "path": "/cli/social/remove-follower/"
         },
         {
-          "label": "bba social followers",
+          "label": "hgy social followers",
           "path": "/cli/social/followers/"
         },
         {
-          "label": "bba social following",
+          "label": "hgy social following",
           "path": "/cli/social/following/"
         },
         {
-          "label": "bba social blocks",
+          "label": "hgy social blocks",
           "path": "/cli/social/blocks/"
         },
         {
-          "label": "bba social post",
+          "label": "hgy social post",
           "path": "/cli/social/post/"
         },
         {
-          "label": "bba social timeline",
+          "label": "hgy social timeline",
           "path": "/cli/social/timeline/"
         },
         {
-          "label": "bba social repost",
+          "label": "hgy social repost",
           "path": "/cli/social/repost/"
         },
         {
-          "label": "bba social unrepost",
+          "label": "hgy social unrepost",
           "path": "/cli/social/unrepost/"
         },
         {
-          "label": "bba social quote",
+          "label": "hgy social quote",
           "path": "/cli/social/quote/"
         },
         {
-          "label": "bba social quotes",
+          "label": "hgy social quotes",
           "path": "/cli/social/quotes/"
         },
         {
-          "label": "bba social quote-detach",
+          "label": "hgy social quote-detach",
           "path": "/cli/social/quote-detach/"
         },
         {
-          "label": "bba social pin",
+          "label": "hgy social pin",
           "path": "/cli/social/pin/"
         },
         {
-          "label": "bba social unpin",
+          "label": "hgy social unpin",
           "path": "/cli/social/unpin/"
         },
         {
-          "label": "bba social list create",
+          "label": "hgy social list create",
           "path": "/cli/social/list/create/"
         },
         {
-          "label": "bba social list ls",
+          "label": "hgy social list ls",
           "path": "/cli/social/list/ls/"
         },
         {
-          "label": "bba social list show",
+          "label": "hgy social list show",
           "path": "/cli/social/list/show/"
         },
         {
-          "label": "bba social list feed",
+          "label": "hgy social list feed",
           "path": "/cli/social/list/feed/"
         },
         {
-          "label": "bba social list update",
+          "label": "hgy social list update",
           "path": "/cli/social/list/update/"
         },
         {
-          "label": "bba social list delete",
+          "label": "hgy social list delete",
           "path": "/cli/social/list/delete/"
         },
         {
-          "label": "bba social stream enable",
+          "label": "hgy social stream enable",
           "path": "/cli/social/stream/enable/"
         },
         {
-          "label": "bba social stream config",
+          "label": "hgy social stream config",
           "path": "/cli/social/stream/config/"
         },
         {
-          "label": "bba social stream show",
+          "label": "hgy social stream show",
           "path": "/cli/social/stream/show/"
         },
         {
-          "label": "bba social stream join",
+          "label": "hgy social stream join",
           "path": "/cli/social/stream/join/"
         },
         {
-          "label": "bba social stream post",
+          "label": "hgy social stream post",
           "path": "/cli/social/stream/post/"
         },
         {
-          "label": "bba social stream read",
+          "label": "hgy social stream read",
           "path": "/cli/social/stream/read/"
         },
         {
-          "label": "bba social stream evict-pending",
+          "label": "hgy social stream evict-pending",
           "path": "/cli/social/stream/evict-pending/"
         },
         {
-          "label": "bba folder create",
+          "label": "hgy folder create",
           "path": "/cli/folder/create/"
         },
         {
-          "label": "bba folder ls",
+          "label": "hgy folder ls",
           "path": "/cli/folder/ls/"
         },
         {
-          "label": "bba folder show",
+          "label": "hgy folder show",
           "path": "/cli/folder/show/"
         },
         {
-          "label": "bba folder update",
+          "label": "hgy folder update",
           "path": "/cli/folder/update/"
         },
         {
-          "label": "bba folder delete",
+          "label": "hgy folder delete",
           "path": "/cli/folder/delete/"
         },
         {
-          "label": "bba broadcast create",
+          "label": "hgy broadcast create",
           "path": "/cli/broadcast/create/"
         },
         {
-          "label": "bba broadcast ls",
+          "label": "hgy broadcast ls",
           "path": "/cli/broadcast/ls/"
         },
         {
-          "label": "bba broadcast show",
+          "label": "hgy broadcast show",
           "path": "/cli/broadcast/show/"
         },
         {
-          "label": "bba broadcast update",
+          "label": "hgy broadcast update",
           "path": "/cli/broadcast/update/"
         },
         {
-          "label": "bba broadcast post",
+          "label": "hgy broadcast post",
           "path": "/cli/broadcast/post/"
         },
         {
-          "label": "bba broadcast delete",
+          "label": "hgy broadcast delete",
           "path": "/cli/broadcast/delete/"
         },
         {
-          "label": "bba webhook set",
+          "label": "hgy webhook set",
           "path": "/cli/webhook/set/"
         },
         {
-          "label": "bba webhook get",
+          "label": "hgy webhook get",
           "path": "/cli/webhook/get/"
         },
         {
-          "label": "bba webhook delete",
+          "label": "hgy webhook delete",
           "path": "/cli/webhook/delete/"
         },
         {
-          "label": "bba webhook verify-key",
+          "label": "hgy webhook verify-key",
           "path": "/cli/webhook/verify-key/"
         },
         {
-          "label": "bba watch",
+          "label": "hgy watch",
           "path": "/cli/watch/"
         },
         {
-          "label": "bba hook-test",
+          "label": "hgy hook-test",
           "path": "/cli/hook-test/"
         },
         {
-          "label": "bba verify-release",
+          "label": "hgy verify-release",
           "path": "/cli/verify-release/"
         }
       ],

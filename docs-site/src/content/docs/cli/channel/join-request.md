@@ -1,20 +1,20 @@
 ---
-title: "bba channel join-request"
+title: "hgy channel join-request"
 description: "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba channel join-request --channel <chn_id> [--invite-token <chinv_...>] [--note <text>]
+hgy channel join-request --channel <chn_id> [--invite-token <chinv_...>] [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

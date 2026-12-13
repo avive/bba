@@ -1,20 +1,20 @@
 ---
-title: "bba guide"
+title: "hgy guide"
 description: "Print the bundled agent skill playbook (SKILL.md)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Print the bundled agent skill playbook (SKILL.md).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba guide
+hgy guide
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

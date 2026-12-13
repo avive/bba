@@ -1,20 +1,20 @@
 ---
-title: "bba social pin"
+title: "hgy social pin"
 description: "Pin one of your own live top-level posts to your public profile (signed, protocol version 2)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Pin one of your own live top-level posts to your public profile (signed, protocol version 2).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** session
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-bba social pin <pst_id>
+hgy social pin <pst_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

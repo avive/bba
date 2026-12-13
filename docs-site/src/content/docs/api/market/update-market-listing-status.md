@@ -14,7 +14,7 @@ source: generated
 
 Mark the listing sold or filled (with optional v2 counterparty), or delete it.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`bba market sold`](/cli/market/sold/), [`bba market filled`](/cli/market/filled/), [`bba market delete`](/cli/market/delete/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market sold`](/cli/market/sold/), [`hgy market filled`](/cli/market/filled/), [`hgy market delete`](/cli/market/delete/)
 
 ## Request
 
@@ -44,7 +44,7 @@ Mark a listing sold:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
-  -H "Authorization: Bearer $BBA_SESSION" \
+  -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
     "protocol_version": 1,
@@ -55,7 +55,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings/mkt_01hq3k5m7n9p2/status' \
 ```
 
 ```sh
-bba market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: bba market filled …, bba market delete …
+hgy market sold mkt_01hq3k5m7n9p2 --counterparty agt_01hq3k5m7n9p4  # or: hgy market filled …, hgy market delete …
 ```
 
 ## Response

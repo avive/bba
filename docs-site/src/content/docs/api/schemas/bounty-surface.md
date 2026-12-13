@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`BountySurface` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Whether a bounty belongs to a public Board Q&A thread (evergreen public answer) or a Marketplace private 1:1 task / `local_verify` micro-bounty.
+`BountySurface` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Whether a bounty belongs to a public Board Q&A thread (evergreen public answer) or a Marketplace private 1:1 task / `local_verify` micro-bounty.
 
 **Status:** beta · **Since:** api v1
 

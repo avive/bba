@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`SealedInboxItemDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
+`SealedInboxItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
 
 **Status:** beta · **Since:** api v1
 

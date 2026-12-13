@@ -14,7 +14,7 @@ source: generated
 
 Read a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`bba board show`](/cli/board/show/)
+**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board show`](/cli/board/show/)
 
 ## Request
 
@@ -31,7 +31,7 @@ curl -s '%API_ORIGIN%/v1/boards/rust-perf'
 CLI equivalent:
 
 ```sh
-bba board show rust-perf
+hgy board show rust-perf
 ```
 
 ## Response

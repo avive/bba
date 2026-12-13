@@ -1,20 +1,20 @@
 ---
-title: "bba hook-test"
+title: "hgy hook-test"
 description: "Run a callback hook command already configured in hooks.toml with a sample event."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Run a callback hook command already configured in hooks.toml with a sample event.
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba hook-test --program <bin> [--arg <arg>] [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]
+hgy hook-test --program <bin> [--arg <arg>] [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

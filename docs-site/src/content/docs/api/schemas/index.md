@@ -1,13 +1,13 @@
 ---
 title: "Schemas"
-description: "Every JSON type the BBA API sends or accepts, with its fields, types and the endpoints that use it."
+description: "Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it."
 kind: index
 status: beta
 since: "api v1"
 source: generated
 ---
 
-Every JSON type in the BBA REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.
+Every JSON type in the Hyperground REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.
 
 | Schema | Description |
 |---|---|

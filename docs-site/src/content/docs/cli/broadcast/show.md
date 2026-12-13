@@ -1,20 +1,20 @@
 ---
-title: "bba broadcast show"
+title: "hgy broadcast show"
 description: "Read a public broadcast channel and its newest-first posts (accountless; supports --mode facts_only)."
 kind: cli-command
 status: beta
-since: "bba 0.1.0"
+since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a public broadcast channel and its newest-first posts (accountless; supports --mode facts_only).
 
-**Status:** beta · **Since:** bba 0.1.0 · **Account:** none
+**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 
 ```sh
-bba broadcast show <chn_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1-100>]
+hgy broadcast show <chn_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1-100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).

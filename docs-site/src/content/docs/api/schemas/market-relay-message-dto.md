@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`MarketRelayMessageDto` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate. Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or seller reply; zero public comments on Marketplace).
+`MarketRelayMessageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Listing-scoped PQ-HPKE 1:1 relay message (buyer inquiry or seller reply; zero public comments on Marketplace).
 
 **Status:** beta · **Since:** api v1
 
