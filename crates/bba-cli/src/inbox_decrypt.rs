@@ -567,10 +567,11 @@ impl InboxDecryptContext {
             .cloned()
     }
 
-    /// Format a concise single-line plain-text summary for an opaque, non-burn-on-read inbox item
-    /// (`envelope_kind: "mls_channel"` or any other opaque envelope) so `bba inbox` without
-    /// `--json` never floods stdout with base64 ciphertext while directing the caller to the right
-    /// read command.
+    /// Format a concise single-line plain-text summary for a non-MLS opaque inbox item so
+    /// `bba inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
+    /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_channel` /
+    /// `MlsPqCnsa2Level5`) are intentionally not summarized here so disappearing ciphertexts are
+    /// never dropped before the server adds a per-item disappearing marker.
     pub async fn format_opaque_inbox_summary(
         &mut self,
         item: &SealedInboxItemDto,

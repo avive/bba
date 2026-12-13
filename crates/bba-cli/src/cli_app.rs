@@ -3105,23 +3105,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         };
 
         // Build plain-text display representation only when emitting non-JSON stdout.
-        // Opaque non-burn-on-read items (such as `mls_channel` DM or private-channel envelopes)
-        // collapse to a concise 1-line summary instead of flooding stdout with base64 ciphertext,
-        // while burn-on-read (`delete_after_read_ms == 0`) single-device items whose `expires_at_ms`
-        // was clamped to server `now_ms` preserve the full `NonceFence`-framed `SealedInboxItemDto`
-        // JSON so zero burned ciphertext is lost.
+        // Non-MLS opaque envelopes collapse to a concise 1-line summary instead of flooding stdout
+        // with base64 ciphertext. MLS envelopes (`mls_channel` / `MlsPqCnsa2Level5`) MUST preserve
+        // their full `NonceFence`-framed `SealedInboxItemDto` JSON until the server carries an
+        // explicit per-item disappearing marker: in a multi-member channel with
+        // `delete_after_read_ms == 0`, an early reader's `GET /v1/inbox` records their read receipt
+        // while still returning the long hard expiry, and the last member's read then purges both
+        // channel storage and every inbox copy; summarizing by wall-clock expiry would drop the
+        // early reader's only ciphertext copy (and fail under >5 s client clock skew).
         let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
                                       ks: &mut crate::keystore::LocalKeystoreState| {
-            if !opts.json_output && dec.is_opaque {
-                let burned_on_read = item.expires_at_ms > 0
-                    && item.expires_at_ms <= eval_now_ms.saturating_add(5_000);
-                if burned_on_read {
-                    dec.fenced_body.clone()
-                } else {
-                    decrypt_ctx
-                        .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
-                        .await
-                }
+            let is_mls_envelope = item.envelope_kind.as_deref() == Some("mls_channel")
+                || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
+                || item
+                    .device_seals
+                    .iter()
+                    .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5);
+            if !opts.json_output && dec.is_opaque && !is_mls_envelope {
+                decrypt_ctx
+                    .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
+                    .await
             } else {
                 dec.fenced_body.clone()
             }

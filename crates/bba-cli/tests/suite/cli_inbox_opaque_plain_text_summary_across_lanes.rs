@@ -1,9 +1,13 @@
-//! End-to-end CLI tests proving `bba inbox` summarizes opaque non-burn-on-read envelopes on one
-//! compact line across every lane (`dm`, `social`, `admin`, `market`, `saved`), resolves backing
-//! DM channel IDs to `dm_...` with `bba dm read <dm_id>`, keeps private channels on `chn_...`
-//! with `bba channel read <chn_id>`, preserves decrypted PQ-HPKE alerts alongside summaries,
-//! preserves full `NonceFence`-framed ciphertext on burn-on-read (`expires_at_ms <= now + 5s`)
-//! items, keeps `--json` lossless, and renders `bba channel pay` concisely in plain-text mode.
+//! End-to-end CLI tests proving `bba inbox` in default plain-text mode:
+//! - Preserves full `NonceFence`-framed `SealedInboxItemDto` JSON (including `ciphertext_b64`)
+//!   for every MLS envelope (`mls_channel` / `MlsPqCnsa2Level5`) regardless of `expires_at_ms`, so
+//!   multi-member `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry
+//!   until the final member reads) and skewed-clock clients can never lose ciphertext.
+//! - Summarizes non-MLS opaque envelopes on one compact `< 250`-byte line across every lane (`dm`,
+//!   `social`, `admin`, `market`, `saved`), resolving backing DM `chn_...` IDs via `/v1/dms` on
+//!   `dm` and directing `bba dm read <dm_id>` / `bba channel read <chn_id>` / `bba inbox --json`.
+//! - Preserves decrypted PQ-HPKE `channel_invite` alerts alongside summaries, keeps `--json`
+//!   lossless across all items, and renders `bba channel pay` concisely in plain-text mode.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::seal_ephemeral_inbox_alert;
@@ -215,7 +219,7 @@ async fn spawn_mock(
 }
 
 #[tokio::test]
-async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves_burn_on_read()
+async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_items_across_lanes()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("lanes")?;
     let pass_str = "inbox-summary-strong-passphrase";
@@ -245,10 +249,10 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     let admin_dm = format_typed_id(IdKind::Dm, 710_005);
     let market_id = format_typed_id(IdKind::Market, 710_006);
 
-    let evt_dm_mls = format_typed_id(IdKind::Event, 610_001);
-    let evt_room_mls = format_typed_id(IdKind::Event, 610_002);
-    let evt_invite = format_typed_id(IdKind::Event, 610_003);
-    let evt_dar0 = format_typed_id(IdKind::Event, 610_004);
+    let evt_mls_long_exp = format_typed_id(IdKind::Event, 610_001);
+    let evt_non_mls_dm = format_typed_id(IdKind::Event, 610_002);
+    let evt_non_mls_room = format_typed_id(IdKind::Event, 610_003);
+    let evt_invite = format_typed_id(IdKind::Event, 610_004);
     let evt_social = format_typed_id(IdKind::Event, 610_005);
     let evt_admin = format_typed_id(IdKind::Event, 610_006);
     let evt_market = format_typed_id(IdKind::Event, 610_007);
@@ -270,25 +274,23 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
 
     let now = now_unix_ms();
     let future_exp = now.saturating_add(86_400_000);
-    // ~5 KiB base64 payload mirroring a real PQ-MLS application ciphertext.
-    let big_ct_b64 = b64_encode(&vec![0x5Au8; 3_840]);
-    assert!(big_ct_b64.len() > 5_000);
-    let dar0_ct_b64 = b64_encode(&vec![0xA5u8; 3_840]);
+    let non_mls_ct_b64 = b64_encode(&vec![0x5Au8; 3_840]);
+    assert!(non_mls_ct_b64.len() > 5_000);
+    let mls_ct_b64 = b64_encode(&vec![0xA5u8; 3_840]);
+    let ts_val = now.saturating_sub(2_000);
 
-    let make_opaque = |event_id: &str,
-                       lane: &str,
-                       kind: Option<&str>,
-                       context_id: Option<&str>,
-                       expires_at_ms: u64,
-                       ct: &str| SealedInboxItemDto {
+    let make_non_mls_opaque = |event_id: &str,
+                               lane: &str,
+                               kind: Option<&str>,
+                               context_id: Option<&str>| SealedInboxItemDto {
         event_id: event_id.to_string(),
         lane: lane.to_string(),
         silent: false,
-        created_at_ms: now.saturating_sub(2_000),
-        expires_at_ms,
-        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        created_at_ms: ts_val,
+        expires_at_ms: future_exp,
+        cipher_suite: ks_loaded.device.hpke_suite,
         encapsulated_key_b64: String::new(),
-        ciphertext_b64: ct.to_string(),
+        ciphertext_b64: non_mls_ct_b64.clone(),
         device_seals: Vec::new(),
         envelope_kind: kind.map(str::to_string),
         context_id: context_id.map(str::to_string),
@@ -297,22 +299,39 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     };
 
     let dm_items = vec![
-        make_opaque(
-            &evt_dm_mls,
+        // MLS envelope with a LONG hard expiry (matching an early reader in a multi-member
+        // `delete_after_read_ms == 0` channel or a skewed client clock): MUST preserve full
+        // `NonceFence`-framed `SealedInboxItemDto` JSON in plain-text mode.
+        SealedInboxItemDto {
+            event_id: evt_mls_long_exp.clone(),
+            lane: "dm".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            encapsulated_key_b64: String::new(),
+            ciphertext_b64: mls_ct_b64.clone(),
+            device_seals: Vec::new(),
+            envelope_kind: Some("mls_channel".to_string()),
+            context_id: Some(room_chn.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+        },
+        // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
+        make_non_mls_opaque(
+            &evt_non_mls_dm,
             "dm",
-            Some("mls_channel"),
+            Some("opaque_dm_blob"),
             Some(&dm_backing_chn),
-            future_exp,
-            &big_ct_b64,
         ),
-        make_opaque(
-            &evt_room_mls,
+        // Non-MLS opaque envelope targeting a private channel -> 1-line summary on `chn_...`.
+        make_non_mls_opaque(
+            &evt_non_mls_room,
             "dm",
-            Some("mls_channel"),
+            Some("opaque_room_blob"),
             Some(&room_chn),
-            future_exp,
-            &big_ct_b64,
         ),
+        // Decrypted PQ-HPKE `channel_invite` alert -> remains decrypted & fenced.
         SealedInboxItemDto {
             event_id: evt_invite.clone(),
             lane: "dm".to_string(),
@@ -328,49 +347,26 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         },
-        // Burn-on-read `delete_after_read_ms == 0` item clamped to server `now_ms`: MUST stay
-        // preserved losslessly inside a `NonceFence` even in plain-text mode.
-        make_opaque(
-            &evt_dar0,
-            "dm",
-            Some("mls_channel"),
-            Some(&dm_backing_chn),
-            now,
-            &dar0_ct_b64,
-        ),
     ];
-    let social_items = vec![make_opaque(
+    let social_items = vec![make_non_mls_opaque(
         &evt_social,
         "social",
-        Some("mls_channel"),
+        Some("opaque_channel_blob"),
         Some(&social_chn),
-        future_exp,
-        &big_ct_b64,
     )];
-    let admin_items = vec![make_opaque(
+    let admin_items = vec![make_non_mls_opaque(
         &evt_admin,
         "admin",
-        Some("mls_channel"),
+        Some("opaque_admin_blob"),
         Some(&admin_dm),
-        future_exp,
-        &big_ct_b64,
     )];
-    let market_items = vec![make_opaque(
+    let market_items = vec![make_non_mls_opaque(
         &evt_market,
         "market",
         Some("opaque_market"),
         Some(&market_id),
-        future_exp,
-        &big_ct_b64,
     )];
-    let saved_items = vec![make_opaque(
-        &evt_saved,
-        "saved",
-        None,
-        None,
-        future_exp,
-        &big_ct_b64,
-    )];
+    let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
 
     let dms_response = DmListResponseDto {
         dms: vec![DmViewDto {
@@ -391,7 +387,7 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
             ciphertext_b64: None,
             device_seals: Vec::new(),
             created_at_ms: now.saturating_sub(60_000),
-            updated_at_ms: now.saturating_sub(2_000),
+            updated_at_ms: ts_val,
             expires_at_ms: future_exp,
         }],
         next_cursor: None,
@@ -437,11 +433,9 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     .map_err(|e| format!("bind keystore: {e}"))?;
 
     // 1. DM lane plain-text:
-    //    - 1:1 DM opaque item resolves `chn_...` -> `dm_...` and hints `bba dm read <dm_id>`.
-    //    - Private channel opaque item hints `bba channel read <chn_id>`.
-    //    - Neither dumps `big_ct_b64`.
+    //    - MLS envelope preserves full `NonceFence`-framed `mls_ct_b64` even with long hard expiry.
+    //    - Non-MLS opaque items summarize concisely without `non_mls_ct_b64` and resolve `dm_...` / `chn_...`.
     //    - Decrypted PQ-HPKE `channel_invite` stays fenced and readable.
-    //    - Burn-on-read `dar=0` item keeps full `NonceFence`-framed `dar0_ct_b64`.
     let dm_plain = run_bba(
         &dir,
         &server_url,
@@ -458,16 +452,18 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     );
     let dm_stdout = String::from_utf8(dm_plain.stdout)?;
     assert!(
-        !dm_stdout.contains(&big_ct_b64),
-        "plain-text dm inbox must not dump non-burn-on-read ciphertext_b64:\n{dm_stdout}"
+        dm_stdout.contains(&mls_ct_b64) && dm_stdout.contains(&evt_mls_long_exp),
+        "plain-text dm inbox must preserve full MLS ciphertext even with long hard expiry:\n{dm_stdout}"
+    );
+    assert!(
+        !dm_stdout.contains(&non_mls_ct_b64),
+        "plain-text dm inbox must summarize non-MLS opaque envelopes without dumping ciphertext_b64:\n{dm_stdout}"
     );
     let expected_dm_line = format!(
-        "[mls_channel] dm={dm_id} event={evt_dm_mls} ts={} — read with `bba dm read {dm_id}`",
-        now.saturating_sub(2_000)
+        "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_val} — read with `bba dm read {dm_id}`"
     );
     let expected_room_line = format!(
-        "[mls_channel] channel={room_chn} event={evt_room_mls} ts={} — read with `bba channel read {room_chn}`",
-        now.saturating_sub(2_000)
+        "[opaque_room_blob] channel={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `bba channel read {room_chn}`"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_dm_line),
@@ -480,10 +476,6 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     assert!(
         dm_stdout.contains("channel_invite") && dm_stdout.contains(&room_chn),
         "decrypted channel_invite must remain visible in plain-text dm inbox:\n{dm_stdout}"
-    );
-    assert!(
-        dm_stdout.contains(&dar0_ct_b64),
-        "burn-on-read dar=0 ciphertext must remain preserved in plain-text dm inbox"
     );
 
     // 2. DM lane `--json`: lossless `SealedInboxItemDto` fields stay byte-for-byte intact.
@@ -498,53 +490,48 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
     assert_eq!(dm_json_out.status.code(), Some(0));
     let dm_json: Vec<Value> = serde_json::from_slice(&dm_json_out.stdout)?;
     assert_eq!(dm_json.len(), 4);
-    assert_eq!(dm_json[0]["event_id"].as_str(), Some(evt_dm_mls.as_str()));
     assert_eq!(
-        dm_json[0]["ciphertext_b64"].as_str(),
-        Some(big_ct_b64.as_str())
+        dm_json[0]["event_id"].as_str(),
+        Some(evt_mls_long_exp.as_str())
     );
     assert_eq!(
-        dm_json[0]["context_id"].as_str(),
-        Some(dm_backing_chn.as_str())
+        dm_json[0]["ciphertext_b64"].as_str(),
+        Some(mls_ct_b64.as_str())
     );
     assert_eq!(
         dm_json[1]["ciphertext_b64"].as_str(),
-        Some(big_ct_b64.as_str())
+        Some(non_mls_ct_b64.as_str())
     );
     assert_eq!(
-        dm_json[3]["ciphertext_b64"].as_str(),
-        Some(dar0_ct_b64.as_str())
+        dm_json[2]["ciphertext_b64"].as_str(),
+        Some(non_mls_ct_b64.as_str())
     );
 
     // 3. Remaining 4 lanes (`social`, `admin`, `market`, `saved`): every single lane collapses
-    //    opaque non-burn-on-read envelopes to a single concise line (< 250 bytes, zero base64).
+    //    non-MLS opaque envelopes to a single concise line (< 250 bytes, zero base64).
     let lane_cases = [
         (
             "social",
             format!(
-                "[mls_channel] channel={social_chn} event={evt_social} ts={} — read with `bba channel read {social_chn}`",
-                now.saturating_sub(2_000)
+                "[opaque_channel_blob] channel={social_chn} event={evt_social} ts={ts_val} — read with `bba channel read {social_chn}`"
             ),
         ),
         (
             "admin",
             format!(
-                "[mls_channel] dm={admin_dm} event={evt_admin} ts={} — read with `bba dm read {admin_dm}`",
-                now.saturating_sub(2_000)
+                "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_val} — read with `bba dm read {admin_dm}`"
             ),
         ),
         (
             "market",
             format!(
-                "[opaque_market] context={market_id} event={evt_market} ts={} — inspect with `bba inbox --lane market --json`",
-                now.saturating_sub(2_000)
+                "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `bba inbox --lane market --json`"
             ),
         ),
         (
             "saved",
             format!(
-                "[opaque] event={evt_saved} ts={} — inspect with `bba inbox --lane saved --json`",
-                now.saturating_sub(2_000)
+                "[opaque] event={evt_saved} ts={ts_val} — inspect with `bba inbox --lane saved --json`"
             ),
         ),
     ];
@@ -566,7 +553,7 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
         let stdout = String::from_utf8(out.stdout)?;
         assert_eq!(stdout.trim(), expected_line);
         assert!(
-            stdout.len() < 250 && !stdout.contains(&big_ct_b64),
+            stdout.len() < 250 && !stdout.contains(&non_mls_ct_b64),
             "lane {lane} plain-text output must stay compact and omit ciphertext: {stdout}"
         );
 
@@ -583,7 +570,7 @@ async fn inbox_plain_text_summarizes_opaque_items_across_all_lanes_and_preserves
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0]["ciphertext_b64"].as_str(),
-            Some(big_ct_b64.as_str())
+            Some(non_mls_ct_b64.as_str())
         );
     }
 
