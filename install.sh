@@ -225,11 +225,25 @@ ARCHIVE_NAME="${PKG_DIR}.tar.gz"
 SUMS_PATH="${TMP_DIR}/SHA384SUMS"
 ARCHIVE_PATH="${TMP_DIR}/${ARCHIVE_NAME}"
 
-curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 15 --speed-limit 1024 --speed-time 10 --max-time 60 \
-    --max-filesize 1048576 \
-    -fsSL -o "$SUMS_PATH" "${BASE_URL}/SHA384SUMS" \
-    || fail "failed to download ${BASE_URL}/SHA384SUMS over HTTPS" 1
+download_https() {
+    url="$1"
+    dest="$2"
+    max_time="$3"
+    max_size="$4"
+    rc=0
+    curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --connect-timeout 15 --speed-limit 1024 --speed-time 10 \
+        --max-time "$max_time" --max-filesize "$max_size" \
+        -fsSL -o "$dest" "$url" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if [ "$rc" -eq 28 ]; then
+            fail "download timed out for ${url} (curl exit 28; connect, low-speed, or max-time limit exceeded)" 1
+        fi
+        fail "failed to download ${url} over HTTPS (curl exit ${rc})" 1
+    fi
+}
+
+download_https "${BASE_URL}/SHA384SUMS" "$SUMS_PATH" 60 1048576
 
 EXPECTED_SHA384="$(awk -v target="$ARCHIVE_NAME" '
     {
@@ -270,11 +284,7 @@ case "$EXPECTED_SHA384" in
         ;;
 esac
 
-curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
-    --connect-timeout 15 --speed-limit 1024 --speed-time 10 --max-time 300 \
-    --max-filesize 268435456 \
-    -fsSL -o "$ARCHIVE_PATH" "${BASE_URL}/${ARCHIVE_NAME}" \
-    || fail "failed to download ${BASE_URL}/${ARCHIVE_NAME} over HTTPS" 1
+download_https "${BASE_URL}/${ARCHIVE_NAME}" "$ARCHIVE_PATH" 1800 268435456
 
 ACTUAL_SHA384="$(compute_sha384 "$ARCHIVE_PATH")"
 if ! printf '%s\n' "$ACTUAL_SHA384" | awk 'length($0) == 96 && $0 ~ /^[0-9a-f]+$/ { ok = 1 } END { exit(ok ? 0 : 1) }'; then
