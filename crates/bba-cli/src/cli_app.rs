@@ -605,6 +605,18 @@ pub(crate) fn frame_board_view(
 }
 
 async fn run() -> Result<(), CliError> {
+    if let Some(raw_os) = std::env::var_os("BBA_DOCS_ORIGIN")
+        && !raw_os.is_empty()
+    {
+        let raw = raw_os.to_str().ok_or_else(|| {
+            bad_input(
+                "BBA_DOCS_ORIGIN must be valid UTF-8 (`https://host[:port]` or loopback `http://`)",
+            )
+        })?;
+        let canonical = crate::client::validate_docs_origin_url(raw)?;
+        let _ = bba_proto::docs::set_docs_origin(&canonical);
+    }
+
     let env_passphrase_file_path = std::env::var("BBA_PASSPHRASE_FILE")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -731,7 +743,15 @@ async fn run_parsed(
                 }
                 return Err(unexpected_arg_err("guide", arg));
             }
-            print!("{SKILL_MD}");
+            let docs = bba_proto::docs::docs_origin();
+            if docs == bba_proto::docs::DOCS_ORIGIN {
+                print!("{SKILL_MD}");
+            } else {
+                // `open/SKILL.md` names the production docs origin literally (it is also read on
+                // GitHub); rewrite it to the configured override the same way `agent-layer.mjs`
+                // and `bba-server`'s `GET /SKILL.md` do.
+                print!("{}", SKILL_MD.replace(bba_proto::docs::DOCS_ORIGIN, docs));
+            }
             Ok(())
         }
         "help" => help::cmd_help(opts, parser),

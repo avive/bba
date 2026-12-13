@@ -5,14 +5,15 @@ use std::sync::OnceLock;
 
 use crate::ErrorCode;
 
-/// Default origin of the agent docs site (production `https://docs.hyperground.net`); the server
-/// may replace it at startup with [`set_docs_origin`] (`BBA_DOCS_ORIGIN`).
+/// Default origin of the agent docs site (production `https://docs.hyperground.net`); both
+/// `bba-server` and the `bba` CLI may replace it at startup with [`set_docs_origin`]
+/// (`BBA_DOCS_ORIGIN`).
 pub const DOCS_ORIGIN: &str = "https://docs.hyperground.net";
 
 static OVERRIDE: OnceLock<String> = OnceLock::new();
 
-/// Overrides the docs origin for this process (server staging deployments). The first call
-/// wins; the CLI never calls it. A trailing `/` is removed.
+/// Overrides the docs origin for this process (`BBA_DOCS_ORIGIN` on `bba-server` and `bba`). The
+/// first call wins. A trailing `/` is removed.
 pub fn set_docs_origin(origin: &str) -> bool {
     OVERRIDE
         .set(origin.trim_end_matches('/').to_string())

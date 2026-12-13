@@ -288,6 +288,103 @@ pub(crate) fn validate_server_origin_url(server_url: &str) -> Result<String, Cli
     Ok(canonical)
 }
 
+/// Returns `true` for loopback HTTP hosts allowed in `BBA_DOCS_ORIGIN`: `127.0.0.1`, `[::1]`,
+/// `localhost`, and RFC 6761 `*.localhost` subdomains (such as `docs.localhost`, which local
+/// Host-routed `bba-server` deployments use to separate the docs host from `127.0.0.1`).
+fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
+    let Some(rest) = canonical_url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if authority.starts_with('[') {
+        return authority == "[::1]" || authority.starts_with("[::1]:");
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    if host == "127.0.0.1" || host == "localhost" {
+        return true;
+    }
+    if let Some(prefix) = host.strip_suffix(".localhost") {
+        return !prefix.is_empty()
+            && prefix.split('.').all(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            });
+    }
+    false
+}
+
+/// Strictly validate and canonicalize `BBA_DOCS_ORIGIN` into `scheme://host[:port]`:
+/// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
+///    whitespace/control bytes, malformed host characters, unsupported schemes, or invalid ports
+///    (`exit 2`, `INVALID_INPUT`).
+/// 2. Refuses plaintext `http://` for any non-loopback host (`exit 2`, `INVALID_INPUT`); permits
+///    `http://` only for loopback hosts (`127.0.0.1`, `[::1]`, `localhost`, and RFC 6761
+///    `*.localhost` subdomains such as `docs.localhost`).
+pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
+    let canonical = crate::hooks_state::canonicalize_server_origin(raw).map_err(|e| {
+        CliError::local(
+            ErrorCode::InvalidInput,
+            e.replace("server URL", "BBA_DOCS_ORIGIN"),
+        )
+    })?;
+    let rest = canonical
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or_default();
+    let host = if rest.starts_with('[') {
+        let end = rest.find(']').unwrap_or(0);
+        &rest[..=end]
+    } else {
+        rest.split(':').next().unwrap_or("")
+    };
+    let host_valid = if let Some(inner) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        !host.is_empty()
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+            })
+    };
+    if !host_valid {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "invalid host `{host}` in BBA_DOCS_ORIGIN `{raw}` (supply bare `https://host[:port]` or loopback `http://`)"
+            ),
+        ));
+    }
+    if canonical.starts_with("http://") {
+        if !is_loopback_docs_http_url(&canonical) {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing plaintext http:// for non-loopback BBA_DOCS_ORIGIN `{raw}` (https:// required for remote docs hosts)"
+                ),
+            ));
+        }
+    } else if !canonical.starts_with("https://") {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "unsupported BBA_DOCS_ORIGIN scheme `{raw}` (expected https:// or loopback http://)"
+            ),
+        ));
+    }
+    Ok(canonical)
+}
+
 impl BbaHttpClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {

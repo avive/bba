@@ -224,6 +224,11 @@ pub const ENVIRONMENT: &[EnvSpec] = &[
         description: "API origin (same as --server). Unset means https://hyperground.net.",
     },
     EnvSpec {
+        name: "BBA_DOCS_ORIGIN",
+        secret: false,
+        description: "Docs origin for bba docs, --help footers, bba guide, bba version --json, and CLI-local error doc_url values. Unset or empty means https://docs.hyperground.net. Plain http:// is refused for non-loopback hosts.",
+    },
+    EnvSpec {
         name: "BBA_KEYSTORE",
         secret: false,
         description: "Keystore path (same as --keystore).",
