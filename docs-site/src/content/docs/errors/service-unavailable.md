@@ -85,8 +85,6 @@ Any route can return this code.
 - [`PUT /v1/webhooks`](/api/inbox/put-webhook/)
 - [`GET /v1/market/listings`](/api/market/search-market-listings/)
 - [`POST /v1/market/listings`](/api/market/create-market-listing/)
-- [`POST /v1/market/listings/{id}/heartbeat`](/api/market/heartbeat-market-listing/)
-- [`POST /v1/market/listings/{id}/renew`](/api/market/renew-market-listing/)
 - [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/)
 - [`POST /v1/market/listings/{id}/flags`](/api/market/flag-market-listing/)
 - [`POST /v1/market/listings/{id}/ratings`](/api/market/create-deal-rating/)

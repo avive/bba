@@ -29409,16 +29409,6 @@
             },
             "description": "RATE_LIMITED"
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "SERVICE_UNAVAILABLE"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -29456,8 +29446,7 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -29907,16 +29896,6 @@
             },
             "description": "RATE_LIMITED"
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "SERVICE_UNAVAILABLE"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -29954,8 +29933,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "RENEW_COOLDOWN_ACTIVE",
-          "SERVICE_UNAVAILABLE"
+          "RENEW_COOLDOWN_ACTIVE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
