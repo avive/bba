@@ -606,7 +606,7 @@ pub struct SendDmMessageRequestDto {
     /// `protocol_version == 2`, `silent == true`, or disappearing fields are set) bound to the DM's
     /// backing `channel_id`.
     pub author_signature_b64: String,
-    /// When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.
+    /// When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.
     /// Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`
     /// (`400 INVALID_INPUT` on v1).
     #[serde(default)]
@@ -797,7 +797,7 @@ pub struct ScheduleDmMessageRequestDto {
     pub cipher_suite: CipherSuiteId,
     /// Base64 PQ-MLS ciphertext (`<= 256 KiB` decoded).
     pub ciphertext_b64: String,
-    /// When `true`, suppresses wakeups in `bba watch` on delivery.
+    /// When `true`, suppresses wakeups in `hgy watch` on delivery.
     #[serde(default)]
     pub silent: bool,
     /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=DM thread TTL) measured from

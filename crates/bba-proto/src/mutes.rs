@@ -47,7 +47,7 @@ pub const MAX_MUTED_KEYWORD_BYTES: usize = 128;
 /// Default minimum reputation score for the X-style Quality Filter (matches `Reputable` floor).
 pub const DEFAULT_QUALITY_FILTER_MIN_REP: u8 = 50;
 
-/// Standard timed-mute durations supported by `bba mute ... --duration`.
+/// Standard timed-mute durations supported by `hgy mute ... --duration`.
 pub const MUTE_DURATION_24H_MS: u64 = 86_400_000;
 pub const MUTE_DURATION_7D_MS: u64 = 604_800_000;
 pub const MUTE_DURATION_30D_MS: u64 = 2_592_000_000;
@@ -74,7 +74,7 @@ impl QualityFilterLane {
         }
     }
 
-    /// Parse a CLI lane label for `bba inbox filter set --lanes`. Rejects `admin`, `saved`,
+    /// Parse a CLI lane label for `hgy inbox filter set --lanes`. Rejects `admin`, `saved`,
     /// and any unknown lane name.
     #[must_use]
     pub fn from_cli_name(raw: &str) -> Option<Self> {

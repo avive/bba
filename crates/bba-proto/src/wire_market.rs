@@ -400,7 +400,7 @@ pub struct MarketRelayMessageDto {
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
-    /// When `true`, marks the recipient's `market` inbox item silent so `bba watch` suppresses
+    /// When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses
     /// wakeups. Setting `silent: true` requires `protocol_version = 2` signed under
     /// `bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`
     /// (`400 INVALID_INPUT` on v1).

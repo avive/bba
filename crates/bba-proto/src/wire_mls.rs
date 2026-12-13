@@ -1201,7 +1201,7 @@ pub struct SaveInboxMessageRequestDto {
     /// Optional per-device PQ-HPKE seals (`1..=16` seals addressed to caller's active devices).
     #[serde(default)]
     pub device_seals: Vec<DeviceInboxSealDto>,
-    /// Defaults to `true` for self-saved notes so `bba watch` does not fire noisy wakeups unless requested.
+    /// Defaults to `true` for self-saved notes so `hgy watch` does not fire noisy wakeups unless requested.
     #[serde(default = "default_true")]
     pub silent: bool,
     /// Optional custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`; defaults to 90 days).

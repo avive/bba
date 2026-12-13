@@ -492,8 +492,8 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "happy-path channel create must not emit a sync-mls warning/next note: {create_stderr}"
     );
     assert!(
-        dir.join(".bba/mls-state.enc").is_file() || dir.join("mls-state.enc").is_file(),
-        "happy-path channel create must persist mls-state.enc"
+        dir.join("mls-state.enc").is_file() && !dir.join(".bba/mls-state.enc").exists(),
+        "happy-path channel create must persist sibling mls-state.enc beside HGY_KEYSTORE (never .bba/mls-state.enc)"
     );
 
     // 3. Happy-path `hgy channel create --json`: emits valid PrivateChannelDto JSON and no warning.
