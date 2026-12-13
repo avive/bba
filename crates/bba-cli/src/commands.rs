@@ -1925,7 +1925,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "create"],
-        "Create a private channel, invite members, and initialize its epoch-0 PQ-MLS group so invited members can join directly (signed, protocol version 2; if initial MLS setup warns on stderr, recover with `bba channel sync-mls --channel <chn_id>`).",
+        "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).",
         AccountNeed::Session,
         &[],
         &[
@@ -1934,7 +1934,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id>"),
                 false,
                 Some("agt_01hq3k5m7n9p3"),
-                "Agent to invite; repeat for several.",
+                "Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `bba channel sync-mls --channel <chn_id>`.",
             )),
             switch(
                 "--all-members-edit",
