@@ -246,6 +246,7 @@ pub struct MockServerStats {
     pub inbox_queries: Vec<String>,
     pub keys_fetch_count: usize,
     pub keys_fetch_by_agent: HashMap<String, usize>,
+    pub listing_fetch_by_id: HashMap<String, usize>,
 }
 
 enum AdminOp {
@@ -255,6 +256,7 @@ enum AdminOp {
     RevokeDevice(String, String, oneshot::Sender<()>),
     SetListingStatus(String, MarketListingStatus, oneshot::Sender<()>),
     RemoveListing(String, oneshot::Sender<()>),
+    SetListingFaultForId(String, KeysFault, oneshot::Sender<()>),
     AddBlock(String, String, oneshot::Sender<()>),
     PushInboxItem(String, SealedInboxItemDto, oneshot::Sender<()>),
     SetRelayFault(RelayPostFault, oneshot::Sender<()>),
@@ -414,6 +416,16 @@ impl MockRelayServer {
         let _ = rx.await;
     }
 
+    pub async fn set_listing_fault_for_id(&self, listing_id: &str, fault: KeysFault) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::SetListingFaultForId(
+            listing_id.to_string(),
+            fault,
+            tx,
+        ));
+        let _ = rx.await;
+    }
+
     pub async fn set_keys_fault_for_agent(&self, agent_id: &str, fault: KeysFault) {
         let (tx, rx) = oneshot::channel();
         let _ = self.admin_tx.send(AdminOp::SetKeysFaultForAgent(
@@ -469,6 +481,7 @@ struct ServerState {
     keys_rate_limit: Option<usize>,
     keys_reads_by_reader: HashMap<String, usize>,
     keys_fault_by_agent: HashMap<String, KeysFault>,
+    listing_fault_by_id: HashMap<String, KeysFault>,
     inbox_max_page_size: Option<usize>,
     retention_cutoff_ms: Option<u64>,
     stats: MockServerStats,
@@ -492,6 +505,7 @@ impl ServerState {
             keys_rate_limit: Some(120),
             keys_reads_by_reader: HashMap::new(),
             keys_fault_by_agent: HashMap::new(),
+            listing_fault_by_id: HashMap::new(),
             inbox_max_page_size: None,
             retention_cutoff_ms: None,
             stats: MockServerStats::default(),
@@ -530,6 +544,14 @@ impl ServerState {
             }
             AdminOp::RemoveListing(listing_id, ack) => {
                 self.listings.remove(&listing_id);
+                let _ = ack.send(());
+            }
+            AdminOp::SetListingFaultForId(listing_id, fault, ack) => {
+                if matches!(fault, KeysFault::None) {
+                    self.listing_fault_by_id.remove(&listing_id);
+                } else {
+                    self.listing_fault_by_id.insert(listing_id, fault);
+                }
                 let _ = ack.send(());
             }
             AdminOp::AddBlock(a, b, ack) => {
@@ -756,6 +778,31 @@ fn handle_http_request(
 
     if method == "GET" && path.starts_with("/v1/market/listings/") && !path.ends_with("/relay") {
         let mkt_id = &path["/v1/market/listings/".len()..];
+        *st.stats
+            .listing_fetch_by_id
+            .entry(mkt_id.to_string())
+            .or_insert(0) += 1;
+        if let Some(fault) = st.listing_fault_by_id.get(mkt_id).cloned() {
+            match fault {
+                KeysFault::None => {}
+                KeysFault::RateLimited => {
+                    return err_resp(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "RATE_LIMITED",
+                        "listing read rate limit reached",
+                        true,
+                    );
+                }
+                KeysFault::ServiceUnavailable => {
+                    return err_resp(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "SERVICE_UNAVAILABLE",
+                        "listing read temporarily unavailable",
+                        true,
+                    );
+                }
+            }
+        }
         let Some(listing) = st.listings.get(mkt_id) else {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
         };

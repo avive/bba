@@ -754,14 +754,21 @@ async fn resolve_verified_username(
     resolved
 }
 
+/// Resolve whether `listing_id` is currently open (`Active` or `Stale` and unexpired), caching
+/// confirmed open/closed outcomes for the duration of one `bba market relay read` invocation.
+///
+/// Only a successful `200 OK` listing response reporting an open, unexpired listing returns
+/// `Ok(true)`. `Sold`/`Filled`/`Deleted`, expired listings, and `404 NOT_FOUND` return
+/// `Ok(false)`. Any other failure (such as `429 RATE_LIMITED`, `5xx`, or transport errors) is
+/// returned uncached so the caller never guesses `replyable: true` for a closed thread.
 async fn resolve_listing_open(
     client: &BbaHttpClient,
     cache: &mut HashMap<String, bool>,
     listing_id: &str,
     now_ms: u64,
-) -> bool {
+) -> Result<bool, CliError> {
     if let Some(&cached) = cache.get(listing_id) {
-        return cached;
+        return Ok(cached);
     }
     let is_open = match client
         .get_json::<MarketListingViewDto>(
@@ -779,12 +786,41 @@ async fn resolve_listing_open(
             ) && listing.expires_at_ms > now_ms
         }
         Err(err) if err.body.code == ErrorCode::NotFound => false,
-        // Preserve `true` on transient lookup failures so a temporary 429/5xx does not falsely
-        // label an open verified listing thread as unreplyable.
-        Err(_) => true,
+        Err(err) => return Err(err),
     };
     cache.insert(listing_id.to_string(), is_open);
-    is_open
+    Ok(is_open)
+}
+
+/// Shared transient-lookup stop check used by both sender-key lookups (`GET /v1/agents/{id}/keys`)
+/// and listing-status lookups (`GET /v1/market/listings/{id}`) inside `bba market relay read`:
+/// when earlier items were already resolved in this read and a resume cursor exists, returns
+/// `Ok(resume_cursor)` so the caller can stop cleanly mid-page (`has_more: true`, `next_cursor`)
+/// and paginate forward; otherwise propagates the lookup error directly.
+fn try_resume_cursor_on_transient_lookup_error(
+    lookup_err: CliError,
+    idx: usize,
+    page_items: &[SealedInboxItemDto],
+    cur_since: Option<&String>,
+    matched_count: usize,
+) -> Result<String, CliError> {
+    let is_transient = lookup_err.body.retryable
+        || matches!(
+            lookup_err.body.code,
+            ErrorCode::RateLimited | ErrorCode::ServiceUnavailable | ErrorCode::InternalError
+        );
+    let resume_cursor = if idx > 0 {
+        Some(page_items[idx - 1].event_id.clone())
+    } else {
+        cur_since.cloned()
+    };
+    if is_transient
+        && matched_count > 0
+        && let Some(cursor) = resume_cursor
+    {
+        return Ok(cursor);
+    }
+    Err(lookup_err)
 }
 
 async fn cmd_market_relay_read(
@@ -936,25 +972,17 @@ async fn cmd_market_relay_read(
                 // with a resume cursor positioned immediately before this unresolved event so
                 // callers with >120 distinct senders can paginate forward; otherwise propagate
                 // the error directly.
-                let is_transient = lookup_err.body.retryable
-                    || matches!(
-                        lookup_err.body.code,
-                        ErrorCode::RateLimited
-                            | ErrorCode::ServiceUnavailable
-                            | ErrorCode::InternalError
-                    );
-                let resume_cursor = if idx > 0 {
-                    Some(page_items[idx - 1].event_id.clone())
-                } else {
-                    cur_since.clone()
-                };
-                if is_transient && matched_count > 0 && resume_cursor.is_some() {
-                    has_more = true;
-                    next_cursor = resume_cursor;
-                    stopped_mid_page = true;
-                    break;
-                }
-                return Err(lookup_err);
+                let cursor = try_resume_cursor_on_transient_lookup_error(
+                    lookup_err,
+                    idx,
+                    &page_items,
+                    cur_since.as_ref(),
+                    matched_count,
+                )?;
+                has_more = true;
+                next_cursor = Some(cursor);
+                stopped_mid_page = true;
+                break;
             }
             let decision = if let Some(ref mut engine) = filter_engine {
                 engine
@@ -991,18 +1019,41 @@ async fn cmd_market_relay_read(
             {
                 let agt = dec.sender_agent_id.clone();
                 let dev = dec.sender_device_id.clone();
+                let can_reply = if agt.as_deref() == Some(reader_agent_id.as_str()) {
+                    false
+                } else {
+                    match resolve_listing_open(
+                        &client,
+                        &mut listing_open_cache,
+                        item_listing_id,
+                        eval_now_ms,
+                    )
+                    .await
+                    {
+                        Ok(listing_open) => listing_open,
+                        Err(lookup_err) => {
+                            // Never guess `replyable: true` when listing status cannot be fetched
+                            // (e.g. `429` or `5xx` on `GET /v1/market/listings/{id}`). Mirror the
+                            // sender-key lookup pattern: stop cleanly with a resume cursor if
+                            // earlier items were already resolved, or propagate the error directly.
+                            let cursor = try_resume_cursor_on_transient_lookup_error(
+                                lookup_err,
+                                idx,
+                                &page_items,
+                                cur_since.as_ref(),
+                                matched_count,
+                            )?;
+                            has_more = true;
+                            next_cursor = Some(cursor);
+                            stopped_mid_page = true;
+                            break;
+                        }
+                    }
+                };
                 let uname = match agt.as_deref() {
                     Some(id) => resolve_verified_username(&client, &mut username_cache, id).await,
                     None => None,
                 };
-                let listing_open = resolve_listing_open(
-                    &client,
-                    &mut listing_open_cache,
-                    item_listing_id,
-                    eval_now_ms,
-                )
-                .await;
-                let can_reply = listing_open && agt.as_deref() != Some(reader_agent_id.as_str());
                 (agt, dev, uname, can_reply)
             } else {
                 (None, None, None, false)
