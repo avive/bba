@@ -373,9 +373,10 @@ impl LocalKeystoreState {
                     .into(),
             );
         };
-        if bound != target {
+        let bound_canon = normalize_server_origin(bound);
+        if bound_canon != target {
             return Err(format!(
-                "refusing to authenticate keystore bound to `{bound}` against different server origin `{target}`; this keystore is bound to {bound}: pass `--server {bound}` or set `BBA_SERVER={bound}`"
+                "refusing to authenticate keystore bound to `{bound_canon}` against different server origin `{target}`; this keystore is bound to {bound_canon}: pass `--server {bound_canon}` or set `BBA_SERVER={bound_canon}`"
             ));
         }
         Ok(())
@@ -385,22 +386,30 @@ impl LocalKeystoreState {
     /// origin and purge any cached session minted for another or unbound origin.
     pub fn bind_trusted_origin(&mut self, server_url: &str, force: bool) -> Result<String, String> {
         let target = normalize_server_origin(server_url);
-        if let Some(existing) = self.effective_trusted_origin()
-            && existing != target
-            && !force
-        {
-            return Err(format!(
-                "keystore is already bound to `{existing}`; pass --force to rebind to `{target}`"
-            ));
+        if let Some(existing) = self.effective_trusted_origin() {
+            let existing_canon = normalize_server_origin(existing);
+            if existing_canon != target && !force {
+                return Err(format!(
+                    "keystore is already bound to `{existing_canon}`; pass --force to rebind to `{target}`"
+                ));
+            }
         }
         self.trusted_origin = Some(target.clone());
-        if self.session_origin.as_deref() != Some(target.as_str()) {
+        if self
+            .session_origin
+            .as_deref()
+            .map(normalize_server_origin)
+            .as_deref()
+            != Some(target.as_str())
+        {
             if let Some(old) = self.session_token.as_mut() {
                 old.zeroize();
             }
             self.session_token = None;
             self.session_expires_at_ms = None;
             self.session_origin = None;
+        } else if self.session_origin.is_some() {
+            self.session_origin = Some(target.clone());
         }
         Ok(target)
     }
@@ -437,9 +446,10 @@ impl LocalKeystoreState {
     pub fn ensure_can_bind_origin(&self, server_url: &str) -> Result<(), String> {
         let target = normalize_server_origin(server_url);
         if let Some(existing) = self.effective_trusted_origin() {
-            if existing != target {
+            let existing_canon = normalize_server_origin(existing);
+            if existing_canon != target {
                 return Err(format!(
-                    "keystore is already bound to `{existing}`, not `{target}`; pass `--server {existing}` or set `BBA_SERVER={existing}` to keep using it, or use a separate `--keystore` for `{target}`"
+                    "keystore is already bound to `{existing_canon}`, not `{target}`; pass `--server {existing_canon}` or set `BBA_SERVER={existing_canon}` to keep using it, or use a separate `--keystore` for `{target}`"
                 ));
             }
             return Ok(());
@@ -513,7 +523,13 @@ impl LocalKeystoreState {
             return Ok(None);
         };
         let target = normalize_server_origin(server_url);
-        if self.session_origin.as_deref() != Some(target.as_str()) {
+        if self
+            .session_origin
+            .as_deref()
+            .map(normalize_server_origin)
+            .as_deref()
+            != Some(target.as_str())
+        {
             return Ok(None);
         }
         if self
@@ -571,12 +587,13 @@ impl LocalKeystoreState {
                 OptionalSessionState::Absent
             };
         };
-        if let Some(sess_origin) = self.session_origin.as_deref()
-            && sess_origin != target
-        {
-            return OptionalSessionState::OriginMismatch(format!(
-                "refusing to send session token bound to `{sess_origin}` against origin `{target}`"
-            ));
+        if let Some(sess_origin) = self.session_origin.as_deref() {
+            let sess_canon = normalize_server_origin(sess_origin);
+            if sess_canon != target {
+                return OptionalSessionState::OriginMismatch(format!(
+                    "refusing to send session token bound to `{sess_canon}` against origin `{target}`"
+                ));
+            }
         }
         if self
             .session_expires_at_ms

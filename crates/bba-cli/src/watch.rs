@@ -2,14 +2,22 @@
 //!
 //! Enforces every client-side defensive subprocess invariant:
 //! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix) and pins `cwd` to `/` on Unix.
-//!    Whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is loaded:
-//!    - Isolates `HOME` and `XDG_CONFIG_HOME` to `/var/empty` (when verified root-owned and
-//!      non-writable) or `/` so agent-writable dotfiles that honor `HOME` (`~/.zshenv`, `~/.jq`,
-//!      XDG configs) cannot hijack system-floor hooks.
+//!    For EVERY hook tier (root-owned Layer 1 system floor, passwd-home Layer 2 owner floor, and
+//!    agent-configured hooks):
 //!    - Stops forwarding caller `LANG`/`LC_*` and pins a fixed UTF-8 locale (`en_US.UTF-8` on
-//!      macOS, `C.UTF-8` on other Unix), plus `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, and
-//!      `PYTHONNOUSERSITE=1` so Latin-1 locale overrides or user `site-packages` (`usercustomize.py`)
-//!      cannot skew non-ASCII matching or inject code into Python hooks.
+//!      macOS, `C.UTF-8` on other Unix), plus `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` so
+//!      non-UTF-8 caller locale overrides (such as `LC_ALL=en_US.ISO8859-1`) cannot cause Python
+//!      or shell hooks to mis-decode UTF-8 stdin JSON and miss non-ASCII terms.
+//!    - Forwards only minimal non-security-sensitive terminal variables (`TMPDIR`, `TERM`, `TZ`,
+//!      `USER`) and never forwards `PATH`, `HOME`, `SHELL`, `LANG`, `LC_*`, or any `BBA_*`
+//!      variable (such as `BBA_PASSPHRASE`) or ambient credentials.
+//!
+//!    Whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is loaded:
+//!    - Additionally isolates `HOME` and `XDG_CONFIG_HOME` to `/var/empty` (when verified
+//!      root-owned and non-writable) or `/` so agent-writable dotfiles that honor `HOME`
+//!      (`~/.zshenv`, `~/.jq`, XDG configs) cannot hijack system-floor hooks.
+//!    - Sets `PYTHONNOUSERSITE=1` so user `site-packages` (`usercustomize.py`) cannot inject code
+//!      into system-floor Python hooks.
 //!    - Sets `CURL_HOME` to the verified system-floor directory (e.g. `/etc/bba`) when it contains
 //!      an empty, non-symlink, non-writable (root-owned in production) `.curlrc` so `curl(1)` stops
 //!      at that empty file instead of falling back via `getpwuid(3)` to the user's `~/.curlrc`;
@@ -19,10 +27,8 @@
 //!      `ssh -F /dev/null`).
 //!
 //!    Without an active system floor, pins `HOME` strictly to the OS passwd home directory (failing
-//!    closed if OS lookup fails and never forwarding ambient `PATH`, `HOME`, or `SHELL`), forwards
-//!    only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`),
-//!    leaves user site-packages untouched for home-only hooks, and never forwards any `BBA_*`
-//!    variable (such as `BBA_PASSPHRASE`) or ambient credentials.
+//!    closed if OS lookup fails) and leaves user `site-packages` untouched (`PYTHONNOUSERSITE` is
+//!    not forced) for home-only hooks.
 //! 2. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 3. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
@@ -42,26 +48,21 @@ const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
 
 #[cfg(target_os = "macos")]
-const SAFE_SYSTEM_FLOOR_UTF8_LOCALE: &str = "en_US.UTF-8";
+const SAFE_HOOK_UTF8_LOCALE: &str = "en_US.UTF-8";
 #[cfg(all(unix, not(target_os = "macos")))]
-const SAFE_SYSTEM_FLOOR_UTF8_LOCALE: &str = "C.UTF-8";
+const SAFE_HOOK_UTF8_LOCALE: &str = "C.UTF-8";
 
-fn is_allowed_hook_env_key(key: &str, system_floor_active: bool) -> bool {
+fn is_allowed_hook_env_key(key: &str) -> bool {
     if key.starts_with("BBA_") || key.starts_with("bba_") {
         return false;
     }
-    // Never forward ambient `PATH`, `HOME`, or `SHELL`: `PATH` is pinned to a fixed system search
-    // path and `HOME` is pinned to an isolated root-owned directory (under a system floor) or the
-    // real OS passwd home.
-    // Under an active system floor, NEVER forward caller `LANG` or `LC_*` either: a caller setting
-    // a non-UTF-8 locale (e.g. `LC_ALL=en_US.ISO8859-1`) causes Python hooks to decode raw UTF-8
-    // stdin JSON as Latin-1 and miss non-ASCII block terms; fixed UTF-8 locale variables are set
-    // unconditionally below.
-    if system_floor_active {
-        matches!(key, "TMPDIR" | "TERM" | "TZ" | "USER")
-    } else {
-        matches!(key, "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER") || key.starts_with("LC_")
-    }
+    // Never forward ambient `PATH`, `HOME`, `SHELL`, `LANG`, or `LC_*`: `PATH` is pinned to a
+    // fixed system search path, `HOME` is pinned to an isolated root-owned directory (under a
+    // system floor) or the real OS passwd home, and fixed UTF-8 locale variables are set
+    // unconditionally on every hook tier so a caller setting a non-UTF-8 locale (e.g.
+    // `LC_ALL=en_US.ISO8859-1`) cannot cause Python hooks to decode raw UTF-8 stdin JSON as
+    // Latin-1 and miss non-ASCII block terms.
+    matches!(key, "TMPDIR" | "TERM" | "TZ" | "USER")
 }
 
 #[cfg(unix)]
@@ -245,8 +246,7 @@ pub(crate) async fn run_json_hook_command(
         None => None,
     };
     #[cfg(not(unix))]
-    let effective_system_floor: Option<SystemFloorContext> = system_floor.cloned();
-    let system_floor_active = effective_system_floor.is_some();
+    let _ = system_floor;
 
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -265,11 +265,12 @@ pub(crate) async fn run_json_hook_command(
     }
 
     // Forward strictly the minimal non-security-sensitive variables using `vars_os()` so non-UTF-8
-    // ambient environment variables never panic the CLI, then pin `PATH` and `HOME` (plus fixed
-    // UTF-8 locale, Python isolation, and `CURL_HOME` under an active system floor).
+    // ambient environment variables never panic the CLI, then pin `PATH`, fixed UTF-8 locale and
+    // Python UTF-8 flags on every hook tier, plus `HOME` (and `XDG_CONFIG_HOME`, `CURL_HOME`, and
+    // `PYTHONNOUSERSITE=1` under an active system floor).
     for (k, v) in std::env::vars_os() {
         if let Some(k_str) = k.to_str()
-            && is_allowed_hook_env_key(k_str, system_floor_active)
+            && is_allowed_hook_env_key(k_str)
         {
             cmd.env(&k, v);
         }
@@ -277,29 +278,28 @@ pub(crate) async fn run_json_hook_command(
     #[cfg(unix)]
     {
         cmd.env("PATH", SAFE_HOOK_PATH);
+        cmd.env("LANG", SAFE_HOOK_UTF8_LOCALE);
+        cmd.env("LC_ALL", SAFE_HOOK_UTF8_LOCALE);
     }
     #[cfg(not(unix))]
     if let Some(path_val) = std::env::var_os("PATH") {
         cmd.env("PATH", path_val);
     }
+    cmd.env("PYTHONUTF8", "1");
+    cmd.env("PYTHONIOENCODING", "utf-8");
     #[cfg(unix)]
     if let Some(ref sf) = effective_system_floor {
-        // Under an active system floor, isolate `HOME`/`XDG_CONFIG_HOME` away from the user's
-        // writable passwd home, pin a fixed UTF-8 locale + Python UTF-8/no-user-site flags so
-        // Latin-1 locale overrides or user `site-packages` (`usercustomize.py`) cannot weaken or
-        // hijack hooks, and point `CURL_HOME` at the verified system-floor directory whenever it
-        // holds an empty non-writable `.curlrc` so `curl(1)` stops before falling back via
-        // `getpwuid(3)` to `~/.curlrc`.
+        // Under an active system floor, additionally isolate `HOME`/`XDG_CONFIG_HOME` away from
+        // the user's writable passwd home, block user `site-packages` (`usercustomize.py`), and
+        // point `CURL_HOME` at the verified system-floor directory whenever it holds an empty
+        // non-writable `.curlrc` so `curl(1)` stops before falling back via `getpwuid(3)` to
+        // `~/.curlrc`.
         let child_home = isolated_system_floor_home();
         let curl_home = verified_empty_curlrc_dir(&sf.floor_dir, sf.require_root_owned)
             .unwrap_or_else(|| child_home.clone());
         cmd.env("HOME", &child_home);
         cmd.env("XDG_CONFIG_HOME", &child_home);
         cmd.env("CURL_HOME", curl_home);
-        cmd.env("LANG", SAFE_SYSTEM_FLOOR_UTF8_LOCALE);
-        cmd.env("LC_ALL", SAFE_SYSTEM_FLOOR_UTF8_LOCALE);
-        cmd.env("PYTHONUTF8", "1");
-        cmd.env("PYTHONIOENCODING", "utf-8");
         cmd.env("PYTHONNOUSERSITE", "1");
     } else {
         let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {

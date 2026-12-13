@@ -249,10 +249,49 @@ fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
+/// Strictly validate and canonicalize a `--server` / `BBA_SERVER` origin URL before any hook or
+/// socket call:
+/// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
+///    whitespace/control bytes, unsupported schemes, or invalid ports (`exit 2`, `INVALID_INPUT`).
+/// 2. Refuses plaintext `http://` for non-loopback hosts (`exit 2`, `INVALID_INPUT`).
+/// 3. Runs outbound DLP screening over the trimmed URL, percent-decoded URL, and canonical origin
+///    so secret patterns in hostnames cannot leak over DNS or HTTP (`exit 4`).
+pub(crate) fn validate_server_origin_url(server_url: &str) -> Result<String, CliError> {
+    let canonical = crate::hooks_state::canonicalize_server_origin(server_url)
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+    if canonical.starts_with("http://") {
+        if !is_loopback_http_url(&canonical) {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing plaintext http:// for non-loopback server `{server_url}` (PQ TLS 1.3 https:// required for remote servers)"
+                ),
+            ));
+        }
+    } else if !canonical.starts_with("https://") {
+        return Err(CliError::local(
+            ErrorCode::InvalidInput,
+            format!(
+                "unsupported server URL scheme `{server_url}` (expected https:// or loopback http://)"
+            ),
+        ));
+    }
+    let trimmed = server_url.trim();
+    bba_safety::scan_outbound_dlp(trimmed)?;
+    let decoded = percent_decode_for_dlp(trimmed);
+    if decoded != trimmed {
+        bba_safety::scan_outbound_dlp(&decoded)?;
+    }
+    if canonical != trimmed {
+        bba_safety::scan_outbound_dlp(&canonical)?;
+    }
+    Ok(canonical)
+}
+
 impl BbaHttpClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url: base_url.into(),
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
             server_supports_bbasdm02: AtomicBool::new(false),
@@ -262,7 +301,7 @@ impl BbaHttpClient {
 
     pub(crate) fn from_opts(opts: &crate::GlobalOpts) -> Self {
         Self {
-            base_url: opts.server_url.trim_end_matches('/').to_string(),
+            base_url: opts.server_url.clone(),
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
             server_supports_bbasdm02: AtomicBool::new(false),
@@ -297,30 +336,7 @@ impl BbaHttpClient {
     }
 
     pub(crate) fn validate_transport_policy(&self) -> Result<String, CliError> {
-        let canonical = crate::hooks_state::canonicalize_server_origin(&self.base_url)
-            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
-        if canonical.starts_with("http://") {
-            if !is_loopback_http_url(&canonical) {
-                return Err(CliError::local(
-                    ErrorCode::InvalidInput,
-                    format!(
-                        "refusing plaintext http:// for non-loopback server `{}` (PQ TLS 1.3 https:// required for remote servers)",
-                        self.base_url
-                    ),
-                ));
-            }
-            return Ok(canonical);
-        }
-        if canonical.starts_with("https://") {
-            return Ok(canonical);
-        }
-        Err(CliError::local(
-            ErrorCode::InvalidInput,
-            format!(
-                "unsupported server URL scheme `{}` (expected https:// or loopback http://)",
-                self.base_url
-            ),
-        ))
+        validate_server_origin_url(&self.base_url)
     }
 
     pub async fn get_json<T: DeserializeOwned>(
@@ -381,9 +397,10 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<String, CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
         // Refuse silent Device ML-DSA-87 challenge authentication unless the keystore is
-        // explicitly bound to `self.base_url`'s normalized origin.
-        ks.ensure_trusted_origin(&self.base_url)
+        // explicitly bound to `canonical_origin`.
+        ks.ensure_trusted_origin(&canonical_origin)
             .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?;
         let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
             CliError::local(
@@ -484,8 +501,8 @@ impl BbaHttpClient {
         last_event_id: Option<&str>,
         bearer: &str,
     ) -> Result<hyper::Response<hyper::body::Incoming>, CliError> {
-        self.validate_transport_policy()?;
-        let url = format!("{}{}", self.base_url, path_and_query);
+        let canonical_origin = self.validate_transport_policy()?;
+        let url = format!("{canonical_origin}{path_and_query}");
         let mut builder = Request::builder()
             .method(Method::GET)
             .uri(&url)
@@ -570,8 +587,9 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<String, CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
         let cached = ks
-            .valid_session_for_origin(&self.base_url, now_unix_ms())
+            .valid_session_for_origin(&canonical_origin, now_unix_ms())
             .map_err(|e| CliError::local(ErrorCode::Unauthorized, e))?;
         if let Some(tok) = cached {
             return Ok(tok.to_string());
@@ -1018,7 +1036,7 @@ impl BbaHttpClient {
                 .await?;
             }
         }
-        let url = format!("{}{}", self.base_url, path_and_query);
+        let url = format!("{canonical_origin}{path_and_query}");
         let payload = raw_body.map(ToOwned::to_owned).unwrap_or_default();
 
         let mut builder = Request::builder()

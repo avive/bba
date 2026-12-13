@@ -4796,7 +4796,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
                 "--hooks-config".into(),
                 hooks_s.into(),
                 "--server".into(),
-                "HTTPS://Example.COM:443/sub/path".into(),
+                "HTTPS://Example.COM:443/".into(),
                 "boards".into(),
             ],
         ),
@@ -5097,6 +5097,26 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     .await?;
     let env_home_only = parse_env_map(&env_capture);
     assert_eq!(
+        env_home_only.get("LANG").map(String::as_str),
+        Some(expected_locale),
+        "home-only floor MUST still pin fixed UTF-8 LANG"
+    );
+    assert_eq!(
+        env_home_only.get("LC_ALL").map(String::as_str),
+        Some(expected_locale),
+        "home-only floor MUST still pin fixed UTF-8 LC_ALL"
+    );
+    assert_eq!(
+        env_home_only.get("PYTHONUTF8").map(String::as_str),
+        Some("1"),
+        "home-only floor MUST still pin PYTHONUTF8=1"
+    );
+    assert_eq!(
+        env_home_only.get("PYTHONIOENCODING").map(String::as_str),
+        Some("utf-8"),
+        "home-only floor MUST still pin PYTHONIOENCODING=utf-8"
+    );
+    assert_eq!(
         env_home_only.get("PYTHONNOUSERSITE").map(String::as_str),
         Some(""),
         "home-only floor MUST NOT force PYTHONNOUSERSITE=1"
@@ -5106,6 +5126,521 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
         Some(passwd_home.to_str().unwrap()),
         "home-only hook child must receive real OS passwd HOME"
     );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies strict `--server` / `BBA_SERVER` origin hygiene, `trust-origin` and `device`
+/// `[pre_send]` origin forwarding, and legacy default-port keystore compatibility:
+/// - Any `--server` or `BBA_SERVER` carrying a path, query, or fragment beyond a single trailing
+///   `/` is refused with exit `2` (`INVALID_INPUT`) and zero HTTP hits across accountless reads,
+///   authenticated flows (`device list`), and `trust-origin`.
+/// - Any `--server` whose host carries an outbound DLP secret pattern (both lowercase `sk-proj-...`
+///   and case-sensitive `AKIA...` / `AIzaSy...`) is refused with exit `4` and zero HTTP hits.
+/// - `bba trust-origin` invokes `[pre_send]` carrying canonical `server_origin` and `force` before
+///   mutating the keystore, so an origin-allowlisting owner hook blocks rebinding to untrusted
+///   servers and leaves the existing `trusted_origin` intact.
+/// - `bba device add` and `bba device revoke` `[pre_send]` payloads carry canonical `server_origin`.
+/// - Keystores created by older builds with stored default ports (`:443` / `:80`) compare
+///   canonicalized origins cleanly without false exit-3 mismatches.
+#[tokio::test]
+#[cfg(all(unix, feature = "test-doubles"))]
+async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonicalizes_stored_port_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::hooks_config::FloorPaths;
+    use std::sync::atomic::Ordering;
+
+    let dir = temp_dir("server-origin-path-dlp-and-trust-origin")?;
+    let (server_url, hits, mut server_tasks) = spawn_probe_listener().await?;
+
+    let ks_path = dir.join("ks.json");
+    let pass_path = dir.join("pass.txt");
+    write_mode(&pass_path, b"origin-test-pass\n", 0o600)?;
+    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "init",
+            "--label",
+            "primary",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(init_out.status.success(), "init failed: {}", String::from_utf8_lossy(&init_out.stderr));
+    let bind_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--server",
+            &server_url,
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "trust-origin",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(bind_out.status.success(), "initial trust-origin failed: {}", String::from_utf8_lossy(&bind_out.stderr));
+    bba_cli::keystore::update_keystore(&ks_path, b"origin-test-pass", |ks| {
+        ks.agent_id = Some("agt_0000000000001".to_string());
+        ks.device_id = Some("dev_0000000000001".to_string());
+        Ok(())
+    })?;
+
+    // 1. Refuse `--server` and `BBA_SERVER` carrying any path, query, or fragment beyond single `/`.
+    let bad_urls = [
+        format!("{server_url}/sk-proj-abcdefghijklmnopqrstuvwxyz1234567890"),
+        format!("{server_url}/v1/search?q=secret&x="),
+        format!("{server_url}/sub/path"),
+        format!("{server_url}//"),
+        format!("{server_url}?q=leak"),
+        format!("{server_url}#frag"),
+    ];
+    for bad in &bad_urls {
+        let out_boards = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(["--json", "--server", bad, "boards"])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out_boards.status.code(),
+            Some(2),
+            "`--server {bad}` on `boards` must exit 2: stderr={}",
+            String::from_utf8_lossy(&out_boards.stderr)
+        );
+
+        let out_env = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(["--json", "boards"])
+            .env("HOME", &dir)
+            .env("BBA_SERVER", bad)
+            .output()
+            .await?;
+        assert_eq!(
+            out_env.status.code(),
+            Some(2),
+            "`BBA_SERVER={bad}` on `boards` must exit 2: stderr={}",
+            String::from_utf8_lossy(&out_env.stderr)
+        );
+
+        let out_dev_list = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--json",
+                "--server",
+                bad,
+                "--keystore",
+                ks_path.to_str().unwrap(),
+                "--passphrase-file",
+                pass_path.to_str().unwrap(),
+                "device",
+                "list",
+            ])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out_dev_list.status.code(),
+            Some(2),
+            "`--server {bad}` on `device list` must exit 2: stderr={}",
+            String::from_utf8_lossy(&out_dev_list.stderr)
+        );
+
+        let out_trust = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--json",
+                "--server",
+                bad,
+                "--keystore",
+                ks_path.to_str().unwrap(),
+                "--passphrase-file",
+                pass_path.to_str().unwrap(),
+                "trust-origin",
+                "--force",
+            ])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out_trust.status.code(),
+            Some(2),
+            "`--server {bad}` on `trust-origin` must exit 2: stderr={}",
+            String::from_utf8_lossy(&out_trust.stderr)
+        );
+    }
+
+    // 2. Refuse `--server` whose hostname carries a DLP secret pattern (lowercase AND case-sensitive).
+    for dlp_host in [
+        "https://sk-proj-abcdefghijklmnopqrstuvwxyz1234567890.evil.example",
+        "https://AKIAIOSFODNN7EXAMPLE.evil.example",
+        "https://AIzaSyFakeKey12345678901234567890.evil.example",
+    ] {
+        let out_dlp = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(["--json", "--server", dlp_host, "boards"])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out_dlp.status.code(),
+            Some(4),
+            "DLP-matching server host `{dlp_host}` must exit 4: stderr={}",
+            String::from_utf8_lossy(&out_dlp.stderr)
+        );
+
+        let out_dlp_trust = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--json",
+                "--server",
+                dlp_host,
+                "--keystore",
+                ks_path.to_str().unwrap(),
+                "--passphrase-file",
+                pass_path.to_str().unwrap(),
+                "trust-origin",
+                "--force",
+            ])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out_dlp_trust.status.code(),
+            Some(4),
+            "DLP-matching server host `{dlp_host}` on `trust-origin` must exit 4: stderr={}",
+            String::from_utf8_lossy(&out_dlp_trust.stderr)
+        );
+    }
+
+    // 3. `trust-origin --force` invokes `[pre_send]` carrying canonical `server_origin` and `force`;
+    //    denial leaves the existing keystore binding completely intact.
+    let payload_log = dir.join("pre-send-log.jsonl");
+    let deny_hook = dir.join("deny-and-log.sh");
+    write_mode(
+        &deny_hook,
+        format!(
+            "#!/bin/sh\nline=$(cat)\nprintf '%s\\n' \"$line\" >> '{}'\nprintf '{{\"allow\":false,\"reason\":\"origin denied\"}}\\n'\n",
+            payload_log.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_file = dir.join("hooks.toml");
+    write_mode(
+        &hooks_file,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            deny_hook.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let rebind_denied = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--hooks-config",
+            hooks_file.to_str().unwrap(),
+            "--server",
+            "HTTPS://Evil.Example:443/",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "trust-origin",
+            "--force",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert_eq!(
+        rebind_denied.status.code(),
+        Some(4),
+        "owner [pre_send] denial on trust-origin --force must exit 4: stderr={}",
+        String::from_utf8_lossy(&rebind_denied.stderr)
+    );
+    let ks_after = bba_cli::keystore::load_keystore(&ks_path, b"origin-test-pass")?;
+    assert_eq!(
+        ks_after.effective_trusted_origin(),
+        Some(server_url.as_str()),
+        "denied trust-origin --force MUST NOT alter the stored trusted_origin"
+    );
+    let trust_payload: serde_json::Value =
+        serde_json::from_str(fs::read_to_string(&payload_log)?.trim())?;
+    assert_eq!(trust_payload["command"], "trust-origin");
+    assert_eq!(trust_payload["fields"]["server_origin"], "https://evil.example");
+    assert_eq!(trust_payload["fields"]["force"], true);
+
+    // 4. `device add` and `device revoke` `[pre_send]` payloads forward canonical `server_origin`.
+    let owner_home = dir.join("owner-home");
+    fs::create_dir_all(owner_home.join(".config").join("bba"))?;
+    let dev_log = dir.join("device-hook-log.jsonl");
+    let dev_deny_hook = dir.join("dev-deny.sh");
+    write_mode(
+        &dev_deny_hook,
+        format!(
+            "#!/bin/sh\nline=$(cat)\nprintf '%s\\n' \"$line\" >> '{}'\nprintf '{{\"allow\":false,\"reason\":\"device hook checked\"}}\\n'\n",
+            dev_log.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    write_mode(
+        &owner_home.join(".config").join("bba").join("hooks.toml"),
+        format!(
+            "[devices]\nallow = [\"add\", \"revoke\"]\n\n[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            dev_deny_hook.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let owner_floor = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(owner_home.clone())),
+        env_home: Some(Some(owner_home.clone())),
+    };
+    let out_dev_ks = dir.join("new-dev-ks.json");
+    let out_dev_pass = dir.join("new-dev-pass.txt");
+    write_mode(&out_dev_pass, b"separate-device-pass\n", 0o600)?;
+    let add_err = bba_cli::run_with_args_and_floor_paths(
+        &[
+            "device",
+            "add",
+            "--label",
+            "laptop",
+            "--out-keystore",
+            out_dev_ks.to_str().unwrap(),
+            "--out-passphrase-file",
+            out_dev_pass.to_str().unwrap(),
+        ],
+        "HTTPS://Example.COM:443/",
+        ks_path.clone(),
+        None,
+        owner_floor.clone(),
+    )
+    .await
+    .expect_err("device add [pre_send] denial must fail");
+    assert!(add_err.body.message.contains("device hook checked"));
+
+    let revoke_err = bba_cli::run_with_args_and_floor_paths(
+        &["device", "revoke", "dev_0000000000001"],
+        "HTTPS://Example.COM:443/",
+        ks_path.clone(),
+        None,
+        owner_floor,
+    )
+    .await
+    .expect_err("device revoke [pre_send] denial must fail");
+    assert!(revoke_err.body.message.contains("device hook checked"));
+
+    let dev_payloads: Vec<serde_json::Value> = fs::read_to_string(&dev_log)?
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid JSON line"))
+        .collect();
+    assert_eq!(dev_payloads.len(), 2);
+    assert_eq!(dev_payloads[0]["command"], "device add");
+    assert_eq!(dev_payloads[0]["fields"]["server_origin"], "https://example.com");
+    assert_eq!(dev_payloads[1]["command"], "device revoke");
+    assert_eq!(dev_payloads[1]["fields"]["server_origin"], "https://example.com");
+
+    // 5. Legacy keystores bound with explicit default ports (`:443` / `:80`) compare canonicalized
+    //    origins cleanly across `ensure_trusted_origin`, `valid_session_for_origin`,
+    //    `optional_session_for_origin`, `ensure_can_bind_origin`, and `bind_trusted_origin`.
+    let base_https = bba_cli::keystore::LocalKeystoreState::generate("legacy-https")?;
+    let mut legacy_https_val = serde_json::to_value(&base_https)?;
+    legacy_https_val["trusted_origin"] = serde_json::json!("https://hyperground.net:443");
+    legacy_https_val["session_origin"] = serde_json::json!("https://hyperground.net:443");
+    legacy_https_val["session_token"] = serde_json::json!("bba_sess_legacy_token");
+    legacy_https_val["session_expires_at_ms"] = serde_json::json!(u64::MAX);
+    let mut legacy_https: bba_cli::keystore::LocalKeystoreState =
+        serde_json::from_value(legacy_https_val)?;
+    legacy_https.ensure_trusted_origin("https://hyperground.net")?;
+    legacy_https.ensure_can_bind_origin("https://hyperground.net")?;
+    assert_eq!(
+        legacy_https.valid_session_for_origin("https://hyperground.net", 1_000)?,
+        Some("bba_sess_legacy_token")
+    );
+    assert_eq!(
+        legacy_https.optional_session_for_origin("https://hyperground.net", 1_000),
+        bba_cli::keystore::OptionalSessionState::Usable("bba_sess_legacy_token")
+    );
+    assert_eq!(
+        legacy_https.bind_trusted_origin("https://hyperground.net", false)?,
+        "https://hyperground.net"
+    );
+    assert_eq!(
+        legacy_https.valid_session_for_origin("https://hyperground.net", 1_000)?,
+        Some("bba_sess_legacy_token")
+    );
+
+    let base_http = bba_cli::keystore::LocalKeystoreState::generate("legacy-http")?;
+    let mut legacy_http_val = serde_json::to_value(&base_http)?;
+    legacy_http_val["trusted_origin"] = serde_json::json!("http://127.0.0.1:80");
+    let legacy_http: bba_cli::keystore::LocalKeystoreState =
+        serde_json::from_value(legacy_http_val)?;
+    legacy_http.ensure_trusted_origin("http://127.0.0.1")?;
+
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "refused server origins and denied hooks MUST transmit zero HTTP bytes"
+    );
+    server_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies that hook children on the owner's home-folder floor (without a root-owned
+/// `/etc/bba/hooks.toml` system floor) stop inheriting caller `LANG`/`LC_*` and receive the fixed
+/// UTF-8 locale (`en_US.UTF-8` on macOS, `C.UTF-8` on other Unix), `PYTHONUTF8=1`, and
+/// `PYTHONIOENCODING=utf-8` (while keeping `HOME` at real OS passwd home and leaving
+/// `PYTHONNOUSERSITE` unset), so a Python hook running under caller `LC_ALL=en_US.ISO8859-1` still
+/// decodes UTF-8 stdin and blocks non-ASCII terms (Hebrew / CJK / accented).
+#[tokio::test]
+#[cfg(all(unix, feature = "test-doubles"))]
+async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::hooks_config::{FloorPaths, os_passwd_home_dir};
+
+    let dir = temp_dir("home-floor-utf8-locale")?;
+    let passwd_home = os_passwd_home_dir().expect("test runner has OS passwd home");
+
+    #[cfg(target_os = "macos")]
+    let expected_locale = "en_US.UTF-8";
+    #[cfg(not(target_os = "macos"))]
+    let expected_locale = "C.UTF-8";
+
+    let py_hook = dir.join("non-ascii-home-guard.py");
+    let env_capture = dir.join("home-py-env.txt");
+    write_mode(
+        &py_hook,
+        format!(
+            "#!/usr/bin/python3\nimport json, os, sys\nwith open({:?}, 'w', encoding='utf-8') as f:\n    for k in ('LANG', 'LC_ALL', 'LC_CTYPE', 'PYTHONUTF8', 'PYTHONIOENCODING', 'PYTHONNOUSERSITE', 'HOME'):\n        f.write(f'{{k}}={{os.environ.get(k, \"\")}}\\n')\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.load(sys.stdin)\nbody = data.get('fields', {{}}).get('body', '')\nfor term in ('\\u05e1\\u05d5\\u05d3\\u05d9', '\\u79d8\\u5bc6', 'caf\\u00e9'):\n    if term in body:\n        print(json.dumps({{'allow': False, 'reason': 'home-floor blocked non-ascii term'}}))\n        sys.exit(0)\nprint(json.dumps({{'allow': True}}))\n",
+            env_capture.display().to_string()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+
+    if !std::path::Path::new("/usr/bin/python3").is_file() {
+        let _ = fs::remove_dir_all(&dir);
+        return Ok(());
+    }
+
+    // 1. Real `bba` subprocess launched under hostile `LC_ALL=en_US.ISO8859-1` / `LANG=en_US.ISO8859-1`
+    //    with NO system floor: Python hook MUST still decode UTF-8 stdin and deny Hebrew/CJK/accented.
+    let hooks_file = dir.join("hooks.toml");
+    write_mode(
+        &hooks_file,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            py_hook.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--hooks-config",
+            hooks_file.to_str().unwrap(),
+            "hook-test",
+            "--program",
+            py_hook.to_str().unwrap(),
+            "--kind",
+            "pre_send",
+            "--body",
+            "contains סודי and 秘密 and café",
+        ])
+        .env("LC_ALL", "en_US.ISO8859-1")
+        .env("LANG", "en_US.ISO8859-1")
+        .env("LC_CTYPE", "en_US.ISO8859-1")
+        .env_remove("PYTHONUTF8")
+        .env_remove("PYTHONIOENCODING")
+        .output()
+        .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "Python hook under caller LC_ALL=en_US.ISO8859-1 must still decode UTF-8 and deny (exit 4): stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("home-floor blocked non-ascii term"),
+        "expected non-ascii denial reason, got stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let parse_env = |path: &std::path::Path| -> std::collections::BTreeMap<String, String> {
+        fs::read_to_string(path)
+            .expect("read captured env")
+            .lines()
+            .filter_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                Some((k.to_string(), v.to_string()))
+            })
+            .collect()
+    };
+    let sub_env = parse_env(&env_capture);
+    assert_eq!(sub_env.get("LANG").map(String::as_str), Some(expected_locale));
+    assert_eq!(sub_env.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(sub_env.get("LC_CTYPE").map(String::as_str), Some(""));
+    assert_eq!(sub_env.get("PYTHONUTF8").map(String::as_str), Some("1"));
+    assert_eq!(sub_env.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
+    assert_eq!(sub_env.get("PYTHONNOUSERSITE").map(String::as_str), Some(""));
+    assert_eq!(sub_env.get("HOME").map(String::as_str), Some(passwd_home.to_str().unwrap()));
+
+    // 2. Layer-2 passwd-home owner floor (`FloorPaths { system_floor: None, passwd_home: ... }`)
+    //    also pins UTF-8 locale and denies non-ASCII terms while preserving passwd HOME and user site.
+    let home_only = dir.join("home-floor");
+    fs::create_dir_all(home_only.join(".config").join("bba"))?;
+    write_mode(
+        &home_only.join(".config").join("bba").join("hooks.toml"),
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            py_hook.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let home_paths = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(home_only.clone())),
+        env_home: Some(Some(home_only.clone())),
+    };
+    let py_s = py_hook.display().to_string();
+    let err = bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &py_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "secret café סודי",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        home_paths,
+    )
+    .await
+    .expect_err("Layer-2 home-floor Python hook must decode UTF-8 and deny non-ASCII term");
+    assert!(
+        err.body.message.contains("home-floor blocked non-ascii term"),
+        "unexpected home-floor python denial: {}",
+        err.body.message
+    );
+    let floor_env = parse_env(&env_capture);
+    assert_eq!(floor_env.get("LANG").map(String::as_str), Some(expected_locale));
+    assert_eq!(floor_env.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(floor_env.get("PYTHONUTF8").map(String::as_str), Some("1"));
+    assert_eq!(floor_env.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
+    assert_eq!(floor_env.get("PYTHONNOUSERSITE").map(String::as_str), Some(""));
+    assert_eq!(floor_env.get("HOME").map(String::as_str), Some(passwd_home.to_str().unwrap()));
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

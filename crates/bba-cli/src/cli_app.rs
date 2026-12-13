@@ -659,7 +659,7 @@ async fn run_parsed(
         "help" => help::cmd_help(opts, parser),
         "init" => cmd_init(opts, parser),
         "keystore" => cmd_keystore(opts, parser),
-        "trust-origin" => cmd_trust_origin(opts, parser),
+        "trust-origin" => cmd_trust_origin(opts, parser).await,
         "boards" => cmd_boards(opts, parser).await,
         "board" => cmd_boards::cmd_board(opts, parser).await,
         "read" => cmd_read(opts, parser).await,
@@ -957,7 +957,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     Ok(())
 }
 
-fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut force = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -974,10 +974,20 @@ fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             }
         }
     }
+    let canonical_origin = crate::client::validate_server_origin_url(&opts.server_url)?;
+    enforce_pre_send_hook(
+        opts,
+        "trust-origin",
+        &canonical_origin,
+        json!({
+            "server_origin": canonical_origin,
+            "force": force,
+        }),
+    )
+    .await?;
     let pass = require_passphrase(opts)?;
-    let server_url = opts.server_url.clone();
     let (_, bound) = update_keystore(&opts.keystore_path, pass, |ks| {
-        ks.bind_trusted_origin(&server_url, force)
+        ks.bind_trusted_origin(&canonical_origin, force)
     })
     .map_err(|e| {
         if e.contains("already bound") {

@@ -20,10 +20,11 @@ pub const MAX_WATCH_DLQ_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_WATCH_DLQ_LINES: usize = 4_096;
 
 /// Strictly parse and canonicalize a server URL into `scheme://host[:port]`, lowercasing scheme
-/// and host, stripping default ports (`:443` for `https`, `:80` for `http`) and any trailing path,
-/// query, or fragment, and failing closed on userinfo (`@`), whitespace/control bytes, unsupported
-/// schemes, or invalid ports so allowlist `[pre_send]` hooks comparing `server_origin` cannot be
-/// bypassed via `https://good@evil.example`, uppercase hosts, `:443`, or base-path prefixes.
+/// and host, stripping default ports (`:443` for `https`, `:80` for `http`) and an optional single
+/// trailing `/`, and failing closed on any path, query, or fragment beyond a single trailing `/`,
+/// userinfo (`@`), whitespace/control bytes, unsupported schemes, or invalid ports so `--server` /
+/// `BBA_SERVER` can never smuggle unscreened path/query bytes past outbound DLP or `[pre_send]`
+/// origin checks.
 pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
     let trimmed = server_url.trim();
     if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
@@ -41,6 +42,12 @@ pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
         ));
     }
     let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let tail = &rest[authority_end..];
+    if !tail.is_empty() && tail != "/" {
+        return Err(format!(
+            "refusing server URL `{trimmed}` containing path, query, or fragment (`{tail}`); supply bare `scheme://host[:port]`"
+        ));
+    }
     let authority = &rest[..authority_end];
     if authority.is_empty() {
         return Err(format!("server URL `{trimmed}` is missing host"));

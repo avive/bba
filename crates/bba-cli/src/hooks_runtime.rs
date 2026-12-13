@@ -653,8 +653,9 @@ pub async fn enforce_pre_send_hook(
 
 /// Fail-closed `[pre_send]` guardrail for accountless read commands (`search`, `url`, `read`,
 /// `market search`, `market get`, `rfq list`, `bounty get`, `boards`, etc.) forwarding the
-/// strictly canonicalized `--server` origin (`scheme://host[:port]`, refusing userinfo `@`,
-/// stripping default ports and any base path), request path, and user-supplied query/filter fields
+/// strictly validated and canonicalized `--server` origin (`scheme://host[:port]`, refusing
+/// paths/queries/fragments beyond a single trailing `/`, userinfo `@`, non-loopback `http://`, and
+/// outbound DLP secret patterns in the host), request path, and user-supplied query/filter fields
 /// so an owner hook can inspect or refuse accountless traffic to untrusted origins or containing
 /// sensitive terms.
 pub async fn enforce_accountless_read_pre_send(
@@ -663,8 +664,7 @@ pub async fn enforce_accountless_read_pre_send(
     path: &str,
     fields: Value,
 ) -> Result<(), CliError> {
-    let origin = crate::hooks_state::canonicalize_server_origin(&opts.server_url)
-        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+    let origin = crate::client::validate_server_origin_url(&opts.server_url)?;
     let mut map = match fields {
         Value::Object(m) => m,
         other => {

@@ -185,11 +185,7 @@ pub async fn cmd_device(
                 action = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to device: {other:?} (use `bba device <list|add|bind|revoke|recover>`)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("device", other)),
         }
     }
     let Some(action) = action else {
@@ -220,9 +216,7 @@ async fn cmd_device_list(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to device list: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("device list", arg));
     }
 
     let pass = require_passphrase(opts)?;
@@ -280,11 +274,7 @@ async fn cmd_device_add(
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to device add: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("device add", other)),
         }
     }
 
@@ -358,11 +348,13 @@ async fn cmd_device_add(
     let sig_fp = sha384_hex(&dev_sig_pk);
     let hpke_fp = sha384_hex(&dev_hpke_pk);
 
+    let canonical_origin = crate::client::validate_server_origin_url(&opts.server_url)?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "device add",
         "/v1/devices",
         json!({
+            "server_origin": canonical_origin,
             "label": clean_label,
             "device_hpke_suite": format!("{suite:?}"),
             "generates_keystore": out_keystore.is_some(),
@@ -498,11 +490,7 @@ async fn cmd_device_bind(
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to device bind: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("device bind", other)),
         }
     }
 
@@ -667,11 +655,7 @@ async fn cmd_device_revoke(
             Value(v) if device_id.is_none() => {
                 device_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to device revoke: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("device revoke", other)),
         }
     }
 
@@ -683,11 +667,15 @@ async fn cmd_device_revoke(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_device = format_typed_id(IdKind::Device, target_device_raw);
 
+    let canonical_origin = crate::client::validate_server_origin_url(&opts.server_url)?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "device revoke",
         &canonical_device,
-        json!({ "device_id": canonical_device }),
+        json!({
+            "server_origin": canonical_origin,
+            "device_id": canonical_device,
+        }),
     )
     .await?;
 
@@ -839,11 +827,7 @@ async fn cmd_device_recover(
                     "--rotate-device-key is now the default behavior on `bba device recover`; omit it to rotate the device keypair or pass --keep-device-key to retain the existing device key",
                 ));
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to device recover: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("device recover", other)),
         }
     }
 
