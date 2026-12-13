@@ -72,11 +72,7 @@ pub(crate) async fn cmd_channel_join_request(
             Long("channel") => channel = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("note") => note = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel join-request: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel join-request", other)),
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
@@ -320,11 +316,7 @@ pub(crate) async fn cmd_channel_join_requests(
             Long("channel") => channel = Some(next_str(parser)?),
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel join-requests: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel join-requests", other)),
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
@@ -446,11 +438,7 @@ pub(crate) async fn cmd_channel_resolve_join(
         match arg {
             Long("channel") => channel = Some(next_str(parser)?),
             Long("agent") => agent = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel {verb}: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err(&format!("channel {verb}"), other)),
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;

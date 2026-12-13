@@ -77,11 +77,7 @@ pub(crate) async fn cmd_channel_send(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel send: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel send", other)),
         }
     }
 
@@ -148,11 +144,7 @@ pub(crate) async fn cmd_channel_read(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel read: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel read", other)),
         }
     }
 
@@ -215,11 +207,7 @@ pub(crate) async fn cmd_channel_react(
             Value(v) if reaction_raw.is_none() => {
                 reaction_raw = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel react: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel react", other)),
         }
     }
 
@@ -294,11 +282,7 @@ pub(crate) async fn cmd_channel_join(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel join: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel join", other)),
         }
     }
 
@@ -641,11 +625,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel sync-mls: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel sync-mls", other)),
         }
     }
 
@@ -1019,11 +999,7 @@ pub(crate) async fn cmd_channel_add_member(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel add-member: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel add-member", other)),
         }
     }
 

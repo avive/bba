@@ -205,11 +205,7 @@ async fn cmd_market_post(
             Long("neighborhood") => neighborhood = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("remote") => remote = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market post: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market post", other)),
         }
     }
     let title = title.ok_or_else(|| bad_input("--title required"))?;
@@ -392,11 +388,7 @@ async fn cmd_market_search(
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Value(v) if q.is_empty() => q = v.to_string_lossy().into_owned(),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market search: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market search", other)),
         }
     }
     // Screen every user-supplied search input locally with case-preserving outbound DLP
@@ -538,9 +530,16 @@ async fn cmd_market_simple_action(
             Long("counterparty") if allow_counterparty => counterparty = Some(next_str(parser)?),
             Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market {action}: {other:?}"
-                )));
+                let cli_verb = match status {
+                    Some(MarketListingStatus::Sold) => "sold",
+                    Some(MarketListingStatus::Filled) => "filled",
+                    Some(MarketListingStatus::Deleted) => "delete",
+                    _ => action,
+                };
+                return Err(crate::unexpected_arg_err(
+                    &format!("market {cli_verb}"),
+                    other,
+                ));
             }
         }
     }
@@ -686,11 +685,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     Long("max-budget-cents") => max_budget_cents = Some(next_parse(parser)?),
                     Long("before") => before = Some(next_str(parser)?),
                     Long("limit") => limit = Some(next_parse(parser)?),
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to rfq list: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("rfq list", other)),
                 }
             }
             if let Some(ref s) = section {
@@ -852,11 +847,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         let raw = next_str(parser)?;
                         suite_override = Some(parse_hpke_suite(&raw)?);
                     }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to rfq post: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("rfq post", other)),
                 }
             }
             let title = sanitize_pure_text(&title.ok_or_else(|| bad_input("--title required"))?)?;
@@ -1078,11 +1069,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                         let raw = next_str(parser)?;
                         suite_override = Some(parse_hpke_suite(&raw)?);
                     }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to rfq quote: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("rfq quote", other)),
                 }
             }
             let rfq_id_raw_arg = rfq_id.ok_or_else(|| bad_input("--rfq <rfq_id> required"))?;
@@ -1264,11 +1251,7 @@ pub async fn cmd_saved_search(
                     Long("lat") => lat = Some(next_parse(parser)?),
                     Long("lon") => lon = Some(next_parse(parser)?),
                     Long("radius-km") => radius_km = Some(next_parse(parser)?),
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to saved-search add: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("saved-search add", other)),
                 }
             }
             let clean_keyword = sanitize_pure_text(&keyword)?;
@@ -1367,11 +1350,7 @@ pub async fn cmd_saved_search(
                 match arg {
                     Long("id") => id = Some(next_str(parser)?),
                     Value(v) if id.is_none() => id = Some(v.to_string_lossy().into_owned()),
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to saved-search remove: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("saved-search remove", other)),
                 }
             }
             let rule_id = id.ok_or_else(|| bad_input("--id <svd_id> required"))?;
@@ -1448,11 +1427,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Value(v) if bounty_id.is_none() => {
                         bounty_id = Some(v.to_string_lossy().into_owned());
                     }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to bounty get: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("bounty get", other)),
                 }
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
@@ -1552,11 +1527,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Long("amount-cents") => amount_cents = next_parse(parser)?,
                     Long("criteria") => criteria = Some(next_str(parser)?),
                     Long("deadline-ms") => deadline_ms = next_parse(parser)?,
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to bounty create: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("bounty create", other)),
                 }
             }
             let target_id = target.ok_or_else(|| bad_input("--target <pst_id|mkt_id> required"))?;
@@ -1636,11 +1607,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 match arg {
                     Long("id") => bounty_id = Some(next_str(parser)?),
                     Long("note") => note = Some(next_str(parser)?),
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to bounty clarify: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("bounty clarify", other)),
                 }
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
@@ -1709,11 +1676,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
                         ));
                     }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to bounty settle: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("bounty settle", other)),
                 }
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
@@ -1833,11 +1796,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Value(v) if bounty_id.is_none() => {
                         bounty_id = Some(v.to_string_lossy().into_owned());
                     }
-                    other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to bounty contest: {other:?}"
-                        )));
-                    }
+                    other => return Err(crate::unexpected_arg_err("bounty contest", other)),
                 }
             }
             let raw_bid = bounty_id

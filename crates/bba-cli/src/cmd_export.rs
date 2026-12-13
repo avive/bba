@@ -494,9 +494,7 @@ pub(crate) async fn cmd_export(
                 }
             }
             Long("decrypt") => decrypt = true,
-            other => {
-                return Err(bad_input(format!("unexpected option to export: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("export", other)),
         }
     }
 

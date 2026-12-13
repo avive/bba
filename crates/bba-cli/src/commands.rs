@@ -6899,3 +6899,64 @@ pub const COMMANDS: &[CommandSpec] = &[
 pub fn find(path: &[&str]) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|c| c.path == path)
 }
+
+impl CommandSpec {
+    /// Whether this command must emit the `"no owner hooks floor is installed"` warning when
+    /// no `hooks.toml` file exists anywhere (founder rule: read-only commands stay silent when
+    /// no hooks file exists; every write, payment, device-mutation, origin-binding, `watch`,
+    /// and `hook-test` command warns).
+    #[must_use]
+    pub fn warns_when_no_hooks_floor(&self) -> bool {
+        if self.path == ["hook-test"] || self.path == ["watch"] || self.path == ["trust-origin"] {
+            return true;
+        }
+        if matches!(self.account, AccountNeed::None) {
+            return false;
+        }
+        self.api.iter().any(|route| {
+            route.starts_with("POST ")
+                || route.starts_with("PUT ")
+                || route.starts_with("PATCH ")
+                || route.starts_with("DELETE ")
+        })
+    }
+}
+
+/// Resolve the [`CommandSpec`] invoked by `raw_args`, skipping global flags before or between
+/// command path tokens and matching path tokens greedily against [`COMMANDS`].
+#[must_use]
+pub fn resolve_from_raw_args(raw_args: &[std::ffi::OsString]) -> Option<&'static CommandSpec> {
+    let mut i = 0usize;
+    let mut path: Vec<&str> = Vec::new();
+    while i < raw_args.len() {
+        let Some(tok) = raw_args[i].to_str() else {
+            break;
+        };
+        if tok == "--" {
+            break;
+        }
+        if tok.starts_with("--") {
+            let (name, has_eq) = tok.split_once('=').map_or((tok, false), |(n, _)| (n, true));
+            if let Some(spec) = GLOBAL_FLAGS.iter().find(|f| f.name == name) {
+                i += 1 + usize::from(spec.value.is_some() && !has_eq);
+                continue;
+            }
+            break;
+        }
+        if tok.starts_with('-') {
+            break;
+        }
+        if COMMANDS.iter().any(|c| {
+            c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == tok
+        }) {
+            path.push(tok);
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    if path.is_empty() {
+        return None;
+    }
+    find(&path)
+}

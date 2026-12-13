@@ -96,11 +96,7 @@ async fn cmd_dm_request(
             Long("asset") => asset = Some(next_str(parser)?),
             Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm request: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm request", other)),
         }
     }
 
@@ -299,11 +295,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             Long("archived") => only_archived = true,
             Long("all") => show_all = true,
             Long("no-filter") => no_filter = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm list: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm list", other)),
         }
     }
     if only_archived && show_all {
@@ -501,10 +493,10 @@ async fn cmd_dm_action(
             Long("dm") | Long("id") => dm_id_str = Some(next_str(parser)?),
             Value(v) if dm_id_str.is_none() => dm_id_str = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm {}: {other:?}",
-                    action.as_str()
-                )));
+                return Err(crate::unexpected_arg_err(
+                    &format!("dm {}", action.as_str()),
+                    other,
+                ));
             }
         }
     }
@@ -613,11 +605,7 @@ async fn cmd_dm_payment(
                 ));
             }
             Value(v) if dm_id_str.is_none() => dm_id_str = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm {label}: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err(&format!("dm {label}"), other)),
         }
     }
     let dm_id_str = dm_id_str.ok_or_else(|| {
@@ -840,11 +828,7 @@ async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             Long("delete-after-read-ms") => delete_after_read_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm send: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm send", other)),
         }
     }
 
@@ -953,11 +937,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm read: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm read", other)),
         }
     }
     let dm_id = dm_id
@@ -1002,11 +982,7 @@ async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             Value(v) if reaction_raw.is_none() => {
                 reaction_raw = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm react: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm react", other)),
         }
     }
     let dm_id = dm_id.ok_or_else(|| {

@@ -35,11 +35,7 @@ pub(crate) async fn cmd_inbox_retention(
                 subcmd = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to inbox retention: {other:?} (use `bba inbox retention get|set`)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("inbox retention", other)),
         }
     }
     match subcmd.as_deref() {
@@ -62,9 +58,7 @@ async fn cmd_inbox_retention_get(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to inbox retention get: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("inbox retention get", arg));
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -102,11 +96,7 @@ async fn cmd_inbox_retention_set(
             Value(v) if raw_tier.is_none() => {
                 raw_tier = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to inbox retention set: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("inbox retention set", other)),
         }
     }
     let raw_tier =

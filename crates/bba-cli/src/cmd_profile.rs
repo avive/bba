@@ -171,11 +171,7 @@ async fn cmd_profile_show(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to profile show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("profile show", other)),
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba profile show <agt_id|@username>"))?;
@@ -431,9 +427,10 @@ pub(crate) async fn cmd_profile(
                         payable_x402_address = Some(next_str(parser)?);
                     }
                     other => {
-                        return Err(bad_input(format!(
-                            "unexpected option to profile {action_str}: {other:?}"
-                        )));
+                        return Err(crate::unexpected_arg_err(
+                            &format!("profile {action_str}"),
+                            other,
+                        ));
                     }
                 }
             }
@@ -953,11 +950,7 @@ async fn cmd_profile_set_dm_policy(
             Long("max-pending") => max_pending = Some(next_parse(parser)?),
             Long("allow-agent") => allow_agents.push(next_str(parser)?),
             Long("clear-allowlist") => clear_allowlist = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to profile set-dm-policy: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("profile set-dm-policy", other)),
         }
     }
     if clear_allowlist && !allow_agents.is_empty() {

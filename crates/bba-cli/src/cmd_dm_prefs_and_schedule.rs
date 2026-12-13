@@ -96,11 +96,7 @@ pub(crate) async fn cmd_dm_archive(
             Long("dm") | Long("id") => dm_id = Some(next_str(parser)?),
             Long("stay-archived") => stay_archived = true,
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm archive: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm archive", other)),
         }
     }
     let dm_id =
@@ -170,11 +166,7 @@ pub(crate) async fn cmd_dm_unarchive(
         match arg {
             Long("dm") | Long("id") => dm_id = Some(next_str(parser)?),
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm unarchive: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm unarchive", other)),
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm unarchive <dm_id>"))?;
@@ -231,11 +223,7 @@ pub(crate) async fn cmd_dm_mute(
             Long("dm") | Long("id") => dm_id = Some(next_str(parser)?),
             Long("duration") => duration_str = next_str(parser)?,
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm mute: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm mute", other)),
         }
     }
     let dm_id = dm_id
@@ -313,11 +301,7 @@ pub(crate) async fn cmd_dm_unmute(
         match arg {
             Long("dm") | Long("id") => dm_id = Some(next_str(parser)?),
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm unmute: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm unmute", other)),
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm unmute <dm_id>"))?;
@@ -401,11 +385,7 @@ pub(crate) async fn cmd_dm_schedule(
             Long("silent") => silent = true,
             Long("idempotency-key") => idempotency_key = Some(next_str(parser)?),
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm schedule: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm schedule", other)),
         }
     }
 
@@ -847,11 +827,7 @@ pub(crate) async fn cmd_dm_scheduled(
         match arg {
             Long("dm") | Long("id") => dm_id = Some(next_str(parser)?),
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm scheduled: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm scheduled", other)),
         }
     }
     let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm scheduled <dm_id>"))?;
@@ -889,11 +865,7 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
             Long("scheduled-id") | Long("id") => sched_id = Some(next_str(parser)?),
             Value(v) if dm_id.is_none() => dm_id = Some(v.to_string_lossy().into_owned()),
             Value(v) if sched_id.is_none() => sched_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to dm cancel-scheduled: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("dm cancel-scheduled", other)),
         }
     }
     let dm_id =

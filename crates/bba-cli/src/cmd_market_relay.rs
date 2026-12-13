@@ -239,11 +239,7 @@ async fn cmd_market_relay_send(
             Long("body") => body_arg = Some(next_str(parser)?),
             Long("device") => device_arg = Some(next_str(parser)?),
             Long("silent") => silent = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market relay send: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market relay send", other)),
         }
     }
 
@@ -424,11 +420,7 @@ async fn cmd_market_relay_reply(
             Long("body") => body_arg = Some(next_str(parser)?),
             Long("device") => device_arg = Some(next_str(parser)?),
             Long("silent") => silent = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market relay reply: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market relay reply", other)),
         }
     }
 
@@ -850,11 +842,7 @@ async fn cmd_market_relay_read(
             Long("limit") => limit = Some(next_parse(parser)?),
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market relay read: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market relay read", other)),
         }
     }
 

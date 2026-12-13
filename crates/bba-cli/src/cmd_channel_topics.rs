@@ -61,11 +61,7 @@ async fn cmd_topic_create(
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel topic create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel topic create", other)),
         }
     }
 
@@ -159,11 +155,7 @@ async fn cmd_topic_list(
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel topic ls: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel topic ls", other)),
         }
     }
 
@@ -213,9 +205,10 @@ async fn cmd_topic_set_closed(
             }
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel topic {verb}: {other:?}"
-                )));
+                return Err(crate::unexpected_arg_err(
+                    &format!("channel topic {verb}"),
+                    other,
+                ));
             }
         }
     }

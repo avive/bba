@@ -144,11 +144,7 @@ async fn cmd_folder_create(
             Long("broadcast") => raw_broadcasts.push(next_str(parser)?),
             Long("agent") => raw_agents.push(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to folder create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("folder create", other)),
         }
     }
     let title = title.ok_or_else(|| {
@@ -270,9 +266,7 @@ async fn cmd_folder_ls(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to folder ls: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("folder ls", arg));
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -319,11 +313,7 @@ async fn cmd_folder_show(
         match arg {
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to folder show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("folder show", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -413,11 +403,7 @@ async fn cmd_folder_update(
             Long("tag") => tags.get_or_insert_with(Vec::new).push(next_str(parser)?),
             Long("clear-tags") => clear_tags = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to folder update: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("folder update", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -617,11 +603,7 @@ async fn cmd_folder_delete(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to folder delete: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("folder delete", other)),
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba folder delete <fld_id>"))?;

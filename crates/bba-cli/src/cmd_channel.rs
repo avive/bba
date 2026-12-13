@@ -308,11 +308,7 @@ async fn cmd_channel_create(
         match arg {
             Long("member") => members.push(next_str(parser)?),
             Long("all-members-edit") => all_members_edit = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel create", other)),
         }
     }
     let pass = require_passphrase(opts)?;
@@ -404,11 +400,7 @@ async fn cmd_channel_directory(
         match arg {
             Long("mode") => mode = parse_read_mode(&next_str(parser)?)?,
             Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel directory: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel directory", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
@@ -534,11 +526,7 @@ async fn cmd_channel_update(
                 existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
             }
             Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel update: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel update", other)),
         }
     }
 
@@ -831,11 +819,7 @@ async fn cmd_channel_pay(
             }
             Long("period-days") => expected_period_days = Some(next_parse(parser)?),
             Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel pay: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel pay", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
@@ -1008,11 +992,7 @@ async fn cmd_channel_expired_subscribers(
         match arg {
             Long("channel") => channel = Some(next_str(parser)?),
             Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel expired-subscribers: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel expired-subscribers", other)),
         }
     }
     let channel = channel
@@ -1075,11 +1055,7 @@ async fn cmd_channel_remove_member(
                 new_active_device_leaves = Some(next_parse(parser)?);
             }
             Long("expired-only") => remove_if_expired_only = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel remove-member: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel remove-member", other)),
         }
     }
 
@@ -1282,11 +1258,7 @@ async fn cmd_channel_audit(
             Long("since") => since = Some(next_str(parser)?),
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to channel audit: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("channel audit", other)),
         }
     }
     let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;

@@ -119,11 +119,7 @@ pub(crate) fn cmd_verify_release(
             Long("file") => {
                 explicit_files.push(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to verify-release: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("verify-release", other)),
         }
     }
 

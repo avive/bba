@@ -192,11 +192,7 @@ pub(crate) async fn cmd_mute(
                 subcmd = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to mute: {other:?} (use `bba mute account|keyword|tag|ls|sync`)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("mute", other)),
         }
     }
     match subcmd.as_deref() {
@@ -229,11 +225,7 @@ async fn cmd_mute_account(
         match arg {
             Long("duration") => duration_str = next_str(parser)?,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to mute account: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("mute account", other)),
         }
     }
     let raw_target = target.ok_or_else(|| {
@@ -309,11 +301,7 @@ async fn cmd_mute_keyword(
             Long("case-sensitive") => case_sensitive = true,
             Long("duration") => duration_str = next_str(parser)?,
             Value(v) if phrase.is_none() => phrase = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to mute keyword: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("mute keyword", other)),
         }
     }
     let raw_phrase = phrase.ok_or_else(|| {
@@ -393,11 +381,7 @@ async fn cmd_mute_tag(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         match arg {
             Long("duration") => duration_str = next_str(parser)?,
             Value(v) if raw_tag.is_none() => raw_tag = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to mute tag: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("mute tag", other)),
         }
     }
     let raw_tag = raw_tag
@@ -459,11 +443,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
         match arg {
             Long("include-expired") => include_expired = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to mute ls: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("mute ls", other)),
         }
     }
 
@@ -559,9 +539,7 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to mute sync: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("mute sync", arg));
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -679,11 +657,7 @@ pub(crate) async fn cmd_unmute(
                 subcmd = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to unmute: {other:?} (use `bba unmute account|keyword|tag`)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("unmute", other)),
         }
     }
     match subcmd.as_deref() {
@@ -710,11 +684,7 @@ async fn cmd_unmute_account(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to unmute account: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("unmute account", other)),
         }
     }
     let raw_target =
@@ -769,11 +739,7 @@ async fn cmd_unmute_keyword(
         match arg {
             Long("case-sensitive") => case_sensitive = Some(true),
             Value(v) if phrase.is_none() => phrase = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to unmute keyword: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("unmute keyword", other)),
         }
     }
     let raw_phrase =
@@ -840,11 +806,7 @@ async fn cmd_unmute_tag(
         }
         match arg {
             Value(v) if raw_tag.is_none() => raw_tag = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to unmute tag: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("unmute tag", other)),
         }
     }
     let raw_tag = raw_tag.ok_or_else(|| bad_input("usage: bba unmute tag <tag>"))?;
@@ -897,11 +859,7 @@ pub(crate) async fn cmd_inbox_filter(
                 subcmd = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to inbox filter: {other:?} (use `bba inbox filter status|set`)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("inbox filter", other)),
         }
     }
     match subcmd.as_deref() {
@@ -924,9 +882,7 @@ async fn cmd_inbox_filter_status(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to inbox filter status: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("inbox filter status", arg));
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -980,11 +936,7 @@ async fn cmd_inbox_filter_set(
             Long("disable") => disable = true,
             Long("min-rep") => min_rep = Some(next_parse(parser)?),
             Long("lanes") => lanes_raw = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to inbox filter set: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("inbox filter set", other)),
         }
     }
 

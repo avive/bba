@@ -163,11 +163,7 @@ pub(crate) async fn cmd_social_post(
             Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
             Long("require-lived-or-verified") => require_lived_or_verified = true,
             Long("url") => canonical_url = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social post: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social post", other)),
         }
     }
     let body = body.ok_or_else(|| {
@@ -260,9 +256,11 @@ pub(crate) async fn cmd_social_repost(
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social repost/unrepost: {other:?}"
-                )));
+                let verb = match action {
+                    RepostAction::Repost => "repost",
+                    RepostAction::Unrepost => "unrepost",
+                };
+                return Err(crate::unexpected_arg_err(&format!("social {verb}"), other));
             }
         }
     }
@@ -343,11 +341,7 @@ pub(crate) async fn cmd_social_quote(
             Long("require-lived-or-verified") => require_lived_or_verified = true,
             Long("url") => canonical_url = Some(next_str(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social quote: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social quote", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -458,11 +452,7 @@ pub(crate) async fn cmd_social_quotes(
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social quotes: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social quotes", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -569,11 +559,7 @@ pub(crate) async fn cmd_social_quote_detach(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social quote-detach: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social quote-detach", other)),
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba social quote-detach <pst_id>"))?;
@@ -639,9 +625,11 @@ pub(crate) async fn cmd_social_pin(
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social pin/unpin: {other:?}"
-                )));
+                let verb = match action {
+                    PinPostAction::Pin => "pin",
+                    PinPostAction::Unpin => "unpin",
+                };
+                return Err(crate::unexpected_arg_err(&format!("social {verb}"), other));
             }
         }
     }
@@ -717,11 +705,7 @@ pub(crate) async fn cmd_social_timeline(
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social timeline: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social timeline", other)),
         }
     }
     let target = target.ok_or_else(|| {

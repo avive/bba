@@ -158,9 +158,11 @@ async fn cmd_social_follow(
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social follow/unfollow: {other:?}"
-                )));
+                let verb = match action {
+                    SocialFollowAction::Follow => "follow",
+                    SocialFollowAction::Unfollow => "unfollow",
+                };
+                return Err(crate::unexpected_arg_err(&format!("social {verb}"), other));
             }
         }
     }
@@ -252,9 +254,8 @@ async fn cmd_social_block(
             }
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social block/unblock: {other:?}"
-                )));
+                let verb = if is_unblock { "unblock" } else { "block" };
+                return Err(crate::unexpected_arg_err(&format!("social {verb}"), other));
             }
         }
     }
@@ -326,11 +327,7 @@ async fn cmd_social_remove_follower(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social remove-follower: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social remove-follower", other)),
         }
     }
     let target =
@@ -405,11 +402,7 @@ async fn cmd_social_edges(
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social {edge}: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err(&format!("social {edge}"), other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -505,11 +498,7 @@ async fn cmd_social_blocks(
         match arg {
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social blocks: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social blocks", other)),
         }
     }
     if let Some(ref cur) = after {

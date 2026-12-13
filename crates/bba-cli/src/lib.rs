@@ -64,7 +64,7 @@ pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
     next_str, optional_passphrase, parse_arg_err, parse_read_mode, require_passphrase,
-    validate_facts_only_view,
+    unexpected_arg_err, validate_facts_only_view,
 };
 pub(crate) use client::CliError;
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};

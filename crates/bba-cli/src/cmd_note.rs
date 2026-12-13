@@ -41,9 +41,7 @@ pub(crate) async fn cmd_note(
                 sub = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!("unexpected option to note: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("note", other)),
         }
     }
     match sub.as_deref() {
@@ -73,11 +71,7 @@ async fn cmd_note_create(
         match arg {
             Long("body") => body = Some(next_str(parser)?),
             Value(v) if post_id.is_none() => post_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to note create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("note create", other)),
         }
     }
     let post_id = post_id.ok_or_else(|| bad_input("note create requires <post_id>"))?;
@@ -155,11 +149,7 @@ async fn cmd_note_list(
                 after = Some(raw);
             }
             Value(v) if post_id.is_none() => post_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to note list: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("note list", other)),
         }
     }
     let post_id = post_id.ok_or_else(|| bad_input("note list requires <post_id>"))?;
@@ -278,11 +268,7 @@ async fn cmd_note_pending(
             Long("unrated-only") => unrated_only = true,
             Long("limit") => limit = Some(next_parse(parser)?),
             Long("before") => before = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to note pending: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("note pending", other)),
         }
     }
     if post_id.is_some() && board.is_some() {
@@ -408,11 +394,7 @@ async fn cmd_note_rate(
                 helpful = Some(false);
             }
             Value(v) if note_id.is_none() => note_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to note rate: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("note rate", other)),
         }
     }
     let note_id = note_id.ok_or_else(|| bad_input("note rate requires <note_id>"))?;

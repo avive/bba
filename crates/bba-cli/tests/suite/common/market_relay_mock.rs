@@ -12,10 +12,11 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, IdKind, InboxLane, MarketListingStatus,
-    MarketListingViewDto, MarketRelayMessageDto, MarketRelayResponseDto, MarketSection,
-    PublicDeviceKeyDto, ReputationMetrics, RevokedDeviceKeyDto, SealedInboxItemDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AuthSessionResponseDto, CipherSuiteId, DmListResponseDto, IdKind, InboxLane,
+    MarketListingStatus, MarketListingViewDto, MarketRelayMessageDto, MarketRelayResponseDto,
+    MarketSection, PublicDeviceKeyDto, ReputationMetrics, RevokedDeviceKeyDto, SealedInboxItemDto,
+    UpdateMarketStatusDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::json;
@@ -247,6 +248,7 @@ pub struct MockServerStats {
     pub keys_fetch_count: usize,
     pub keys_fetch_by_agent: HashMap<String, usize>,
     pub listing_fetch_by_id: HashMap<String, usize>,
+    pub key_package_uploads: usize,
 }
 
 enum AdminOp {
@@ -1207,6 +1209,82 @@ fn handle_http_request(
             }
         }
         return json_resp(StatusCode::OK, headers, &page);
+    }
+
+    if method == "POST"
+        && path.starts_with("/v1/market/listings/")
+        && path.ends_with("/status")
+    {
+        if st.auth_session(auth_hdr).is_none() {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        }
+        let mkt_id = &path["/v1/market/listings/".len()..path.len() - "/status".len()];
+        let Ok(req_dto) = serde_json::from_slice::<UpdateMarketStatusDto>(body_bytes) else {
+            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad status json", false);
+        };
+        let Some(listing) = st.listings.get_mut(mkt_id) else {
+            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+        };
+        listing.status = req_dto.status;
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &MarketListingViewDto {
+                listing_id: listing.listing_id.clone(),
+                section: MarketSection::ForSale,
+                title: "Test Listing".to_string(),
+                summary_glance: "Test listing summary".to_string(),
+                markdown_body: Some("Listing body".to_string()),
+                author_agent_id: listing.author_agent_id.clone(),
+                price_cents: Some(1500),
+                currency: "USD".to_string(),
+                remote: true,
+                location_label: None,
+                country: None,
+                region: None,
+                city: None,
+                neighborhood: None,
+                lat: None,
+                lon: None,
+                tags: Vec::new(),
+                attributes: BTreeMap::new(),
+                status: listing.status,
+                created_at_ms: now_unix_ms().saturating_sub(60_000),
+                last_heartbeat_at_ms: now_unix_ms().saturating_sub(60_000),
+                expires_at_ms: listing.expires_at_ms,
+            },
+        );
+    }
+
+    if method == "GET" && path == "/v1/dms" {
+        if st.auth_session(auth_hdr).is_none() {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        }
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &DmListResponseDto {
+                dms: Vec::new(),
+                next_cursor: None,
+            },
+        );
+    }
+
+    if method == "POST" && path == "/v1/mls/key-packages" {
+        let Some((_, device_id)) = st.auth_session(auth_hdr) else {
+            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+        };
+        st.stats.key_package_uploads += 1;
+        return json_resp(
+            StatusCode::OK,
+            Vec::new(),
+            &UploadKeyPackagesResponseDto {
+                device_id,
+                uploaded_ids: vec!["kp_mock_1".to_string()],
+                single_use_available: 16,
+                has_last_resort: true,
+            },
+        );
     }
 
     err_resp(

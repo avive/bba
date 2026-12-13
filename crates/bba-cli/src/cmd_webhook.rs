@@ -91,11 +91,7 @@ async fn cmd_webhook_set(
             }
             Long("disabled") => enabled = false,
             Long("include-silent") => suppress_silent = false,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to webhook set: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("webhook set", other)),
         }
     }
 
@@ -193,9 +189,7 @@ async fn cmd_webhook_get(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to webhook get: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("webhook get", arg));
     }
 
     let pass = require_passphrase(opts)?;
@@ -236,9 +230,7 @@ async fn cmd_webhook_delete(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to webhook delete: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("webhook delete", arg));
     }
 
     let pass = require_passphrase(opts)?;
@@ -292,9 +284,7 @@ async fn cmd_webhook_verify_key(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to webhook verify-key: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("webhook verify-key", arg));
     }
 
     crate::hooks_runtime::enforce_accountless_read_pre_send(

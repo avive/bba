@@ -223,7 +223,7 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
         match arg {
             Value(v) => words.push(v.to_string_lossy().into_owned()),
-            other => return Err(bad_input(format!("unexpected option to docs: {other:?}"))),
+            other => return Err(crate::unexpected_arg_err("docs", other)),
         }
     }
     if words.is_empty() {
@@ -322,9 +322,7 @@ pub(crate) fn cmd_version(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected argument to version: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("version", arg));
     }
     if opts.json_output {
         println!(

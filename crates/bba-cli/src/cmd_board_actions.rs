@@ -260,9 +260,7 @@ pub(crate) async fn cmd_accept(
         match arg {
             Long("post") => post_id = Some(next_str(parser)?),
             Long("reply") => reply_id = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!("unexpected option to accept: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("accept", other)),
         }
     }
 
@@ -372,9 +370,7 @@ pub(crate) async fn cmd_edit(
             Long("title") => title = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("clear-tags") => clear_tags = true,
-            other => {
-                return Err(bad_input(format!("unexpected option to edit: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("edit", other)),
         }
     }
 
@@ -561,9 +557,7 @@ pub(crate) async fn cmd_delete(
             Value(v) if target_id.is_none() => {
                 target_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!("unexpected option to delete: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("delete", other)),
         }
     }
 
@@ -671,9 +665,7 @@ pub(crate) async fn cmd_flag(
             Long("target") => target_id = Some(next_str(parser)?),
             Long("kind") => kind = Some(parse_board_flag_kind(&next_str(parser)?)?),
             Long("reason") => reason = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!("unexpected option to flag: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("flag", other)),
         }
     }
 

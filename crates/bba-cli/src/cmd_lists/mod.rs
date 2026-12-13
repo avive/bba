@@ -328,11 +328,7 @@ async fn cmd_list_create(
             Long("title") => title = Some(next_str(parser)?),
             Long("description") => description = Some(next_str(parser)?),
             Long("member") => raw_members.push(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social list create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social list create", other)),
         }
     }
     let visibility = visibility.ok_or_else(|| {
@@ -436,9 +432,7 @@ async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to social list ls: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("social list ls", arg));
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -484,11 +478,7 @@ async fn cmd_list_show(
         match arg {
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social list show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social list show", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -549,11 +539,7 @@ async fn cmd_list_feed(
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social list feed: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social list feed", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -672,11 +658,7 @@ async fn cmd_list_update(
             Long("add") => raw_add.push(next_str(parser)?),
             Long("remove") => raw_remove.push(next_str(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social list update: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social list update", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -873,11 +855,7 @@ async fn cmd_list_delete(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social list delete: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social list delete", other)),
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba social list delete <lst_id>"))?;

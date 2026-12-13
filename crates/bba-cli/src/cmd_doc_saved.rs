@@ -317,9 +317,10 @@ pub(crate) async fn cmd_doc(
                 name = Some(v.to_string_lossy().into_owned());
             }
             other => {
-                return Err(bad_input(format!(
-                    "unexpected option to doc {action_str}: {other:?}"
-                )));
+                return Err(crate::unexpected_arg_err(
+                    &format!("doc {action_str}"),
+                    other,
+                ));
             }
         }
     }
@@ -1465,9 +1466,7 @@ pub(crate) async fn cmd_save(
             Long("saved-id") => saved_id = Some(next_str(parser)?),
             Long("notify") => silent = false,
             Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!("unexpected option to save: {other:?}")));
-            }
+            other => return Err(crate::unexpected_arg_err("save", other)),
         }
     }
 

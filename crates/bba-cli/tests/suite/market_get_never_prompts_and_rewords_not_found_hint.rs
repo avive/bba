@@ -111,6 +111,113 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
         );
     }
 
+    // 3. Wrong-origin `bba market get` (both explicit passphrase and 404 OS-keychain fallback)
+    //    must refuse with `FORBIDDEN` and show the bound-origin hint directly instead of
+    //    swallowing the origin refusal as "device authentication … was rejected" + 404.
+    let other_server = MockRelayServer::start().await?;
+    let expected_bound_hint = format!(
+        "pass `--server {}` or set `BBA_SERVER={}`",
+        server.url, server.url
+    );
+    let wrong_origin_explicit = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--server",
+                &other_server.url,
+                "--keystore",
+                seller.keystore_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                seller.pass_file.to_str().unwrap_or_default(),
+                "market",
+                "get",
+                &listing_id,
+            ])
+            .env_clear()
+            .env("HOME", &seller.home_dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .expect("wrong-origin market get timed out")?;
+    assert_ne!(wrong_origin_explicit.status.code(), Some(0));
+    let wrong_stderr = String::from_utf8_lossy(&wrong_origin_explicit.stderr);
+    assert!(
+        !wrong_stderr.contains("device authentication"),
+        "wrong-origin market get must not report misleading auth-rejected fallback: {wrong_stderr}"
+    );
+    let wrong_err: Value = serde_json::from_slice(&wrong_origin_explicit.stderr)?;
+    assert_eq!(wrong_err["code"], "FORBIDDEN");
+    assert!(
+        wrong_err["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&expected_bound_hint)),
+        "wrong-origin market get must carry bound-origin hint `{expected_bound_hint}`: {wrong_stderr}"
+    );
+
+    #[cfg(feature = "test-doubles")]
+    {
+        struct StaticKeychain(String);
+        impl bba_cli::keychain::KeychainBackend for StaticKeychain {
+            fn store(
+                &self,
+                _service: &str,
+                _account: &str,
+                _secret: &str,
+            ) -> Result<(), bba_cli::keychain::KeychainError> {
+                Ok(())
+            }
+            fn lookup(
+                &self,
+                _service: &str,
+                _account: &str,
+            ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+                Ok(zeroize::Zeroizing::new(self.0.clone()))
+            }
+            fn delete(
+                &self,
+                _service: &str,
+                _account: &str,
+            ) -> Result<(), bba_cli::keychain::KeychainError> {
+                Ok(())
+            }
+        }
+        struct NoTty;
+        impl bba_cli::keychain::TtyPassphrasePrompt for NoTty {
+            fn is_tty(&self) -> bool {
+                false
+            }
+            fn prompt(
+                &self,
+                _label: &str,
+            ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+                Err(bba_cli::keychain::KeychainError::Unavailable("no tty".into()))
+            }
+        }
+        let wrong_kc_err = bba_cli::run_market_get_with_keychain_for_test(
+            &other_server.url,
+            seller.keystore_path.clone(),
+            &listing_id,
+            true,
+            &StaticKeychain(crate::common::market_relay_mock::TEST_PASSPHRASE.to_string()),
+            &NoTty,
+        )
+        .await
+        .expect_err("wrong-origin 404 keychain fallback must fail closed with origin mismatch");
+        assert_eq!(
+            wrong_kc_err.body.code,
+            bba_proto::ErrorCode::Forbidden,
+            "wrong-origin 404 keychain fallback must return FORBIDDEN (not NOT_FOUND): {wrong_kc_err:?}"
+        );
+        assert!(
+            wrong_kc_err.body.message.contains(&expected_bound_hint),
+            "wrong-origin 404 keychain fallback must show bound-origin hint `{expected_bound_hint}`: {:?}",
+            wrong_kc_err.body.message
+        );
+    }
+
+    other_server.stop().await;
     server.stop().await;
     let _ = fs::remove_dir_all(&dir);
     Ok(())

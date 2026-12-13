@@ -71,6 +71,12 @@ impl MlsSession {
         pay_opts: Option<&InlinePayOpts>,
         mut pre_pay_receipt: Option<PrePayLedgerReceipt>,
     ) -> Result<MlsGroup, CliError> {
+        if let Err(e) = crate::hooks_runtime::load_hooks_config_for_opts(opts) {
+            if let Some(r) = pre_pay_receipt.take() {
+                r.release_pre_dispatch();
+            }
+            return Err(e);
+        }
         let chn_raw = match parse_typed_id(IdKind::Channel, channel_id) {
             Ok(id) => id,
             Err(e) => {
@@ -329,6 +335,7 @@ impl MlsSession {
         target_agents: &[String],
         dm_peer_mode: bool,
     ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let pending_add_agents: Option<Vec<String>> = self
             .state
             .pending_commit_payloads
@@ -878,6 +885,7 @@ impl MlsSession {
         remove_if_expired_only: bool,
         hook_breaker: &mut crate::mls_doc_rewrap::HookPassBreaker,
     ) -> Result<RemoveCommitOutcome, CliError> {
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let pending_removed_agents: Option<Vec<String>> = self

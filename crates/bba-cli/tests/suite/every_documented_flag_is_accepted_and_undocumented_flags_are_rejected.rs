@@ -24,7 +24,7 @@ fn rejected(stderr: &str, flag: &str) -> bool {
     stderr.contains("unexpected") && stderr.contains(flag.trim_start_matches('-'))
 }
 
-fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<String> {
+fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<(Option<i32>, String)> {
     let out = Command::new(env!("CARGO_BIN_EXE_bba"))
         .args(argv)
         .env_clear()
@@ -33,7 +33,55 @@ fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<String> {
         .env("BBA_KEYSTORE", home.join("keystore.json"))
         .env("BBA_SERVER", "http://127.0.0.1:9")
         .output()?;
-    Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+    Ok((
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    ))
+}
+
+fn assert_clean_unexpected_arg(
+    home: &PathBuf,
+    argv: &[String],
+    expected_token: &str,
+    expected_help_cmd: &str,
+) -> std::io::Result<()> {
+    let (code, stderr) = run(home, argv)?;
+    assert_eq!(
+        code,
+        Some(2),
+        "expected exit 2 for `{}`: {stderr}",
+        argv.join(" ")
+    );
+    let err: serde_json::Value = serde_json::from_str(stderr.trim()).map_err(|e| {
+        std::io::Error::other(format!(
+            "expected JSON error on stderr for `{}` ({e}): {stderr}",
+            argv.join(" ")
+        ))
+    })?;
+    assert_eq!(
+        err["code"],
+        "INVALID_INPUT",
+        "unexpected error code for `{}`: {stderr}",
+        argv.join(" ")
+    );
+    let msg = err["message"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("unexpected") && msg.contains(expected_token),
+        "expected message naming `{expected_token}` for `{}`: {stderr}",
+        argv.join(" ")
+    );
+    assert!(
+        !msg.contains("Long(") && !msg.contains("Short(") && !msg.contains("Value("),
+        "lexopt Debug syntax leaked in message for `{}`: {msg}",
+        argv.join(" ")
+    );
+    let hint = err["hint"].as_str().unwrap_or("");
+    assert!(
+        hint.contains(expected_help_cmd),
+        "expected hint pointing to `{expected_help_cmd}` for `{}`: {stderr}",
+        argv.join(" ")
+    );
+    Ok(())
 }
 
 #[test]
@@ -70,7 +118,7 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
                 argv.push(flag["example"].as_str().unwrap_or("x").to_string());
             }
             let name = flag["name"].as_str().expect("flag name");
-            let stderr = run(&home, &argv)?;
+            let (_code, stderr) = run(&home, &argv)?;
             assert!(
                 !rejected(&stderr, name),
                 "`bba {label}` rejected its documented flag {}: {stderr}",
@@ -79,16 +127,14 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
             checked_flags += 1;
         }
 
-        if label == "version" || label == "guide" {
-            continue; // These print and exit without parsing further arguments.
-        }
         let mut argv = base.clone();
         argv.push("--zz-undocumented-flag".to_string());
-        let stderr = run(&home, &argv)?;
-        assert!(
-            rejected(&stderr, "--zz-undocumented-flag"),
-            "`bba {label}` accepted an undocumented flag: {stderr}"
-        );
+        assert_clean_unexpected_arg(
+            &home,
+            &argv,
+            "--zz-undocumented-flag",
+            &format!("bba {label} --help"),
+        )?;
     }
 
     for flag in table["global_flags"].as_array().expect("global flags") {
@@ -99,13 +145,95 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
         if !flag["value"].is_null() {
             argv.push(flag["example"].as_str().unwrap_or("x").to_string());
         }
-        let stderr = run(&home, &argv)?;
         let name = flag["name"].as_str().expect("name");
+        let (_code, stderr) = run(&home, &argv)?;
         assert!(
             !rejected(&stderr, name),
             "global flag {name} rejected: {stderr}"
         );
         checked_flags += 1;
+    }
+
+    // Explicit checks for long flags, short flags, unexpected positionals, top-level flags,
+    // multi-verb handlers, and parent-group dispatchers.
+    let explicit_cases: &[(&[&str], &str, &str)] = &[
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "for_sale",
+                "--title",
+                "Test",
+                "--body",
+                "Body",
+                "--currency",
+                "USD",
+            ],
+            "--currency",
+            "bba market post --help",
+        ),
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "for_sale",
+                "--title",
+                "Test",
+                "--body",
+                "Body",
+                "-x",
+            ],
+            "-x",
+            "bba market post --help",
+        ),
+        (&["boards", "extra-pos"], "extra-pos", "bba boards --help"),
+        (&["version", "extra-pos"], "extra-pos", "bba version --help"),
+        (
+            &["market", "post", "--section", "for_sale", "extra-pos"],
+            "extra-pos",
+            "bba market post --help",
+        ),
+        (&["--bogus"], "--bogus", "bba --help"),
+        (&["-z"], "-z", "bba --help"),
+        (&["market", "sold", "--bogus"], "--bogus", "bba market sold --help"),
+        (
+            &["market", "filled", "--bogus"],
+            "--bogus",
+            "bba market filled --help",
+        ),
+        (
+            &["market", "delete", "--bogus"],
+            "--bogus",
+            "bba market delete --help",
+        ),
+        (
+            &["social", "unfollow", "--bogus"],
+            "--bogus",
+            "bba social unfollow --help",
+        ),
+        (
+            &["social", "unblock", "--bogus"],
+            "--bogus",
+            "bba social unblock --help",
+        ),
+        (
+            &["social", "unrepost", "--bogus"],
+            "--bogus",
+            "bba social unrepost --help",
+        ),
+        (
+            &["social", "unpin", "--bogus"],
+            "--bogus",
+            "bba social unpin --help",
+        ),
+        (&["device", "--bogus"], "--bogus", "bba device --help"),
+        (&["mute", "--bogus"], "--bogus", "bba mute --help"),
+    ];
+    for (raw_argv, expected_token, expected_help) in explicit_cases {
+        let argv: Vec<String> = raw_argv.iter().map(|s| (*s).to_string()).collect();
+        assert_clean_unexpected_arg(&home, &argv, expected_token, expected_help)?;
     }
 
     assert!(

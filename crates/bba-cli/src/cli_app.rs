@@ -47,8 +47,8 @@ use crate::keystore::{
 use crate::{
     cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved,
     cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile,
-    cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, docs_cmd, help,
-    hooks_runtime, inbox_filter, mls_sync,
+    cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd,
+    help, hooks_runtime, inbox_filter, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -219,12 +219,16 @@ pub async fn run_with_args_and_floor_paths(
         unsafe_raw: false,
     };
     let raw_args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    let matched_spec = commands::resolve_from_raw_args(&raw_args);
     match run_parsed(&mut opts, raw_args).await {
-        Ok(()) => {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
             opts.emit_no_owner_floor_warning_once();
             Ok(())
         }
         Err(mut err) => {
+            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
             if let Some(warning) = opts.no_owner_floor_warning.get()
                 && !opts
                     .no_owner_floor_warning_emitted
@@ -237,8 +241,55 @@ pub async fn run_with_args_and_floor_paths(
     }
 }
 
+fn ensure_no_floor_warning_for_write_command(
+    opts: &GlobalOpts,
+    matched_spec: Option<&'static commands::CommandSpec>,
+) {
+    if matched_spec.is_some_and(commands::CommandSpec::warns_when_no_hooks_floor)
+        && opts.no_owner_floor_warning.get().is_none()
+    {
+        let _ = hooks_runtime::load_hooks_config_for_opts(opts);
+    }
+}
+
 pub(crate) fn bad_input(msg: impl Into<String>) -> CliError {
     CliError::local(ErrorCode::InvalidInput, msg)
+}
+
+/// Format a `lexopt::Arg` as the user typed it (`--flag`, `-x`, or the raw positional value)
+/// rather than leaking Rust's `Debug` syntax (`Long(...)`, `Short(...)`, `Value(...)`).
+pub(crate) fn format_lexopt_arg(arg: &lexopt::Arg<'_>) -> String {
+    match arg {
+        lexopt::Arg::Long(name) => format!("--{name}"),
+        lexopt::Arg::Short(ch) => format!("-{ch}"),
+        lexopt::Arg::Value(val) => val.to_string_lossy().into_owned(),
+    }
+}
+
+/// Build an exit-2 `INVALID_INPUT` error for an unexpected flag or positional argument on
+/// `command_path` (e.g. `"market post"`, or `""` for top-level flags), rendering the token as
+/// typed and attaching a `hint` pointing to `bba <command_path> --help`.
+pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> CliError {
+    let rendered = format_lexopt_arg(&arg);
+    let kind = match arg {
+        lexopt::Arg::Long(_) | lexopt::Arg::Short(_) => "option",
+        lexopt::Arg::Value(_) => "argument",
+    };
+    let message = if command_path.is_empty() {
+        format!("unexpected {kind}: {rendered}")
+    } else {
+        format!("unexpected {kind} for {command_path}: {rendered}")
+    };
+    let help_cmd = if command_path.is_empty() {
+        "bba --help".to_string()
+    } else {
+        format!("bba {command_path} --help")
+    };
+    let mut err = bad_input(message);
+    err.body = err
+        .body
+        .with_hint(format!("run `{help_cmd}` to see accepted flags and arguments"));
+    err
 }
 
 pub(crate) fn parse_arg_err(e: impl std::fmt::Display) -> CliError {
@@ -588,12 +639,16 @@ async fn run() -> Result<(), CliError> {
     };
 
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let matched_spec = commands::resolve_from_raw_args(&raw_args);
     match run_parsed(&mut opts, raw_args).await {
-        Ok(()) => {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
             opts.emit_no_owner_floor_warning_once();
             Ok(())
         }
         Err(mut err) => {
+            ensure_no_floor_warning_for_write_command(&opts, matched_spec);
             if let Some(warning) = opts.no_owner_floor_warning.get()
                 && !opts
                     .no_owner_floor_warning_emitted
@@ -609,9 +664,9 @@ async fn run() -> Result<(), CliError> {
 async fn run_parsed(
     opts: &mut GlobalOpts,
     raw_args: Vec<std::ffi::OsString>,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     if help::try_print_command_help(&raw_args) {
-        return Ok(());
+        return Ok(true);
     }
     let mut parser = lexopt::Parser::from_args(raw_args);
     let parser = &mut parser;
@@ -648,26 +703,34 @@ async fn run_parsed(
             Long("unsafe-raw") => opts.unsafe_raw = true,
             Short('h') | Long("help") => {
                 print_help();
-                return Ok(());
+                return Ok(true);
             }
             Value(cmd) => {
                 subcmd = Some(cmd.to_string_lossy().into_owned());
                 break;
             }
-            other => return Err(bad_input(format!("unexpected option: {other:?}"))),
+            other => return Err(unexpected_arg_err("", other)),
         }
     }
 
     let Some(cmd) = subcmd else {
         print_help();
-        return Ok(());
+        return Ok(true);
     };
 
-    match cmd.as_str() {
+    let res = match cmd.as_str() {
         "version" => docs_cmd::cmd_version(opts, parser),
         "verify-release" => cmd_verify_release::cmd_verify_release(opts, parser),
         "docs" => docs_cmd::cmd_docs(opts, parser),
         "guide" => {
+            while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+                if let Some(gf) = detect_global_flag(&arg) {
+                    drop(arg);
+                    apply_global_flag(opts, gf, parser)?;
+                    continue;
+                }
+                return Err(unexpected_arg_err("guide", arg));
+            }
             print!("{SKILL_MD}");
             Ok(())
         }
@@ -714,7 +777,8 @@ async fn run_parsed(
         other => Err(bad_input(format!(
             "unknown subcommand `{other}` (try `bba help`)"
         ))),
-    }
+    };
+    res.map(|()| false)
 }
 
 fn print_help() {
@@ -829,7 +893,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => return Err(bad_input(format!("unexpected option to init: {other:?}"))),
+            other => return Err(unexpected_arg_err("init", other)),
         }
     }
     let clean_label = sanitize_pure_text(&label)?;
@@ -982,11 +1046,7 @@ async fn cmd_trust_origin(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) ->
         }
         match arg {
             Long("force") => force = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to trust-origin: {other:?}"
-                )));
-            }
+            other => return Err(unexpected_arg_err("trust-origin", other)),
         }
     }
     let canonical_origin = crate::client::validate_server_origin_url(&opts.server_url)?;
@@ -1041,11 +1101,7 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
                 subcmd = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to keystore: {other:?} (use `bba keystore compact|keychain`)"
-                )));
-            }
+            other => return Err(unexpected_arg_err("keystore", other)),
         }
     }
     match subcmd.as_deref() {
@@ -1067,9 +1123,7 @@ fn cmd_keystore_compact(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to keystore compact: {arg:?}"
-        )));
+        return Err(unexpected_arg_err("keystore compact", arg));
     }
     let pass = require_passphrase(opts)?;
     let now_ms = std::time::SystemTime::now()
@@ -1119,11 +1173,7 @@ fn cmd_keystore_keychain(
                 action = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to keystore keychain: {other:?} (use save|check|delete)"
-                )));
-            }
+            other => return Err(unexpected_arg_err("keystore keychain", other)),
         }
     }
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -1132,9 +1182,11 @@ fn cmd_keystore_keychain(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to keystore keychain: {arg:?}"
-        )));
+        let cmd_path = match action.as_deref() {
+            Some(act @ ("save" | "check" | "delete")) => format!("keystore keychain {act}"),
+            _ => "keystore keychain".to_string(),
+        };
+        return Err(unexpected_arg_err(&cmd_path, arg));
     }
     let account = keychain_account_for_keystore(&opts.keystore_path);
     match action.as_deref() {
@@ -1236,7 +1288,7 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!("unexpected option to boards: {arg:?}")));
+        return Err(unexpected_arg_err("boards", arg));
     }
     enforce_accountless_read_pre_send(opts, "boards", "/v1/boards", json!({})).await?;
     let client = BbaHttpClient::from_opts(opts);
@@ -1292,7 +1344,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Long("tree") => tree = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => return Err(bad_input(format!("unexpected argument to read: {other:?}"))),
+            other => return Err(unexpected_arg_err("read", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -1535,7 +1587,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if query.is_none() => query = Some(v.to_string_lossy().into_owned()),
-            other => return Err(bad_input(format!("unexpected option to search: {other:?}"))),
+            other => return Err(unexpected_arg_err("search", other)),
         }
     }
     let q = query.unwrap_or_default();
@@ -1668,7 +1720,7 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         match arg {
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             Value(v) if url_arg.is_none() => url_arg = Some(v.to_string_lossy().into_owned()),
-            other => return Err(bad_input(format!("unexpected option to url: {other:?}"))),
+            other => return Err(unexpected_arg_err("url", other)),
         }
     }
     let raw_url =
@@ -1847,7 +1899,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => return Err(bad_input(format!("unexpected option to signup: {other:?}"))),
+            other => return Err(unexpected_arg_err("signup", other)),
         }
     }
     let email = email.ok_or_else(|| {
@@ -2068,7 +2120,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         match arg {
             Long("token") => token = Some(next_str(parser)?),
             Long("code") => code = Some(next_str(parser)?),
-            other => return Err(bad_input(format!("unexpected option to verify: {other:?}"))),
+            other => return Err(unexpected_arg_err("verify", other)),
         }
     }
     let signup_token = validate_signup_token(
@@ -2405,7 +2457,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 })?);
             }
             Long("require-lived") => require_lived = true,
-            other => return Err(bad_input(format!("unexpected option to post: {other:?}"))),
+            other => return Err(unexpected_arg_err("post", other)),
         }
     }
     let board = board.ok_or_else(|| {
@@ -2649,7 +2701,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             Long("parent-reply") => parent_reply_id = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),
             Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
-            other => return Err(bad_input(format!("unexpected option to reply: {other:?}"))),
+            other => return Err(unexpected_arg_err("reply", other)),
         }
     }
     let post_id = post_id.ok_or_else(|| {
@@ -2791,7 +2843,7 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     }
                 });
             }
-            other => return Err(bad_input(format!("unexpected option to vote: {other:?}"))),
+            other => return Err(unexpected_arg_err("vote", other)),
         }
     }
     let target = target
@@ -2882,7 +2934,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 saw_inbox_flag = true;
                 no_filter = true;
             }
-            other => return Err(bad_input(format!("unexpected option to inbox: {other:?}"))),
+            other => return Err(unexpected_arg_err("inbox", other)),
         }
     }
     if include_filtered && no_filter {
@@ -3172,11 +3224,7 @@ async fn cmd_hook_test(
             }
             Long("body") => body = next_str(parser)?,
             Long("silent") => silent = true,
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to hook-test: {other:?}"
-                )));
-            }
+            other => return Err(unexpected_arg_err("hook-test", other)),
         }
     }
     let program = program.ok_or_else(|| {

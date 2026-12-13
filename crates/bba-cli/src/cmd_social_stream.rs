@@ -115,9 +115,10 @@ async fn cmd_stream_configure(
             Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
             other => {
                 let verb = if bootstrap_mls { "enable" } else { "config" };
-                return Err(bad_input(format!(
-                    "unexpected option to social stream {verb}: {other:?}"
-                )));
+                return Err(crate::unexpected_arg_err(
+                    &format!("social stream {verb}"),
+                    other,
+                ));
             }
         }
     }
@@ -323,11 +324,7 @@ async fn cmd_stream_show(
         match arg {
             Long("agent") => target = Some(next_str(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social stream show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social stream show", other)),
         }
     }
     let view = resolve_stream_view(opts, target.as_deref()).await?;
@@ -364,11 +361,7 @@ async fn cmd_stream_join(
                 ));
             }
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social stream join: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social stream join", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -603,11 +596,7 @@ async fn cmd_stream_post(
             Long("expires-in-ms") => expires_in_ms = Some(next_parse(parser)?),
             Long("silent") => silent = true,
             Long("notify") => notify_agent_ids.push(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social stream post: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social stream post", other)),
         }
     }
 
@@ -693,11 +682,7 @@ async fn cmd_stream_read(
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to social stream read: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("social stream read", other)),
         }
     }
 
@@ -729,9 +714,7 @@ async fn cmd_stream_evict_pending(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(bad_input(format!(
-            "unexpected option to social stream evict-pending: {arg:?}"
-        )));
+        return Err(crate::unexpected_arg_err("social stream evict-pending", arg));
     }
 
     let pass = require_passphrase(opts)?;

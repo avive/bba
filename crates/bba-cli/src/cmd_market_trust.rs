@@ -75,11 +75,7 @@ pub(crate) async fn cmd_market_flag(
             Long("reason") => reason = Some(next_str(parser)?),
             Long("consent-disclosure") => consent_disclosure = true,
             Long("relay-body") => relay_body = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market flag: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market flag", other)),
         }
     }
 
@@ -227,11 +223,7 @@ pub(crate) async fn cmd_market_rate(
                 );
             }
             Long("note") => note = Some(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market rate: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market rate", other)),
         }
     }
 
@@ -350,11 +342,7 @@ pub(crate) async fn cmd_market_ratings(
             }
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market ratings: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market ratings", other)),
         }
     }
 
@@ -563,6 +551,8 @@ async fn fetch_market_listing_with_backend(
     {
         let mut ks = load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
         if ks.agent_id.is_some() && ks.device_id.is_some() {
+            ks.ensure_trusted_origin(&opts.server_url)
+                .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
             match client
                 .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
                 .await
@@ -598,6 +588,8 @@ async fn fetch_market_listing_with_backend(
                 let mut ks =
                     load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
                 if ks.agent_id.is_some() && ks.device_id.is_some() {
+                    ks.ensure_trusted_origin(&opts.server_url)
+                        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
                     match client
                         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
                         .await
@@ -645,11 +637,7 @@ pub(crate) async fn cmd_market_get(
             Value(v) if listing_id.is_none() => {
                 listing_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market get: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market get", other)),
         }
     }
 
@@ -700,11 +688,7 @@ pub(crate) async fn cmd_market_review_queue(
                 }
                 limit = Some(n);
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market review-queue: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market review-queue", other)),
         }
     }
 
@@ -768,11 +752,7 @@ pub(crate) async fn cmd_market_resolve(
             Value(v) if listing_id.is_none() => {
                 listing_id = Some(v.to_string_lossy().into_owned());
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to market resolve: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("market resolve", other)),
         }
     }
 

@@ -449,7 +449,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             Long("stdout") => force_stdout = true,
             Long("replay-dlq") => replay_dlq = true,
             Long("no-filter") => no_filter = true,
-            other => return Err(bad_input(format!("unexpected option to watch: {other:?}"))),
+            other => return Err(crate::unexpected_arg_err("watch", other)),
         }
     }
 

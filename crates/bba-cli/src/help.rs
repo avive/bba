@@ -394,7 +394,7 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
             Long("all") => all = true,
             Value(v) => words.push(v.to_string_lossy().into_owned()),
-            other => return Err(bad_input(format!("unexpected option to help: {other:?}"))),
+            other => return Err(crate::unexpected_arg_err("help", other)),
         }
     }
     if opts.json_output {

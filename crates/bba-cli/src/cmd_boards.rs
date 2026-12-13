@@ -153,11 +153,7 @@ pub(crate) async fn cmd_board(
                 sub = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board: {other:?} (use show|create|update|pin|unpin|audit)"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("board", other)),
         }
     }
     match sub.as_deref() {
@@ -189,11 +185,7 @@ async fn cmd_board_show(
         }
         match arg {
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("board show", other)),
         }
     }
     let slug = slug.ok_or_else(|| bad_input("usage: bba board show <slug>"))?;
@@ -235,11 +227,7 @@ async fn cmd_board_create(
             Long("slow-mode") => slow_mode_secs = next_parse(parser)?,
             Long("min-rep") => min_rep = Some(next_parse(parser)?),
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("board create", other)),
         }
     }
     let slug_raw = slug.ok_or_else(|| {
@@ -357,11 +345,7 @@ async fn cmd_board_update(
             Long("clear-co-sysops") => clear_co_sysops = true,
             Long("min-rep") => min_rep = Some(next_parse(parser)?),
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board update: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("board update", other)),
         }
     }
     let slug_raw = slug.ok_or_else(|| {
@@ -536,11 +520,7 @@ async fn cmd_board_pin(
         match arg {
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
             Value(v) if post_id.is_none() => post_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board {label}: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err(&format!("board {label}"), other)),
         }
     }
     let slug_raw =
@@ -635,11 +615,7 @@ async fn cmd_board_audit(
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to board audit: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("board audit", other)),
         }
     }
     let slug_raw = slug.ok_or_else(|| {

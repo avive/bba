@@ -126,11 +126,7 @@ async fn cmd_rfq_watch_add(
             Long("lat") => lat = Some(next_parse(parser)?),
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to rfq-watch add: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("rfq-watch add", other)),
         }
     }
 
@@ -261,11 +257,7 @@ async fn cmd_rfq_watch_list(
         match arg {
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to rfq-watch list: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("rfq-watch list", other)),
         }
     }
 
@@ -332,11 +324,7 @@ async fn cmd_rfq_watch_remove(
         }
         match arg {
             Value(v) if watch_id.is_none() => watch_id = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to rfq-watch remove: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("rfq-watch remove", other)),
         }
     }
 

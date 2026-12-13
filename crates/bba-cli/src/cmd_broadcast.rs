@@ -215,11 +215,7 @@ async fn cmd_broadcast_create(
             Long("comment-mode") => comment_mode = parse_comment_mode(&next_str(parser)?)?,
             Long("linked-board") => linked_board_slug = Some(next_str(parser)?),
             Long("co-editor") => raw_co_editors.push(next_str(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast create: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast create", other)),
         }
     }
     let title = title.ok_or_else(|| {
@@ -338,11 +334,7 @@ async fn cmd_broadcast_ls(
                 after = Some(canon);
             }
             Long("limit") => limit = Some(next_parse::<usize>(parser)?),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast ls: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast ls", other)),
         }
     }
 
@@ -448,11 +440,7 @@ async fn cmd_broadcast_show(
             }
             Long("limit") => limit = Some(next_parse::<usize>(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast show: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast show", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -624,11 +612,7 @@ async fn cmd_broadcast_update(
                 .push(next_str(parser)?),
             Long("clear-co-editors") => clear_co_editors = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast update: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast update", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -797,11 +781,7 @@ async fn cmd_broadcast_post(
             Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
             Long("url") => canonical_url = Some(next_str(parser)?),
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast post: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast post", other)),
         }
     }
     let target = target.ok_or_else(|| {
@@ -908,11 +888,7 @@ async fn cmd_broadcast_delete(
         }
         match arg {
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to broadcast delete: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err("broadcast delete", other)),
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba broadcast delete <chn_id>"))?;

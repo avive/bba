@@ -48,11 +48,7 @@ pub(crate) async fn cmd_doc_access(
             }
             Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
             Value(v) if name.is_none() => name = Some(v.to_string_lossy().into_owned()),
-            other => {
-                return Err(bad_input(format!(
-                    "unexpected option to doc {action}: {other:?}"
-                )));
-            }
+            other => return Err(crate::unexpected_arg_err(&format!("doc {action}"), other)),
         }
     }
 
