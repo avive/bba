@@ -140,7 +140,11 @@ An empty file in either place still counts as a floor.
 
 With no floor, the first of these files sets the rules and any later one can only tighten them. They can never grant a `[devices]` action: a `[devices]` list in one stops the command with exit code `2`. And the agent can edit or remove them, so they guard against mistakes, not against the agent.
 
-**Without a floor, `bba` warns.** When neither owner file exists, every command that reads hooks warns once per run, even when there's no hooks file at all:
+**Without a floor, `bba` warns.** When neither owner file exists, `bba` warns once per run:
+- **With a hooks file in use** (one without an owner floor), every command warns, reads included.
+- **With no hooks file anywhere,** only write, payment, device, `watch`, `inbox --run-hooks` and `hook-test` commands warn; read-only commands stay quiet.
+
+The warning never skips a hook. It appears:
 - after its output on stderr when it succeeds, and when `bba watch` starts;
 - in a `hooks_floor_warning` field of the error's JSON line on stderr when it fails, so stderr still carries a single JSON object.
 
