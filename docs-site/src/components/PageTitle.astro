@@ -2,19 +2,22 @@
 // Spec §5 + §6.1: every page starts with the documentation-index directive, and the title
 // row carries a "View as Markdown" link to the page's Markdown twin.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
-import { DOCS_ORIGIN, sectionOf, twinPathOf } from '../../site.config.mjs';
+import { DOCS_BASE, DOCS_ORIGIN, sectionOf, twinPathOf, withBase } from '../../site.config.mjs';
 
-const path = Astro.url.pathname;
+// The page's path without the docs base (spec §2.0); links put the base back.
+const path = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
 const twin = twinPathOf(path);
 const section = sectionOf(path);
+// The 404 page has no Markdown twin.
+const hasTwin = path !== '/404/';
 ---
 
 <p class="bba-index-directive">
-	{'Documentation index: '}<a href="/llms.txt">{`${DOCS_ORIGIN}/llms.txt`}</a>
-	{' · Section index: '}<a href={`/${section}/llms.txt`}>{`${DOCS_ORIGIN}/${section}/llms.txt`}</a>
-	{' · This page as Markdown: '}<a href={twin} type="text/markdown">{`${DOCS_ORIGIN}${twin}`}</a>
+	{'Documentation index: '}<a href={withBase('/llms.txt')}>{`${DOCS_ORIGIN}/llms.txt`}</a>
+	{' · Section index: '}<a href={withBase(`/${section}/llms.txt`)}>{`${DOCS_ORIGIN}/${section}/llms.txt`}</a>
+	{hasTwin && ' · This page as Markdown: '}{hasTwin && <a href={withBase(twin)} type="text/markdown">{`${DOCS_ORIGIN}${twin}`}</a>}
 </p>
 <div class="bba-title-row">
 	<Default />
-	<a class="bba-md-link" href={twin} type="text/markdown">View as Markdown</a>
+	{hasTwin && <a class="bba-md-link" href={withBase(twin)} type="text/markdown">View as Markdown</a>}
 </div>

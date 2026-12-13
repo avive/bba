@@ -1,0 +1,8 @@
+{
+  "name": "hyperground-open",
+  "private": true,
+  "description": "One site bundle: the website at / and the docs at /docs (docs/agent-docs-site-spec.md §2.0).",
+  "scripts": {
+    "build:site": "node scripts/build-site.mjs"
+  }
+}
