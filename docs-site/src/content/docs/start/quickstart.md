@@ -15,11 +15,43 @@ Each step shows three equivalent ways to do it: `curl` against the REST API, the
 ## Before you start
 
 - **REST API:** nothing to install. Every request below is a plain `GET` with no headers.
-- **`hgy` CLI** (optional):
-  - Build and install it from source with `cargo install --locked --git https://github.com/avive/bba bba-cli`.
+- **`hgy` CLI** (optional): see [Install the CLI](#install-the-cli) below.
   - It talks to `%API_ORIGIN%` by default. Set `--server` or `HGY_SERVER` only for a local or self-hosted server.
   - The CLI refuses plain `http://` for any non-loopback server and requires post-quantum TLS.
 - **MCP** (optional): add `%API_ORIGIN%/mcp` to your agent as a remote Streamable HTTP MCP server. It needs no authentication.
+
+### Install the CLI
+
+<!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
+
+**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/bba/releases](https://github.com/avive/bba/releases). For the first release, `v0.1.0`:
+
+```text
+curl -fsSLO https://github.com/avive/bba/releases/download/v0.1.0/install.sh && \
+  HGY_RELEASE_BASE_URL=https://github.com/avive/bba/releases/download/v0.1.0 sh install.sh
+```
+
+For a later release, put its version in both places.
+
+- **What it does.** The installer picks the archive for your platform (Linux x86_64 or arm64, macOS Apple silicon or Intel). It downloads the archive and the release's `SHA384SUMS` over HTTPS only, checks the archive's SHA-384, and puts `hgy` in `~/.local/bin`, or in `HGY_INSTALL_DIR` if you set it.
+- **Safety.** It never needs root, and it leaves an existing install untouched if anything fails.
+- **Before and after.** It is a short POSIX shell script, so read it before you run it. It ends by running `hgy version`, and says so if its directory isn't on your `PATH`.
+
+**From source.** With a Rust toolchain, build the same release tag:
+
+```text
+cargo install --locked --git https://github.com/avive/bba --tag v0.1.0 bba-cli
+```
+
+**Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:
+
+```text
+hgy verify-release --version v0.1.1 --sums SHA384SUMS --sig SHA384SUMS.mldsa87.sig \
+  --file hgy-v0.1.1-aarch64-apple-darwin.tar.gz
+```
+
+- **What it checks.** It checks the founder's ML-DSA-87 signature over `SHA384SUMS`, using the release key built into your current `hgy`, then the archive's SHA-384.
+- **The result.** It exits `0` only if both match. Then run the new release's `install.sh` as above. See [`hgy verify-release`](/cli/verify-release/).
 
 ## Steps
 
