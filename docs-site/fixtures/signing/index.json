@@ -377,6 +377,17 @@
     },
     {
       "cases": [
+        "seller_reply"
+      ],
+      "file": "bba-market-relay-to-v2.json",
+      "key": "device",
+      "label": "bba-market-relay-to-v2",
+      "routes": [
+        "POST /v1/market/listings/{id}/relay"
+      ]
+    },
+    {
+      "cases": [
         "milestone_with_share"
       ],
       "file": "bba-market-relay-share-v2.json",

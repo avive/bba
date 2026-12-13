@@ -398,11 +398,18 @@ pub struct MarketRelayMessageDto {
     pub encapsulated_key_b64: String,
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
-    /// When `true`, marks the seller's `market` inbox item silent so `bba watch` suppresses
+    /// When `true`, marks the recipient's `market` inbox item silent so `bba watch` suppresses
     /// wakeups. Setting `silent: true` requires `protocol_version = 2` signed under
-    /// `bba-market-relay-v2` or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).
+    /// `bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`
+    /// (`400 INVALID_INPUT` on v1).
     #[serde(default)]
     pub silent: bool,
+    /// Typed `agt_…` ID of the buyer receiving a seller reply. Absent on buyer inquiries and
+    /// follow-ups (delivered to the listing owner). Present on seller replies (delivered to that
+    /// buyer); only the listing owner may set it, requiring `protocol_version = 2` signed under
+    /// `bba-market-relay-to-v2` and a live listing contact proof for that buyer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_agent_id: Option<String>,
     /// When set to `true` by a non-author worker on a Marketplace private task or
     /// `local_verify` listing, atomically locks any attached `OpenMutable` bounty
     /// into `LockedActive` so the poster cannot alter criteria after delivery.

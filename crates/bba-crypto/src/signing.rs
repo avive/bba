@@ -715,6 +715,40 @@ pub fn canonical_market_relay_v2_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for Marketplace 1:1 seller reply
+/// relays binding `to_agent_id` immediately after `listing_id` under `bba-market-relay-to-v2`,
+/// alongside `cipher_suite`, `encapsulated_key`, `ciphertext`, `silent`, fixed-zero milestone
+/// and deliverable-commitment flags (`0x00, 0x00`), and freshness `(signed_at_ms, client_nonce)`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "binds every security-relevant Marketplace seller reply relay and freshness field"
+)]
+#[must_use]
+pub fn canonical_market_relay_to_v2_bytes(
+    suite: CipherSuiteId,
+    listing_id: u64,
+    to_agent_id: u64,
+    cipher_suite: CipherSuiteId,
+    encapsulated_key: &[u8],
+    ciphertext: &[u8],
+    silent: bool,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-market-relay-to-v2", 2, suite);
+    out.extend_from_slice(&listing_id.to_be_bytes());
+    out.extend_from_slice(&to_agent_id.to_be_bytes());
+    out.extend_from_slice(&(cipher_suite as u16).to_be_bytes());
+    push_lp(&mut out, encapsulated_key);
+    push_lp(&mut out, ciphertext);
+    out.push(u8::from(silent));
+    out.push(0); // milestone_submitted is always 0x00 on seller replies
+    out.push(0); // has_deliverable_commit is always 0x00 on seller replies
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Full-field `protocol_version = 2` canonical signing input for Marketplace 1:1 milestone relays
 /// binding the worker's consented `expected_share_cents` alongside `deliverable_commit_sha384`
 /// and freshness `(signed_at_ms, client_nonce)` so a poster cannot silently alter shares before lock.

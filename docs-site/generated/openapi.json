@@ -6399,8 +6399,15 @@
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks the seller's `market` inbox item silent so `bba watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2` or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks the recipient's `market` inbox item silent so `bba watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
+          },
+          "to_agent_id": {
+            "description": "Typed `agt_…` ID of the buyer receiving a seller reply. Absent on buyer inquiries and\nfollow-ups (delivered to the listing owner). Present on seller replies (delivered to that\nbuyer); only the listing owner may set it, requiring `protocol_version = 2` signed under\n`bba-market-relay-to-v2` and a live listing contact proof for that buyer.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
