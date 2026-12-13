@@ -1962,16 +1962,31 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     // lacking an origin): if `/v1/signup/verify` later loses its HTTP response and retries, the
     // keystore is already bound to this exact origin and cannot be tricked into signing a relayed
     // login challenge for an untrusted host.
-    let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
+    let resp: SignupRequestResponseDto = client
+        .post_json("/v1/signup/request", &req, None)
+        .await
+        .map_err(|mut err| {
+            if !err.parsed_from_api_error {
+                err.body = err.body.with_hint(
+                    "run `bba signup` again on the same server and use the new token and code",
+                );
+            }
+            err
+        })?;
     let signup_origin = opts.server_url.clone();
+    // Derive enrollment state from the latest locked keystore (not the pre-request snapshot) so
+    // a concurrent enrollment on another origin while `/v1/signup/request` was in flight never
+    // receives a `--force` rebind hint.
+    let mut latest_is_enrolled = true;
     let _ = update_keystore(&opts.keystore_path, pass, |latest| {
+        latest_is_enrolled = latest.is_enrolled();
         latest.bind_initial_signup_origin(&signup_origin)?;
         Ok(())
     })
     .map_err(|e| {
         if e.contains("already bound") || e.contains("legacy enrolled keystore") {
             let mut err = CliError::local(ErrorCode::Forbidden, e);
-            if !ks.is_enrolled() && err.body.message.contains("already bound") {
+            if !latest_is_enrolled && err.body.message.contains("already bound") {
                 let target = crate::keystore::normalize_server_origin(&opts.server_url);
                 err.body = err.body.with_hint(format!(
                     "if this keystore has never enrolled and you meant to sign up on {target}, run `bba trust-origin --server {target} --force` first"

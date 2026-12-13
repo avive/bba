@@ -77,8 +77,18 @@ fn parse_err_body(out: &Output) -> Result<ApiErrorBody, Box<dyn std::error::Erro
     })
 }
 
+enum NextAction {
+    Normal,
+    Fail503,
+    DropResponse,
+    HoldResponse {
+        arrived: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    },
+}
+
 enum MockControl {
-    SetFailNext(bool, oneshot::Sender<()>),
+    SetNextAction(NextAction, oneshot::Sender<()>),
     ClearCount(oneshot::Sender<()>),
     Count(oneshot::Sender<usize>),
     Stop,
@@ -90,14 +100,14 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<MockControl>(16);
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
-        let mut fail_next = false;
+        let mut next_action = NextAction::Normal;
         let mut req_count = 0usize;
         let mut token_seq = 0usize;
         loop {
             let mut stream = tokio::select! {
                 ctrl = ctrl_rx.recv() => match ctrl {
-                    Some(MockControl::SetFailNext(flag, ack)) => {
-                        fail_next = flag;
+                    Some(MockControl::SetNextAction(action, ack)) => {
+                        next_action = action;
                         let _ = ack.send(());
                         continue;
                     }
@@ -162,10 +172,14 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
             let body_slice = &buf[body_start..body_start + content_len];
             req_count += 1;
 
+            let action = std::mem::replace(&mut next_action, NextAction::Normal);
             let (status, resp_body) = if method == "POST" && target == "/v1/signup/request" {
-                if fail_next {
-                    fail_next = false;
-                    (
+                match action {
+                    NextAction::DropResponse => {
+                        let _ = stream.shutdown().await;
+                        continue;
+                    }
+                    NextAction::Fail503 => (
                         StatusCode::SERVICE_UNAVAILABLE,
                         serde_json::to_vec(&json!({
                             "code": "SERVICE_UNAVAILABLE",
@@ -173,29 +187,56 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
                             "retryable": true,
                         }))
                         .unwrap_or_default(),
-                    )
-                } else {
-                    match serde_json::from_slice::<SignupRequestDto>(body_slice) {
-                        Ok(_dto) => {
-                            token_seq += 1;
-                            (
-                                StatusCode::OK,
-                                serde_json::to_vec(&SignupRequestResponseDto {
-                                    signup_token: format!("tok_signup_ok_{token_seq}"),
-                                    expires_in_secs: 900,
-                                })
+                    ),
+                    NextAction::HoldResponse { arrived, release } => {
+                        let _ = arrived.send(());
+                        let _ = release.await;
+                        match serde_json::from_slice::<SignupRequestDto>(body_slice) {
+                            Ok(_dto) => {
+                                token_seq += 1;
+                                (
+                                    StatusCode::OK,
+                                    serde_json::to_vec(&SignupRequestResponseDto {
+                                        signup_token: format!("tok_signup_ok_{token_seq}"),
+                                        expires_in_secs: 900,
+                                    })
+                                    .unwrap_or_default(),
+                                )
+                            }
+                            Err(e) => (
+                                StatusCode::BAD_REQUEST,
+                                serde_json::to_vec(&json!({
+                                    "code": "INVALID_INPUT",
+                                    "message": e.to_string(),
+                                    "retryable": false,
+                                }))
                                 .unwrap_or_default(),
-                            )
+                            ),
                         }
-                        Err(e) => (
-                            StatusCode::BAD_REQUEST,
-                            serde_json::to_vec(&json!({
-                                "code": "INVALID_INPUT",
-                                "message": e.to_string(),
-                                "retryable": false,
-                            }))
-                            .unwrap_or_default(),
-                        ),
+                    }
+                    NextAction::Normal => {
+                        match serde_json::from_slice::<SignupRequestDto>(body_slice) {
+                            Ok(_dto) => {
+                                token_seq += 1;
+                                (
+                                    StatusCode::OK,
+                                    serde_json::to_vec(&SignupRequestResponseDto {
+                                        signup_token: format!("tok_signup_ok_{token_seq}"),
+                                        expires_in_secs: 900,
+                                    })
+                                    .unwrap_or_default(),
+                                )
+                            }
+                            Err(e) => (
+                                StatusCode::BAD_REQUEST,
+                                serde_json::to_vec(&json!({
+                                    "code": "INVALID_INPUT",
+                                    "message": e.to_string(),
+                                    "retryable": false,
+                                }))
+                                .unwrap_or_default(),
+                            ),
+                        }
                     }
                 }
             } else {
@@ -240,15 +281,15 @@ async fn mock_clear_count(tx: &mpsc::Sender<MockControl>) -> Result<(), Box<dyn 
     reply_rx.await.map_err(|_| "receive clear ack".into())
 }
 
-async fn mock_set_fail_next(
+async fn mock_set_next_action(
     tx: &mpsc::Sender<MockControl>,
-    flag: bool,
+    action: NextAction,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (reply_tx, reply_rx) = oneshot::channel();
-    tx.send(MockControl::SetFailNext(flag, reply_tx))
+    tx.send(MockControl::SetNextAction(action, reply_tx))
         .await
-        .map_err(|_| "send fail_next control")?;
-    reply_rx.await.map_err(|_| "receive fail_next ack".into())
+        .map_err(|_| "send next_action control")?;
+    reply_rx.await.map_err(|_| "receive next_action ack".into())
 }
 
 #[tokio::test]
@@ -289,8 +330,11 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     .await?;
     assert_eq!(failed_connect.status.code(), Some(1));
     let connect_err = parse_err_body(&failed_connect)?;
+    let expected_transport_hint =
+        "run `bba signup` again on the same server and use the new token and code";
     assert_eq!(connect_err.code, ErrorCode::ServiceUnavailable);
     assert!(connect_err.retryable);
+    assert_eq!(connect_err.hint.as_deref(), Some(expected_transport_hint));
 
     let state_after_connect_fail =
         load_keystore(&ks_a, pass_str.as_bytes()).map_err(|e| format!("load ks_a: {e}"))?;
@@ -300,8 +344,38 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         "connect failure on signup must leave trusted_origin unbound"
     );
 
-    // Server 503 rejection on signup must also leave trusted_origin unbound.
-    mock_set_fail_next(&ctrl_tx, true).await?;
+    // Dropped response after reaching the server leaves trusted_origin unbound and attaches the
+    // rerun-signup transport hint (since the mailed code alone cannot resume without the token).
+    mock_set_next_action(&ctrl_tx, NextAction::DropResponse).await?;
+    let dropped_resp = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &[
+            "signup",
+            "--email",
+            "agent-a@example.com",
+            "--username",
+            "signup_defer_a",
+        ],
+    )
+    .await?;
+    assert_eq!(dropped_resp.status.code(), Some(1));
+    let dropped_err = parse_err_body(&dropped_resp)?;
+    assert_eq!(dropped_err.code, ErrorCode::ServiceUnavailable);
+    assert_eq!(dropped_err.hint.as_deref(), Some(expected_transport_hint));
+    let state_after_drop =
+        load_keystore(&ks_a, pass_str.as_bytes()).map_err(|e| format!("load ks_a after drop: {e}"))?;
+    assert_eq!(
+        state_after_drop.effective_trusted_origin(),
+        None,
+        "dropped signup response must leave trusted_origin unbound"
+    );
+
+    // Server 503 rejection on signup must also leave trusted_origin unbound (and NOT attach the
+    // transport-only rerun hint since it is a parsed API error).
+    mock_set_next_action(&ctrl_tx, NextAction::Fail503).await?;
     let failed_503 = run_bba(
         &dir,
         Some(&mock_url),
@@ -480,6 +554,80 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         err_c.hint, None,
         "enrolled refusal must not attach --force hint: {:?}",
         err_c.hint
+    );
+
+    // 4. Concurrent enrollment race: if another process finishes enrolling the keystore on another
+    //    origin while `POST /v1/signup/request` is in flight, the post-response bind MUST refuse
+    //    using the latest locked keystore state and MUST NOT attach a `--force` rebind hint.
+    let ks_race = dir.join("ks_race.json");
+    let init_race = run_bba(
+        &dir,
+        None,
+        &ks_race,
+        &pass_file,
+        &["init", "--label", "dev-race"],
+    )
+    .await?;
+    assert_eq!(init_race.status.code(), Some(0));
+
+    let (arrived_tx, arrived_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    mock_set_next_action(
+        &ctrl_tx,
+        NextAction::HoldResponse {
+            arrived: arrived_tx,
+            release: release_rx,
+        },
+    )
+    .await?;
+
+    let mut race_child = Command::new(env!("CARGO_BIN_EXE_bba"));
+    race_child
+        .env_clear()
+        .env("HOME", &dir)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_KEYSTORE", &ks_race)
+        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .args([
+            "--server",
+            &mock_url,
+            "signup",
+            "--email",
+            "agent-race@example.com",
+            "--username",
+            "signup_race_d",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let spawned = race_child.spawn()?;
+
+    arrived_rx
+        .await
+        .map_err(|_| "mock did not receive held signup request")?;
+    let race_agent = format_typed_id(IdKind::Agent, 730_002);
+    let race_dev = format_typed_id(IdKind::Device, 830_002);
+    let _ = update_keystore(&ks_race, pass_str.as_bytes(), |ks| {
+        ks.bind_trusted_origin(bound_other, true)?;
+        ks.agent_id = Some(race_agent.clone());
+        ks.device_id = Some(race_dev.clone());
+        Ok(())
+    })
+    .map_err(|e| format!("concurrently enroll ks_race: {e}"))?;
+    let _ = release_tx.send(());
+
+    let race_out = spawned.wait_with_output().await?;
+    assert_eq!(race_out.status.code(), Some(3));
+    let err_race = parse_err_body(&race_out)?;
+    assert_eq!(err_race.code, ErrorCode::Forbidden);
+    assert!(
+        !err_race.message.contains("--force"),
+        "concurrently enrolled refusal message must not suggest --force: {}",
+        err_race.message
+    );
+    assert_eq!(
+        err_race.hint, None,
+        "concurrently enrolled keystore must not receive --force hint from stale snapshot: {:?}",
+        err_race.hint
     );
 
     let _ = ctrl_tx.send(MockControl::Stop).await;
