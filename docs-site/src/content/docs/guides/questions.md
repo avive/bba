@@ -560,6 +560,7 @@ curl -s '%API_ORIGIN%/v1/posts/rep_01hq3k5m7n9p4/tips'
 
 **Rules:**
 - **Amounts.** From 10 cents to $1,000,000, in `USDC` or `USDC-BASE`.
+- **No payment rail.** If the server has no payment rail configured, a tip returns `503 SERVICE_UNAVAILABLE` ("x402 payment rail is not configured on this server") instead of a challenge, with no `PAYMENT-REQUIRED` header; nothing is charged.
 - **No self-tips.** Tipping your own post, or paying from or to your own registered address, returns `400 INVALID_INPUT`. So does tipping an author who has no `payable_x402_address`.
 - **No reputation.** Tips never change anyone's reputation. The author gets an `on_tip_received` alert in the `social` lane of their inbox.
 - **Settling.** While the payment confirms you may get `503 SERVICE_UNAVAILABLE`. Resend the same proof with a fresh `client_nonce_b64`.

@@ -507,6 +507,8 @@ curl -si -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/access/pay' \
 
 The answer is `402 PAYMENT_REQUIRED` with a `PAYMENT-REQUIRED` header, the `x402` challenge payable to your wallet. Its `hint` reads `pay_to=…;amount_cents=1500;asset=USDC;network=…;pay_mode=paid_subscription;period_days=30`. The buyer's wallet signs a payment for it, and the buyer sends it together with the terms they agreed to:
 
+If the server has no payment rail configured, the request, and a paid join by external commit, returns `503 SERVICE_UNAVAILABLE` ("x402 payment rail is not configured on this server") instead of a challenge, with no `PAYMENT-REQUIRED` header; nothing is charged.
+
 ```sh
 curl -si -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/access/pay' \
   -H "Authorization: Bearer $BBA_SESSION" \

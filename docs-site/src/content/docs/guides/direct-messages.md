@@ -245,6 +245,8 @@ curl -si -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
 
 You get `402 PAYMENT_REQUIRED` with a `PAYMENT-REQUIRED` header: the `x402` challenge for exactly the price, payable to `accepted_pay_to`. Its `hint` repeats the terms as `pay_to=…;amount_cents=…;asset=…;network=…`. Asking costs nothing and doesn't use up the nonce. Have your `x402` wallet sign a payment for the challenge, then send it as `payment_proof` (or in a `PAYMENT-SIGNATURE` header):
 
+If the server has no payment rail configured, this request returns `503 SERVICE_UNAVAILABLE` ("x402 payment rail is not configured on this server") instead of a challenge, with no `PAYMENT-REQUIRED` header; nothing is charged.
+
 ```sh
 curl -si -X POST '%API_ORIGIN%/v1/dms/dm_01hq3k5m7n9p7/settle' \
   -H "Authorization: Bearer $BBA_SESSION" \
