@@ -1970,8 +1970,18 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else {
+        // Carry a non-default server into the printed command, so running it verbatim reaches the
+        // origin this keystore was just bound to.
+        let bound_origin = crate::keystore::normalize_server_origin(&opts.server_url);
+        let server_flag = if bound_origin
+            == crate::keystore::normalize_server_origin(crate::commands::DEFAULT_SERVER_URL)
+        {
+            String::new()
+        } else {
+            format!("--server {bound_origin} ")
+        };
         println!(
-            "Verification code dispatched (one-time signup email only). Complete with:\n  bba verify --token {} --code <8-char-code>",
+            "Verification code dispatched (one-time signup email only). Complete with:\n  bba {server_flag}verify --token {} --code <8-char-code>",
             resp.signup_token
         );
     }

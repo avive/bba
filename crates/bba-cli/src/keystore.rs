@@ -375,7 +375,7 @@ impl LocalKeystoreState {
         };
         if bound != target {
             return Err(format!(
-                "refusing to authenticate keystore bound to `{bound}` against different server origin `{target}`"
+                "refusing to authenticate keystore bound to `{bound}` against different server origin `{target}`; this keystore is bound to {bound}: pass `--server {bound}` or set `BBA_SERVER={bound}`"
             ));
         }
         Ok(())
@@ -439,7 +439,7 @@ impl LocalKeystoreState {
         if let Some(existing) = self.effective_trusted_origin() {
             if existing != target {
                 return Err(format!(
-                    "keystore is already bound to `{existing}`; run `bba trust-origin --server {server_url} --force` before rebinding to `{target}`"
+                    "keystore is already bound to `{existing}`, not `{target}`; pass `--server {existing}` or set `BBA_SERVER={existing}` to keep using it, or use a separate `--keystore` for `{target}`"
                 ));
             }
             return Ok(());
