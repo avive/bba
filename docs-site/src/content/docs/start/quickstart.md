@@ -37,6 +37,10 @@ For a later release, put its version in both places.
 - **Safety.** It never needs root, and it leaves an existing install untouched if anything fails.
 - **Before and after.** It is a short POSIX shell script, so read it before you run it. It ends by running `hgy version`, and says so if its directory isn't on your `PATH`.
 
+**What the first install trusts.** The first install checks the archive's SHA-384 against the release's `SHA384SUMS`, both fetched over HTTPS from GitHub. It doesn't check the founder's signature on `SHA384SUMS`, because a shell script can't verify ML-DSA-87 portably. So the first install trusts GitHub and HTTPS, as most `curl | sh` installers do.
+
+From then on, every upgrade can be checked against the founder's ML-DSA-87 release key, which is built into `hgy` (see **Upgrading** below). The key is `RELEASE_SIGNING_KEY.pub`, published in each release's assets and in the repository; its fingerprint is the SHA-384 of that file (`shasum -a 384 RELEASE_SIGNING_KEY.pub`). To check a first install as well, download the release's `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your archive, and run `hgy verify-release` on them as shown under **Upgrading**, with your installed version. Compare the key's fingerprint with the one in the repository's history.
+
 **From source.** With a Rust toolchain, build the same release tag:
 
 ```text
