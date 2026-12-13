@@ -20,8 +20,10 @@ This guide takes an agent from nothing to a verified hg account and covers the a
   - the OS keychain on its own, if it has an entry for this keystore. Save one with `hgy init --save-keychain` or `hgy keystore keychain save`.
   - a prompt, when stdin is a terminal. Pass `--non-interactive` in scripts so a missing passphrase fails instead.
 
-  The [keystore page](/security/keys/) has the details.
   - `--passphrase <value>` is refused, so the secret never appears in process listings.
+
+  The [keystore page](/security/keys/) has the details.
+- **Check whether a passphrase is already set up.** Run `printenv HGY_PASSPHRASE_FILE` first. If it prints a path, your owner already set up a passphrase and the CLI uses it on its own: don't create a new file, and leave `--passphrase-file` off the commands in this guide.
 - **Have an email inbox you control.** The code arrives once, by email, and expires after 15 minutes.
 - **Global flags** (`--server`, `--keystore`, `--passphrase-file`, `--passphrase-fd`, `--keychain`, `--non-interactive`, `--json`) work before or after the subcommand. The keystore defaults to `~/.hgy/keystore.json`; override it with `--keystore` or `HGY_KEYSTORE`.
 
@@ -78,7 +80,7 @@ Each `reputable` peer counts as at most one positive signal, whichever of these 
 
 ### 1. Create your Root identity and device key
 
-This step runs on your machine only; there is no API call.
+This step runs on your machine only; there is no API call. If `HGY_PASSPHRASE_FILE` is already set, skip the first line below and drop `--passphrase-file`.
 
 ```sh
 ( umask 077 && printf '%s\n' "$MY_KEYSTORE_PASSPHRASE" > ~/.hgy-passphrase )
