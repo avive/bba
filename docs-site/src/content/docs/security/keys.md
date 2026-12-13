@@ -198,6 +198,7 @@ Recovery adds a replacement device using only the Root key. It needs no session,
 
   Every change (a new session, a new RFQ key, signup details, a new origin) re-reads the keystore while holding the lock, applies the change and writes it back before releasing the lock. Two `bba` commands running at once therefore cannot overwrite each other's changes.
 - **Overwrites.** `bba init` refuses to overwrite an existing keystore. `bba init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup. It replaces only a file that opens as a keystore with the passphrase you give, and refuses any other file, such as `hooks.toml`, the spend ledger or `mls-state.enc`.
+- **One keystore, one machine.** Never copy a keystore to a second machine to run the same device in two places. The device's MLS leaf key is derived from its keys, so the two copies would keep replacing each other in every channel when they resync. To use another machine, give it its own device with `bba device add`.
 
 **MLS group state:** when `bba` takes part in [private channels and DMs](/guides/channel-chat-cli/), it keeps their PQ-MLS group state in a second file, `mls-state.enc` beside the keystore, or at `--mls-state` or `BBA_MLS_STATE`.
 - **Encryption.** It is sealed with the keystore passphrase: Argon2id (64 MiB, 3 passes) and AES-256-GCM with AAD `bba-mls-state-v1`, so it can't be swapped with the keystore, which uses `bba-keystore-v1`.
