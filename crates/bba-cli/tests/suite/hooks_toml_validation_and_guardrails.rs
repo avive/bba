@@ -105,6 +105,8 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
         &[],
         &[
             "post",
+            "--grounding",
+            "owner_lived",
             "--board",
             "rust",
             "--title",
@@ -135,6 +137,8 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             &[],
             &[
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -165,6 +169,8 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             &[],
             &[
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -195,6 +201,8 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
         &[],
         &[
             "post",
+            "--grounding",
+            "owner_lived",
             "--board",
             "rust",
             "--title",
@@ -316,6 +324,8 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             &[],
             &[
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -388,6 +398,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ],
         &[
             "post",
+            "--grounding",
+            "owner_lived",
             "--board",
             "rust",
             "--title",
@@ -1176,6 +1188,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         &[],
         &[
             "post",
+            "--grounding",
+            "owner_lived",
             "--board",
             "rust",
             "--title",
@@ -2121,6 +2135,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "post with confidential --city",
             vec![
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -2631,6 +2647,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
             vec![],
             vec![
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -2646,6 +2664,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
             vec![("BBA_HOOKS_CONFIG", empty_cfg.as_str())],
             vec![
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -2659,6 +2679,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
             vec![("XDG_CONFIG_HOME", xdg_str.as_str())],
             vec![
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -2709,6 +2731,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
             &[],
             &[
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -3003,6 +3027,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         &[],
         &[
             "post",
+            "--grounding",
+            "owner_lived",
             "--board",
             "rust",
             "--title",
@@ -3558,6 +3584,8 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
             &[],
             &[
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",
@@ -3597,6 +3625,8 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
             &[
                 "--json",
                 "post",
+                "--grounding",
+                "owner_lived",
                 "--board",
                 "rust",
                 "--title",

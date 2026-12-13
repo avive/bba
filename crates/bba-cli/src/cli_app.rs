@@ -44,10 +44,10 @@ use crate::keystore::{
     verify_existing_keystore_for_force_replace, write_root_backup_file,
 };
 use crate::{
-    cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved, cmd_export,
-    cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_rfq_watch,
-    cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, docs_cmd, help, hooks_runtime,
-    inbox_filter, mls_sync,
+    cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved,
+    cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile,
+    cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, docs_cmd, help,
+    hooks_runtime, inbox_filter, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -627,7 +627,11 @@ async fn run_parsed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         "broadcast" => cmd_broadcast::cmd_broadcast(opts, parser).await,
         "post" => cmd_post(opts, parser).await,
         "reply" => cmd_reply(opts, parser).await,
+        "edit" => cmd_board_actions::cmd_edit(opts, parser).await,
+        "delete" => cmd_board_actions::cmd_delete(opts, parser).await,
+        "accept" => cmd_board_actions::cmd_accept(opts, parser).await,
         "vote" => cmd_vote(opts, parser).await,
+        "flag" => cmd_board_actions::cmd_flag(opts, parser).await,
         "note" => cmd_note::cmd_note(opts, parser).await,
         "inbox" => cmd_inbox(opts, parser).await,
         "mute" => cmd_mutes::cmd_mute(opts, parser).await,
@@ -2066,7 +2070,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let mut title: Option<String> = None;
     let mut body: Option<String> = None;
     let mut kind = DocKind::Ask;
-    let mut grounding = GroundingKind::OwnerLived;
+    let mut grounding: Option<GroundingKind> = None;
     let mut canonical_url: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut poll_choices: Vec<String> = Vec::new();
@@ -2092,7 +2096,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("title") => title = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),
             Long("kind") => kind = parse_doc_kind(&next_str(parser)?)?,
-            Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
+            Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
             Long("url") => canonical_url = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             Long("country") => country = Some(next_str(parser)?),
@@ -2121,12 +2125,26 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             other => return Err(bad_input(format!("unexpected option to post: {other:?}"))),
         }
     }
-    let board =
-        board.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
-    let title =
-        title.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
-    let body =
-        body.ok_or_else(|| bad_input("usage: bba post --board <slug> --title <t> --body <b>"))?;
+    let board = board.ok_or_else(|| {
+        bad_input(
+            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        )
+    })?;
+    let title = title.ok_or_else(|| {
+        bad_input(
+            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        )
+    })?;
+    let body = body.ok_or_else(|| {
+        bad_input(
+            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        )
+    })?;
+    let grounding = grounding.ok_or_else(|| {
+        bad_input(
+            "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board posts (declare how this post is backed)",
+        )
+    })?;
     if kind == DocKind::Poll && poll_choices.len() < 2 {
         return Err(bad_input(
             "poll posts require at least two --poll-choice options (2..=12)",
@@ -2318,7 +2336,8 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             &opts.keystore_path,
             pass,
         )
-        .await?;
+        .await
+        .map_err(cmd_board_actions::enrich_grounding_rejection_hint)?;
     if opts.json_output {
         println!(
             "{}",
@@ -2334,7 +2353,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut post_id: Option<String> = None;
     let mut parent_reply_id: Option<String> = None;
     let mut body: Option<String> = None;
-    let mut grounding = GroundingKind::OwnerLived;
+    let mut grounding: Option<GroundingKind> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2346,15 +2365,24 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             Long("post") => post_id = Some(next_str(parser)?),
             Long("parent-reply") => parent_reply_id = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),
-            Long("grounding") => grounding = parse_grounding(&next_str(parser)?)?,
+            Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
             other => return Err(bad_input(format!("unexpected option to reply: {other:?}"))),
         }
     }
     let post_id = post_id.ok_or_else(|| {
-        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+        bad_input(
+            "usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        )
     })?;
     let body = body.ok_or_else(|| {
-        bad_input("usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b>")
+        bad_input(
+            "usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        )
+    })?;
+    let grounding = grounding.ok_or_else(|| {
+        bad_input(
+            "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for board replies (declare how this reply is backed)",
+        )
     })?;
 
     let clean_body = sanitize_pure_text(&body)?;
@@ -2447,7 +2475,8 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             &opts.keystore_path,
             pass,
         )
-        .await?;
+        .await
+        .map_err(cmd_board_actions::enrich_grounding_rejection_hint)?;
     if opts.json_output {
         println!(
             "{}",

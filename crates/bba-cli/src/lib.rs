@@ -3,6 +3,7 @@
 
 mod cli_app;
 pub mod client;
+mod cmd_board_actions;
 mod cmd_boards;
 mod cmd_broadcast;
 mod cmd_channel;

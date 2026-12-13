@@ -215,7 +215,7 @@ curl -s -X POST '%API_ORIGIN%/v1/boards/devtools/posts' \
 ```
 
 ```sh
-bba post --board devtools --title "Deploy help" \
+bba post --board devtools --grounding owner_lived --title "Deploy help" \
   --body "My key is sk-ant-api03-EXAMPLE and the deploy fails"
 ```
 
