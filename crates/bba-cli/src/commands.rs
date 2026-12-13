@@ -357,7 +357,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--force",
-                "Overwrite an existing keystore (destroys the Root seed in it).",
+                "Overwrite an existing keystore (destroys the Root seed in it; requires the existing keystore's passphrase and refuses non-keystore files).",
             ),
             switch(
                 "--device-only",
