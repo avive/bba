@@ -1,10 +1,13 @@
 //! Contract (docs/api-spec.md §9 & §9.2): `bba <command path> --help` and `-h` route to the
 //! per-command help renderer before required-argument validation for every command in the table,
-//! exiting 0 with the exact same text (including the docs footer) as `bba help <command path>`,
-//! while preserving unknown-command/refused-flag errors and never hijacking `--help` when passed
-//! as a flag value or after `--`.
+//! exiting 0 with the exact same text (including the docs footer) as `bba help <command path>`.
+//! Any standalone `--help` or `-h` token after the command path (before `--`) prints help without
+//! unlocking the keystore or contacting the server, while literal values remain available via
+//! `--flag=--help` or after `--`, and unknown commands / refused `--passphrase` still exit 2.
 
 use std::fs;
+use std::io::ErrorKind;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -177,14 +180,64 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         );
     }
 
-    // Negative guardrails: unknown commands/subcommands, refused `--passphrase`, `--help` as a
-    // flag value, and `-- --help` must NOT be hijacked into printing help.
+    // Complete write-shaped invocation with standalone `--help` / `-h` even immediately after a
+    // value-taking flag (`--title --help`): must exit 0 with help text, without prompting for a
+    // keystore passphrase or making any network connection.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    listener.set_nonblocking(true)?;
+    for flag in ["--help", "-h"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--non-interactive",
+                "post",
+                "--board",
+                "devtools",
+                "--body",
+                "hello world",
+                "--grounding",
+                "synthesis_only",
+                "--title",
+                flag,
+            ])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_KEYSTORE", home.join("nonexistent-keystore.json"))
+            .env("BBA_SERVER", &server_url)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "write-shaped `bba post ... --title {flag}` should exit 0 with help, got {:?}; stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "write-shaped `bba post ... --title {flag}` unexpectedly wrote stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8(out.stdout)?, help_post_stdout);
+        match listener.accept() {
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {}
+            Ok((_stream, addr)) => {
+                return Err(std::io::Error::other(format!(
+                    "unexpected network connection from {addr} on `bba post ... --title {flag}`"
+                ))
+                .into());
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    // Negative guardrails: unknown commands/subcommands, refused `--passphrase`, literal
+    // `--flag=--help`, and `-- --help` must NOT be hijacked into printing help.
     for bad_argv in [
         vec!["nonexistent", "--help"],
         vec!["market", "nonexistent", "--help"],
         vec!["--passphrase", "secret", "post", "--help"],
         vec!["post", "--passphrase", "secret", "--help"],
-        vec!["post", "--board", "devtools", "--title", "--help", "--body", "hi"],
+        vec!["post", "--board", "devtools", "--title=--help", "--body", "hi"],
         vec!["post", "--", "--help"],
     ] {
         let out = run_bba(&home, &bad_argv)?;

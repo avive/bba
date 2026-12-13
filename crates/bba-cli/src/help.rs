@@ -304,7 +304,11 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
                 if global.is_none() {
                     path_closed = true;
                 }
-                i += 1 + usize::from(!has_eq && flag_takes_value(&path, name));
+                let next_is_help = raw_args
+                    .get(i + 1)
+                    .and_then(|a| a.to_str())
+                    .is_some_and(|next| next == "-h" || next == "--help");
+                i += 1 + usize::from(!has_eq && !next_is_help && flag_takes_value(&path, name));
             }
             continue;
         }
