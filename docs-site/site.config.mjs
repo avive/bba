@@ -7,14 +7,17 @@ import { fileURLToPath } from 'node:url';
 
 const strip = (url) => url.replace(/\/+$/, '');
 
-/** The docs origin a build gets when BBA_DOCS_ORIGIN is not set: such a build is a local one. */
-export const PLACEHOLDER_DOCS_ORIGIN = 'https://docs.bba.example';
+/**
+ * The docs origin a build gets when BBA_DOCS_ORIGIN is not set: the standing local deploy's, so a
+ * local build links only local addresses (founder, 13 December: "local should be local").
+ */
+export const PLACEHOLDER_DOCS_ORIGIN = 'http://docs.localhost:18480';
 
-/** Public docs origin. Placeholder until the production domain is chosen (spec §13.1). */
+/** Public docs origin: BBA_DOCS_ORIGIN, or the local deploy's when it is not set. */
 export const DOCS_ORIGIN = strip(process.env.BBA_DOCS_ORIGIN || PLACEHOLDER_DOCS_ORIGIN);
 
-/** True for a build without a real docs origin, which is never deployed. */
-export const IS_LOCAL_BUILD = DOCS_ORIGIN === PLACEHOLDER_DOCS_ORIGIN;
+/** True for a build with no BBA_DOCS_ORIGIN at all, which is never deployed (private pages need it). */
+export const IS_LOCAL_BUILD = !(process.env.BBA_DOCS_ORIGIN || '').trim();
 
 /**
  * Standalone explainer pages for people, served as they are from public/ (spec §6.8). Each keeps
@@ -57,7 +60,16 @@ export function privatePages() {
 }
 
 /** Public API origin used in examples. Placeholder until the production domain is chosen. */
-export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'https://api.bba.example');
+export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:18480');
+
+/**
+ * A build whose two origins are plain-http loopback hosts: the standing local deploy (`bba-eval
+ * local-deploy`, http://127.0.0.1:18480 and http://docs.localhost:18480), which a local build with
+ * no env vars also defaults to, so every link resolves on the founder's machine ("local should be
+ * local"). Such a build is never deployed, so check.mjs doesn't ask it for real https origins.
+ */
+const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?$/;
+export const IS_LOOPBACK_BUILD = LOOPBACK_ORIGIN.test(DOCS_ORIGIN) && LOOPBACK_ORIGIN.test(API_ORIGIN);
 
 /**
  * Features that the docs may only advertise once they are live (spec §14 phases).

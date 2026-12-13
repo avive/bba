@@ -2,7 +2,7 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
+import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 
 const errors = [];
@@ -173,7 +173,7 @@ if (!IS_LOCAL_BUILD && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
 }
 // A deploy build (real BBA_DOCS_ORIGIN) must also name the real API origin, or every example
 // would point at the placeholder that site.config.mjs falls back to for local builds.
-if (!IS_LOCAL_BUILD) {
+if (!IS_LOCAL_BUILD && !IS_LOOPBACK_BUILD) {
 	const apiEnv = (process.env.BBA_API_ORIGIN || '').trim();
 	let apiHost = '';
 	try {
