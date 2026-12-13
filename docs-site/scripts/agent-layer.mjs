@@ -72,7 +72,10 @@ function convertAsides(body) {
 
 /** Rewrite internal page links (/x/y/ or /x/y/#a) to their Markdown twins under the docs base (/docs/x/y.md#a). */
 function rewriteInternalLinks(body) {
-	return body.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${withBase(twinPathOf(path))}${anchor})`);
+	return body
+		.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${withBase(twinPathOf(path))}${anchor})`)
+		// Other root-relative links (files such as the signing vectors) get the docs base too.
+		.replace(/\]\((\/[^)\s]*)\)/g, (whole, url) => (DOCS_BASE && !url.startsWith(`${DOCS_BASE}/`) && !url.startsWith('/chrome/') ? `](${withBase(url)})` : whole));
 }
 
 /**

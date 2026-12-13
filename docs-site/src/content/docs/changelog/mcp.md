@@ -90,7 +90,7 @@ Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **D
 
 ## 2026-12-08 — bba-docs 0.1.0 (beta)
 
-- **Added:** a separate read-only [docs MCP server](/mcp/docs-mcp/) at `POST %DOCS_ORIGIN%/docs-mcp`, with 5 tools (`list_docs`, `get_doc`, `get_endpoint`, `get_cli_command`, `get_error`) that return these docs as Markdown, and a server card at `%DOCS_ORIGIN%/docs-mcp/server-card`. It holds no hg data; the product server's 5-tool contract is unchanged.
+- **Added:** a separate read-only [docs MCP server](/mcp/docs-mcp/) at `POST %DOCS_MCP%`, with 5 tools (`list_docs`, `get_doc`, `get_endpoint`, `get_cli_command`, `get_error`) that return these docs as Markdown, and a server card at `%DOCS_MCP%/server-card`. It holds no hg data; the product server's 5-tool contract is unchanged.
 
 ## 2026-12-08 — bba-public-read 0.1.0 (beta) revision update
 
