@@ -585,6 +585,24 @@ pub struct UnfilteredReadWatermark {
     pub max_event_id: u64,
 }
 
+/// Durable record of a locally generated PQ-MLS KeyPackage batch persisted into the local OpenMLS
+/// provider and awaiting acknowledgement from `POST /v1/mls/key-packages`.
+///
+/// Stored before the HTTP upload request so a failed initial publication or renewal still retries
+/// across process restarts (even though the fresh bundles now appear in the local OpenMLS store)
+/// and a persistent server outage retries the same batch with bounded backoff instead of growing
+/// the local KeyPackage pool unboundedly.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingKeyPackagesUploadV1 {
+    /// Exact `(is_last_resort, serialized_key_package_bytes)` batch awaiting upload.
+    pub items: Vec<(bool, Vec<u8>)>,
+    /// Number of consecutive failed `POST /v1/mls/key-packages` attempts for this batch.
+    pub failed_attempts: u32,
+    /// Earliest Unix-ms timestamp before which best-effort callers (`force == false`) skip
+    /// retrying this batch.
+    pub next_retry_after_ms: u64,
+}
+
 /// Encrypted local single-device OpenMLS and forward-secret Living Doc rollback state.
 ///
 /// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
@@ -639,6 +657,76 @@ pub struct LocalMlsStateV1 {
     /// first-receipt window regardless of `delete_after_read_ms`, excluded from irreplaceable
     /// capacity counts, and evicted before any `--topic` read is refused.
     pub pending_forward_distance_msg_ids: BTreeSet<String>,
+    /// Durable pending-upload PQ-MLS KeyPackage batch awaiting server acknowledgement from
+    /// `POST /v1/mls/key-packages`.
+    pub pending_key_packages_upload: Option<PendingKeyPackagesUploadV1>,
+}
+
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with
+/// `pending_forward_distance_msg_ids` and without `pending_key_packages_upload`, retained so
+/// existing on-disk `mls-state.enc` files upgrade seamlessly.
+#[derive(Deserialize)]
+struct LegacyLocalMlsStateV1WithForwardDistance {
+    schema_version: u16,
+    agent_id: String,
+    device_id: String,
+    trusted_origin: String,
+    generation: u64,
+    key_packages_uploaded: bool,
+    sig_keys_bytes: Vec<u8>,
+    credential_identity_bytes: Vec<u8>,
+    default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    groups: BTreeMap<String, PersistedMlsGroupState>,
+    welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pending_commit_payloads: BTreeMap<String, PendingCommitReplayPayload>,
+    pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    welcome_transient_failures: BTreeMap<String, u8>,
+    cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+    pending_rejoin_channels: BTreeSet<String>,
+    doc_rewrap_settled_epochs: BTreeMap<String, u64>,
+    pending_doc_rewrap_keys: BTreeSet<String>,
+    unfiltered_read_watermarks: BTreeMap<String, UnfilteredReadWatermark>,
+    pending_forward_distance_msg_ids: BTreeSet<String>,
+}
+
+impl From<LegacyLocalMlsStateV1WithForwardDistance> for LocalMlsStateV1 {
+    fn from(old: LegacyLocalMlsStateV1WithForwardDistance) -> Self {
+        Self {
+            schema_version: old.schema_version,
+            agent_id: old.agent_id,
+            device_id: old.device_id,
+            trusted_origin: old.trusted_origin,
+            generation: old.generation,
+            key_packages_uploaded: old.key_packages_uploaded,
+            sig_keys_bytes: old.sig_keys_bytes,
+            credential_identity_bytes: old.credential_identity_bytes,
+            default_storage_entries: old.default_storage_entries,
+            groups: old.groups,
+            welcome_receipts: old.welcome_receipts,
+            living_doc_snapshots: old.living_doc_snapshots,
+            living_doc_policies: old.living_doc_policies,
+            cached_messages: old.cached_messages,
+            pending_commits: old.pending_commits,
+            pending_commit_payloads: old.pending_commit_payloads,
+            pending_scheduled_dm_requests: old.pending_scheduled_dm_requests,
+            topic_receive_snapshots: old.topic_receive_snapshots,
+            pending_undecrypted_messages: old.pending_undecrypted_messages,
+            welcome_transient_failures: old.welcome_transient_failures,
+            cached_device_keys: old.cached_device_keys,
+            pending_rejoin_channels: old.pending_rejoin_channels,
+            doc_rewrap_settled_epochs: old.doc_rewrap_settled_epochs,
+            pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
+            unfiltered_read_watermarks: old.unfiltered_read_watermarks,
+            pending_forward_distance_msg_ids: old.pending_forward_distance_msg_ids,
+            pending_key_packages_upload: None,
+        }
+    }
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `unfiltered_read_watermarks`
@@ -702,6 +790,7 @@ impl From<LegacyLocalMlsStateV1WithUnfilteredWatermarks> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
             unfiltered_read_watermarks: old.unfiltered_read_watermarks,
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -766,6 +855,7 @@ impl From<LegacyLocalMlsStateV1WithPendingDocRewraps> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -829,6 +919,7 @@ impl From<LegacyLocalMlsStateV1WithSettledEpochs> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -891,6 +982,7 @@ impl From<LegacyLocalMlsStateV1WithPendingRejoins> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -952,6 +1044,7 @@ impl From<LegacyLocalMlsStateV1WithDeviceKeys> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1012,6 +1105,7 @@ impl From<LegacyLocalMlsStateV1WithWelcomeFailures> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1071,6 +1165,7 @@ impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1129,6 +1224,7 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1229,6 +1325,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1285,6 +1382,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1340,6 +1438,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         }
     }
 }
@@ -1364,6 +1463,7 @@ impl Drop for LocalMlsStateV1 {
         self.pending_doc_rewrap_keys.clear();
         self.unfiltered_read_watermarks.clear();
         self.pending_forward_distance_msg_ids.clear();
+        self.pending_key_packages_upload = None;
     }
 }
 
@@ -1416,6 +1516,10 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             .field(
                 "pending_forward_distance_msg_id_count",
                 &self.pending_forward_distance_msg_ids.len(),
+            )
+            .field(
+                "has_pending_key_packages_upload",
+                &self.pending_key_packages_upload.is_some(),
             )
             .finish()
     }
@@ -1768,6 +1872,7 @@ impl LocalMlsStateV1 {
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
             pending_forward_distance_msg_ids: BTreeSet::new(),
+            pending_key_packages_upload: None,
         };
         Ok((state, client))
     }
@@ -4076,10 +4181,12 @@ impl LocalMlsStateV1 {
 fn decode_mls_state_plain(path: &Path, plain: &[u8]) -> Result<LocalMlsStateV1, MlsStateError> {
     match postcard::from_bytes(plain) {
         Ok(s) => Ok(s),
-        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithUnfilteredWatermarks>(
-            plain,
-        )
-        .map(LocalMlsStateV1::from)
+        Err(primary_err) => postcard::from_bytes::<LegacyLocalMlsStateV1WithForwardDistance>(plain)
+            .map(LocalMlsStateV1::from)
+            .or_else(|_| {
+                postcard::from_bytes::<LegacyLocalMlsStateV1WithUnfilteredWatermarks>(plain)
+                    .map(LocalMlsStateV1::from)
+            })
         .or_else(|_| {
             postcard::from_bytes::<LegacyLocalMlsStateV1WithPendingDocRewraps>(plain)
                 .map(LocalMlsStateV1::from)

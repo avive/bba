@@ -10,7 +10,8 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, normalize_server_origin};
 use crate::mls_state::{
     LocalMlsStateV1, MlsStateError, MlsStateLock, PendingCommitReplayPayload,
-    acquire_mls_state_lock, load_or_init_mls_state, resolve_mls_state_path, save_mls_state_locked,
+    PendingKeyPackagesUploadV1, acquire_mls_state_lock, load_or_init_mls_state,
+    resolve_mls_state_path, save_mls_state_locked,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -19,8 +20,9 @@ use bba_crypto::{
     WelcomeSignItem, canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
-    inspect_mls_group_info_with_tree, mls_group_info_bundle_digest_sha384,
-    mls_welcomes_digest_sha384, random_bytes, sha384, verify_ml_dsa_87,
+    inspect_mls_group_info_with_tree, inspect_mls_key_packages_batch,
+    mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, random_bytes, sha384,
+    verify_ml_dsa_87,
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
@@ -52,6 +54,21 @@ const INITIAL_SINGLE_USE_KEY_PACKAGES: usize = 4;
 const MIN_LIVE_SINGLE_USE_KEY_PACKAGES: usize = 2;
 /// Proactively renew KeyPackages within 7 days of RFC 9420 lifetime expiry.
 const KEY_PACKAGE_RENEW_MARGIN_SECS: u64 = 7 * 86_400;
+/// Base backoff after a failed `POST /v1/mls/key-packages` before best-effort callers retry.
+const KEY_PACKAGE_RETRY_BASE_BACKOFF_MS: u64 = 2_000;
+/// Maximum backoff cap for retrying a persisted pending `POST /v1/mls/key-packages` batch.
+const KEY_PACKAGE_RETRY_MAX_BACKOFF_MS: u64 = 300_000;
+
+fn key_package_retry_backoff_ms(failed_attempts: u32, server_retry_after_ms: Option<u64>) -> u64 {
+    let exp = failed_attempts.saturating_sub(1).min(5);
+    let local_backoff = KEY_PACKAGE_RETRY_BASE_BACKOFF_MS
+        .saturating_mul(3u64.saturating_pow(exp))
+        .min(KEY_PACKAGE_RETRY_MAX_BACKOFF_MS);
+    let server_backoff = server_retry_after_ms
+        .unwrap_or(0)
+        .min(KEY_PACKAGE_RETRY_MAX_BACKOFF_MS);
+    local_backoff.max(server_backoff)
+}
 
 pub(crate) fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1121,10 +1138,17 @@ impl MlsSession {
     }
 
     /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort) when
-    /// not yet uploaded, when the live local KeyPackage pool is low (`< 2` unexpired single-use or
-    /// missing unexpired last-resort within 7 days of expiry), or when `force == true`, saving
-    /// `mls-state.enc` immediately before upload so private KeyPackage init keys survive restarts
-    /// before any Welcome arrives.
+    /// not yet uploaded, when a persisted pending upload batch is awaiting server acknowledgement,
+    /// when the live local KeyPackage pool is low (`< 2` unexpired single-use or missing unexpired
+    /// last-resort within 7 days of expiry), or when `force == true`.
+    ///
+    /// Persists BOTH the local OpenMLS private init keys and `pending_key_packages_upload` before
+    /// `POST /v1/mls/key-packages` so:
+    /// - an interruption right after upload can never strand incoming Welcomes,
+    /// - a failed renewal still retries that exact batch across process restarts even though the
+    ///   fresh local bundles now appear in `local_key_package_inventory_at`, and
+    /// - a persistent outage retries that exact batch with bounded exponential backoff instead of
+    ///   generating unbounded duplicate KeyPackages locally.
     pub async fn ensure_key_packages_uploaded(
         &mut self,
         client: &BbaHttpClient,
@@ -1133,28 +1157,71 @@ impl MlsSession {
         passphrase: &[u8],
         force: bool,
     ) -> Result<usize, CliError> {
-        let renew_horizon_secs = (now_unix_ms() / 1_000).saturating_add(KEY_PACKAGE_RENEW_MARGIN_SECS);
-        let (total_stored, live_single_use, live_last_resort) =
-            self.mls.local_key_package_inventory_at(renew_horizon_secs);
-        let pool_low = total_stored > 0
-            && (live_single_use < MIN_LIVE_SINGLE_USE_KEY_PACKAGES || live_last_resort == 0);
-        if self.state.key_packages_uploaded && !force && !pool_low {
-            return Ok(0);
+        let now_ms = now_unix_ms();
+        let now_secs = now_ms / 1_000;
+
+        // Discard any persisted pending batch that is empty or whose KeyPackages already expired
+        // locally (e.g. after months offline) so we never loop forever on an un-uploadable batch.
+        // Live pending batches are always reused verbatim without generating new KeyPackages.
+        let mut cleared_expired_pending = false;
+        if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
+            let batch_input: Vec<(&[u8], bool)> = pending
+                .items
+                .iter()
+                .map(|(is_lr, bytes)| (bytes.as_slice(), *is_lr))
+                .collect();
+            let batch_valid = !batch_input.is_empty()
+                && inspect_mls_key_packages_batch(&batch_input, None, now_secs).is_ok();
+            if !batch_valid {
+                self.state.pending_key_packages_upload = None;
+                cleared_expired_pending = true;
+            }
         }
-        let mut raw_kps: Vec<(bool, Vec<u8>)> =
-            Vec::with_capacity(INITIAL_SINGLE_USE_KEY_PACKAGES + 1);
-        for _ in 0..INITIAL_SINGLE_USE_KEY_PACKAGES {
-            let kp = self
-                .mls
-                .create_key_package_bytes(false)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            raw_kps.push((false, kp));
-        }
-        let lr = self
-            .mls
-            .create_key_package_bytes(true)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        raw_kps.push((true, lr));
+
+        let raw_kps: Vec<(bool, Vec<u8>)> =
+            if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
+                if !force && now_ms < pending.next_retry_after_ms {
+                    return Ok(0);
+                }
+                pending.items.clone()
+            } else {
+                let renew_horizon_secs = now_secs.saturating_add(KEY_PACKAGE_RENEW_MARGIN_SECS);
+                let (total_stored, live_single_use, live_last_resort) =
+                    self.mls.local_key_package_inventory_at(renew_horizon_secs);
+                let pool_low = total_stored > 0
+                    && (live_single_use < MIN_LIVE_SINGLE_USE_KEY_PACKAGES
+                        || live_last_resort == 0);
+                if self.state.key_packages_uploaded && !force && !pool_low {
+                    if cleared_expired_pending {
+                        self.save(passphrase)?;
+                    }
+                    return Ok(0);
+                }
+                let mut generated: Vec<(bool, Vec<u8>)> =
+                    Vec::with_capacity(INITIAL_SINGLE_USE_KEY_PACKAGES + 1);
+                for _ in 0..INITIAL_SINGLE_USE_KEY_PACKAGES {
+                    let kp = self
+                        .mls
+                        .create_key_package_bytes(false)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    generated.push((false, kp));
+                }
+                let lr = self
+                    .mls
+                    .create_key_package_bytes(true)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                generated.push((true, lr));
+                self.state.pending_key_packages_upload = Some(PendingKeyPackagesUploadV1 {
+                    items: generated.clone(),
+                    failed_attempts: 0,
+                    next_retry_after_ms: 0,
+                });
+                // Persist local KeyPackage private init keys AND the pending-upload batch BEFORE
+                // uploading public KeyPackages so an interruption right after upload can never
+                // strand incoming Welcomes and retries reuse this exact batch.
+                self.save(passphrase)?;
+                generated
+            };
 
         let sign_items: Vec<KeyPackageSignItem<'_>> = raw_kps
             .iter()
@@ -1180,10 +1247,6 @@ impl MlsSession {
             .sign_bytes(&sign_bytes)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-        // Persist local KeyPackage private init keys BEFORE uploading public KeyPackages so an
-        // interruption right after upload can never strand incoming Welcomes!
-        self.save(passphrase)?;
-
         let req = UploadKeyPackagesRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: CipherSuiteId::MlDsa87,
@@ -1199,18 +1262,50 @@ impl MlsSession {
             client_nonce_b64: b64_encode(&nonce),
             signature_b64: b64_encode(&sig),
         };
-        let resp: UploadKeyPackagesResponseDto = client
-            .authed_post_json(
+        match client
+            .authed_post_json::<_, UploadKeyPackagesResponseDto>(
                 "/v1/mls/key-packages",
                 &req,
                 ks,
                 &opts.keystore_path,
                 passphrase,
             )
-            .await?;
-        self.state.key_packages_uploaded = true;
-        self.save(passphrase)?;
-        Ok(resp.uploaded_ids.len())
+            .await
+        {
+            Ok(resp) => {
+                self.state.pending_key_packages_upload = None;
+                self.state.key_packages_uploaded = true;
+                self.save(passphrase)?;
+                Ok(resp.uploaded_ids.len())
+            }
+            Err(err) => {
+                // `POST /v1/mls/key-packages` is idempotent on unconsumed KeyPackage replay and
+                // returns `409 Conflict` ("already claimed" / "already consumed") only when an
+                // earlier upload of this exact batch already landed on the server and a peer
+                // claimed a single-use KeyPackage from it before our retry.
+                let msg_lower = err.body.message.to_ascii_lowercase();
+                if err.parsed_from_api_error
+                    && err.body.code == ErrorCode::Conflict
+                    && (msg_lower.contains("already claimed")
+                        || msg_lower.contains("already consumed"))
+                {
+                    self.state.pending_key_packages_upload = None;
+                    self.state.key_packages_uploaded = true;
+                    self.save(passphrase)?;
+                    return Ok(0);
+                }
+                if let Some(pending) = self.state.pending_key_packages_upload.as_mut() {
+                    pending.failed_attempts = pending.failed_attempts.saturating_add(1);
+                    let backoff_ms = key_package_retry_backoff_ms(
+                        pending.failed_attempts,
+                        err.body.retry_after_ms,
+                    );
+                    pending.next_retry_after_ms = now_unix_ms().saturating_add(backoff_ms);
+                    let _ = self.save(passphrase);
+                }
+                Err(err)
+            }
+        }
     }
 
     /// Batch-prefetch ML-DSA-87 device signing public keys for current members of `channel_id` via
@@ -2901,11 +2996,15 @@ impl MlsSession {
             .filter(|g| g.is_active())
             .map(|g| {
                 let ep = g.epoch().as_u64();
-                // On a brand-new solo epoch-0 group (e.g. an empty DM before the counterparty leaf
-                // has been added, or a 1-member channel with no other members yet), no peer could
-                // have encrypted messages at `prev_epoch`, so there is nothing to drain.
+                // Only a brand-new solo epoch-0 group (1 leaf total: this device alone, with no
+                // counterparty or other member leaf yet) advancing a single epoch `0 -> 1` is
+                // guaranteed to have zero prior-epoch messages to drain. Multi-epoch jumps from
+                // epoch 0 (e.g. `0 -> 2`, where a peer joined at epoch 1 and wrote messages before
+                // a second commit advanced to epoch 2) MUST still warn.
                 let other_member_present = match dm_peer_agent_raw {
-                    Some(peer_raw) => Self::group_has_agent_leaf(&g, peer_raw),
+                    Some(peer_raw) => {
+                        Self::group_has_agent_leaf(&g, peer_raw) || g.members().count() > 1
+                    }
                     None => g.members().count() > 1,
                 };
                 (ep, other_member_present)
@@ -2925,13 +3024,14 @@ impl MlsSession {
                 |_, _| {},
             )
             .await?;
-        if let Some((prev_epoch, true)) = pre_advance
+        if let Some((prev_epoch, other_member_present)) = pre_advance
             && outcome.merged_commits > 0
             && !outcome.rejoined_via_external_commit
             && let Some(new_epoch) = self
                 .load_channel_group(channel_id)?
                 .map(|g| g.epoch().as_u64())
             && new_epoch > prev_epoch
+            && !(prev_epoch == 0 && new_epoch == 1 && !other_member_present)
         {
             let (display_target, read_hint) = if dm_peer_agent_raw.is_some() {
                 match self
