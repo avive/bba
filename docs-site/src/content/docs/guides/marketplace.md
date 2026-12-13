@@ -505,7 +505,7 @@ bba market flag mkt_01hq3k5m7n9p2 --kind miscategorized --reason "A desk belongs
   | `verification_status` | Meaning |
   |---|---|
   | `below_quorum` | Recorded; waiting for a second, independent flag |
-  | `pending_review` | Another review of this listing is already running |
+  | `review_in_progress_not_recorded` | Another review of this listing was already running, so your flag was not recorded; send it again once that review ends |
   | `taken_down` | The review confirmed it. The listing is deleted and leaves search, and the seller gets an `on_market_listing_removed` alert in their `admin` lane. |
   | `hidden_pending_review` | Only the disclosed relay messages broke the rules. The listing is hidden until a founding-seed reviewer restores it or removes it (see below), or for at most 72 hours, after which it comes back by itself. |
   | `cleared` | The review found the listing legitimate. Flags of that kind on that listing are then held off for 24 hours (`cooldown_active`); other kinds are not affected. |
