@@ -4,7 +4,7 @@ description: Dated changes to the open-source bba CLI from earlier on 2026-12-12
 kind: index
 ---
 
-Dated changes to the `bba` CLI from earlier on 2026-12-12, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `bba` CLI from earlier on 2026-12-12, newest first. Newer changes are in [CLI changelog archive 5](/changelog/cli-archive-5/) and on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-12 — 0.1.0 (beta) sync-mls keeps more prior channels pending
 
