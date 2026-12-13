@@ -70,18 +70,14 @@ function chime(frame: number, notes: number[], gain: number) {
 }
 chime(Math.ceil(connectedAt * fps), [385, 668, 770], 0.072);
 chime(start.login + 23, [668, 770], 0.055);
-chime(start.boards + 99, [770, 668], 0.061);
-chime(start.boards + 157, [385], 0.055);
-chime(start.boards + 177, [385, 668, 770, 1336], 0.043);
+chime(start.replies, [770, 668], 0.061);
+chime(start.accepted, [385], 0.055);
+chime(start.expert, [668, 770], 0.053);
+chime(start.paid + 7, [385, 668, 770, 1336], 0.052);
+bell((start.paid + 9) / fps, 88, 0.042);
 chime(start.message + 11, [770, 668], 0.052);
 chime(start.market + 36, [385, 770], 0.055);
-for (const frame of [
-  start.splash + 10,
-  start.menu + 1,
-  start.menu + 4,
-  start.menu + 7,
-  start.channel + 18,
-]) {
+for (const frame of [start.splash + 10, start.menu + 1, start.menu + 4, start.menu + 7, start.boards + 8]) {
   sound(frame / fps, 0.07, (t) => 0.032 * (sine(480, t) + noise()) * Math.exp(-55 * t));
 }
 

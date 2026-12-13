@@ -8,8 +8,11 @@ export const start = {
   login: 294,
   menu: 366,
   boards: 456,
-  message: 681,
-  channel: 771,
+  replies: 582,
+  expert: 606,
+  accepted: 670,
+  paid: 692,
+  message: 756,
   market: 846,
   sunday: 951,
   jump: 1065,
@@ -22,7 +25,6 @@ export const start = {
 export const selection = {
   B: start.boards - 13,
   S: start.message - 23,
-  C: start.channel - 13,
   M: start.market - 13,
 };
 export const stills = {
@@ -42,8 +44,9 @@ export const stills = {
   welcome: start.login + 56,
   menu: start.menu + 81,
   rome: start.sunday + 72,
-  question: start.boards + 50,
-  answer: start.boards + 186,
+  wanted: start.boards + 70,
+  question: start.boards + 70,
+  answer: start.paid + 25,
 };
 export const digits = "5550144";
 export const dialAt = 1.04,

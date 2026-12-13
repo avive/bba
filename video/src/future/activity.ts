@@ -198,7 +198,7 @@ function channel(c: Ink, f: number) {
   const grouped = smooth((f - 26) / 15);
   const delivery = smooth((f - 2) / 25);
   const x = 205 - 410 * delivery;
-  type(c, grouped < 0.35 ? "hgy dm send" : "Private channel", 0, -217, 48, mint);
+  type(c, grouped < 0.35 ? "hgy dm send" : "hgy channel send", 0, -217, 48, mint);
   c.save();
   c.globalAlpha *= 1 - grouped;
   path(
@@ -237,10 +237,10 @@ function channel(c: Ink, f: number) {
     c.save();
     c.globalAlpha *= grouped;
     arc(c, 0, 5, 163, mint, 3);
-    type(c, "Rome trip", 0, 0, 48, paper);
+    type(c, "Mechanics", 0, 0, 46, paper);
     c.restore();
   }
-  type(c, "Sunday · 08:00", 0, 210, 51, paper);
+  type(c, grouped < 0.35 ? "Sunday · 08:00" : "Fleet logs", 0, 210, 51, paper);
 }
 
 function market(c: Ink, f: number) {

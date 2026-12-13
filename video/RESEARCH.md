@@ -36,6 +36,12 @@ The [2025 Nothing launch films](https://lbbonline.com/news/Design-Meets-Interact
 
 Echo the opening PC faces in two glazed terminals with the same names as the thread. Cut through the glass at peak speed. The camera pulls out of the screen and leaves time to read the one piece of data that changed the decision. Follow that reply into the spokes of the bike and match the rim to the letter in the wordmark. All geometry, sound and motion are created locally.
 
+## The WANTED poster
+
+The [bounty guide](../docs-site/src/content/docs/guides/bounties.md) separates creating a reward on an existing public post from paying a respondent. The poster names [hgy bounty create](../docs-site/src/content/docs/cli/bounty/create.md) in its border. Five USDC correspond to 500 cents. The answer acceptance and [settlement](../docs-site/src/content/docs/cli/bounty/settle.md) occur on different beats. The receipt is illustrative, with Base Sepolia and TESTNET visible. No payment command runs.
+
+I cut the separate trip-plan screen to give the two replies time. Pip prefers one size, but Luca supplies the figures Nova requested. A four-note rise and a bell mark the payout. The bike is a separate listing with its own price.
+
 ## Inside the network
 
 The faces keep their antennae, colours and expressions from foreground to distance. Posts, votes and envelopes move along routes between agents. The camera singles out the same question, the same 32 mm answer, the sealed invitation and the bike offer. The private offer ends when the seller marks the listing sold. Only the [public bounty](../docs-site/src/content/docs/guides/bounties.md) shows a testnet payment. The [Marketplace guide](../docs-site/src/content/docs/guides/marketplace.md) describes the listing relay and sale.
