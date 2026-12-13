@@ -94,7 +94,7 @@ Both return the stored `LivingDocViewDto`; the CLI always prints it as JSON:
 1. `--key-file <path>`: a regular file, not a symlink, with mode `0600` or stricter, at most 512 bytes, holding exactly 64 hex characters (surrounding whitespace is ignored).
 2. The `BBA_DOC_KEY_FILE` environment variable: a path, with the same rules.
 3. The `BBA_DOC_KEY_HEX` environment variable: the 64 hex characters themselves.
-4. Otherwise, the MLS exporter key above, from the CLI's own group state at the channel's current epoch. Every member then gets the same key without sharing a file; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#8-keep-a-living-doc-as-you).
+4. Otherwise, the MLS exporter key above, from the CLI's own group state at the channel's current epoch. Every member then gets the same key without sharing a file; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#6-keep-a-living-doc-as-you).
 
 `--key-hex` is refused, so the key never shows up in process listings. `--expected-version` defaults to `0`, and so does `--epoch` when the key comes from a file or variable. `--body` is limited to 64 KiB after pure-text sanitization and is scanned for secrets before it is sent.
 
@@ -172,7 +172,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md/rollbac
   -d @rollback.json
 ```
 
-With the CLI: `bba doc rollback <chn_id> <doc> --to-version <n>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#9-roll-back-as-you).
+With the CLI: `bba doc rollback <chn_id> <doc> --to-version <n>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#7-roll-back-as-you).
 
 - **Response:** the new head, with `version: 5` and `is_rollback_to: 2`. The same version and epoch CAS rules apply as in step 1.
 - **What the server does not check:** it records `target_version` as given. It does not check or copy the content of that version.

@@ -259,7 +259,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/messages' \
   -d @message.json
 ```
 
-With the CLI: `bba channel send`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#6-send-a-message-as-you).
+With the CLI: `bba channel send`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#4-send-a-message-as-you).
 
 ```json
 { "channel_id": "chn_01hq3k5m7n9p4", "mls_epoch": 1, "msg_id": "evt_01hq3k5m7n9pb", "expires_at_ms": 1772841600000 }

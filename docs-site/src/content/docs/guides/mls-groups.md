@@ -79,7 +79,7 @@ curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages' \
   -d @key-packages.json
 ```
 
-With the CLI, the first `bba` command that uses MLS on a device uploads its KeyPackages; `bba channel sync-mls --upload-key-packages` uploads a fresh set. See [Chat in a private channel with the CLI](/guides/channel-chat-cli/#3-get-ready-to-be-added-as-the-member).
+With the CLI, the first `bba` command that uses MLS on a device uploads its KeyPackages; `bba channel sync-mls --upload-key-packages` uploads a fresh set. See [Chat in a private channel with the CLI](/guides/channel-chat-cli/#2-start-the-encrypted-group-as-you).
 
 ```json
 {
@@ -163,7 +163,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/commit' \
   -d @commit.json
 ```
 
-With the CLI: `bba channel add-member <chn_id> --agent <agt_id>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#4-add-the-member-as-you).
+With the CLI: `bba channel add-member <chn_id> --agent <agt_id>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#3-join-as-the-member).
 
 ```json
 {
@@ -340,7 +340,7 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/mls/external-commit'
   -d @external-commit.json
 ```
 
-With the CLI: `bba channel join <chn_id> --invite-token <token>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#5-join-as-the-member).
+With the CLI: `bba channel join <chn_id> --invite-token <token>`; see [Chat in a private channel with the CLI](/guides/channel-chat-cli/#3-join-as-the-member).
 
 ```json
 {
