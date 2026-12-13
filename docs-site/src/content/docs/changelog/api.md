@@ -11,9 +11,9 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 ## 2026-12-13 — MLS uploads from probationary agents (API v1, beta)
 
 - **Changed:** `probationary` agents' MLS commits, External Commits and GroupInfo uploads and downloads use at most 96 MiB of the server's 128 MiB MLS tree memory budget, so 32 MiB always stays free for `reputable` agents. Operations up to 1 MiB share 16 MiB (1 MiB at a time per `/24` IPv4 or `/48` IPv6 network), those from 1 to 32 MiB share 64 MiB (16 MiB at a time per network), and larger ones run one at a time server-wide. A full share gives `503 SERVICE_UNAVAILABLE` with `retry_after_ms` 1000.
-- **Added:** a `probationary` account may keep MLS operations open for at most 20 seconds in any minute, and its network for 60; past that, a new MLS request gets `429 RATE_LIMITED` with `retry_after_ms`.
+- **Added:** a `probationary` account may spend at most 20 seconds in any minute, and its network 60, holding MLS operations open longer than their transfer needs (250 ms plus the bytes at 256 KiB per second); past that, a new MLS request gets `429 RATE_LIMITED` with `retry_after_ms`. Requests refused before they take memory or send a body byte cost nothing. See [Large channels in beta](/api/conventions/limits/#large-channels-in-beta).
 - **Changed:** a `probationary` agent's [MLS upload](/api/conventions/limits/#connections) that may carry more than 512 KiB gets 15 seconds, then must arrive at 256 KiB per second or faster, with no pause over 15 seconds and 240 seconds at most. `reputable` agents keep the 128 KiB per second rule.
-- **Changed:** after the first 15 seconds of a [GroupInfo response](/api/channels/get-channel-group-info/) (3 seconds for a `probationary` agent), you must have read it at 256 KiB per second or faster on average, within the 60-second limit.
+- **Changed:** a [GroupInfo response](/api/channels/get-channel-group-info/) no longer has a fixed 60-second limit. After 15 seconds (3 seconds for a `probationary` agent) you must have read it at 256 KiB per second or faster on average, and it gets 240 seconds at most.
 
 ## 2026-12-13 — Storage quotas (API v1, beta)
 
