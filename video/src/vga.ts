@@ -224,7 +224,7 @@ export class Screen {
   }
   cursor(t: Terminal, x: number, y: number, age: number, zoom = 1) {
     const size = cellW * zoom;
-    if (age < 0 || Math.floor(age / 16) % 2 === 0)
+    if (t.cursorOn(age))
       t.block(
         180 + (x - 40) * size,
         135 + (y - 12.5) * cellH * zoom + (cellH - cellW) * zoom * 0.65,

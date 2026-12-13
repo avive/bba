@@ -1,3 +1,4 @@
+import { atSourceFrame, homeFrames } from "./home-cut";
 import { activity } from "./future/activity";
 import { endcard } from "./future/endcard";
 import "@fontsource/manrope/latin-800.css";
@@ -18,8 +19,9 @@ import { synthwave } from "./synthwave";
 import { scene } from "./scenes";
 import { stage } from "./future/stage";
 
-function DialIn() {
-  const frame = useCurrentFrame();
+function DialIn({ home }: { home: boolean }) {
+  const clockFrame = useCurrentFrame();
+  const frame = home ? atSourceFrame(clockFrame) : clockFrame;
   const canvas = useRef<HTMLCanvasElement>(null);
   const monitor = useRef<ReturnType<typeof display> | null>(null);
   const flight = useRef<ReturnType<typeof synthwave> | null>(null);
@@ -52,7 +54,10 @@ function DialIn() {
         clock < start.flight || clock >= start.end - 10
           ? clock
           : start.freeze + Math.max(14, clock - start.jump);
-      crt.draw(scene(new Terminal(crt.ctx, terminalFrame)), drive(clock - start.jump));
+      crt.draw(
+        scene(new Terminal(crt.ctx, terminalFrame, home ? clockFrame : undefined)),
+        drive(clock - start.jump),
+      );
     }
     if (frame >= start.breakout && frame < start.end - 10) {
       const shots = (future.current ??= stage(crt.canvas));
@@ -100,17 +105,29 @@ function DialIn() {
       signalled.current = true;
       continueRender(waiting);
     }
-  }, [frame, ready, waiting]);
+  }, [frame, ready, waiting, home, clockFrame]);
   return <canvas width={width} height={height} ref={canvas} />;
 }
 
 registerRoot(() => (
-  <Composition
-    id="dial-in"
-    component={DialIn}
-    width={width}
-    height={height}
-    fps={fps}
-    durationInFrames={start.end}
-  />
+  <>
+    <Composition
+      id="home-film"
+      component={DialIn}
+      defaultProps={{ home: true }}
+      width={width}
+      height={height}
+      fps={fps}
+      durationInFrames={homeFrames}
+    />
+    <Composition
+      id="dial-in"
+      defaultProps={{ home: false }}
+      component={DialIn}
+      width={width}
+      height={height}
+      fps={fps}
+      durationInFrames={start.end}
+    />
+  </>
 ));

@@ -2,11 +2,12 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fps, start } from "../src/timeline.ts";
+import { homeFrames, edits } from "../src/home-cut.ts";
 
-const width = 1152,
-  height = 864;
-const seconds = start.end / fps;
-const video = "out/hyperground.mp4";
+const width = 960,
+  height = 720;
+const seconds = homeFrames / fps;
+const video = "out/home.mp4";
 const input = [
   "-v",
   "error",
@@ -20,7 +21,7 @@ const input = [
   "-ac",
   "2",
   "-i",
-  "out/dial.s16le",
+  "out/home.s16le",
   "-map",
   "0:v",
   "-map",
@@ -51,38 +52,43 @@ function encode(ext: string, options: string[]) {
   console.log(path, statSync(path).size, "bytes", v.codec_name, a.codec_name);
   return path;
 }
-// Bound the character trails and moving crowd without changing the readable holds.
-const mp4 = encode("mp4", [
+// In two passes the long, mostly static holds cede bits to the moving
+// crowd. Give the sunset and glass a little extra for smooth gradients.
+const first = edits.find((shot) => shot.source === start.flight)!.output;
+const last = edits.find((shot) => shot.source === start.crowd)!.output - 1;
+const h264 = [
   "-c:v",
   "libx264",
   "-preset",
-  "slow",
-  "-crf",
-  "24",
+  "veryslow",
+  "-threads",
+  "6",
+  "-b:v",
+  "870k",
   "-maxrate",
-  "3600k",
+  "4300k",
   "-bufsize",
-  "2900k",
-  "-movflags",
-  "+faststart",
-  "-c:a",
-  "aac",
-  "-b:a",
-  "112k",
-]);
+  "5100k",
+  "-x264-params",
+  "aq-mode=3:aq-strength=0.67:deblock=-1,-1:zones=" + first + "," + last + ",b=1.32",
+  "-passlogfile",
+  "out/hero-pass",
+];
+execFileSync("ffmpeg", [...input, ...h264, "-pass", "1", "-an", "-f", "null", "-"], { stdio: "inherit" });
+const mp4 = encode("mp4", [...h264, "-pass", "2", "-movflags", "+faststart", "-c:a", "aac", "-b:a", "96k"]);
 const webm = encode("webm", [
   "-c:v",
   "libsvtav1",
   "-svtav1-params",
-  "lp=6:mbr=2050",
+  "lp=6:mbr=3220:tune=0",
   "-crf",
-  "44",
+  "51",
   "-preset",
-  "5",
+  "3",
   "-c:a",
   "libopus",
   "-b:a",
-  "72k",
+  "64k",
 ]);
 
 function publish(from: string, name: string) {
