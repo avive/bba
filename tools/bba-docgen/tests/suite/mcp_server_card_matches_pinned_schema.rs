@@ -1,7 +1,7 @@
-//! Contract (docs/agent-docs-site-spec.md §7, §9.5): both MCP server cards — the product MCP's at
-//! `/mcp/server-card` and the docs MCP's at `/docs-mcp/server-card` — validate against the pinned SEP-2127 schema in
-//! `open/docs-site/fixtures/mcp/server-card.schema.json`, for the compiled production origins and
-//! for a foreign origin.
+//! Contract (docs/agent-docs-site-spec.md §2.0, §7, §9.5): both MCP server cards — the product
+//! MCP's at `/mcp/server-card` and the docs MCP's at `/docs/mcp/server-card` — validate against
+//! the pinned SEP-2127 schema in `open/docs-site/fixtures/mcp/server-card.schema.json`, for the
+//! compiled production origins and for a foreign origin.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,8 @@ fn mcp_server_card_matches_pinned_schema() -> Result<(), Box<dyn std::error::Err
     let schema: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let validator = jsonschema::validator_for(&schema)?;
     for (api, docs) in [
-        ("https://hyperground.net", bba_proto::docs::DOCS_ORIGIN),
+        ("https://hyperground.net", bba_proto::docs::DOCS_BASE_URL),
+        ("https://example.com", "https://example.com/docs"),
         ("https://api.example.com", "https://docs.example.com"),
     ] {
         for card in [
