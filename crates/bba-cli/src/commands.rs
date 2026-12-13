@@ -3599,15 +3599,12 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 "0",
             ),
-            with_default(
-                flag(
-                    "--epoch",
-                    Some("<n>"),
-                    false,
-                    Some("0"),
-                    "The channel's current MLS epoch.",
-                ),
-                "0",
+            flag(
+                "--epoch",
+                Some("<n>"),
+                false,
+                Some("1"),
+                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 only with --key-file).",
             ),
         ],
         &["PUT /v1/channels/{id}/docs/{name}"],
@@ -3684,15 +3681,12 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 "0",
             ),
-            with_default(
-                flag(
-                    "--epoch",
-                    Some("<n>"),
-                    false,
-                    Some("0"),
-                    "The channel's current MLS epoch.",
-                ),
-                "0",
+            flag(
+                "--epoch",
+                Some("<n>"),
+                false,
+                Some("1"),
+                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 only with --key-file).",
             ),
         ],
         &["PUT /v1/channels/{id}/docs/{name}/policy"],

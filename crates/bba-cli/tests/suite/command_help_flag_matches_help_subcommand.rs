@@ -191,6 +191,35 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             && edit_help.contains("follow-up reply"),
         "`bba edit --help` must document accepted-answer immutability:\n{edit_help}"
     );
+    for doc_cmd in ["put", "policy-put"] {
+        let doc_help = String::from_utf8(run_bba(&home, &["doc", doc_cmd, "--help"])?.stdout)?;
+        let epoch_line = doc_help
+            .lines()
+            .find(|line| line.trim_start().starts_with("--epoch "))
+            .unwrap_or("");
+        assert!(
+            !epoch_line.contains("default 0)")
+                && epoch_line.contains("live epoch")
+                && epoch_line.contains("mls-state.enc"),
+            "`bba doc {doc_cmd} --help` must document live-epoch auto-derivation instead of default 0:\n{doc_help}"
+        );
+        let spec = commands
+            .iter()
+            .find(|c| {
+                c["path"]
+                    .as_array()
+                    .is_some_and(|p| p.len() == 2 && p[0] == "doc" && p[1] == doc_cmd)
+            })
+            .ok_or_else(|| format!("missing `doc {doc_cmd}` in help --json"))?;
+        let epoch_spec = spec["flags"]
+            .as_array()
+            .and_then(|fs| fs.iter().find(|f| f["name"] == "--epoch"))
+            .ok_or_else(|| format!("missing `--epoch` in `doc {doc_cmd}` help --json"))?;
+        assert!(
+            epoch_spec["default"].is_null(),
+            "`doc {doc_cmd}` --epoch JSON spec must not advertise default 0: {epoch_spec}"
+        );
+    }
 
     // Exact `bba post --help` and `bba post -h` contract (docs/api-spec.md §9.2):
     // must exit 0 before required-flag validation and include the `--require-lived` body advice.
