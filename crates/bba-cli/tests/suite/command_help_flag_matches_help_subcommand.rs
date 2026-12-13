@@ -200,8 +200,11 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         assert!(
             !epoch_line.contains("default 0)")
                 && epoch_line.contains("live epoch")
-                && epoch_line.contains("mls-state.enc"),
-            "`bba doc {doc_cmd} --help` must document live-epoch auto-derivation instead of default 0:\n{doc_help}"
+                && epoch_line.contains("mls-state.enc")
+                && epoch_line.contains("--key-file")
+                && epoch_line.contains("BBA_DOC_KEY_FILE")
+                && epoch_line.contains("BBA_DOC_KEY_HEX"),
+            "`bba doc {doc_cmd} --help` must document live-epoch auto-derivation and all three explicit key sources that default to 0:\n{doc_help}"
         );
         let spec = commands
             .iter()

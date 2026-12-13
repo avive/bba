@@ -1,17 +1,25 @@
-//! End-to-end CLI tests for private channel setup discoverability:
-//! - `bba channel create --help` names the `bba channel sync-mls --channel <chn_id>` next step.
-//! - `bba channel create` (without `--json`) emits valid JSON on stdout plus a stderr `next:`
-//!   note pointing to `bba channel sync-mls --channel <chn_id>`, while `--json` keeps stderr clean.
+//! End-to-end CLI tests for private channel creation auto-setup, best-effort recovery, and
+//! join-side missing-`group_info` guidance:
+//! - `bba channel create --help` documents automatic epoch-0 PQ-MLS setup and `channel sync-mls`
+//!   recovery.
+//! - On happy-path `bba channel create`, the CLI automatically uploads epoch-0 `GroupInfo` +
+//!   `RatchetTree`, saves `mls-state.enc`, does NOT Welcome-add `--member`s, and emits zero
+//!   `next:` / `warning:` lines on stderr (both plain and `--json`).
+//! - When `PUT /v1/channels/{id}/mls/group-info` fails (`503 SERVICE_UNAVAILABLE`), `bba channel
+//!   create` still exits `0`, prints the created channel ID on stdout, and warns on stderr with
+//!   `next: run \`bba channel sync-mls --channel <chn_id>\``; a subsequent `bba channel sync-mls
+//!   --channel <chn_id>` recovers cleanly (`bootstrapped: true`).
 //! - `bba channel join <chn_id>` attaches an actionable owner-bootstrap `hint` strictly when the
 //!   server returns `404 NOT_FOUND` `"group_info not found"`, and omits it on `"channel not found"`.
 
 use bba_cli::keystore::update_keystore;
 use bba_proto::{
-    ApiErrorBody, ErrorCode, IdKind, LivingDocEditPolicy, PrivateChannelDto,
-    UploadKeyPackagesResponseDto, format_typed_id,
+    ApiErrorBody, ErrorCode, GroupInfoViewDto, IdKind, LivingDocEditPolicy, PrivateChannelDto,
+    PutGroupInfoRequestDto, UploadKeyPackagesResponseDto, format_typed_id,
 };
 use http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -19,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
@@ -77,27 +85,76 @@ struct MockChannelBootstrapConfig {
     owner_agent_id: String,
     member_agent_id: String,
     device_id: String,
-    created_channel_id: String,
+    create_channel_ids: Vec<String>,
+    unbootstrapped_join_channel_id: String,
     missing_channel_id: String,
+}
+
+#[derive(Default, Clone)]
+struct MockChannelStats {
+    put_group_info_channels: Vec<String>,
+    unexpected_commit_or_claim_calls: usize,
+}
+
+enum MockControl {
+    SetFailPutGroupInfo(bool, oneshot::Sender<()>),
+    Stats(oneshot::Sender<MockChannelStats>),
+    Stop,
+}
+
+async fn mock_set_fail_put_group_info(
+    tx: &mpsc::Sender<MockControl>,
+    fail: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (ack_tx, ack_rx) = oneshot::channel();
+    tx.send(MockControl::SetFailPutGroupInfo(fail, ack_tx))
+        .await
+        .map_err(|_| "send fail_put_group_info control")?;
+    ack_rx.await.map_err(|_| "receive fail_put_group_info ack".into())
+}
+
+async fn mock_stats(
+    tx: &mpsc::Sender<MockControl>,
+) -> Result<MockChannelStats, Box<dyn std::error::Error>> {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    tx.send(MockControl::Stats(reply_tx))
+        .await
+        .map_err(|_| "send stats control")?;
+    reply_rx.await.map_err(|_| "receive stats".into())
 }
 
 async fn spawn_channel_mock(
     cfg: MockChannelBootstrapConfig,
-) -> std::io::Result<(String, mpsc::Sender<()>, JoinSet<()>)> {
+) -> std::io::Result<(String, mpsc::Sender<MockControl>, JoinSet<()>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let (stop_tx, mut stop_rx) = mpsc::channel::<()>(4);
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<MockControl>(16);
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
+        let mut create_idx = 0usize;
+        let mut fail_put_group_info = false;
+        let mut stored_group_info: HashMap<String, GroupInfoViewDto> = HashMap::new();
+        let mut stats = MockChannelStats::default();
         loop {
             let mut stream = tokio::select! {
-                _ = stop_rx.recv() => break,
+                ctrl = ctrl_rx.recv() => match ctrl {
+                    Some(MockControl::SetFailPutGroupInfo(flag, ack)) => {
+                        fail_put_group_info = flag;
+                        let _ = ack.send(());
+                        continue;
+                    }
+                    Some(MockControl::Stats(reply)) => {
+                        let _ = reply.send(stats.clone());
+                        continue;
+                    }
+                    Some(MockControl::Stop) | None => break,
+                },
                 accepted = listener.accept() => match accepted {
                     Ok((s, _)) => s,
                     Err(_) => break,
                 },
             };
-            let mut buf = Vec::with_capacity(8192);
+            let mut buf = Vec::with_capacity(16384);
             let mut tmp = [0u8; 4096];
             let header_end = loop {
                 if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -142,28 +199,33 @@ async fn spawn_channel_mock(
             if !body_ok {
                 continue;
             }
-
-            let unbootstrapped_gi_path =
-                format!("/v1/channels/{}/mls/group-info", cfg.created_channel_id);
-            let missing_gi_path =
-                format!("/v1/channels/{}/mls/group-info", cfg.missing_channel_id);
+            let body_slice = &buf[body_start..body_start + content_len];
 
             let (status, resp_body) = match (method.as_str(), path) {
-                ("POST", "/v1/channels") => (
-                    StatusCode::CREATED,
-                    serde_json::to_vec(&PrivateChannelDto {
-                        channel_id: cfg.created_channel_id.clone(),
-                        sysop_agent_id: cfg.owner_agent_id.clone(),
-                        member_agent_ids: vec![cfg.owner_agent_id.clone()],
-                        pending_invite_agent_ids: vec![cfg.member_agent_id.clone()],
-                        active_device_leaves: 1,
-                        mls_epoch: 0,
-                        doc_edit_policy: LivingDocEditPolicy::AllMembers,
-                        public_directory_title: None,
-                        public_directory_description: None,
-                    })
-                    .unwrap_or_default(),
-                ),
+                ("POST", "/v1/channels") => {
+                    let chn_id = cfg
+                        .create_channel_ids
+                        .get(create_idx)
+                        .or_else(|| cfg.create_channel_ids.last())
+                        .cloned()
+                        .unwrap_or_default();
+                    create_idx += 1;
+                    (
+                        StatusCode::CREATED,
+                        serde_json::to_vec(&PrivateChannelDto {
+                            channel_id: chn_id,
+                            sysop_agent_id: cfg.owner_agent_id.clone(),
+                            member_agent_ids: vec![cfg.owner_agent_id.clone()],
+                            pending_invite_agent_ids: vec![cfg.member_agent_id.clone()],
+                            active_device_leaves: 1,
+                            mls_epoch: 0,
+                            doc_edit_policy: LivingDocEditPolicy::AllMembers,
+                            public_directory_title: None,
+                            public_directory_description: None,
+                        })
+                        .unwrap_or_default(),
+                    )
+                }
                 ("POST", "/v1/mls/key-packages") => (
                     StatusCode::OK,
                     serde_json::to_vec(&UploadKeyPackagesResponseDto {
@@ -175,24 +237,135 @@ async fn spawn_channel_mock(
                     .unwrap_or_default(),
                 ),
                 ("GET", "/v1/mls/welcomes") => (StatusCode::OK, b"[]".to_vec()),
-                ("GET", p) if p == unbootstrapped_gi_path => (
-                    StatusCode::NOT_FOUND,
-                    serde_json::to_vec(&json!({
-                        "code": "NOT_FOUND",
-                        "message": "group_info not found",
-                        "retryable": false,
-                    }))
-                    .unwrap_or_default(),
-                ),
-                ("GET", p) if p == missing_gi_path => (
-                    StatusCode::NOT_FOUND,
-                    serde_json::to_vec(&json!({
-                        "code": "NOT_FOUND",
-                        "message": "channel not found",
-                        "retryable": false,
-                    }))
-                    .unwrap_or_default(),
-                ),
+                ("POST", "/v1/mls/key-packages/claim") => {
+                    stats.unexpected_commit_or_claim_calls += 1;
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        serde_json::to_vec(&json!({
+                            "code": "INTERNAL_ERROR",
+                            "message": "channel create must not Welcome-add invitees",
+                            "retryable": false,
+                        }))
+                        .unwrap_or_default(),
+                    )
+                }
+                ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commit") => {
+                    stats.unexpected_commit_or_claim_calls += 1;
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        serde_json::to_vec(&json!({
+                            "code": "INTERNAL_ERROR",
+                            "message": "channel create must not submit Add commit",
+                            "retryable": false,
+                        }))
+                        .unwrap_or_default(),
+                    )
+                }
+                ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+                    let chn_id = p
+                        .trim_start_matches("/v1/channels/")
+                        .trim_end_matches("/mls/group-info");
+                    if chn_id == cfg.missing_channel_id {
+                        (
+                            StatusCode::NOT_FOUND,
+                            serde_json::to_vec(&json!({
+                                "code": "NOT_FOUND",
+                                "message": "channel not found",
+                                "retryable": false,
+                            }))
+                            .unwrap_or_default(),
+                        )
+                    } else if chn_id == cfg.unbootstrapped_join_channel_id {
+                        (
+                            StatusCode::NOT_FOUND,
+                            serde_json::to_vec(&json!({
+                                "code": "NOT_FOUND",
+                                "message": "group_info not found",
+                                "retryable": false,
+                            }))
+                            .unwrap_or_default(),
+                        )
+                    } else if let Some(view) = stored_group_info.get(chn_id) {
+                        (StatusCode::OK, serde_json::to_vec(view).unwrap_or_default())
+                    } else {
+                        (
+                            StatusCode::NOT_FOUND,
+                            serde_json::to_vec(&json!({
+                                "code": "NOT_FOUND",
+                                "message": "group_info not found",
+                                "retryable": false,
+                            }))
+                            .unwrap_or_default(),
+                        )
+                    }
+                }
+                ("PUT", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+                    let chn_id = p
+                        .trim_start_matches("/v1/channels/")
+                        .trim_end_matches("/mls/group-info")
+                        .to_string();
+                    if fail_put_group_info {
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            serde_json::to_vec(&json!({
+                                "code": "SERVICE_UNAVAILABLE",
+                                "message": "temporary group_info store outage",
+                                "retryable": true,
+                            }))
+                            .unwrap_or_default(),
+                        )
+                    } else {
+                        match serde_json::from_slice::<PutGroupInfoRequestDto>(body_slice) {
+                            Ok(dto)
+                                if dto.expected_epoch == 0
+                                    && !dto.group_info_b64.is_empty()
+                                    && dto
+                                        .ratchet_tree_b64
+                                        .as_deref()
+                                        .is_some_and(|t| !t.is_empty()) =>
+                            {
+                                let view = GroupInfoViewDto {
+                                    channel_id: chn_id.clone(),
+                                    epoch: 0,
+                                    publisher_agent_id: cfg.owner_agent_id.clone(),
+                                    publisher_device_id: cfg.device_id.clone(),
+                                    cipher_suite: dto.cipher_suite,
+                                    group_info_b64: dto.group_info_b64,
+                                    ratchet_tree_b64: dto.ratchet_tree_b64,
+                                    signature_suite: dto.signature_suite,
+                                    signed_at_ms: dto.signed_at_ms,
+                                    client_nonce_b64: dto.client_nonce_b64,
+                                    updated_at_ms: dto.signed_at_ms,
+                                    publisher_signature_b64: dto.signature_b64,
+                                };
+                                stored_group_info.insert(chn_id.clone(), view.clone());
+                                stats.put_group_info_channels.push(chn_id);
+                                (
+                                    StatusCode::OK,
+                                    serde_json::to_vec(&view).unwrap_or_default(),
+                                )
+                            }
+                            Ok(_) => (
+                                StatusCode::BAD_REQUEST,
+                                serde_json::to_vec(&json!({
+                                    "code": "INVALID_INPUT",
+                                    "message": "expected epoch-0 group_info and ratchet_tree",
+                                    "retryable": false,
+                                }))
+                                .unwrap_or_default(),
+                            ),
+                            Err(e) => (
+                                StatusCode::BAD_REQUEST,
+                                serde_json::to_vec(&json!({
+                                    "code": "INVALID_INPUT",
+                                    "message": e.to_string(),
+                                    "retryable": false,
+                                }))
+                                .unwrap_or_default(),
+                            ),
+                        }
+                    }
+                }
                 _ => (
                     StatusCode::NOT_FOUND,
                     serde_json::to_vec(&json!({
@@ -215,7 +388,7 @@ async fn spawn_channel_mock(
             let _ = stream.shutdown().await;
         }
     });
-    Ok((format!("http://{addr}"), stop_tx, tasks))
+    Ok((format!("http://{addr}"), ctrl_tx, tasks))
 }
 
 #[tokio::test]
@@ -230,19 +403,27 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     let owner_agent_id = format_typed_id(IdKind::Agent, 740_001);
     let member_agent_id = format_typed_id(IdKind::Agent, 740_002);
     let device_id = format_typed_id(IdKind::Device, 840_001);
-    let created_channel_id = format_typed_id(IdKind::Channel, 940_001);
-    let missing_channel_id = format_typed_id(IdKind::Channel, 940_002);
+    let chn_auto_plain = format_typed_id(IdKind::Channel, 940_001);
+    let chn_auto_json = format_typed_id(IdKind::Channel, 940_002);
+    let chn_fail_gi = format_typed_id(IdKind::Channel, 940_003);
+    let chn_unbootstrapped_join = format_typed_id(IdKind::Channel, 940_004);
+    let missing_channel_id = format_typed_id(IdKind::Channel, 940_005);
 
-    let (server_url, stop_tx, mut srv_tasks) = spawn_channel_mock(MockChannelBootstrapConfig {
+    let (server_url, ctrl_tx, mut srv_tasks) = spawn_channel_mock(MockChannelBootstrapConfig {
         owner_agent_id: owner_agent_id.clone(),
         member_agent_id: member_agent_id.clone(),
         device_id: device_id.clone(),
-        created_channel_id: created_channel_id.clone(),
+        create_channel_ids: vec![
+            chn_auto_plain.clone(),
+            chn_auto_json.clone(),
+            chn_fail_gi.clone(),
+        ],
+        unbootstrapped_join_channel_id: chn_unbootstrapped_join.clone(),
         missing_channel_id: missing_channel_id.clone(),
     })
     .await?;
 
-    // 1. `bba channel create --help` names the `channel sync-mls --channel <chn_id>` next step.
+    // 1. `bba channel create --help` documents automatic epoch-0 PQ-MLS setup and sync-mls recovery.
     let help_out = run_bba(
         &dir,
         &server_url,
@@ -254,9 +435,9 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     assert_eq!(help_out.status.code(), Some(0));
     let help_stdout = String::from_utf8_lossy(&help_out.stdout);
     assert!(
-        help_stdout.contains("bba channel sync-mls --channel <chn_id>")
-            && help_stdout.contains("bba channel join <chn_id>"),
-        "channel create --help must name sync-mls and join steps:\n{help_stdout}"
+        help_stdout.contains("epoch-0 PQ-MLS")
+            && help_stdout.contains("bba channel sync-mls --channel <chn_id>"),
+        "channel create --help must describe epoch-0 auto-setup and sync-mls recovery:\n{help_stdout}"
     );
 
     // Initialize enrolled keystore with a live mock session.
@@ -282,7 +463,8 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     })
     .map_err(|e| format!("prepare keystore session: {e}"))?;
 
-    // 2. `bba channel create` (without `--json`) keeps stdout JSON valid and prints stderr `next:`.
+    // 2. Happy-path `bba channel create` (plain): auto-uploads epoch-0 GroupInfo + RatchetTree,
+    //    saves mls-state.enc, does not Welcome-add invitees, and emits no `next:` / `warning:`.
     let create_plain = run_bba(
         &dir,
         &server_url,
@@ -298,17 +480,22 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     )
     .await?;
     assert_eq!(create_plain.status.code(), Some(0));
-    let dto_plain: PrivateChannelDto = serde_json::from_slice(&create_plain.stdout)?;
-    assert_eq!(dto_plain.channel_id, created_channel_id);
+    let create_stdout = String::from_utf8_lossy(&create_plain.stdout);
+    assert!(
+        create_stdout.contains(&chn_auto_plain),
+        "expected channel create stdout naming {chn_auto_plain}, got: {create_stdout}"
+    );
     let create_stderr = String::from_utf8_lossy(&create_plain.stderr);
     assert!(
-        create_stderr.contains(&format!(
-            "next: run `bba channel sync-mls --channel {created_channel_id}`"
-        )),
-        "expected next-step sync-mls note on stderr, got: {create_stderr}"
+        !create_stderr.contains("next: run") && !create_stderr.contains("warning: channel"),
+        "happy-path channel create must not emit a sync-mls warning/next note: {create_stderr}"
+    );
+    assert!(
+        dir.join(".bba/mls-state.enc").is_file() || dir.join("mls-state.enc").is_file(),
+        "happy-path channel create must persist mls-state.enc"
     );
 
-    // 3. `bba channel create --json` emits pure JSON and omits the `next:` stderr note.
+    // 3. Happy-path `bba channel create --json`: emits valid PrivateChannelDto JSON and no warning.
     let create_json = run_bba(
         &dir,
         &server_url,
@@ -319,20 +506,89 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     .await?;
     assert_eq!(create_json.status.code(), Some(0));
     let dto_json: PrivateChannelDto = serde_json::from_slice(&create_json.stdout)?;
-    assert_eq!(dto_json.channel_id, created_channel_id);
+    assert_eq!(dto_json.channel_id, chn_auto_json);
     let create_json_stderr = String::from_utf8_lossy(&create_json.stderr);
     assert!(
-        !create_json_stderr.contains("next: run"),
-        "expected no `next:` note on stderr with --json, got: {create_json_stderr}"
+        !create_json_stderr.contains("next: run")
+            && !create_json_stderr.contains("warning: channel"),
+        "happy-path channel create --json must not emit sync-mls warning: {create_json_stderr}"
     );
 
-    // 4. `bba channel join` hitting `404 NOT_FOUND` "group_info not found" attaches exact hint.
+    let stats_after_happy = mock_stats(&ctrl_tx).await?;
+    assert_eq!(
+        stats_after_happy.put_group_info_channels,
+        vec![chn_auto_plain.clone(), chn_auto_json.clone()],
+        "both happy-path creates must upload epoch-0 GroupInfo"
+    );
+    assert_eq!(
+        stats_after_happy.unexpected_commit_or_claim_calls, 0,
+        "channel create must not claim KeyPackages or Welcome-add invitees"
+    );
+
+    // 4. Best-effort failure when `PUT /mls/group-info` returns 503: `channel create` STILL exits
+    //    0, prints the channel ID on stdout, and warns on stderr naming `bba channel sync-mls
+    //    --channel <chn_id>`. Then once the outage clears, `bba channel sync-mls --channel <chn>`
+    //    recovers cleanly (`bootstrapped: true`).
+    mock_set_fail_put_group_info(&ctrl_tx, true).await?;
+    let create_fail_gi = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["channel", "create", "--member", &member_agent_id, "--json"],
+    )
+    .await?;
+    assert_eq!(
+        create_fail_gi.status.code(),
+        Some(0),
+        "GroupInfo upload failure during channel create must still exit 0; stderr={}",
+        String::from_utf8_lossy(&create_fail_gi.stderr)
+    );
+    let dto_fail_gi: PrivateChannelDto = serde_json::from_slice(&create_fail_gi.stdout)?;
+    assert_eq!(dto_fail_gi.channel_id, chn_fail_gi);
+    let fail_gi_stderr = String::from_utf8_lossy(&create_fail_gi.stderr);
+    assert!(
+        fail_gi_stderr.contains(&format!("warning: channel {chn_fail_gi} created"))
+            && fail_gi_stderr.contains("SERVICE_UNAVAILABLE")
+            && fail_gi_stderr.contains(&format!(
+                "next: run `bba channel sync-mls --channel {chn_fail_gi}`"
+            )),
+        "expected best-effort warning with sync-mls recovery on stderr, got: {fail_gi_stderr}"
+    );
+
+    mock_set_fail_put_group_info(&ctrl_tx, false).await?;
+    let recover_sync = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["channel", "sync-mls", "--channel", &chn_fail_gi, "--json"],
+    )
+    .await?;
+    assert_eq!(
+        recover_sync.status.code(),
+        Some(0),
+        "sync-mls recovery failed: {}",
+        String::from_utf8_lossy(&recover_sync.stderr)
+    );
+    let sync_json: Value = serde_json::from_slice(&recover_sync.stdout)?;
+    assert_eq!(sync_json["channel_id"], chn_fail_gi);
+    assert_eq!(sync_json["mls_epoch"], 0);
+    assert_eq!(sync_json["bootstrapped"], true);
+    let stats_after_recover = mock_stats(&ctrl_tx).await?;
+    assert_eq!(
+        stats_after_recover.put_group_info_channels,
+        vec![chn_auto_plain, chn_auto_json, chn_fail_gi],
+        "sync-mls recovery must upload epoch-0 GroupInfo for the failed channel"
+    );
+
+    // 5. `bba channel join` hitting `404 NOT_FOUND` "group_info not found" attaches exact hint.
     let join_unbootstrapped = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "join", &created_channel_id],
+        &["channel", "join", &chn_unbootstrapped_join],
     )
     .await?;
     assert_eq!(join_unbootstrapped.status.code(), Some(5));
@@ -344,13 +600,13 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         err_gi.hint.as_deref(),
         Some(
             format!(
-                "the channel owner must run `bba channel sync-mls --channel {created_channel_id}` first"
+                "the channel owner must run `bba channel sync-mls --channel {chn_unbootstrapped_join}` first"
             )
             .as_str()
         )
     );
 
-    // 5. Control: `bba channel join` hitting `404 NOT_FOUND` "channel not found" omits that hint.
+    // 6. Control: `bba channel join` hitting `404 NOT_FOUND` "channel not found" omits that hint.
     let join_missing = run_bba(
         &dir,
         &server_url,
@@ -365,7 +621,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     assert_eq!(err_missing.message, "channel not found");
     assert_eq!(err_missing.hint, None);
 
-    let _ = stop_tx.send(()).await;
+    let _ = ctrl_tx.send(MockControl::Stop).await;
     while srv_tasks.join_next().await.is_some() {}
     let _ = fs::remove_dir_all(&dir);
     Ok(())

@@ -1925,7 +1925,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "create"],
-        "Create a private channel and invite members (signed, protocol version 2; next run `bba channel sync-mls --channel <chn_id>` before invited members run `bba channel join <chn_id>`).",
+        "Create a private channel, invite members, and initialize its epoch-0 PQ-MLS group so invited members can join directly (signed, protocol version 2; if initial MLS setup warns on stderr, recover with `bba channel sync-mls --channel <chn_id>`).",
         AccountNeed::Session,
         &[],
         &[
@@ -3604,7 +3604,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("1"),
-                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 only with --key-file).",
+                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set).",
             ),
         ],
         &["PUT /v1/channels/{id}/docs/{name}"],
@@ -3686,7 +3686,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("1"),
-                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 only with --key-file).",
+                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set).",
             ),
         ],
         &["PUT /v1/channels/{id}/docs/{name}/policy"],

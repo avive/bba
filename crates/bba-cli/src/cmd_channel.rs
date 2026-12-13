@@ -9,6 +9,7 @@ use crate::cmd_channel_mls::{
     cmd_channel_send, cmd_channel_sync_mls, run_stateful_channel_remove_member,
 };
 use crate::keystore::load_keystore;
+use crate::mls_sync::{CommitCatchUpMode, MlsSession};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
     keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
@@ -41,6 +42,29 @@ fn now_unix_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Sanitize a diagnostic error reason for single-line stderr warnings (stripping control
+/// characters and collapsing whitespace so untrusted server text cannot spoof terminal lines).
+fn sanitize_single_line_warning(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(240));
+    let mut last_space = false;
+    for ch in raw.chars() {
+        if out.len() >= 240 {
+            out.push_str("...");
+            break;
+        }
+        if ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ' {
+            if !last_space && !out.is_empty() {
+                out.push(' ');
+                last_space = true;
+            }
+        } else if !ch.is_control() {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    out.trim_end().to_string()
 }
 
 fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
@@ -371,15 +395,42 @@ async fn cmd_channel_create(
     let resp: PrivateChannelDto = client
         .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
+    // Best-effort solo epoch-0 PQ-MLS bootstrap right after `POST /v1/channels` succeeds so
+    // invited members can immediately join via External Commit (`bba channel join <chn_id>`)
+    // without a separate owner `channel sync-mls` step. Never exit non-zero on bootstrap failure:
+    // the channel already exists on the server, so hiding `channel_id` would encourage retries
+    // that create duplicate channels.
+    let bootstrap_res: Result<(), CliError> = async {
+        let mut session = MlsSession::open(opts, &ks, pass)?;
+        let _ = session
+            .ensure_channel_group_with_options(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &resp.channel_id,
+                None,
+                true,
+                true,
+                CommitCatchUpMode::Skip,
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
     let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
     );
-    if !opts.json_output {
+    if let Err(err) = bootstrap_res {
+        let reason = sanitize_single_line_warning(&err.body.message);
         eprintln!(
-            "next: run `bba channel sync-mls --channel {}` to initialize PQ-MLS before invited members run `bba channel join {}`",
-            resp.channel_id, resp.channel_id
+            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `bba channel sync-mls --channel {}` before invited members run `bba channel join {}`",
+            resp.channel_id,
+            err.body.code.wire_name(),
+            resp.channel_id,
+            resp.channel_id
         );
     }
     Ok(())
