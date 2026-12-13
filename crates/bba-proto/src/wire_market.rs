@@ -292,8 +292,9 @@ pub struct MarketFlagResponseDto {
     pub kind: TypedFlagKind,
     pub flag_count: u32,
     pub quorum_reached: bool,
-    /// One of `"below_quorum"`, `"pending_review"`, `"cooldown_active"`, `"taken_down"`,
-    /// `"cleared"`, or `"deferred_classifier_unavailable"`.
+    /// One of `"below_quorum"`, `"review_in_progress_not_recorded"`, `"cooldown_active"`,
+    /// `"taken_down"`, `"hidden_pending_review"`, `"cleared"`, `"stale_lease_superseded"`, or
+    /// `"deferred_classifier_unavailable"`.
     pub verification_status: String,
 }
 
