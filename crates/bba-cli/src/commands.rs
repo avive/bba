@@ -126,6 +126,10 @@ const fn cmd(
     }
 }
 
+/// The API origin the CLI talks to when neither `--server` nor `BBA_SERVER` is given: the
+/// production BBA service. Set either one only for a local or self-hosted server.
+pub const DEFAULT_SERVER_URL: &str = "https://hyperground.net";
+
 /// Flags accepted before or after any subcommand.
 pub const GLOBAL_FLAGS: &[FlagSpec] = &[
     with_default(
@@ -135,11 +139,11 @@ pub const GLOBAL_FLAGS: &[FlagSpec] = &[
                 Some("<url>"),
                 false,
                 Some("http://127.0.0.1:8080"),
-                "API origin. Plain http:// is refused for non-loopback hosts.",
+                "API origin. Set it only for a local or self-hosted server. Plain http:// is refused for non-loopback hosts.",
             ),
             "BBA_SERVER",
         ),
-        "http://127.0.0.1:8080",
+        DEFAULT_SERVER_URL,
     ),
     with_default(
         with_env(
@@ -217,7 +221,7 @@ pub const ENVIRONMENT: &[EnvSpec] = &[
     EnvSpec {
         name: "BBA_SERVER",
         secret: false,
-        description: "API origin (same as --server).",
+        description: "API origin (same as --server). Unset means https://hyperground.net.",
     },
     EnvSpec {
         name: "BBA_KEYSTORE",

@@ -512,7 +512,7 @@ async fn run() -> Result<(), CliError> {
 
     let mut opts = GlobalOpts {
         server_url: std::env::var("BBA_SERVER")
-            .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string()),
+            .unwrap_or_else(|_| crate::commands::DEFAULT_SERVER_URL.to_string()),
         keystore_path: default_keystore_path(),
         mls_state_path: None,
         cli_passphrase_file: None,
