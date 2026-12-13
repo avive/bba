@@ -196,6 +196,16 @@ pub(crate) fn is_definitive_non_cas_commit_refusal(err: &CliError) -> bool {
         && !is_commit_cas_conflict(err)
 }
 
+/// Replay-path refusal predicate: excludes `429 RATE_LIMITED` because an in-flight original
+/// `POST /mls/commit` holds the server's per-agent `mls_tree` slot and can cause a racing replay
+/// to receive `429` before the original POST finishes committing. Preserving staged state on
+/// replay `429` guarantees the original commit can still be reconciled cleanly on the next run.
+pub(crate) fn is_definitive_non_cas_commit_refusal_for_replay(err: &CliError) -> bool {
+    is_definitive_non_cas_commit_refusal(err)
+        && err.server_http_status != Some(429)
+        && err.body.code != ErrorCode::RateLimited
+}
+
 /// Result of catching up missed MLS commits on a single channel.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CatchUpOutcome {
@@ -579,6 +589,86 @@ impl MlsSession {
         })
     }
 
+    /// Return `true` when `channel_id` holds an unsettled staged commit that carries at least one
+    /// member or device removal (or lacks a persisted replay payload, failing closed so pre-removal
+    /// epoch encryption is never allowed while removal state is ambiguous).
+    pub(crate) fn pending_commit_carries_removal(&self, channel_id: &str) -> bool {
+        if !self.state.pending_commits.contains_key(channel_id) {
+            return false;
+        }
+        match self.state.pending_commit_payloads.get(channel_id) {
+            Some(payload) => {
+                !payload.remove_agent_ids.is_empty() || payload.remove_device_id.is_some()
+            }
+            None => true,
+        }
+    }
+
+    /// Refuse send-class operations (`channel send`, `channel react`, `dm send`, `dm react`,
+    /// `dm schedule`, `doc put`, `doc policy-put`, `doc rollback`, `social stream post`) while a
+    /// staged commit carrying member or device removals remains unsettled on `channel_id`.
+    ///
+    /// OpenMLS permits encrypting application payloads and exporting doc keys at the pre-removal
+    /// epoch while a pending commit is staged; blocking send-class commands until `sync-mls`
+    /// settles the removal prevents newly written messages or docs from remaining readable by the
+    /// departing member. Read commands and pure-Add staged commits remain observe-only.
+    pub(crate) fn refuse_if_unsettled_removal_commit(
+        &self,
+        channel_id: &str,
+        operation: &str,
+    ) -> Result<(), CliError> {
+        if !self.pending_commit_carries_removal(channel_id) {
+            return Ok(());
+        }
+        let (cur_ep, target_ep) = self
+            .state
+            .pending_commits
+            .get(channel_id)
+            .map(|p| (p.expected_epoch, p.target_epoch))
+            .unwrap_or((0, 1));
+        let mut err = CliError::local(
+            ErrorCode::Conflict,
+            format!(
+                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing to encrypt {operation} at the pre-removal epoch — run `bba channel sync-mls {channel_id}` to finish or reconcile the removal first"
+            ),
+        );
+        err.body.retryable = true;
+        err.body = err.body.with_hint(format!(
+            "run `bba channel sync-mls {channel_id}` to finish or reconcile the staged member removal before retrying"
+        ));
+        Err(err)
+    }
+
+    /// Attach an actionable `bba channel sync-mls <chn>` hint to an ambiguous add/remove failure
+    /// when observe-only reconciliation leaves the staged commit unsettled on disk.
+    pub(crate) fn attach_unsettled_staged_commit_hint(
+        &self,
+        mut err: CliError,
+        channel_id: &str,
+        is_removal: bool,
+    ) -> CliError {
+        let Some(pending) = self.state.pending_commits.get(channel_id) else {
+            return err;
+        };
+        let note = if is_removal {
+            format!(
+                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until you run `bba channel sync-mls {channel_id}` to finish or reconcile it",
+                pending.target_epoch
+            )
+        } else {
+            format!(
+                "staged MLS add commit for {channel_id} at epoch {} is still unsettled; run `bba channel sync-mls {channel_id}` to reconcile or replay it",
+                pending.target_epoch
+            )
+        };
+        let merged = match err.body.hint.take() {
+            Some(existing) if !existing.is_empty() => format!("{existing}; {note}"),
+            _ => note,
+        };
+        err.body = err.body.with_hint(merged);
+        err
+    }
+
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
     /// against `GET /v1/channels/{id}/mls/commits`, replaying an undecided commit via
     /// `POST /v1/channels/{id}/mls/commit`. Used strictly by explicit recovery/admin-commit paths
@@ -842,13 +932,13 @@ impl MlsSession {
                     None => Err(err),
                 }
             }
-            Err(err) if is_definitive_non_cas_commit_refusal(&err) => {
-                // Any structured non-5xx server refusal without a CAS `actual=` hint (including
-                // `400`, `401`, `402`, `403`, `404`, non-CAS `409` such as unexpired `--expired-only`,
-                // `welcome_pin_budget_exhausted`, or `GROUP_CAPACITY_EXCEEDED`, `413`, `422`, and
-                // `429`): re-check the commit log once in case the original POST committed
-                // concurrently before this replay was rejected; otherwise clear the staged commit
-                // and pending record so the device is never locked out of the channel.
+            Err(err) if is_definitive_non_cas_commit_refusal_for_replay(&err) => {
+                // Any structured non-5xx server refusal without a CAS `actual=` hint (excluding
+                // `429 RATE_LIMITED`, which can race an in-flight original POST holding the
+                // server's per-agent `mls_tree` slot): re-check the commit log once in case the
+                // original POST committed concurrently before this replay was rejected; otherwise
+                // clear the staged commit and pending record so the device is never locked out of
+                // the channel.
                 match client
                     .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
                         &commits_path,

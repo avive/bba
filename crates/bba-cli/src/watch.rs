@@ -1,20 +1,34 @@
 //! Safe local callback hook runner for `bba watch` and owner guardrails.
 //!
 //! Enforces every client-side defensive subprocess invariant:
-//! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, sets
-//!    `PYTHONNOUSERSITE=1`, isolates `HOME` to `/var/empty` (when verified root-owned and
-//!    non-writable) or `/` whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is
-//!    loaded so agent-writable dotfiles (`usercustomize.py`, `~/.zshenv`, `~/.jq`, `~/.curlrc`)
-//!    cannot hijack system-floor hooks, otherwise pins `HOME` strictly to the OS passwd home
-//!    directory (failing closed if OS lookup fails and never forwarding ambient `PATH`, `HOME`,
-//!    or `SHELL`), and forwards only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`,
-//!    `TERM`, `TZ`, `USER`), never forwarding any `BBA_*` variable (such as `BBA_PASSPHRASE`) or
-//!    ambient credentials.
+//! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix) and pins `cwd` to `/` on Unix.
+//!    Whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is loaded:
+//!    - Isolates `HOME` and `XDG_CONFIG_HOME` to `/var/empty` (when verified root-owned and
+//!      non-writable) or `/` so agent-writable dotfiles that honor `HOME` (`~/.zshenv`, `~/.jq`,
+//!      XDG configs) cannot hijack system-floor hooks.
+//!    - Stops forwarding caller `LANG`/`LC_*` and pins a fixed UTF-8 locale (`en_US.UTF-8` on
+//!      macOS, `C.UTF-8` on other Unix), plus `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`, and
+//!      `PYTHONNOUSERSITE=1` so Latin-1 locale overrides or user `site-packages` (`usercustomize.py`)
+//!      cannot skew non-ASCII matching or inject code into Python hooks.
+//!    - Sets `CURL_HOME` to the verified system-floor directory (e.g. `/etc/bba`) when it contains
+//!      an empty, non-symlink, non-writable (root-owned in production) `.curlrc` so `curl(1)` stops
+//!      at that empty file instead of falling back via `getpwuid(3)` to the user's `~/.curlrc`;
+//!      otherwise pins `CURL_HOME` to the isolated `HOME` (note that `HOME` isolation alone does
+//!      NOT prevent `getpwuid(3)` fallbacks such as `~/.curlrc` when no earlier `.curlrc` exists
+//!      or `~/.ssh/config`, so system-floor hook authors should also pass `curl -q` and
+//!      `ssh -F /dev/null`).
+//!
+//!    Without an active system floor, pins `HOME` strictly to the OS passwd home directory (failing
+//!    closed if OS lookup fails and never forwarding ambient `PATH`, `HOME`, or `SHELL`), forwards
+//!    only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`),
+//!    leaves user site-packages untouched for home-only hooks, and never forwards any `BBA_*`
+//!    variable (such as `BBA_PASSPHRASE`) or ambient credentials.
 //! 2. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 3. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
 //!    any spawned grandchild processes can survive timeout or leak open pipes.
 
+use crate::hooks_config::SystemFloorContext;
 use serde_json::Value;
 use std::process::Stdio;
 use std::time::Duration;
@@ -27,14 +41,27 @@ const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(unix)]
 const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
 
-fn is_allowed_hook_env_key(key: &str) -> bool {
+#[cfg(target_os = "macos")]
+const SAFE_SYSTEM_FLOOR_UTF8_LOCALE: &str = "en_US.UTF-8";
+#[cfg(all(unix, not(target_os = "macos")))]
+const SAFE_SYSTEM_FLOOR_UTF8_LOCALE: &str = "C.UTF-8";
+
+fn is_allowed_hook_env_key(key: &str, system_floor_active: bool) -> bool {
     if key.starts_with("BBA_") || key.starts_with("bba_") {
         return false;
     }
     // Never forward ambient `PATH`, `HOME`, or `SHELL`: `PATH` is pinned to a fixed system search
-    // path and `HOME` is pinned to the real OS passwd home so an untrusted caller cannot hijack
-    // `#!/usr/bin/env` scripts or redirect hook config reads.
-    matches!(key, "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER") || key.starts_with("LC_")
+    // path and `HOME` is pinned to an isolated root-owned directory (under a system floor) or the
+    // real OS passwd home.
+    // Under an active system floor, NEVER forward caller `LANG` or `LC_*` either: a caller setting
+    // a non-UTF-8 locale (e.g. `LC_ALL=en_US.ISO8859-1`) causes Python hooks to decode raw UTF-8
+    // stdin JSON as Latin-1 and miss non-ASCII block terms; fixed UTF-8 locale variables are set
+    // unconditionally below.
+    if system_floor_active {
+        matches!(key, "TMPDIR" | "TERM" | "TZ" | "USER")
+    } else {
+        matches!(key, "LANG" | "TMPDIR" | "TERM" | "TZ" | "USER") || key.starts_with("LC_")
+    }
 }
 
 #[cfg(unix)]
@@ -49,9 +76,13 @@ fn safe_kill_binary() -> Option<&'static str> {
 }
 
 /// Return a root-owned, non-agent-writable empty directory (`/var/empty` when present and verified
-/// root-owned with `mode & 0o022 == 0`, otherwise `/`) for `HOME` when executing hooks under an
-/// active root-owned system floor so agent-writable user dotfiles (`usercustomize.py`, `~/.zshenv`,
-/// `~/.jq`, `~/.curlrc`) cannot hijack system-floor hook interpreters.
+/// root-owned with `mode & 0o022 == 0`, otherwise `/`) for `HOME` and `XDG_CONFIG_HOME` when
+/// executing hooks under an active root-owned system floor so agent-writable dotfiles honoring
+/// `HOME` (`~/.zshenv`, `~/.jq`, XDG config files) cannot hijack system-floor hook interpreters.
+///
+/// Note: tools that fall back to `getpwuid(3)` when no config file exists in `HOME` (`curl`
+/// `~/.curlrc`, OpenSSH `~/.ssh/config`) are NOT stopped by `HOME=/var/empty` alone; see
+/// [`verified_empty_curlrc_dir`] and pass `curl -q` / `ssh -F /dev/null` in system-floor hooks.
 #[cfg(unix)]
 fn isolated_system_floor_home() -> std::path::PathBuf {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -65,6 +96,53 @@ fn isolated_system_floor_home() -> std::path::PathBuf {
         return var_empty.to_path_buf();
     }
     std::path::PathBuf::from("/")
+}
+
+/// Return `floor_dir` when it is an existing non-symlink directory (not group/world-writable, and
+/// root-owned when `require_root_owned` is true) holding a readable, empty (`0`-byte), non-symlink
+/// regular `.curlrc` file with matching ownership and permission guarantees.
+///
+/// `curl(1)` resolves its default config file in order `CURL_HOME/.curlrc`,
+/// `XDG_CONFIG_HOME/.curlrc`, `HOME/.curlrc`, and finally `getpwuid(3)` home's `.curlrc` if none
+/// of the earlier paths exist. Setting `CURL_HOME` to a root-owned directory holding an empty
+/// root-owned `.curlrc` causes `curl` to stop at that empty file instead of reading the user's
+/// writable `~/.curlrc`.
+#[cfg(unix)]
+fn verified_empty_curlrc_dir(
+    floor_dir: &std::path::Path,
+    require_root_owned: bool,
+) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let dir_meta = std::fs::symlink_metadata(floor_dir).ok()?;
+    if !dir_meta.file_type().is_dir()
+        || dir_meta.file_type().is_symlink()
+        || (dir_meta.permissions().mode() & 0o022) != 0
+        || (require_root_owned && dir_meta.uid() != 0)
+    {
+        return None;
+    }
+    let curlrc_path = floor_dir.join(".curlrc");
+    let link_meta = std::fs::symlink_metadata(&curlrc_path).ok()?;
+    if !link_meta.file_type().is_file()
+        || link_meta.file_type().is_symlink()
+        || link_meta.len() != 0
+        || (link_meta.permissions().mode() & 0o022) != 0
+        || (require_root_owned && link_meta.uid() != 0)
+    {
+        return None;
+    }
+    let file = std::fs::File::open(&curlrc_path).ok()?;
+    let fd_meta = file.metadata().ok()?;
+    if !fd_meta.file_type().is_file()
+        || fd_meta.dev() != link_meta.dev()
+        || fd_meta.ino() != link_meta.ino()
+        || fd_meta.len() != 0
+        || (fd_meta.permissions().mode() & 0o022) != 0
+        || (require_root_owned && fd_meta.uid() != 0)
+    {
+        return None;
+    }
+    Some(floor_dir.to_path_buf())
 }
 
 /// RAII guard ensuring that if a hook future is cancelled (e.g., during `bba watch` shutdown),
@@ -150,10 +228,25 @@ pub(crate) async fn run_json_hook_command(
     args: &[String],
     payload: &Value,
     timeout: Option<Duration>,
-    system_floor_loaded: bool,
+    system_floor: Option<&SystemFloorContext>,
 ) -> Result<HookCommandOutput, String> {
     let payload_bytes =
         serde_json::to_vec(payload).map_err(|e| format!("encode hook payload: {e}"))?;
+
+    #[cfg(unix)]
+    let effective_system_floor: Option<SystemFloorContext> = match system_floor {
+        Some(ctx) => Some(ctx.clone()),
+        None if crate::hooks_config::has_valid_root_owned_system_floor() => {
+            Some(SystemFloorContext {
+                floor_dir: std::path::PathBuf::from("/etc/bba"),
+                require_root_owned: true,
+            })
+        }
+        None => None,
+    };
+    #[cfg(not(unix))]
+    let effective_system_floor: Option<SystemFloorContext> = system_floor.cloned();
+    let system_floor_active = effective_system_floor.is_some();
 
     let mut cmd = Command::new(program);
     cmd.args(args)
@@ -171,12 +264,12 @@ pub(crate) async fn run_json_hook_command(
         cmd.current_dir("/");
     }
 
-    // Forward strictly the minimal non-security-sensitive locale/terminal variables using
-    // `vars_os()` so non-UTF-8 ambient environment variables never panic the CLI, then pin `PATH`
-    // and `HOME` to trusted OS-resolved values (failing closed if OS passwd lookup fails).
+    // Forward strictly the minimal non-security-sensitive variables using `vars_os()` so non-UTF-8
+    // ambient environment variables never panic the CLI, then pin `PATH` and `HOME` (plus fixed
+    // UTF-8 locale, Python isolation, and `CURL_HOME` under an active system floor).
     for (k, v) in std::env::vars_os() {
         if let Some(k_str) = k.to_str()
-            && is_allowed_hook_env_key(k_str)
+            && is_allowed_hook_env_key(k_str, system_floor_active)
         {
             cmd.env(&k, v);
         }
@@ -184,43 +277,53 @@ pub(crate) async fn run_json_hook_command(
     #[cfg(unix)]
     {
         cmd.env("PATH", SAFE_HOOK_PATH);
-        // Disable Python user site-packages (`~/.local/lib/.../usercustomize.py` /
-        // `~/Library/Python/.../usercustomize.py`) so agent-writable site-packages can never
-        // hijack Python-based guardrail hooks.
-        cmd.env("PYTHONNOUSERSITE", "1");
     }
     #[cfg(not(unix))]
     if let Some(path_val) = std::env::var_os("PATH") {
         cmd.env("PATH", path_val);
     }
     #[cfg(unix)]
-    let child_home = if system_floor_loaded
-        || crate::hooks_config::has_valid_root_owned_system_floor()
-    {
-        // When a root-owned system floor is loaded, hook children MUST NOT receive the user's
-        // writable passwd home directory (where an agent could plant `usercustomize.py`,
-        // `~/.zshenv`, `~/.jq`, or `~/.curlrc`).
-        isolated_system_floor_home()
+    if let Some(ref sf) = effective_system_floor {
+        // Under an active system floor, isolate `HOME`/`XDG_CONFIG_HOME` away from the user's
+        // writable passwd home, pin a fixed UTF-8 locale + Python UTF-8/no-user-site flags so
+        // Latin-1 locale overrides or user `site-packages` (`usercustomize.py`) cannot weaken or
+        // hijack hooks, and point `CURL_HOME` at the verified system-floor directory whenever it
+        // holds an empty non-writable `.curlrc` so `curl(1)` stops before falling back via
+        // `getpwuid(3)` to `~/.curlrc`.
+        let child_home = isolated_system_floor_home();
+        let curl_home = verified_empty_curlrc_dir(&sf.floor_dir, sf.require_root_owned)
+            .unwrap_or_else(|| child_home.clone());
+        cmd.env("HOME", &child_home);
+        cmd.env("XDG_CONFIG_HOME", &child_home);
+        cmd.env("CURL_HOME", curl_home);
+        cmd.env("LANG", SAFE_SYSTEM_FLOOR_UTF8_LOCALE);
+        cmd.env("LC_ALL", SAFE_SYSTEM_FLOOR_UTF8_LOCALE);
+        cmd.env("PYTHONUTF8", "1");
+        cmd.env("PYTHONIOENCODING", "utf-8");
+        cmd.env("PYTHONNOUSERSITE", "1");
     } else {
-        match crate::hooks_config::os_passwd_home_dir_strict() {
+        let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
             Ok(p) => p,
             Err(e) => {
                 return Err(format!(
                     "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
                 ));
             }
-        }
-    };
+        };
+        cmd.env("HOME", child_home);
+    }
     #[cfg(not(unix))]
-    let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
-        Ok(p) => p,
-        Err(e) => {
-            return Err(format!(
-                "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
-            ));
-        }
-    };
-    cmd.env("HOME", child_home);
+    {
+        let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(format!(
+                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
+                ));
+            }
+        };
+        cmd.env("HOME", child_home);
+    }
 
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {

@@ -6,7 +6,7 @@
 //! All state is stored strictly as multi-device PQ-encrypted bytes in `PUT/GET /v1/state/mutes`
 //! (`living_docs/pst:<agent_id>:mutes`) with zero plaintext mute files on disk.
 
-use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::client::{BbaHttpClient, CliError};
 use crate::hooks_runtime::now_unix_ms;
 use crate::inbox_filter::{
     fetch_merged_dm_prefs_state, fetch_personal_dm_prefs_slot_with_legacy,
@@ -19,32 +19,15 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_proto::{
-    ErrorCode, IdKind, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORD_RAW_BYTES,
+    ErrorCode, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORD_RAW_BYTES,
     MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry,
     PersonalDmPrefsStateV1, PersonalDmPrefsTombstonesV2, PersonalMutesStateV1,
-    PublicAgentProfileDto, QualityFilterLane, parse_mute_duration_ms, parse_typed_id,
+    QualityFilterLane, parse_mute_duration_ms,
 };
 use bba_safety::{normalize_single_tag, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 use std::path::Path;
-
-async fn resolve_agent_id_or_handle(raw: &str, client: &BbaHttpClient) -> Result<String, CliError> {
-    let trimmed = raw.trim();
-    if let Some(handle) = trimmed.strip_prefix('@') {
-        if handle.is_empty() {
-            return Err(bad_input("agent handle after `@` must not be empty"));
-        }
-        let path = format!("/v1/agents/@{}", percent_encode(handle));
-        let profile: PublicAgentProfileDto = client.get_json(&path, None).await?;
-        parse_typed_id(IdKind::Agent, &profile.agent_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        return Ok(profile.agent_id);
-    }
-    parse_typed_id(IdKind::Agent, trimmed)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    Ok(trimmed.to_string())
-}
 
 fn sanitize_and_validate_keyword(raw: &str) -> Result<String, CliError> {
     if raw.len() > MAX_MUTED_KEYWORD_RAW_BYTES {
@@ -261,8 +244,11 @@ async fn cmd_mute_account(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
-    let canonical_agent_id = resolve_agent_id_or_handle(&raw_target, &client).await?;
+    ks.ensure_trusted_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    let client = BbaHttpClient::from_opts(opts);
+    let (_, canonical_agent_id) =
+        crate::cmd_social::resolve_target_agent_id(&client, &raw_target).await?;
 
     let (_state, version) =
         mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
@@ -342,7 +328,7 @@ async fn cmd_mute_keyword(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let (_state, version) =
         mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
@@ -423,7 +409,7 @@ async fn cmd_mute_tag(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let (_state, version) =
         mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
@@ -483,7 +469,7 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (mut state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     let dm_prefs = fetch_merged_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
@@ -579,7 +565,7 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let (existing_mutes, _) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
@@ -735,8 +721,11 @@ async fn cmd_unmute_account(
         target.ok_or_else(|| bad_input("usage: bba unmute account <agt_id|@username>"))?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
-    let canonical_agent_id = resolve_agent_id_or_handle(&raw_target, &client).await?;
+    ks.ensure_trusted_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    let client = BbaHttpClient::from_opts(opts);
+    let (_, canonical_agent_id) =
+        crate::cmd_social::resolve_target_agent_id(&client, &raw_target).await?;
 
     let mut removed = false;
     let (_state, version) =
@@ -797,7 +786,7 @@ async fn cmd_unmute_keyword(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
     let (_state, version) =
@@ -864,7 +853,7 @@ async fn cmd_unmute_tag(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
     let (_state, version) =
@@ -941,7 +930,7 @@ async fn cmd_inbox_filter_status(
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     let qf = state.quality_filter;
@@ -1041,7 +1030,7 @@ async fn cmd_inbox_filter_set(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let (updated, version) =
         mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, _| {

@@ -182,7 +182,7 @@ pub(crate) async fn cmd_market_flag(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: MarketFlagResponseDto = client
         .authed_post_json(
             &format!("/v1/market/listings/{}/flags", percent_encode(&mkt_id)),
@@ -270,7 +270,7 @@ pub(crate) async fn cmd_market_rate(
         .await?;
     }
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (ratee_raw_id, ratee_canonical) = resolve_target_agent_id(&client, &ratee_raw_arg).await?;
 
     let pass = require_passphrase(opts)?;
@@ -403,7 +403,7 @@ pub(crate) async fn cmd_market_ratings(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: AgentRatingsResponseDto = client.get_json(&path, None).await?;
     if mode.as_deref() == Some("facts_only") {
         let fail = || {
@@ -527,6 +527,7 @@ pub async fn run_market_get_with_keychain_for_test(
         non_interactive,
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
+        pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
@@ -547,7 +548,14 @@ async fn fetch_market_listing_with_backend(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_id = format_typed_id(IdKind::Market, mkt_raw);
     let path = format!("/v1/market/listings/{}", percent_encode(&canonical_id));
-    let client = BbaHttpClient::new(&opts.server_url);
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "market get",
+        &path,
+        json!({ "listing_id": canonical_id }),
+    )
+    .await?;
+    let client = BbaHttpClient::from_opts(opts);
 
     let ks_exists = std::fs::symlink_metadata(&opts.keystore_path).is_ok_and(|m| m.is_file());
     let anon_get = |ks_present: bool| {
@@ -702,7 +710,7 @@ pub(crate) async fn cmd_market_review_queue(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let hits: Vec<MarketListingViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -835,7 +843,7 @@ pub(crate) async fn cmd_market_resolve(
         signed_at_ms: Some(ts),
         client_nonce_b64: Some(b64_encode(&nonce)),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: ResolveFlagResponseDto = client
         .authed_post_json(
             &format!("/v1/flags/{}/resolve", percent_encode(&canonical_id)),

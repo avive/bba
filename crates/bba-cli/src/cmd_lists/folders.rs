@@ -209,7 +209,7 @@ async fn cmd_folder_create(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut agent_raw_ids = Vec::with_capacity(raw_agents.len());
     let mut agent_wire_ids = Vec::with_capacity(raw_agents.len());
     for a in &raw_agents {
@@ -276,7 +276,7 @@ async fn cmd_folder_ls(
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: ShareableFolderDirectoryResponseDto = client
         .authed_get_json("/v1/folders", &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -345,7 +345,7 @@ async fn cmd_folder_show(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: ShareableFolderViewDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         validate_folder_facts_only(&resp)?;
@@ -538,7 +538,7 @@ async fn cmd_folder_update(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (agent_raw_ids, agent_wire_ids) = match raw_agents {
         None => (None, None),
         Some(ags) => {
@@ -658,7 +658,7 @@ async fn cmd_folder_delete(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteShareableFolderResponseDto = client
         .authed_post_json(
             &format!("/v1/folders/{}/delete", percent_encode(&folder_canonical)),

@@ -1100,7 +1100,7 @@ impl MlsAgentClient {
                         && cred.device_id == my_device_id
                     {
                         return Err(CryptoError::Mls(format!(
-                            "incoming RatchetTree already contains device ({my_agent_id}, {my_device_id}) under a different legacy MLS signature key; restore its prior mls-state.enc or enroll a fresh device with `bba device add`"
+                            "incoming RatchetTree already contains device ({my_agent_id}, {my_device_id}) under a different legacy MLS signature key; restore its prior mls-state.enc, enroll a fresh device with `bba device add` or `bba device recover`, or ask a channel admin to remove and re-add this device"
                         )));
                     }
                 }

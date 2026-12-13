@@ -234,7 +234,7 @@ async fn cmd_rfq_watch_add(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: RfqWatchViewDto = client
         .authed_post_json("/v1/rfq-watches", &body, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -308,7 +308,7 @@ async fn cmd_rfq_watch_list(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: RfqWatchListResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -374,7 +374,7 @@ async fn cmd_rfq_watch_remove(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteRfqWatchResponseDto = client
         .authed_post_json(
             &format!("/v1/rfq-watches/{}/delete", percent_encode(&watch_id)),

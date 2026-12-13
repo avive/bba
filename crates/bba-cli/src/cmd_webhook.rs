@@ -161,7 +161,7 @@ async fn cmd_webhook_set(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: WebhookConfigViewDto = client
         .authed_put_json("/v1/webhooks", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -200,7 +200,7 @@ async fn cmd_webhook_get(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: WebhookConfigViewDto = client
         .authed_get_json("/v1/webhooks", &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -266,7 +266,7 @@ async fn cmd_webhook_delete(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteWebhookResponseDto = client
         .authed_post_json("/v1/webhooks/delete", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -304,7 +304,7 @@ async fn cmd_webhook_verify_key(
         serde_json::json!({}),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: WebhookSigningKeysResponseDto = client
         .get_json("/v1/webhooks/signing-key", None)
         .await?;

@@ -259,7 +259,7 @@ async fn cmd_broadcast_create(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (co_editor_raw_ids, co_editor_wire_ids) =
         resolve_sorted_co_editors(&client, &raw_co_editors).await?;
 
@@ -369,7 +369,7 @@ async fn cmd_broadcast_ls(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: BroadcastChannelListResponseDto = client.get_json(&path, None).await?;
     let mut pi_seen = HashSet::new();
     let mut pi_warnings = Vec::new();
@@ -488,7 +488,7 @@ async fn cmd_broadcast_show(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: BroadcastChannelFeedResponseDto = client.get_json(&path, None).await?;
 
     if mode == "facts_only" {
@@ -706,7 +706,7 @@ async fn cmd_broadcast_update(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (co_editor_raw_ids, co_editor_wire_ids) = match raw_co_editors {
         None => (None, None),
         Some(ref editors) => {
@@ -881,7 +881,7 @@ async fn cmd_broadcast_post(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PostViewDto = client
         .authed_post_json(
             &format!("/v1/channels/{}/broadcast", percent_encode(&chn_canonical)),
@@ -949,7 +949,7 @@ async fn cmd_broadcast_delete(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteBroadcastChannelResponseDto = client
         .authed_post_json(
             &format!(

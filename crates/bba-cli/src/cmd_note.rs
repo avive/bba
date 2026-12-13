@@ -114,7 +114,7 @@ async fn cmd_note_create(
         body: clean_body,
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let created: CommunityNoteViewDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/notes", percent_encode(&post_id)),
@@ -185,7 +185,7 @@ async fn cmd_note_list(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut cur_after = after;
     let mut notes: Vec<CommunityNoteViewDto> = Vec::new();
     let mut more_remaining = false;
@@ -324,7 +324,7 @@ async fn cmd_note_pending(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let page: PendingNotesQueueResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -435,7 +435,7 @@ async fn cmd_note_rate(
         helpful,
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let updated: CommunityNoteViewDto = client
         .authed_post_json(
             &format!("/v1/notes/{}/rate", percent_encode(&note_id)),

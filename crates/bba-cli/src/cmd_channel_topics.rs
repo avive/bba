@@ -125,7 +125,7 @@ async fn cmd_topic_create(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let created: ChannelTopicDto = client
         .authed_post_json(
             &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
@@ -174,7 +174,7 @@ async fn cmd_topic_list(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let topics: Vec<ChannelTopicDto> = client
         .authed_get_json(
             &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
@@ -281,7 +281,7 @@ async fn cmd_topic_set_closed(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let updated: ChannelTopicDto = client
         .authed_patch_json(
             &format!(

@@ -531,7 +531,7 @@ pub(crate) async fn cmd_export(
         .device_id
         .clone()
         .ok_or_else(|| keystore_err("keystore has no registered device_id"))?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     // Fetch manifest first before creating output directories on disk.
     let manifest_page: AgentExportPageDto = fetch_export_page_with_backoff(

@@ -138,7 +138,7 @@ async fn cmd_dm_request(
     let sender_raw = parse_typed_id(IdKind::Agent, &sender_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let recip_keys: AgentDeviceKeysDto = client
         .authed_get_json(
             &format!("/v1/agents/{}/keys", percent_encode(&to)),
@@ -313,7 +313,7 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_DM_FOLLOW_PAGES: usize = 8;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let dm_prefs = if no_filter && !only_archived {
         bba_proto::PersonalDmPrefsStateV1::default()
     } else {
@@ -530,7 +530,7 @@ async fn cmd_dm_action(
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let path = format!("/v1/dms/{}/{}", percent_encode(&dm_id_str), action.as_str());
     let resp: DmViewDto = client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
@@ -691,7 +691,7 @@ async fn cmd_dm_payment(
             return Err(e);
         }
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let path = format!("/v1/dms/{}/{label}", percent_encode(&dm_id_str));
     let (resp, resp_headers): (DmViewDto, _) = match client
         .authed_post_json_with_headers_and_response(
@@ -752,7 +752,7 @@ pub(crate) async fn resolve_active_dm_target(
         .agent_id
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut before: Option<String> = None;
     for _ in 0..8 {
         let mut path = "/v1/dms?view=active&limit=100".to_string();

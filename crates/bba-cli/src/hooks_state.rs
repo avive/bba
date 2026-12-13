@@ -19,9 +19,99 @@ const MAX_SPEND_LEDGER_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_WATCH_DLQ_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_WATCH_DLQ_LINES: usize = 4_096;
 
+/// Strictly parse and canonicalize a server URL into `scheme://host[:port]`, lowercasing scheme
+/// and host, stripping default ports (`:443` for `https`, `:80` for `http`) and any trailing path,
+/// query, or fragment, and failing closed on userinfo (`@`), whitespace/control bytes, unsupported
+/// schemes, or invalid ports so allowlist `[pre_send]` hooks comparing `server_origin` cannot be
+/// bypassed via `https://good@evil.example`, uppercase hosts, `:443`, or base-path prefixes.
+pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
+    let trimmed = server_url.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return Err(
+            "server URL must not be empty or contain whitespace or control characters".into(),
+        );
+    }
+    let Some((raw_scheme, rest)) = trimmed.split_once("://") else {
+        return Err(format!("server URL `{trimmed}` is missing `scheme://`"));
+    };
+    let scheme = raw_scheme.to_ascii_lowercase();
+    if !matches!(scheme.as_str(), "http" | "https") {
+        return Err(format!(
+            "unsupported server URL scheme `{raw_scheme}` (expected https:// or loopback http://)"
+        ));
+    }
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() {
+        return Err(format!("server URL `{trimmed}` is missing host"));
+    }
+    if authority.contains('@') {
+        return Err(format!(
+            "refusing server URL `{trimmed}` containing userinfo (`@`); supply bare `scheme://host[:port]`"
+        ));
+    }
+    let (host, port_opt) = if authority.starts_with('[') {
+        let Some(close) = authority.find(']') else {
+            return Err(format!(
+                "server URL `{trimmed}` has unterminated IPv6 host bracket"
+            ));
+        };
+        let h = authority[..=close].to_ascii_lowercase();
+        if h.len() <= 2 {
+            return Err(format!("server URL `{trimmed}` has empty IPv6 host"));
+        }
+        let tail = &authority[close + 1..];
+        if tail.is_empty() {
+            (h, None)
+        } else if let Some(p_str) = tail.strip_prefix(':') {
+            (h, Some(p_str))
+        } else {
+            return Err(format!(
+                "server URL `{trimmed}` has malformed authority `{authority}`"
+            ));
+        }
+    } else if let Some((h, p_str)) = authority.rsplit_once(':') {
+        if h.contains(':') {
+            return Err(format!(
+                "server URL `{trimmed}` has unbracketed IPv6 host"
+            ));
+        }
+        (h.to_ascii_lowercase(), Some(p_str))
+    } else {
+        (authority.to_ascii_lowercase(), None)
+    };
+    if host.is_empty() {
+        return Err(format!("server URL `{trimmed}` is missing host"));
+    }
+    let port_suffix = match port_opt {
+        None => String::new(),
+        Some(p_str) => {
+            if p_str.is_empty() || !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!(
+                    "server URL `{trimmed}` has invalid port `{p_str}`"
+                ));
+            }
+            let port: u16 = p_str
+                .parse()
+                .map_err(|_| format!("server URL `{trimmed}` has out-of-range port `{p_str}`"))?;
+            if port == 0 {
+                return Err(format!("server URL `{trimmed}` has invalid port `0`"));
+            }
+            let is_default = (scheme == "https" && port == 443) || (scheme == "http" && port == 80);
+            if is_default {
+                String::new()
+            } else {
+                format!(":{port}")
+            }
+        }
+    };
+    Ok(format!("{scheme}://{host}{port_suffix}"))
+}
+
 /// Canonical origin key used to bind local cursor and DLQ state files to one server origin.
 pub fn normalize_origin_key(server_url: &str) -> String {
-    server_url.trim().trim_end_matches('/').to_string()
+    canonicalize_server_origin(server_url)
+        .unwrap_or_else(|_| server_url.trim().trim_end_matches('/').to_ascii_lowercase())
 }
 
 /// Generate a fresh 128-bit lowercase hex entry identifier for durable DLQ merge-by-ID replay.

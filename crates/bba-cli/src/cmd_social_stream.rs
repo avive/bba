@@ -143,7 +143,7 @@ async fn cmd_stream_configure(
     let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     // On `config` (update), fetch the current stream configuration first so omitted flags preserve
     // existing settings instead of silently resetting them to `enable` defaults.
@@ -298,7 +298,7 @@ async fn resolve_stream_view(
             .clone()
             .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?,
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     client
         .authed_get_json(
             &format!("/v1/agents/{}/to-followers", percent_encode(&lookup_seg)),
@@ -424,7 +424,7 @@ async fn cmd_stream_join(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let _ = session
         .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
@@ -738,7 +738,7 @@ async fn cmd_stream_evict_pending(
         .agent_id
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let view: ToFollowersStreamDto = client
         .authed_get_json(

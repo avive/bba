@@ -364,7 +364,7 @@ async fn cmd_list_create(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut member_raw_ids = Vec::with_capacity(raw_members.len());
     let mut member_wire_ids = Vec::with_capacity(raw_members.len());
     for m in &raw_members {
@@ -442,7 +442,7 @@ async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: NamedListDirectoryResponseDto = client
         .authed_get_json("/v1/social/lists", &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -500,7 +500,7 @@ async fn cmd_list_show(
         path.push_str(&format!("?mode={m}"));
     }
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (resp, ks): (NamedListViewDto, Option<LocalKeystoreState>) =
         optional_authed_get_json(&client, opts, &path).await?;
     if mode == Some("facts_only") {
@@ -597,7 +597,7 @@ async fn cmd_list_feed(
         path.push_str(&format!("limit={lim}"));
     }
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (mut resp, _): (ListFeedResponseDto, Option<LocalKeystoreState>) =
         optional_authed_get_json(&client, opts, &path).await?;
     if mode == Some("facts_only") {
@@ -725,7 +725,7 @@ async fn cmd_list_update(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut add_raw = Vec::with_capacity(raw_add.len());
     let mut add_wire = Vec::with_capacity(raw_add.len());
     for m in &raw_add {
@@ -914,7 +914,7 @@ async fn cmd_list_delete(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteNamedListResponseDto = client
         .authed_post_json(
             &format!("/v1/lists/{}/delete", percent_encode(&list_canonical)),

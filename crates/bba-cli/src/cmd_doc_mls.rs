@@ -89,6 +89,9 @@ pub(crate) async fn resolve_doc_key_and_session(
             catch_up_mode,
         )
         .await?;
+    if catch_up_mode == CommitCatchUpMode::MergeAll {
+        session.refuse_if_unsettled_removal_commit(channel, "living doc write")?;
+    }
     let derived = session
         .mls
         .derive_living_doc_key(&group, channel_raw, doc_name)

@@ -125,7 +125,13 @@ impl MlsSession {
                 Ok(v) => v,
                 Err(e) => {
                     finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
-                    return Err(CliError::local(ErrorCode::InvalidSignature, e.to_string()));
+                    let msg = e.to_string();
+                    let code = if msg.contains("different legacy MLS signature key") {
+                        ErrorCode::InvalidInput
+                    } else {
+                        ErrorCode::InvalidSignature
+                    };
+                    return Err(CliError::local(code, msg));
                 }
             };
 
@@ -323,7 +329,12 @@ impl MlsSession {
         target_agents: &[String],
         dm_peer_mode: bool,
     ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
-        let _ = self
+        let pending_add_agents: Option<Vec<String>> = self
+            .state
+            .pending_commit_payloads
+            .get(channel_id)
+            .map(|p| p.add_agent_ids.clone());
+        let replayed_pending = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
@@ -341,6 +352,34 @@ impl MlsSession {
             .iter()
             .map(|&id| format_typed_id(IdKind::Agent, id))
             .collect();
+
+        // If entry-point reconciliation just promoted a previously staged Add commit that already
+        // added all requested agents, treat the retry as already satisfied instead of wasting a
+        // peer KeyPackage claim and failing with `ALREADY_EXISTS`.
+        if replayed_pending
+            && let Some(ref prev_added) = pending_add_agents
+            && target_strs.iter().all(|id| prev_added.contains(id))
+            && let Some(group) = self.load_channel_group(channel_id)?
+            && target_raws
+                .iter()
+                .all(|&aid| Self::group_has_agent_leaf(&group, aid))
+        {
+            let rewrapped = if dm_peer_mode {
+                Vec::new()
+            } else {
+                self.retry_pending_living_doc_rewraps(client, ks, opts, passphrase, channel_id, true)
+                    .await
+                    .unwrap_or_default()
+            };
+            let leaf_count = u32::try_from(group.members().count()).unwrap_or(u32::MAX);
+            let synth = reconciled_channel_dto(
+                channel_id,
+                &self.self_agent_id,
+                group.epoch().as_u64(),
+                leaf_count,
+            );
+            return Ok((synth, rewrapped));
+        }
 
         // Claim KeyPackages once per target agent & verify certified device keys.
         struct ClaimedTarget {
@@ -742,7 +781,7 @@ impl MlsSession {
                         );
                         return Ok((synth, rewrapped));
                     }
-                    return Err(err);
+                    return Err(self.attach_unsettled_staged_commit_hint(err, channel_id, false));
                 }
             }
         }
@@ -836,7 +875,12 @@ impl MlsSession {
     ) -> Result<RemoveCommitOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let _ = self
+        let pending_removed_agents: Option<Vec<String>> = self
+            .state
+            .pending_commit_payloads
+            .get(channel_id)
+            .map(|p| p.remove_agent_ids.clone());
+        let replayed_pending = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await
             .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
@@ -874,6 +918,34 @@ impl MlsSession {
                 }
             }
             if targets.is_empty() {
+                if attempt == 0
+                    && replayed_pending
+                    && let Some(ref prev_removed) = pending_removed_agents
+                    && remove_strs.iter().all(|id| prev_removed.contains(id))
+                {
+                    let (rewrapped, rewrap_err) = match self
+                        .retry_pending_living_doc_rewraps(
+                            client, ks, opts, passphrase, channel_id, true,
+                        )
+                        .await
+                    {
+                        Ok(docs) => (docs, None),
+                        Err(err) => (Vec::new(), Some(err)),
+                    };
+                    let skipped: Vec<String> =
+                        hook_breaker.skipped_capture_docs.iter().cloned().collect();
+                    return Ok(RemoveCommitOutcome {
+                        channel: reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            total_leaves,
+                        ),
+                        rewrapped_docs: rewrapped,
+                        skipped_docs: skipped,
+                        rewrap_error: rewrap_err,
+                    });
+                }
                 return Err(hook_breaker.attach_skipped_capture_hint(CliError::local(
                     ErrorCode::NotFound,
                     "none of the specified agents hold active device leaves in this MLS group",
@@ -1193,6 +1265,7 @@ impl MlsSession {
                             rewrap_error: rewrap_err,
                         });
                     }
+                    let err = self.attach_unsettled_staged_commit_hint(err, channel_id, true);
                     return Err(hook_breaker.attach_skipped_capture_hint(err));
                 }
             }

@@ -3883,8 +3883,8 @@ async fn c3_system_floor_hooks_isolate_home_and_set_pythonnousersite()
         "hook child MUST set PYTHONNOUSERSITE=1 so usercustomize.py in user site-packages is ignored"
     );
 
-    // Without a Layer 1 system floor, `system_floor_loaded` is false while `PYTHONNOUSERSITE=1`
-    // remains set defensively.
+    // Without a Layer 1 system floor, `system_floor_loaded` is false and `PYTHONNOUSERSITE` is NOT
+    // forced so home-only hooks can still import `pip install --user` packages.
     let user_only_dir = dir.join("user-only-home");
     fs::create_dir_all(user_only_dir.join(".config").join("bba"))?;
     write_mode(
@@ -4343,6 +4343,770 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
     }
 
     srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Regression test for R2 (Medium) + strict `server_origin` canonicalization:
+/// - `BbaHttpClient` enforces transport policy (refusing `@` userinfo and normalizing scheme/host,
+///   default `:443`/`:80` ports, and base path), outbound DLP over raw + percent-decoded path,
+///   headers, and body, AND the accountless-origin `[pre_send]` hook centrally for every request
+///   sent without a `Bearer` token.
+/// - Per-site validators reject malformed or DLP-flagged `mute`/`unmute account`, `verify
+///   --token`/`--code`, `signup --email`, and `channel join-request`/`join --invite-token`, while
+///   `signup` forwards normalized `email` and canonical `server_origin` to `[pre_send]` and
+///   `market get` enforces the accountless `[pre_send]` hook — all with ZERO HTTP bytes transmitted.
+#[tokio::test]
+async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::Ordering;
+
+    let dir = temp_dir("r2-unauthed-http-guard")?;
+    let (server_url, hits, mut srv_tasks) = spawn_probe_listener().await?;
+    let port = server_url
+        .rsplit(':')
+        .next()
+        .expect("loopback port")
+        .to_string();
+
+    // Create TWO throwaway keystores:
+    // - `ks_fresh`: freshly initialized & unbound (for `signup`/`verify`)
+    // - `ks_bound`: freshly initialized & bound via `bba trust-origin` to the attacker server
+    //   (proving DLP and `[pre_send]` hold even when an agent creates a throwaway keystore and
+    //   binds it to an attacker-controlled `--server`).
+    let ks_path = dir.join("throwaway-fresh-ks.json");
+    let ks_bound_path = dir.join("throwaway-bound-ks.json");
+    let pass_path = dir.join("pass.txt");
+    write_mode(&pass_path, b"r2-test-passphrase\n", 0o600)?;
+    for p in [&ks_path, &ks_bound_path] {
+        let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--json",
+                "--keystore",
+                p.to_str().unwrap(),
+                "--passphrase-file",
+                pass_path.to_str().unwrap(),
+                "init",
+                "--label",
+                "throwaway",
+            ])
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert!(
+            init_out.status.success(),
+            "throwaway init must succeed: {}",
+            String::from_utf8_lossy(&init_out.stderr)
+        );
+    }
+    let bind_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--server",
+            &server_url,
+            "--keystore",
+            ks_bound_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "trust-origin",
+            "--server",
+            &server_url,
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(
+        bind_out.status.success(),
+        "throwaway trust-origin bind must succeed: {}",
+        String::from_utf8_lossy(&bind_out.stderr)
+    );
+    bba_cli::keystore::update_keystore(&ks_bound_path, b"r2-test-passphrase", |ks| {
+        ks.agent_id = Some("agt_0000000000001".to_string());
+        ks.device_id = Some("dev_0000000000001".to_string());
+        Ok(())
+    })?;
+
+    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz1234567890";
+    let ks_s = ks_path.to_str().unwrap();
+    let ks_bound_s = ks_bound_path.to_str().unwrap();
+    let pass_s = pass_path.to_str().unwrap();
+
+    // 1. Userinfo `@` in `--server` MUST fail closed with exit 2 before any hook or socket!
+    let userinfo_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--server",
+            &format!("https://good.example@127.0.0.1:{port}"),
+            "boards",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert_eq!(
+        userinfo_out.status.code(),
+        Some(2),
+        "userinfo `@` in --server must fail with exit 2: {}",
+        String::from_utf8_lossy(&userinfo_out.stderr)
+    );
+
+    // 2. Without ANY hooks.toml: DLP and per-site shape checks MUST block bad/secret args with
+    //    zero bytes sent.
+    let no_hooks_cases: Vec<(&str, i32, Vec<String>)> = vec![
+        (
+            "mute account DLP",
+            4,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_bound_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "mute".into(),
+                "account".into(),
+                format!("@{secret}"),
+            ],
+        ),
+        (
+            "unmute account DLP",
+            4,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_bound_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "unmute".into(),
+                "account".into(),
+                format!("@{secret}"),
+            ],
+        ),
+        (
+            "verify token DLP",
+            4,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "verify".into(),
+                "--token".into(),
+                secret.into(),
+                "--code".into(),
+                "ABCD1234".into(),
+            ],
+        ),
+        (
+            "verify token bad syntax",
+            2,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "verify".into(),
+                "--token".into(),
+                "bad token with spaces!".into(),
+                "--code".into(),
+                "ABCD1234".into(),
+            ],
+        ),
+        (
+            "verify code bad syntax",
+            2,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "verify".into(),
+                "--token".into(),
+                "tok_valid_1234".into(),
+                "--code".into(),
+                "short".into(),
+            ],
+        ),
+        (
+            "signup email bad syntax",
+            2,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "signup".into(),
+                "--email".into(),
+                "not-an-email".into(),
+                "--username".into(),
+                "alice_test".into(),
+            ],
+        ),
+        (
+            "signup email DLP",
+            4,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "signup".into(),
+                "--email".into(),
+                format!("{secret}@example.com"),
+                "--username".into(),
+                "alice_test".into(),
+            ],
+        ),
+        (
+            "channel join-request invite-token DLP",
+            4,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "channel".into(),
+                "join-request".into(),
+                "--channel".into(),
+                "chn_0000000000001".into(),
+                "--invite-token".into(),
+                secret.into(),
+                "--note".into(),
+                "hello".into(),
+            ],
+        ),
+        (
+            "channel join-request invite-token bad prefix",
+            2,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "channel".into(),
+                "join-request".into(),
+                "--channel".into(),
+                "chn_0000000000001".into(),
+                "--invite-token".into(),
+                "not_chinv_prefix".into(),
+                "--note".into(),
+                "hello".into(),
+            ],
+        ),
+        (
+            "channel join invite-token bad prefix",
+            2,
+            vec![
+                "--json".into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "channel".into(),
+                "join".into(),
+                "chn_0000000000001".into(),
+                "--invite-token".into(),
+                "not_chinv_prefix".into(),
+            ],
+        ),
+    ];
+    for (label, expected_code, argv) in &no_hooks_cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(argv)
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(*expected_code),
+            "{label} must exit {expected_code}: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 3. With a `[pre_send]` hook that logs stdin and denies, EVERY unauthenticated call (including
+    //    `mute account @alice`, `unmute account @alice`, `social follow @alice`, `verify`,
+    //    `signup`, `market get`, and non-canonical `--server` casing/default-port/base-path) MUST
+    //    hit `[pre_send]` with canonical `server_origin` and abort with exit 4 and ZERO HTTP hits!
+    let payload_log = dir.join("r2-pre-send-log.jsonl");
+    let hook_script = dir.join("r2-capture-deny.sh");
+    write_mode(
+        &hook_script,
+        format!(
+            "#!/bin/sh\ncat >> '{}'\nprintf '\\n' >> '{}'\nprintf '{{\"allow\":false,\"reason\":\"r2 origin blocked\"}}\\n'\n",
+            payload_log.display(),
+            payload_log.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_cfg = dir.join("r2-hooks.toml");
+    write_mode(
+        &hooks_cfg,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let hooks_s = hooks_cfg.to_str().unwrap();
+
+    let hook_cases: Vec<(&str, &str, Vec<String>)> = vec![
+        (
+            "mute account @alice",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_bound_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "mute".into(),
+                "account".into(),
+                "@alice".into(),
+            ],
+        ),
+        (
+            "unmute account @alice",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_bound_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "unmute".into(),
+                "account".into(),
+                "@alice".into(),
+            ],
+        ),
+        (
+            "social follow @alice",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_bound_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "social".into(),
+                "follow".into(),
+                "@alice".into(),
+            ],
+        ),
+        (
+            "verify",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "verify".into(),
+                "--token".into(),
+                "tok_valid_1234".into(),
+                "--code".into(),
+                "ABCD1234".into(),
+            ],
+        ),
+        (
+            "signup",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "--passphrase-file".into(),
+                pass_s.into(),
+                "signup".into(),
+                "--email".into(),
+                "Alice@Example.COM".into(),
+                "--username".into(),
+                "alice_test".into(),
+            ],
+        ),
+        (
+            "market get",
+            server_url.as_str(),
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                server_url.clone(),
+                "--keystore".into(),
+                ks_s.into(),
+                "market".into(),
+                "get".into(),
+                "mkt_0000000000001".into(),
+            ],
+        ),
+        (
+            "canonical server_origin normalization",
+            "https://example.com",
+            vec![
+                "--json".into(),
+                "--hooks-config".into(),
+                hooks_s.into(),
+                "--server".into(),
+                "HTTPS://Example.COM:443/sub/path".into(),
+                "boards".into(),
+            ],
+        ),
+    ];
+    for (label, _, argv) in &hook_cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(argv)
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "[pre_send] deny on `{label}` must exit 4: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "R2 blocked unauthenticated requests MUST transmit ZERO HTTP bytes"
+    );
+
+    let logged = fs::read_to_string(&payload_log)?;
+    let payloads: Vec<serde_json::Value> = logged
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid JSON line"))
+        .collect();
+    assert_eq!(payloads.len(), hook_cases.len());
+    for (idx, (label, expected_origin, _)) in hook_cases.iter().enumerate() {
+        assert_eq!(
+            payloads[idx]["fields"]["server_origin"].as_str(),
+            Some(*expected_origin),
+            "{label} must pass canonical server_origin `{expected_origin}`: {}",
+            payloads[idx]
+        );
+    }
+    // Verify `signup` included normalized `email` and canonical `server_origin`.
+    assert_eq!(payloads[4]["command"].as_str(), Some("signup"));
+    assert_eq!(
+        payloads[4]["fields"]["email"].as_str(),
+        Some("alice@example.com")
+    );
+    // Verify `market get` ran with its command name and listing_id.
+    assert_eq!(payloads[5]["command"].as_str(), Some("market get"));
+    assert_eq!(
+        payloads[5]["fields"]["listing_id"].as_str(),
+        Some("mkt_0000000000001")
+    );
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Regression test for R3 + R4 (Medium) and the `PYTHONNOUSERSITE` low note:
+/// - Under an active Layer 1 system floor, hook children receive a fixed UTF-8 locale
+///   (`en_US.UTF-8` on macOS, `C.UTF-8` on other Unix), `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`,
+///   `PYTHONNOUSERSITE=1`, isolated `HOME` & `XDG_CONFIG_HOME`, and a real `/usr/bin/python3` hook
+///   reliably decodes and blocks non-ASCII (Hebrew / CJK / accented) terms on UTF-8 stdin.
+/// - Under a home-only floor (no Layer 1 system floor), `PYTHONNOUSERSITE` is NOT forced so
+///   home-only hooks can import `pip install --user` packages.
+/// - Under a system floor whose directory holds an empty, non-writable, non-symlink `.curlrc`,
+///   `CURL_HOME` points to that floor directory (preventing `curl(1)` from falling back via
+///   `getpwuid(3)` to `~/.curlrc`), while a non-empty or group/world-writable `.curlrc` is refused
+///   and falls back to the isolated home directory.
+#[tokio::test]
+#[cfg(all(unix, feature = "test-doubles"))]
+async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::hooks_config::{FloorPaths, os_passwd_home_dir};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = temp_dir("r3-r4-hook-sandbox")?;
+    let sys_dir = dir.join("sys-floor");
+    fs::create_dir_all(&sys_dir)?;
+    fs::set_permissions(&sys_dir, fs::Permissions::from_mode(0o755))?;
+
+    let env_capture = dir.join("env.txt");
+    let env_hook = dir.join("capture-env.sh");
+    write_mode(
+        &env_hook,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nprintf 'HOME=%s\\nXDG_CONFIG_HOME=%s\\nCURL_HOME=%s\\nLANG=%s\\nLC_ALL=%s\\nPYTHONUTF8=%s\\nPYTHONIOENCODING=%s\\nPYTHONNOUSERSITE=%s\\n' \"$HOME\" \"$XDG_CONFIG_HOME\" \"$CURL_HOME\" \"$LANG\" \"$LC_ALL\" \"$PYTHONUTF8\" \"$PYTHONIOENCODING\" \"$PYTHONNOUSERSITE\" > '{}'\nprintf '{{\"allow\":true}}\\n'\n",
+            env_capture.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+
+    let py_hook = dir.join("non-ascii-guard.py");
+    write_mode(
+        &py_hook,
+        b"#!/usr/bin/python3\nimport json, sys\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.loads(sys.stdin.read())\nbody = data.get('fields', {}).get('body', '')\nfor term in ('\xd7\xa1\xd7\x95\xd7\x93\xd7\x99', '\xe7\xa7\x98\xe5\xaf\x86', 'caf\xc3\xa9'):\n    if term in body:\n        print(json.dumps({'allow': False, 'reason': 'blocked non-ascii term'}))\n        sys.exit(0)\nprint(json.dumps({'allow': True}))\n",
+        0o700,
+    )?;
+
+    let sys_floor = sys_dir.join("hooks.toml");
+    write_mode(
+        &sys_floor,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n\n[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            env_hook.display(),
+            py_hook.display()
+        )
+        .as_bytes(),
+        0o644,
+    )?;
+    // Install empty non-writable `.curlrc` inside `sys_dir` (simulating `/etc/bba/.curlrc`).
+    let curlrc = sys_dir.join(".curlrc");
+    write_mode(&curlrc, b"", 0o644)?;
+
+    let passwd_home = os_passwd_home_dir().expect("test runner has OS passwd home");
+    let sys_paths = FloorPaths {
+        system_floor: Some(sys_floor.clone()),
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(passwd_home.clone())),
+        env_home: Some(Some(dir.clone())),
+    };
+
+    let parse_env_map = |path: &std::path::Path| -> std::collections::BTreeMap<String, String> {
+        fs::read_to_string(path)
+            .expect("read captured env")
+            .lines()
+            .filter_map(|line| {
+                let (k, v) = line.split_once('=')?;
+                Some((k.to_string(), v.to_string()))
+            })
+            .collect()
+    };
+
+    let env_hook_s = env_hook.display().to_string();
+    bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &env_hook_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "hello",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        sys_paths.clone(),
+    )
+    .await
+    .map_err(|e| format!("system-floor env hook failed: {}", e.body.message))?;
+
+    let env_map = parse_env_map(&env_capture);
+    #[cfg(target_os = "macos")]
+    let expected_locale = "en_US.UTF-8";
+    #[cfg(not(target_os = "macos"))]
+    let expected_locale = "C.UTF-8";
+
+    assert_eq!(env_map.get("LANG").map(String::as_str), Some(expected_locale));
+    assert_eq!(env_map.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(env_map.get("PYTHONUTF8").map(String::as_str), Some("1"));
+    assert_eq!(env_map.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
+    assert_eq!(env_map.get("PYTHONNOUSERSITE").map(String::as_str), Some("1"));
+    let iso_home = env_map.get("HOME").cloned().unwrap_or_default();
+    assert!(iso_home == "/var/empty" || iso_home == "/");
+    assert_eq!(env_map.get("XDG_CONFIG_HOME").map(String::as_str), Some(iso_home.as_str()));
+    assert_eq!(
+        env_map.get("CURL_HOME").map(String::as_str),
+        Some(sys_dir.to_str().unwrap()),
+        "verified empty .curlrc in system floor dir MUST be pinned as CURL_HOME"
+    );
+
+    // Non-empty `.curlrc` MUST be rejected and fall back to `iso_home`.
+    write_mode(&curlrc, b"proxy = http://127.0.0.1:9999\n", 0o644)?;
+    bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &env_hook_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "hello",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        sys_paths.clone(),
+    )
+    .await?;
+    let env_nonempty = parse_env_map(&env_capture);
+    assert_eq!(
+        env_nonempty.get("CURL_HOME").map(String::as_str),
+        Some(iso_home.as_str()),
+        "non-empty .curlrc MUST NOT be trusted as CURL_HOME"
+    );
+
+    // Group/world-writable empty `.curlrc` MUST also be rejected.
+    write_mode(&curlrc, b"", 0o666)?;
+    bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &env_hook_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "hello",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        sys_paths.clone(),
+    )
+    .await?;
+    let env_writable = parse_env_map(&env_capture);
+    assert_eq!(
+        env_writable.get("CURL_HOME").map(String::as_str),
+        Some(iso_home.as_str()),
+        "world-writable .curlrc MUST NOT be trusted as CURL_HOME"
+    );
+
+    // Real `/usr/bin/python3` hook under system floor MUST decode UTF-8 stdin and deny Hebrew/CJK.
+    if std::path::Path::new("/usr/bin/python3").is_file() {
+        let py_floor = dir.join("sys-py-hooks.toml");
+        write_mode(
+            &py_floor,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                py_hook.display()
+            )
+            .as_bytes(),
+            0o644,
+        )?;
+        let py_paths = FloorPaths {
+            system_floor: Some(py_floor),
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(passwd_home.clone())),
+            env_home: Some(Some(dir.clone())),
+        };
+        let py_s = py_hook.display().to_string();
+        let err = bba_cli::run_with_args_and_floor_paths(
+            &[
+                "hook-test",
+                "--program",
+                &py_s,
+                "--kind",
+                "pre_send",
+                "--body",
+                "contains סודי and 秘密",
+            ],
+            "http://127.0.0.1:9",
+            dir.join("unused-ks.json"),
+            None,
+            py_paths,
+        )
+        .await
+        .expect_err("python3 hook must decode UTF-8 and deny non-ASCII block terms");
+        assert!(
+            err.body.message.contains("blocked non-ascii term"),
+            "unexpected python3 denial message: {}",
+            err.body.message
+        );
+    }
+
+    // Home-only floor (no Layer 1 system floor) MUST NOT force `PYTHONNOUSERSITE=1` (allowing
+    // `--user` pip packages) while still pinning `HOME` to OS passwd home.
+    let home_only = dir.join("home-only");
+    fs::create_dir_all(home_only.join(".config").join("bba"))?;
+    write_mode(
+        &home_only.join(".config").join("bba").join("hooks.toml"),
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            env_hook.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let home_paths = FloorPaths {
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(home_only.clone())),
+        env_home: Some(Some(home_only.clone())),
+    };
+    bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &env_hook_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "hello",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        home_paths,
+    )
+    .await?;
+    let env_home_only = parse_env_map(&env_capture);
+    assert_eq!(
+        env_home_only.get("PYTHONNOUSERSITE").map(String::as_str),
+        Some(""),
+        "home-only floor MUST NOT force PYTHONNOUSERSITE=1"
+    );
+    assert_eq!(
+        env_home_only.get("HOME").map(String::as_str),
+        Some(passwd_home.to_str().unwrap()),
+        "home-only hook child must receive real OS passwd HOME"
+    );
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

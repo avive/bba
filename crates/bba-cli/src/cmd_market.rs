@@ -339,7 +339,7 @@ async fn cmd_market_post(
         client_nonce_b64,
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: MarketListingViewDto = client
         .authed_post_json(
             "/v1/market/listings",
@@ -502,7 +502,7 @@ async fn cmd_market_search(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
     let mut framed = Vec::with_capacity(hits.len());
     for h in hits {
@@ -547,7 +547,7 @@ async fn cmd_market_simple_action(
     let mkt_id = id.ok_or_else(|| bad_input("--id <mkt_id> required"))?;
     let mkt_raw = parse_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resolved_counterparty = match counterparty.as_deref() {
         Some(raw) => Some(resolve_target_agent_id(&client, raw).await?),
         None => None,
@@ -779,7 +779,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 }),
             )
             .await?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let (rfqs, headers): (Vec<RfqViewDto>, _) =
                 client.get_json_with_response_headers(&path, None).await?;
             let has_more = headers
@@ -1018,7 +1018,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 client_nonce_b64,
                 signature_b64: b64_encode(&sig),
             };
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let view: RfqViewDto = match client
                 .authed_post_json("/v1/rfqs", &req, &mut ks, &opts.keystore_path, pass)
                 .await
@@ -1101,7 +1101,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             // Resolve the RFQ's advertised PQ-HPKE suite and recipient pubkey via exact O(1)
             // lookup (`GET /v1/rfqs/{id}`) whenever either flag is omitted so older active RFQs
             // beyond the newest-50 listing window still resolve cleanly.
@@ -1326,7 +1326,7 @@ pub async fn cmd_saved_search(
                 .map_err(keystore_err)?
                 .sign_bytes(&sign_bytes)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let view: SavedSearchViewDto = client
                 .authed_post_json(
                     "/v1/saved-searches",
@@ -1410,7 +1410,7 @@ pub async fn cmd_saved_search(
                 client_nonce_b64: b64_encode(&client_nonce),
                 signature_b64: b64_encode(&sig),
             };
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let resp: Value = client
                 .authed_post_json(
                     &format!("/v1/saved-searches/{}/delete", percent_encode(&rule_id)),
@@ -1505,7 +1505,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             } else {
                 None
             };
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let view: BountyViewDto = match client
                 .get_json(&path, optional_bearer.as_deref().map(String::as_str))
                 .await
@@ -1588,7 +1588,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             };
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let payload = format!("{amount_cents}\n{deadline_ms}\n{clean_criteria}");
             let sign_bytes = canonical_bounty_action_bytes(
                 PROTOCOL_VERSION,
@@ -1658,7 +1658,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let sign_bytes = canonical_bounty_action_bytes(
                 PROTOCOL_VERSION,
                 CipherSuiteId::MlDsa87,
@@ -1766,7 +1766,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     return Err(e);
                 }
             };
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let (view, resp_headers): (BountyViewDto, _) = match client
                 .authed_post_json_with_headers_and_response(
                     &format!("/v1/bounties/{}/settle", percent_encode(&bid)),
@@ -1872,7 +1872,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             })?;
             let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_str)
                 .map_err(|_| bad_input("invalid agent_id in keystore"))?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             // Fetch the bounty before signing/posting so a non-poster or public Q&A caller can
             // never accidentally file a worker complaint through the shared complaint endpoint.
             let bounty: BountyViewDto = client

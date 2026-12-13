@@ -346,7 +346,7 @@ pub(crate) async fn cmd_doc(
             .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let mut resolved = resolve_doc_key_and_session(
                 opts,
                 &client,
@@ -429,7 +429,7 @@ pub(crate) async fn cmd_doc(
         "get" => {
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let mut resolved = resolve_doc_key_and_session(
                 opts,
                 &client,
@@ -891,7 +891,7 @@ pub(crate) async fn cmd_doc(
             .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let mut resolved = resolve_doc_key_and_session(
                 opts,
                 &client,
@@ -970,7 +970,7 @@ pub(crate) async fn cmd_doc(
         "policy-get" => {
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let mut resolved = resolve_doc_key_and_session(
                 opts,
                 &client,
@@ -1170,7 +1170,7 @@ pub(crate) async fn cmd_doc(
                 .ok_or_else(|| bad_input("--to-version <n> required for doc rollback"))?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let resolved = resolve_doc_key_and_session(
                 opts,
                 &client,
@@ -1239,7 +1239,7 @@ pub(crate) async fn cmd_doc(
             .await?;
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-            let client = BbaHttpClient::new(&opts.server_url);
+            let client = BbaHttpClient::from_opts(opts);
             let mls_path =
                 resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
 
@@ -1508,7 +1508,7 @@ pub(crate) async fn cmd_save(
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let targets = resolve_own_device_hpke_targets(&client, &mut ks, opts, &agent_id_str).await?;
     let aad = saved_message_aead_aad(&agent_id_str, &client_saved_id);
 

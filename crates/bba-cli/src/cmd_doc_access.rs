@@ -90,7 +90,7 @@ pub(crate) async fn cmd_doc_access(
     if action == "access-get" {
         let pass = require_passphrase(opts)?;
         let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-        let client = BbaHttpClient::new(&opts.server_url);
+        let client = BbaHttpClient::from_opts(opts);
         let view: LivingDocAccessViewDto = client
             .authed_get_json(&access_path, &mut ks, &opts.keystore_path, pass)
             .await?;
@@ -130,7 +130,7 @@ pub(crate) async fn cmd_doc_access(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let mut writer_raw_ids: Vec<u64> = Vec::with_capacity(clean_writers.len());
     if mode == LivingDocAccessMode::NamedWriters {

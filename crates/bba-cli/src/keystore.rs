@@ -194,17 +194,7 @@ impl std::fmt::Debug for LocalKeystoreState {
 
 /// Normalize a BBA server base URL to its origin (`scheme://host[:port]`) for credential scoping.
 pub fn normalize_server_origin(server_url: &str) -> String {
-    let trimmed = server_url.trim().trim_end_matches('/');
-    if let Some((scheme, rest)) = trimmed.split_once("://") {
-        let authority = rest.split('/').next().unwrap_or(rest);
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            authority.to_ascii_lowercase()
-        )
-    } else {
-        trimmed.to_ascii_lowercase()
-    }
+    crate::hooks_state::normalize_origin_key(server_url)
 }
 
 impl LocalKeystoreState {

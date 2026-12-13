@@ -220,7 +220,7 @@ async fn execute_mls_payload_send(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     let channel_id = target.channel_id();
@@ -282,6 +282,7 @@ async fn execute_mls_payload_send(
     }
 
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
+        session.refuse_if_unsettled_removal_commit(channel_id, verb)?;
         if let Some(peer_raw) = dm_peer_raw
             && !MlsSession::group_has_agent_leaf(&group, peer_raw)
         {
@@ -531,7 +532,7 @@ pub(crate) async fn run_mls_read(
 ) -> Result<(), CliError> {
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
 
     // Load `[post_decrypt]` hook config and local discreet mutes STRICTLY BEFORE issuing the

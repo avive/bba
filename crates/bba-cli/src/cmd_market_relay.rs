@@ -294,7 +294,7 @@ async fn cmd_market_relay_send(
     let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let listing: MarketListingViewDto = client
         .get_json(
             &format!("/v1/market/listings/{}", percent_encode(&canonical_mkt_id)),
@@ -466,7 +466,7 @@ async fn cmd_market_relay_reply(
     let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     // Fetch strictly the selected event via `since = event_id - 1` and `limit = 1`.
     let inbox_path = if event_raw > 0 {
@@ -805,7 +805,7 @@ async fn cmd_market_relay_read(
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut filter_engine = if no_filter {
         None
     } else {

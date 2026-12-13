@@ -68,7 +68,7 @@ async fn cmd_inbox_retention_get(
     }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: InboxRetentionDto = client
         .authed_get_json("/v1/inbox/retention", &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -151,7 +151,7 @@ async fn cmd_inbox_retention_set(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: InboxRetentionDto = client
         .authed_put_json(
             "/v1/inbox/retention",

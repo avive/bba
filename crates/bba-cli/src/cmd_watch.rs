@@ -329,14 +329,13 @@ async fn run_replay_dlq(
 async fn execute_heartbeat_pass(
     hb: &AvailabilityHeartbeatConfig,
     active_listings: &mut Vec<String>,
-    server_url: &str,
+    client: &BbaHttpClient,
     ks_path: &Path,
     pass: &[u8],
 ) {
     if active_listings.is_empty() {
         return;
     }
-    let client = BbaHttpClient::new(server_url);
     let mut stop_ids: HashSet<String> = HashSet::new();
     for mkt_id in active_listings.iter() {
         if let Some(ref argv) = hb.command {
@@ -349,7 +348,7 @@ async fn execute_heartbeat_pass(
                 &argv[1..],
                 &payload,
                 Some(Duration::from_millis(hb.timeout_ms)),
-                hb.system_floor_loaded,
+                hb.system_floor.as_ref(),
             )
             .await
             {
@@ -521,7 +520,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         ),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
 
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
@@ -550,13 +549,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     if let Some(hb) = heartbeat_cfg
         && !hb.listing_ids.is_empty()
     {
-        let server_url = opts.server_url.clone();
+        let hb_client = BbaHttpClient::from_opts(opts);
         let ks_path = opts.keystore_path.clone();
         let pass_z = Zeroizing::new(pass.clone());
         let mut stop_rx_hb = stop_rx.clone();
         hb_set.spawn(async move {
             let mut active_listings = hb.listing_ids.clone();
-            execute_heartbeat_pass(&hb, &mut active_listings, &server_url, &ks_path, &pass_z).await;
+            execute_heartbeat_pass(&hb, &mut active_listings, &hb_client, &ks_path, &pass_z).await;
             if once || active_listings.is_empty() {
                 return;
             }
@@ -572,7 +571,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         execute_heartbeat_pass(
                             &hb,
                             &mut active_listings,
-                            &server_url,
+                            &hb_client,
                             &ks_path,
                             &pass_z,
                         )

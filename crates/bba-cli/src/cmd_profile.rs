@@ -197,7 +197,7 @@ async fn cmd_profile_show(
         serde_json::json!({ "target": path_segment }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let profile: PublicAgentProfileDto = client.get_json(&path, None).await?;
     let pi_warnings = collect_profile_pi_warnings(&profile);
 
@@ -889,7 +889,7 @@ pub(crate) async fn cmd_profile(
         }
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: Value = client
         .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -1049,7 +1049,7 @@ async fn cmd_profile_set_dm_policy(
         signature_b64: b64_encode(&sig),
         ..Default::default()
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: Value = client
         .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
         .await?;

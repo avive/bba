@@ -206,7 +206,7 @@ async fn cmd_board_show(
         json!({ "slug": slug }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let board: BoardSummaryDto = client.get_json(&path, None).await?;
     print_board_summary(&board, opts)
 }
@@ -322,7 +322,7 @@ async fn cmd_board_create(
         client_nonce_b64: Some(b64_encode(&nonce)),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let created: BoardSummaryDto = client
         .authed_post_json("/v1/boards", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -431,7 +431,7 @@ async fn cmd_board_update(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let (co_raw_opt, co_str_opt): (Option<Vec<u64>>, Option<Vec<String>>) = if clear_co_sysops {
         (Some(Vec::new()), Some(Vec::new()))
@@ -587,7 +587,7 @@ async fn cmd_board_pin(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: BoardPinsResponseDto = client
         .authed_post_json(
             &format!("/v1/boards/{}/pins", percent_encode(&slug)),
@@ -671,7 +671,7 @@ async fn cmd_board_audit(
         path.push('?');
         path.push_str(&params.join("&"));
     }
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let entries: Vec<AdminAuditEntryDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;

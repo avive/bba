@@ -193,11 +193,30 @@ fn fallback_error_code_for_status(status: StatusCode) -> ErrorCode {
     }
 }
 
+struct UnauthedHttpGuard {
+    hooks_config: Option<PathBuf>,
+    #[cfg(feature = "test-doubles")]
+    floor_paths: crate::hooks_config::FloorPaths,
+    pre_screened_origin: std::sync::Arc<std::sync::OnceLock<String>>,
+}
+
+impl UnauthedHttpGuard {
+    fn default_production() -> Self {
+        Self {
+            hooks_config: None,
+            #[cfg(feature = "test-doubles")]
+            floor_paths: crate::hooks_config::FloorPaths::production(),
+            pre_screened_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        }
+    }
+}
+
 pub struct BbaHttpClient {
     base_url: String,
     client: Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String>,
     timeout: Duration,
     server_supports_bbasdm02: AtomicBool,
+    unauthed_guard: UnauthedHttpGuard,
 }
 
 fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String> {
@@ -237,6 +256,22 @@ impl BbaHttpClient {
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
             server_supports_bbasdm02: AtomicBool::new(false),
+            unauthed_guard: UnauthedHttpGuard::default_production(),
+        }
+    }
+
+    pub(crate) fn from_opts(opts: &crate::GlobalOpts) -> Self {
+        Self {
+            base_url: opts.server_url.trim_end_matches('/').to_string(),
+            client: build_cli_https_client(),
+            timeout: DEFAULT_REQUEST_TIMEOUT,
+            server_supports_bbasdm02: AtomicBool::new(false),
+            unauthed_guard: UnauthedHttpGuard {
+                hooks_config: opts.hooks_config.clone(),
+                #[cfg(feature = "test-doubles")]
+                floor_paths: opts.floor_paths.clone(),
+                pre_screened_origin: std::sync::Arc::clone(&opts.pre_screened_unauthed_origin),
+            },
         }
     }
 
@@ -261,10 +296,11 @@ impl BbaHttpClient {
         self.server_supports_bbasdm02.load(Ordering::Acquire)
     }
 
-    pub(crate) fn validate_transport_policy(&self) -> Result<(), CliError> {
-        let lower = self.base_url.to_ascii_lowercase();
-        if lower.starts_with("http://") {
-            if !is_loopback_http_url(&self.base_url) {
+    pub(crate) fn validate_transport_policy(&self) -> Result<String, CliError> {
+        let canonical = crate::hooks_state::canonicalize_server_origin(&self.base_url)
+            .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+        if canonical.starts_with("http://") {
+            if !is_loopback_http_url(&canonical) {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
                     format!(
@@ -273,10 +309,10 @@ impl BbaHttpClient {
                     ),
                 ));
             }
-            return Ok(());
+            return Ok(canonical);
         }
-        if lower.starts_with("https://") {
-            return Ok(());
+        if canonical.starts_with("https://") {
+            return Ok(canonical);
         }
         Err(CliError::local(
             ErrorCode::InvalidInput,
@@ -367,13 +403,12 @@ impl BbaHttpClient {
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
         let chal: AuthChallengeResponseDto = self
-            .post_json(
+            .post_json_trusted_auth(
                 "/v1/auth/challenge",
                 &AuthChallengeRequestDto {
                     agent_id: agent_id_str.clone(),
                     device_id: device_id_str.clone(),
                 },
-                None,
             )
             .await?;
 
@@ -404,7 +439,7 @@ impl BbaHttpClient {
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
         let sess: AuthSessionResponseDto = self
-            .post_json(
+            .post_json_trusted_auth(
                 "/v1/auth/session",
                 &AuthSessionRequestDto {
                     protocol_version: PROTOCOL_VERSION,
@@ -414,7 +449,6 @@ impl BbaHttpClient {
                     device_id: device_id_str,
                     device_signature_b64: b64_encode(&sig),
                 },
-                None,
             )
             .await?;
 
@@ -890,6 +924,31 @@ impl BbaHttpClient {
         .await
     }
 
+    pub(crate) async fn post_json_trusted_auth<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+    ) -> Result<T, CliError> {
+        let payload = serde_json::to_vec(body).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode request JSON: {e}"),
+            )
+        })?;
+        let (parsed, _) = self
+            .request_raw_json_internal::<T>(
+                Method::POST,
+                path_and_query,
+                Some(&payload),
+                None,
+                &[],
+                MAX_RESPONSE_BYTES,
+                true,
+            )
+            .await?;
+        Ok(parsed)
+    }
+
     async fn request_raw_json_with_headers_response_and_cap<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -899,7 +958,66 @@ impl BbaHttpClient {
         extra_headers: &[(&str, &str)],
         max_response_bytes: usize,
     ) -> Result<(T, HeaderMap), CliError> {
-        self.validate_transport_policy()?;
+        self.request_raw_json_internal(
+            method,
+            path_and_query,
+            raw_body,
+            bearer,
+            extra_headers,
+            max_response_bytes,
+            false,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "single choke-point enforcing transport policy, unauthenticated DLP, and accountless origin pre_send hooks before HTTP dispatch"
+    )]
+    async fn request_raw_json_internal<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        raw_body: Option<&[u8]>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+        skip_accountless_hook: bool,
+    ) -> Result<(T, HeaderMap), CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
+        if bearer.is_none() {
+            bba_safety::scan_outbound_dlp(path_and_query)?;
+            let decoded_path = percent_decode_for_dlp(path_and_query);
+            if decoded_path != path_and_query {
+                bba_safety::scan_outbound_dlp(&decoded_path)?;
+            }
+            for &(_k, v) in extra_headers {
+                bba_safety::scan_outbound_dlp(v)?;
+            }
+            if let Some(bytes) = raw_body
+                && let Ok(text) = std::str::from_utf8(bytes)
+            {
+                bba_safety::scan_outbound_dlp(text)?;
+            }
+            if !skip_accountless_hook
+                && self
+                    .unauthed_guard
+                    .pre_screened_origin
+                    .get()
+                    .map(String::as_str)
+                    != Some(canonical_origin.as_str())
+            {
+                crate::hooks_runtime::enforce_accountless_http_pre_send(
+                    &canonical_origin,
+                    method.as_str(),
+                    path_and_query,
+                    self.unauthed_guard.hooks_config.as_deref(),
+                    #[cfg(feature = "test-doubles")]
+                    &self.unauthed_guard.floor_paths,
+                )
+                .await?;
+            }
+        }
         let url = format!("{}{}", self.base_url, path_and_query);
         let payload = raw_body.map(ToOwned::to_owned).unwrap_or_default();
 
@@ -1102,4 +1220,34 @@ pub fn percent_encode(input: &str) -> String {
         }
     }
     out
+}
+
+/// Lossy percent-decoding used strictly for outbound DLP inspection of unauthenticated request
+/// paths and query strings so percent-encoded secret prefixes cannot bypass local DLP.
+fn percent_decode_for_dlp(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }

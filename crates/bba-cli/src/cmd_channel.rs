@@ -371,7 +371,7 @@ async fn cmd_channel_create(
         client_nonce_b64: Some(b64_encode(&client_nonce)),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PrivateChannelDto = client
         .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -425,7 +425,7 @@ async fn cmd_channel_directory(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let card: ChannelDirectoryCardDto = client.get_json(&path, None).await?;
     if mode == "facts_only" {
         validate_facts_only_directory_card(&card)?;
@@ -762,7 +762,7 @@ async fn cmd_channel_update(
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: UpdateChannelResponseDto = client
         .authed_patch_json(
             &format!("/v1/channels/{}", percent_encode(&channel)),
@@ -943,7 +943,7 @@ async fn cmd_channel_pay(
     if let Some(ref tok) = invite_token {
         extra_headers.push(("x-bba-invite-token", tok.as_str()));
     }
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (resp, resp_headers): (ChannelAccessPassDto, _) = match client
         .authed_post_json_with_headers_and_response(
             &format!("/v1/channels/{}/access/pay", percent_encode(&channel)),
@@ -1016,7 +1016,7 @@ async fn cmd_channel_expired_subscribers(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: ExpiredSubscribersResponseDto = client
         .authed_get_json(
             &format!(
@@ -1239,7 +1239,7 @@ async fn cmd_channel_remove_member(
         new_group_info_signature_b64: new_gi_sig_b64,
         welcomes: Vec::new(),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PrivateChannelDto = client
         .authed_post_json(
             &format!("/v1/channels/{}/mls/commit", percent_encode(&channel)),
@@ -1307,7 +1307,7 @@ async fn cmd_channel_audit(
         path.push(sep);
         path.push_str(&format!("limit={lim}"));
     }
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut entries: Vec<ChannelAuditEntryDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;

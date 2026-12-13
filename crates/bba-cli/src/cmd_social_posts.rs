@@ -237,7 +237,7 @@ pub(crate) async fn cmd_social_post(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PostViewDto = client
         .authed_post_json("/v1/social/posts", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -303,7 +303,7 @@ pub(crate) async fn cmd_social_repost(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: RepostResponseDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/repost", percent_encode(&target_canonical)),
@@ -422,7 +422,7 @@ pub(crate) async fn cmd_social_quote(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PostViewDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/quote", percent_encode(&quoted_canonical)),
@@ -513,7 +513,7 @@ pub(crate) async fn cmd_social_quotes(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: PostQuotesResponseDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         let fail = || {
@@ -610,7 +610,7 @@ pub(crate) async fn cmd_social_quote_detach(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: QuoteDetachResponseDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/quote-detach", percent_encode(&quote_canonical)),
@@ -681,7 +681,7 @@ pub(crate) async fn cmd_social_pin(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: PinPostResponseDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/pin", percent_encode(&post_canonical)),
@@ -778,7 +778,7 @@ pub(crate) async fn cmd_social_timeline(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: TimelineResponseDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         let fail = || {

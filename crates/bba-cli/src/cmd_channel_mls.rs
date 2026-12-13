@@ -307,6 +307,10 @@ pub(crate) async fn cmd_channel_join(
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let invite_token = invite_token
+        .as_deref()
+        .map(crate::cmd_channel_join::validate_channel_invite_token)
+        .transpose()?;
     let pay_opts = match payment_proof {
         Some(raw_proof) => {
             let proof = raw_proof.trim().to_string();
@@ -361,7 +365,7 @@ pub(crate) async fn cmd_channel_join(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let _ = session
         .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
@@ -651,7 +655,7 @@ pub(crate) async fn cmd_channel_sync_mls(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let catch_up_mode = if skip_unread {
         CommitCatchUpMode::MergeAll
@@ -1046,7 +1050,7 @@ pub(crate) async fn cmd_channel_add_member(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let _ = session
         .ensure_channel_group(&client, &mut ks, opts, pass, &channel_id, None, true, false)
@@ -1087,7 +1091,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
     let _ = session

@@ -33,6 +33,28 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
+/// Strictly shape-check and DLP-screen a channel invite link bearer token (`chinv_<alnum/_/-`).
+pub(crate) fn validate_channel_invite_token(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    scan_outbound_dlp(trimmed)?;
+    let Some(suffix) = trimmed.strip_prefix("chinv_") else {
+        return Err(bad_input(
+            "--invite-token must start with `chinv_` and contain strictly ASCII token characters",
+        ));
+    };
+    if suffix.len() < 4
+        || trimmed.len() > 128
+        || !suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(bad_input(
+            "--invite-token has invalid syntax (expected `chinv_<token>`, 10..=128 ASCII [0-9A-Za-z_-])",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 pub(crate) async fn cmd_channel_join_request(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -61,6 +83,12 @@ pub(crate) async fn cmd_channel_join_request(
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
+    let invite_token = invite_token
+        .as_deref()
+        .map(validate_channel_invite_token)
+        .transpose()?;
+    let canonical_origin = crate::hooks_state::canonicalize_server_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
     let clean_note = match note {
         Some(raw) => {
             let clean = sanitize_pure_text(&raw)?;
@@ -69,9 +97,13 @@ pub(crate) async fn cmd_channel_join_request(
                 opts,
                 "channel join-request",
                 &canonical_channel,
-                json!({ "note": clean }),
+                json!({
+                    "server_origin": canonical_origin,
+                    "note": clean,
+                }),
             )
             .await?;
+            let _ = opts.pre_screened_unauthed_origin.set(canonical_origin);
             Some(clean)
         }
         None => None,
@@ -79,11 +111,13 @@ pub(crate) async fn cmd_channel_join_request(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    ks.ensure_trusted_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
     let self_agent_id = ks
         .agent_id
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     type SealedNoteItem = (u64, String, CipherSuiteId, Vec<u8>, Vec<u8>);
     let mut sealed_items: Vec<SealedNoteItem> = Vec::new();
     if let Some(ref plain_note) = clean_note {
@@ -314,7 +348,7 @@ pub(crate) async fn cmd_channel_join_requests(
     if let Some(lim) = limit {
         path.push_str(&format!("{sep}limit={lim}"));
     }
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: ChannelJoinRequestsResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -450,7 +484,7 @@ pub(crate) async fn cmd_channel_resolve_join(
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: ResolveChannelJoinRequestResponseDto = client
         .authed_post_json(
             &format!(

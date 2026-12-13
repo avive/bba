@@ -123,14 +123,29 @@ pub struct PostDecryptHookEntry {
     pub timeout_ms: u64,
 }
 
+/// Metadata describing an active Layer 1 system floor (`/etc/bba/hooks.toml`) needed by the
+/// hook subprocess runner to isolate `HOME`, `XDG_CONFIG_HOME`, `CURL_HOME`, UTF-8 locale, and
+/// Python environment variables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemFloorContext {
+    /// Directory containing the loaded Layer 1 system floor file (e.g. `/etc/bba`).
+    pub floor_dir: PathBuf,
+    /// `true` in production (requiring root `uid == 0` on both `floor_dir` and
+    /// `floor_dir/.curlrc`); `false` only under opt-in `test-doubles` fixtures.
+    pub require_root_owned: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct PostDecryptHookConfig {
     /// Ordered fail-closed `[post_decrypt]` hooks (owner floor first, then distinct override).
     pub hooks: Vec<PostDecryptHookEntry>,
     /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`), causing hook
-    /// children to run with an isolated root-owned `HOME` (`/var/empty` or `/`) rather than the
-    /// user's writable home directory.
+    /// children to run with an isolated root-owned `HOME` (`/var/empty` or `/`), fixed UTF-8
+    /// locale, `PYTHONNOUSERSITE=1`, and verified `CURL_HOME`.
     pub system_floor_loaded: bool,
+    /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
+    /// `true`.
+    pub system_floor: Option<SystemFloorContext>,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +156,9 @@ pub struct AvailabilityHeartbeatConfig {
     pub listing_ids: Vec<String>,
     /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
     pub system_floor_loaded: bool,
+    /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
+    /// `true`.
+    pub system_floor: Option<SystemFloorContext>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +174,9 @@ pub struct WatchRouteConfig {
     pub timeout_ms: u64,
     /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
     pub system_floor_loaded: bool,
+    /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
+    /// `true`.
+    pub system_floor: Option<SystemFloorContext>,
 }
 
 #[derive(Debug, Clone)]
@@ -236,22 +257,31 @@ pub struct HooksConfig {
     /// an owner floor exists so an override config cannot introduce arbitrary executables.
     pub allowed_test_commands: Vec<Vec<String>>,
     /// `true` when Layer 1 system floor (`/etc/bba/hooks.toml`) loaded, instructing hook
-    /// subprocesses to isolate `HOME` away from the user's writable home directory.
+    /// subprocesses to isolate `HOME`, `XDG_CONFIG_HOME`, `CURL_HOME`, UTF-8 locale, and Python
+    /// runtime settings away from agent-writable user dotfiles.
     pub system_floor_loaded: bool,
+    /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
+    /// `true`.
+    pub system_floor: Option<SystemFloorContext>,
 }
 
 impl HooksConfig {
-    /// Propagate `system_floor_loaded` across this config and every child hook table.
-    pub(crate) fn mark_system_floor_loaded(&mut self, loaded: bool) {
+    /// Propagate active Layer 1 system-floor metadata across this config and every child hook table.
+    pub(crate) fn mark_system_floor(&mut self, ctx: Option<SystemFloorContext>) {
+        let loaded = ctx.is_some();
         self.system_floor_loaded = loaded;
+        self.system_floor = ctx.clone();
         if let Some(ref mut pd) = self.post_decrypt {
             pd.system_floor_loaded = loaded;
+            pd.system_floor = ctx.clone();
         }
         if let Some(ref mut hb) = self.on_availability_heartbeat {
             hb.system_floor_loaded = loaded;
+            hb.system_floor = ctx.clone();
         }
         for route in self.watch.routes.values_mut() {
             route.system_floor_loaded = loaded;
+            route.system_floor = ctx.clone();
         }
     }
     /// Return `true` when `argv` matches an exact command argv configured in trusted `hooks.toml`.
@@ -1007,6 +1037,7 @@ fn merge_heartbeat_strict_override(
                 // Pin listing_ids strictly to the higher-precedence config even when empty.
                 listing_ids: fl.listing_ids,
                 system_floor_loaded: fl.system_floor_loaded || ov.system_floor_loaded,
+                system_floor: fl.system_floor.or(ov.system_floor),
             }))
         }
         (None, Some(ov)) => {
@@ -1137,6 +1168,7 @@ fn merge_floor_and_override(
         // Pin `bba hook-test` allowlist strictly to the higher-precedence config.
         allowed_test_commands: floor.allowed_test_commands,
         system_floor_loaded: floor.system_floor_loaded || override_cfg.system_floor_loaded,
+        system_floor: floor.system_floor.or(override_cfg.system_floor),
     })
 }
 
@@ -1280,7 +1312,7 @@ fn load_hooks_layers(
     let passwd_home_opt = passwd_home_res.as_ref().ok().map(PathBuf::as_path);
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
     let mut owner_floor_loaded = false;
-    let mut system_floor_loaded = false;
+    let mut system_floor_ctx: Option<SystemFloorContext> = None;
     let mut no_owner_floor_warning: Option<String> = None;
 
     // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
@@ -1295,7 +1327,15 @@ fn load_hooks_layers(
         )?;
         if sys_loaded.is_some() {
             owner_floor_loaded = true;
-            system_floor_loaded = true;
+            let floor_dir = sys_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("/"))
+                .to_path_buf();
+            system_floor_ctx = Some(SystemFloorContext {
+                floor_dir,
+                require_root_owned: require_system_root_owned,
+            });
         }
         apply_hooks_layer(&mut active_floor, sys_loaded, true, owner_floor_loaded)?;
     }
@@ -1387,7 +1427,7 @@ fn load_hooks_layers(
     }
 
     let config = active_floor.map(|(mut cfg, _)| {
-        cfg.mark_system_floor_loaded(system_floor_loaded);
+        cfg.mark_system_floor(system_floor_ctx);
         cfg
     });
     Ok(LoadedHooks {
@@ -2123,6 +2163,7 @@ fn build_post_decrypt(
             timeout_ms,
         }],
         system_floor_loaded: false,
+        system_floor: None,
     })
 }
 
@@ -2173,6 +2214,7 @@ fn build_heartbeat(
         timeout_ms,
         listing_ids,
         system_floor_loaded: false,
+        system_floor: None,
     })
 }
 
@@ -2293,5 +2335,6 @@ fn build_watch_route(
         target,
         timeout_ms,
         system_floor_loaded: false,
+        system_floor: None,
     })
 }

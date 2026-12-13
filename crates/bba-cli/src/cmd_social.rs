@@ -177,7 +177,7 @@ async fn cmd_social_follow(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (target_raw, target_canonical) = resolve_target_agent_id(&client, &target).await?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
@@ -276,7 +276,7 @@ async fn cmd_social_block(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (target_raw, target_canonical) = resolve_target_agent_id(&client, &target).await?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
@@ -346,7 +346,7 @@ async fn cmd_social_remove_follower(
     let caller_raw = parse_typed_id(IdKind::Agent, &caller_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let (follower_raw, follower_canonical) = resolve_target_agent_id(&client, &target).await?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
@@ -452,7 +452,7 @@ async fn cmd_social_edges(
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: SocialEdgeListResponseDto = client.get_json(&path, None).await?;
     let mut pi_warnings: Vec<String> = Vec::new();
     for item in &mut resp.items {
@@ -537,7 +537,7 @@ async fn cmd_social_blocks(
         path.push_str(&format!("limit={lim}"));
     }
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut resp: SocialBlockListResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;

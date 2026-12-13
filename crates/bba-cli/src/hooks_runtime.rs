@@ -451,7 +451,7 @@ pub async fn run_hook_test_invocation(
     timeout_ms: u64,
     body: &str,
     silent: bool,
-    system_floor_loaded: bool,
+    system_floor: Option<&crate::hooks_config::SystemFloorContext>,
 ) -> Result<Value, CliError> {
     if kind == HookKind::PreSend {
         let pre_err = match sanitize_pure_text(body) {
@@ -540,8 +540,7 @@ pub async fn run_hook_test_invocation(
         };
         let timeout = Duration::from_millis(timeout_ms);
         (
-            run_json_hook_command(program, args, &payload, Some(timeout), system_floor_loaded)
-                .await,
+            run_json_hook_command(program, args, &payload, Some(timeout), system_floor).await,
             false,
         )
     };
@@ -631,16 +630,19 @@ pub async fn enforce_pre_send_hook(
 }
 
 /// Fail-closed `[pre_send]` guardrail for accountless read commands (`search`, `url`, `read`,
-/// `market search`, `rfq list`, `bounty get`, `boards`, etc.) forwarding the normalized `--server`
-/// origin, request path, and user-supplied query/filter fields so an owner hook can inspect or
-/// refuse accountless traffic to untrusted origins or containing sensitive terms.
+/// `market search`, `market get`, `rfq list`, `bounty get`, `boards`, etc.) forwarding the
+/// strictly canonicalized `--server` origin (`scheme://host[:port]`, refusing userinfo `@`,
+/// stripping default ports and any base path), request path, and user-supplied query/filter fields
+/// so an owner hook can inspect or refuse accountless traffic to untrusted origins or containing
+/// sensitive terms.
 pub async fn enforce_accountless_read_pre_send(
     opts: &GlobalOpts,
     command: &str,
     path: &str,
     fields: Value,
 ) -> Result<(), CliError> {
-    let origin = crate::hooks_state::normalize_origin_key(&opts.server_url);
+    let origin = crate::hooks_state::canonicalize_server_origin(&opts.server_url)
+        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
     let mut map = match fields {
         Value::Object(m) => m,
         other => {
@@ -651,7 +653,41 @@ pub async fn enforce_accountless_read_pre_send(
     };
     map.insert("server_origin".into(), json!(origin));
     map.insert("path".into(), json!(path));
-    enforce_pre_send_hook(opts, command, &origin, Value::Object(map)).await
+    enforce_pre_send_hook(opts, command, &origin, Value::Object(map)).await?;
+    let _ = opts.pre_screened_unauthed_origin.set(origin);
+    Ok(())
+}
+
+/// Fail-closed `[pre_send]` guardrail invoked centrally inside [`crate::client::BbaHttpClient`]
+/// for any HTTP request dispatched without a `Bearer` token whose path was not already screened
+/// by its command-level guardrail.
+pub(crate) async fn enforce_accountless_http_pre_send(
+    canonical_origin: &str,
+    method: &str,
+    path: &str,
+    hooks_config_path: Option<&Path>,
+    #[cfg(feature = "test-doubles")] floor_paths: &crate::hooks_config::FloorPaths,
+) -> Result<(), CliError> {
+    #[cfg(feature = "test-doubles")]
+    let loaded = load_hooks_config_detailed_with_paths(hooks_config_path, floor_paths)?;
+    #[cfg(not(feature = "test-doubles"))]
+    let loaded = load_hooks_config_detailed(hooks_config_path)?;
+    let Some(cfg) = loaded.config else {
+        return Ok(());
+    };
+    run_pre_send_hooks_with_config(
+        &cfg,
+        "http_unauthenticated",
+        canonical_origin,
+        json!({
+            "server_origin": canonical_origin,
+            "method": method,
+            "path": path,
+        }),
+        None,
+    )
+    .await
+    .0
 }
 
 /// Variant of [`enforce_pre_send_hook`] accepting an optional aggregate wall-clock cap (used by
@@ -684,6 +720,16 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
         Ok(None) => return (Ok(()), Duration::ZERO),
         Err(e) => return (Err(e), Duration::ZERO),
     };
+    run_pre_send_hooks_with_config(&cfg, command, target, fields, timeout_cap).await
+}
+
+async fn run_pre_send_hooks_with_config(
+    cfg: &HooksConfig,
+    command: &str,
+    target: &str,
+    fields: Value,
+    timeout_cap: Option<Duration>,
+) -> (Result<(), CliError>, Duration) {
     if cfg.pre_send.is_empty() {
         return (Ok(()), Duration::ZERO);
     }
@@ -735,7 +781,7 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
             &pre.command[1..],
             &payload,
             Some(timeout),
-            cfg.system_floor_loaded,
+            cfg.system_floor.as_ref(),
         )
         .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
@@ -1238,7 +1284,7 @@ pub async fn check_pre_pay_guardrail(
                 &hook.command[1..],
                 &payload,
                 Some(timeout),
-                cfg.system_floor_loaded,
+                cfg.system_floor.as_ref(),
             )
             .await;
             match classify_hook_output(HookKind::PrePay, res.as_ref().map_err(String::as_str)) {
@@ -1412,7 +1458,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
             &hook.command[1..],
             &payload,
             Some(timeout),
-            pd.system_floor_loaded,
+            pd.system_floor.as_ref(),
         )
         .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
@@ -1565,7 +1611,7 @@ pub async fn dispatch_watch_route(route: &WatchRouteConfig, payload: &Value) -> 
                 &argv[1..],
                 payload,
                 Some(timeout),
-                route.system_floor_loaded,
+                route.system_floor.as_ref(),
             )
             .await?;
             if out.exit_code == Some(0) {

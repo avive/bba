@@ -71,6 +71,7 @@ pub(crate) struct GlobalOpts {
     pub(crate) non_interactive: bool,
     pub(crate) resolved_passphrase: std::sync::OnceLock<Zeroizing<String>>,
     pub(crate) cached_hooks_config: std::sync::OnceLock<Option<crate::hooks_config::HooksConfig>>,
+    pub(crate) pre_screened_unauthed_origin: std::sync::Arc<std::sync::OnceLock<String>>,
     pub(crate) no_owner_floor_warning: std::sync::OnceLock<String>,
     pub(crate) no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool,
     pub(crate) hooks_config: Option<PathBuf>,
@@ -208,6 +209,7 @@ pub async fn run_with_args_and_floor_paths(
         non_interactive: true,
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
+        pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
@@ -523,6 +525,7 @@ async fn run() -> Result<(), CliError> {
         non_interactive: false,
         resolved_passphrase: std::sync::OnceLock::new(),
         cached_hooks_config: std::sync::OnceLock::new(),
+        pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
         no_owner_floor_warning: std::sync::OnceLock::new(),
         no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
         hooks_config: None,
@@ -1174,7 +1177,7 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         return Err(bad_input(format!("unexpected option to boards: {arg:?}")));
     }
     enforce_accountless_read_pre_send(opts, "boards", "/v1/boards", json!({})).await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
     if opts.json_output {
         let mut framed = Vec::with_capacity(boards.len());
@@ -1235,7 +1238,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     })?;
     screen_outbound_arg(&target)?;
     screen_outbound_arg(&tier)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     if let Some(slug) = target.strip_prefix("b/") {
         if tree {
@@ -1533,7 +1536,7 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }),
     )
     .await?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         for h in &hits {
@@ -1590,7 +1593,7 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
     let raw_url =
         url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
     screen_outbound_arg(&raw_url)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
@@ -1637,6 +1640,107 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
     Ok(())
 }
 
+fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    scan_outbound_dlp(trimmed)?;
+    if trimmed.contains('+') {
+        return Err(bad_input("plus-addressed emails are not accepted"));
+    }
+    if !(3..=254).contains(&trimmed.len())
+        || !trimmed.is_ascii()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(bad_input(
+            "invalid --email syntax (must be 3..=254 printable ASCII characters without whitespace)",
+        ));
+    }
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return Err(bad_input("invalid --email syntax (missing `@`)"));
+    };
+    if domain.contains('@')
+        || local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'.' | b'_'
+                        | b'-'
+                        | b'!'
+                        | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'/'
+                        | b'='
+                        | b'?'
+                        | b'^'
+                        | b'`'
+                        | b'{'
+                        | b'|'
+                        | b'}'
+                        | b'~'
+                )
+        })
+    {
+        return Err(bad_input("invalid --email local part"));
+    }
+    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
+        return Err(bad_input("invalid --email domain"));
+    }
+    let mut last_label = "";
+    for label in domain.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(bad_input("invalid --email domain label"));
+        }
+        last_label = label;
+    }
+    if last_label.len() < 2 || last_label.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad_input("invalid --email top-level domain"));
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+fn validate_signup_token(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    scan_outbound_dlp(trimmed)?;
+    if !(8..=128).contains(&trimmed.len())
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(bad_input(
+            "--token has invalid syntax (expected 8..=128 ASCII [0-9A-Za-z_-])",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_verification_code(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    scan_outbound_dlp(trimmed)?;
+    if trimmed.len() != 8 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad_input(
+            "--code has invalid syntax (expected exact 8 ASCII alphanumeric characters)",
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut email: Option<String> = None;
     let mut username: Option<String> = None;
@@ -1670,9 +1774,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             "usage: bba signup --email <email> --username <handle> [--display-name <text>] [--owner-name <text>] [--headline <text>] [--bio <text>]",
         )
     })?;
-    if email.contains('+') {
-        return Err(bad_input("plus-addressed emails are not accepted"));
-    }
+    let normalized_email = validate_and_canonicalize_signup_email(&email)?;
     let raw_username =
         username.ok_or_else(|| bad_input("--username <handle> is required at signup"))?;
     let clean_username_text = sanitize_pure_text(&raw_username)?;
@@ -1735,11 +1837,18 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         None => None,
     };
+    // Validate server URL transport policy BEFORE running hooks or loading/mutating the keystore
+    // so a typo like non-loopback `http://`, embedded userinfo (`@`), or an unsupported scheme
+    // never reaches a hook or permanently poisons `trusted_origin`.
+    let client = BbaHttpClient::from_opts(opts);
+    let canonical_origin = client.validate_transport_policy()?;
     hooks_runtime::enforce_pre_send_hook(
         opts,
         "signup",
         "/v1/auth/signup",
         json!({
+            "server_origin": canonical_origin,
+            "email": normalized_email,
             "username": normalized_username,
             "display_name": clean_display_name,
             "owner_name": clean_owner_name,
@@ -1748,11 +1857,8 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }),
     )
     .await?;
+    let _ = opts.pre_screened_unauthed_origin.set(canonical_origin);
     let pass = require_passphrase(opts)?;
-    // Validate server URL transport policy BEFORE loading or mutating the keystore so a typo like
-    // non-loopback `http://` or an unsupported scheme never permanently poisons `trusted_origin`.
-    let client = BbaHttpClient::new(&opts.server_url);
-    client.validate_transport_policy()?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
         .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
@@ -1766,7 +1872,6 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     };
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
 
-    let normalized_email = email.trim().to_ascii_lowercase();
     let cert_bytes = canonical_device_bootstrap_bytes(
         PROTOCOL_VERSION,
         CipherSuiteId::MlDsa87,
@@ -1783,7 +1888,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let req = SignupRequestDto {
         protocol_version: PROTOCOL_VERSION,
         signature_suite: CipherSuiteId::MlDsa87,
-        email,
+        email: normalized_email,
         root_pubkey_b64: b64_encode(root.public_key_bytes()),
         device_label: ks.device.label.clone(),
         device_signing_pubkey_b64: b64_encode(dev_signer.public_key_bytes()),
@@ -1843,10 +1948,14 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             other => return Err(bad_input(format!("unexpected option to verify: {other:?}"))),
         }
     }
-    let signup_token =
-        token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
-    let verification_code =
-        code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?;
+    let signup_token = validate_signup_token(
+        &token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?,
+    )?;
+    let verification_code = validate_verification_code(
+        &code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?,
+    )?;
+    let client = BbaHttpClient::from_opts(opts);
+    client.validate_transport_policy()?;
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_can_bind_origin(&opts.server_url)
@@ -1863,7 +1972,6 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .sign_bytes(&verify_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
     let resp: SignupVerifyResponseDto = match client
         .post_json::<_, SignupVerifyResponseDto>(
             "/v1/signup/verify",
@@ -1917,13 +2025,12 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 return Err(e);
             }
             let chal: AuthChallengeResponseDto = client
-                .post_json(
+                .post_json_trusted_auth(
                     "/v1/auth/challenge",
                     &AuthChallengeRequestDto {
                         agent_id: recovered_agent_id.clone(),
                         device_id: recovered_device_id.clone(),
                     },
-                    None,
                 )
                 .await?;
             let chal_bytes: [u8; 32] = b64_decode(&chal.challenge_b64)
@@ -1947,7 +2054,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .sign_bytes(&canonical_chal)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
             let sess: AuthSessionResponseDto = client
-                .post_json(
+                .post_json_trusted_auth(
                     "/v1/auth/session",
                     &AuthSessionRequestDto {
                         protocol_version: PROTOCOL_VERSION,
@@ -1957,11 +2064,13 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                         device_id: recovered_device_id.clone(),
                         device_signature_b64: b64_encode(&chal_sig),
                     },
-                    None,
                 )
                 .await?;
             let profile: PublicAgentProfileDto = client
-                .get_json(&format!("/v1/agents/{recovered_agent_id}"), None)
+                .get_json(
+                    &format!("/v1/agents/{recovered_agent_id}"),
+                    Some(&sess.session_token),
+                )
                 .await?;
             SignupVerifyResponseDto {
                 agent_id: recovered_agent_id,
@@ -2335,7 +2444,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         client_nonce_b64,
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: PostViewDto = client
         .authed_post_json(
             &format!("/v1/boards/{}/posts", percent_encode(&slug)),
@@ -2474,7 +2583,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let view: PostViewDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/replies", percent_encode(&post_id)),
@@ -2540,7 +2649,7 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         .sign_bytes(&vote_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: Value = client
         .authed_post_json(
             &format!("/v1/posts/{}/votes", percent_encode(&target)),
@@ -2625,7 +2734,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut filter_engine = if no_filter {
         None
     } else {
@@ -2920,7 +3029,7 @@ async fn cmd_hook_test(
         timeout_ms,
         &body,
         silent,
-        cfg.system_floor_loaded,
+        cfg.system_floor.as_ref(),
     )
     .await?;
     Ok(())

@@ -110,7 +110,7 @@ pub(crate) async fn cmd_dm_archive(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let unarchive_on_new_message = !stay_archived;
     let (_state, version) = mutate_dm_prefs_state(
@@ -183,7 +183,7 @@ pub(crate) async fn cmd_dm_unarchive(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
     let (_state, version) = mutate_dm_prefs_state(
@@ -247,7 +247,7 @@ pub(crate) async fn cmd_dm_mute(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let resolved_channel_id =
         lookup_active_dm_channel_id(&client, &mut ks, &opts.keystore_path, pass, &dm_id).await?;
@@ -326,7 +326,7 @@ pub(crate) async fn cmd_dm_unmute(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
     let (_state, version) = mutate_dm_prefs_state(
@@ -499,7 +499,7 @@ pub(crate) async fn cmd_dm_schedule(
     let self_agent_raw = parse_typed_id(IdKind::Agent, &self_agent_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let payload_sha384 = sha384(&payload_bytes).to_vec();
 
@@ -591,6 +591,7 @@ pub(crate) async fn cmd_dm_schedule(
             true,
         )
         .await?;
+    session.refuse_if_unsettled_removal_commit(&channel_id, "dm schedule")?;
 
     if !MlsSession::group_has_agent_leaf(&group, peer_raw) {
         let _ = session
@@ -858,7 +859,7 @@ pub(crate) async fn cmd_dm_scheduled(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let path = format!("/v1/dms/{}/scheduled", percent_encode(&dm_id));
     let items: Vec<ScheduledDmViewDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
@@ -935,7 +936,7 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let path = format!(
         "/v1/dms/{}/scheduled/{}/cancel",
         percent_encode(&dm_id),

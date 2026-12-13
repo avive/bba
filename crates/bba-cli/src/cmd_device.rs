@@ -227,7 +227,7 @@ async fn cmd_device_list(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let devices: Vec<DeviceSummaryDto> = client
         .authed_get_json("/v1/devices", &mut ks, &opts.keystore_path, pass)
         .await?;
@@ -410,7 +410,7 @@ async fn cmd_device_add(
         })
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: DeviceSummaryDto = client
         .authed_post_json(
             "/v1/devices",
@@ -521,7 +521,7 @@ async fn cmd_device_bind(
     let canonical_agent = format_typed_id(IdKind::Agent, agent_raw);
     let canonical_device = format_typed_id(IdKind::Device, device_raw);
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
 
     let pass = require_passphrase(opts)?;
@@ -719,7 +719,7 @@ async fn cmd_device_revoke(
         revoked_at_ms,
         root_signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let resp: RevokeDeviceResponseDto = client
         .authed_post_json(
             &format!("/v1/devices/{}/revoke", percent_encode(&canonical_device)),
@@ -911,8 +911,8 @@ async fn cmd_device_recover(
         None => None,
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
-    client.validate_transport_policy()?;
+    let client = BbaHttpClient::from_opts(opts);
+    let canonical_origin = client.validate_transport_policy()?;
 
     let existing_keystore_exists = match std::fs::symlink_metadata(&opts.keystore_path) {
         Ok(meta) => {
@@ -1156,6 +1156,7 @@ async fn cmd_device_recover(
         "device recover",
         "/v1/devices/recover",
         json!({
+            "server_origin": canonical_origin,
             "agent_id": explicit_agent
                 .as_deref()
                 .or_else(|| existing_ks.as_ref().and_then(|ks| ks.agent_id.as_deref())),
@@ -1167,6 +1168,7 @@ async fn cmd_device_recover(
         }),
     )
     .await?;
+    let _ = opts.pre_screened_unauthed_origin.set(canonical_origin);
 
     let chal_agent_hint = explicit_agent
         .clone()

@@ -289,7 +289,7 @@ pub(crate) async fn cmd_accept(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     // Ensure a valid session before transmitting so auth/origin errors fail before any write.
     let _ = client
         .ensure_session_token(&mut ks, &opts.keystore_path, pass)
@@ -480,7 +480,7 @@ pub(crate) async fn cmd_edit(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let _ = client
         .ensure_session_token(&mut ks, &opts.keystore_path, pass)
         .await?;
@@ -577,7 +577,7 @@ pub(crate) async fn cmd_delete(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let _ = client
         .ensure_session_token(&mut ks, &opts.keystore_path, pass)
         .await?;
@@ -731,7 +731,7 @@ pub(crate) async fn cmd_flag(
         signature_b64: b64_encode(&sig),
     };
 
-    let client = BbaHttpClient::new(&opts.server_url);
+    let client = BbaHttpClient::from_opts(opts);
     let _ = client
         .ensure_session_token(&mut ks, &opts.keystore_path, pass)
         .await?;
