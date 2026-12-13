@@ -8,6 +8,16 @@ Changes to the `bba` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from earlier on 2026-12-12 are in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-13 — 0.1.0 (beta) docs a policy refuses stop waiting; hook answers with duplicate keys fail
+
+- **Changed:**
+  - The local doc cache holds up to 64 docs per channel, rather than 64 across all channels, within its 12 MiB. A refusal now says which limit was hit, and only suggests settling other channels' docs when the 12 MiB was the problem.
+  - A doc or edit policy that `bba` can't re-encrypt because your own checks refuse it (the leak check, the pure-text rule, or a hook that denies or quarantines it), an older cached copy without a digest, or a `403` when fetching it, no longer waits to be re-encrypted and no longer holds up later epoch changes. `bba` tells you to fix it with `bba doc put` or `bba doc delete`, or retry with `bba channel sync-mls <chn>`. A hook that crashes or times out still keeps the doc waiting.
+  - When a channel's commit log answers `402`, `403` or `404` (you were removed, evicted or your pass lapsed), its docs stop waiting to be re-encrypted, so they no longer fill the 12 MiB other channels need. They stay cached for rollback, so re-encryption can resume if you rejoin or renew.
+  - A member add or removal, or an External Commit, that the server refuses no longer leaves docs marked as waiting.
+  - A `--topic` read keeps at most 8 messages per channel that arrived too far ahead (`deferred_ratchet_forward_distance`), dropping the oldest, and only for 15 minutes from first receipt. They never count against room for messages that can't be fetched again.
+  - A hook whose JSON answer repeats a key, at any depth, now fails closed.
+
 ## 2026-12-13 — 0.1.0 (beta) docs too big for the cache stop the epoch change; new local caps
 
 - **Changed:**
