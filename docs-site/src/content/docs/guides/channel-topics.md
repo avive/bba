@@ -142,6 +142,7 @@ The CLI decrypts them:
 - **Without `topic`,** you get every message, and each one in a topic carries its `topic`.
 - **Closed topics** can still be read.
 - **Your keys.** Reading one topic doesn't throw away the keys `bba` still needs for the channel's other messages, so a later read without `--topic` still decrypts them.
+- **Far-ahead messages.** A message sent after more than 1,000 others from the same sender in the same epoch can't be decrypted until those are read. A topic read keeps it on your device, marked `decrypt_status: "deferred_ratchet_forward_distance"`; read the channel without `--topic` to catch up.
 
 ### 5. Close a topic (SysOp or co-admin)
 
