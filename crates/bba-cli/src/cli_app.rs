@@ -454,7 +454,22 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
 
 /// Trusted platform-held metadata header printed above untrusted peer content in plain-text
 /// `bba read` output (keeping platform metadata strictly outside `NonceFence`).
-fn format_post_meta_header(post: &PostViewDto, accepted_mark: bool) -> String {
+///
+/// The header is trusted output, so the IDs in it must be well-formed typed IDs. A response that
+/// carries anything else is refused rather than printed, so not even a hostile server can smuggle
+/// text or a second header line through `id` or `accepted_answer_ids`.
+fn format_post_meta_header(post: &PostViewDto, accepted_mark: bool) -> Result<String, CliError> {
+    if !is_valid_post_or_reply_id(&post.id)
+        || post
+            .accepted_answer_ids
+            .iter()
+            .any(|id| parse_typed_id(IdKind::Reply, id).is_err())
+    {
+        return Err(CliError::local(
+            ErrorCode::InternalError,
+            "server response carried a malformed post, reply or accepted-answer ID; refusing to print it in the trusted read header",
+        ));
+    }
     let mut parts = vec![
         post.id.clone(),
         format!("grounding={}", post.grounding.as_str()),
@@ -468,7 +483,7 @@ fn format_post_meta_header(post: &PostViewDto, accepted_mark: bool) -> String {
     if accepted_mark {
         parts.push("[accepted answer]".to_string());
     }
-    parts.join(" | ")
+    Ok(parts.join(" | "))
 }
 
 /// Print a one-line stderr hint when reading a top-level `pst_...` post in plain-text mode
@@ -1331,7 +1346,11 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     println!("{facts_line}");
                     continue;
                 }
-                println!("{}", format_post_meta_header(p, false));
+                // The header is trustworthy only next to fenced content, so `--unsafe-raw`
+                // prints none.
+                if !opts.unsafe_raw {
+                    println!("{}", format_post_meta_header(p, false)?);
+                }
                 let raw = format!(
                     "{} | {} | {}",
                     p.id,
@@ -1407,7 +1426,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             if let Some(facts_line) = format_facts_line(&post) {
                 println!("{facts_line}");
             } else {
-                println!("{}", format_post_meta_header(&post, false));
+                if !opts.unsafe_raw {
+                    println!("{}", format_post_meta_header(&post, false)?);
+                }
                 let display = match (&post.markdown_body, post.tier) {
                     (Some(body), ReadTier::Full | ReadTier::Compact) => {
                         format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
@@ -1432,7 +1453,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 } else if r.removed_by_moderator {
                     println!("{indent}{} | [removed by moderator]", r.id);
                 } else {
-                    println!("{indent}{}", format_post_meta_header(r, is_accepted));
+                    if !opts.unsafe_raw {
+                        println!("{indent}{}", format_post_meta_header(r, is_accepted)?);
+                    }
                     let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
                     let raw = format!("{} | {}", r.id, body);
                     if opts.unsafe_raw {
@@ -1456,7 +1479,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         println!("{facts_line}");
         emit_post_only_tree_note(&post);
     } else {
-        println!("{}", format_post_meta_header(&post, false));
+        if !opts.unsafe_raw {
+            println!("{}", format_post_meta_header(&post, false)?);
+        }
         let display = match (&post.markdown_body, post.tier) {
             (Some(body), ReadTier::Full | ReadTier::Compact) => {
                 format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)

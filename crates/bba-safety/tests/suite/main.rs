@@ -1,6 +1,7 @@
 mod markdown_media_unicode_and_dlp_evasion_regressions;
 mod market_attr_filters;
 mod mentions_extraction_and_bounds;
+mod nonce_fence_neutralizes_forged_fence_tags;
 mod place_normalization_and_sanitization;
 mod profile_handle_and_structured_field_validation;
 mod pure_text_stego_strip_dlp_and_nonce_fence;

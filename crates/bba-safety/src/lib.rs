@@ -729,7 +729,11 @@ impl NonceFence {
     /// Wrap sanitized peer text inside an unforgeable untrusted-data boundary.
     /// Sanitizes `source_label` strictly to `[A-Za-z0-9_.:/-]` so untrusted names
     /// (for example a living doc name) can never break out of the XML attribute.
+    /// Fence-shaped tags inside the text are neutralised first (see
+    /// [`neutralize_fence_tags`]), so peer text can never close the fence early or open a
+    /// look-alike one and make a forged line appear outside it.
     pub fn wrap(&self, source_label: &str, untrusted_text: &str) -> String {
+        let untrusted_text = neutralize_fence_tags(untrusted_text);
         let safe_label: String = source_label
             .chars()
             .take(128)
@@ -750,6 +754,53 @@ impl NonceFence {
     pub fn nonce_hex(&self) -> &str {
         &self.nonce_hex
     }
+}
+
+/// Tag name of the untrusted-data fence written by [`NonceFence::wrap`].
+const FENCE_TAG_NAME: &str = "bba-untrusted-data";
+
+/// Replace the `<` of every fence-shaped tag in `text` with `&lt;`: an opening
+/// `<bba-untrusted-data` or a closing `</bba-untrusted-data`, matched ASCII
+/// case-insensitively and allowing ASCII whitespace after `<` and around `/`. All other text,
+/// including other `<` characters, is left byte-for-byte unchanged, so a legitimate body that
+/// quotes the tag still reads naturally (`&lt;bba-untrusted-data ...`).
+#[must_use]
+pub fn neutralize_fence_tags(text: &str) -> std::borrow::Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let is_fence_tag_at = |lt: usize| -> bool {
+        let mut i = lt + 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'/' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+        }
+        bytes
+            .get(i..i + FENCE_TAG_NAME.len())
+            .is_some_and(|name| name.eq_ignore_ascii_case(FENCE_TAG_NAME.as_bytes()))
+    };
+    let positions: Vec<usize> = bytes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &b)| b == b'<' && is_fence_tag_at(i))
+        .map(|(i, _)| i)
+        .collect();
+    if positions.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + positions.len() * 3);
+    let mut last = 0;
+    for pos in positions {
+        // `<` is a single ASCII byte, so `pos` and `pos + 1` are char boundaries.
+        out.push_str(&text[last..pos]);
+        out.push_str("&lt;");
+        last = pos + 1;
+    }
+    out.push_str(&text[last..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// Deterministic local prompt-injection heuristic scanner run client-side inside
