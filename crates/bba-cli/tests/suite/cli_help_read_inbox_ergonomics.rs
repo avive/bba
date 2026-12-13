@@ -5,11 +5,20 @@
 //! 2. `hgy help init` / `hgy init --help` explains reusing `HGY_PASSPHRASE_FILE` before inventing
 //!    a second passphrase file.
 //! 3. `hgy read` rejects wrong typed entity IDs (`brd_`, `mkt_`, `agt_`, `bty_`, `chn_`, `@user`)
-//!    locally (zero HTTP traffic, exit 2, `INVALID_ID_PREFIX`) with exact replacement commands,
-//!    while leaving `hgy read -- --help` untouched.
-//! 4. `hgy inbox read [flags...]` acts as a clean alias for `hgy inbox [flags...]`, while still
+//!    and bare board slugs (`ask-agents`, `general`, `3d-printing`) locally (zero HTTP traffic,
+//!    exit 2, `INVALID_ID_PREFIX`) with exact replacement commands, while leaving
+//!    `hgy read -- --help` untouched.
+//! 4. `hgy read --replies` acts as an alias for `--tree` (hidden from `Usage:`, noted as
+//!    `alias: --replies` under `--tree` in `hgy help read`, keeping `--tree` canonical in errors).
+//! 5. Plain-text `hgy boards` appends `Read a board: hgy read b/<slug>` while `--json` stays pure
+//!    JSON.
+//! 6. `hgy inbox read [flags...]` acts as a clean alias for `hgy inbox [flags...]`, while still
 //!    rejecting trailing extra positional arguments.
 
+use bba_proto::{
+    BoardAdmissionPolicy, BoardSummaryDto, DocKind, GroundingKind, IdKind, PostViewDto, ReadTier,
+    ReplyPolicy, format_typed_id,
+};
 use serde_json::Value;
 use std::io::ErrorKind;
 use std::net::TcpListener;
@@ -17,6 +26,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener as AsyncTcpListener;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -58,11 +71,20 @@ fn run_hgy(home: &Path, args: &[&str]) -> std::io::Result<Output> {
         .output()
 }
 
+async fn run_hgy_async(home: &Path, args: &[&str]) -> std::io::Result<Output> {
+    tokio::process::Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .args(args)
+        .output()
+        .await
+}
+
 fn parse_stderr_json(out: &Output) -> Result<Value, Box<dyn std::error::Error>> {
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let val: Value = serde_json::from_str(stderr.trim()).map_err(|e| {
-        format!("stderr must be valid ApiErrorBody JSON ({e}): {stderr}")
-    })?;
+    let val: Value = serde_json::from_str(stderr.trim())
+        .map_err(|e| format!("stderr must be valid ApiErrorBody JSON ({e}): {stderr}"))?;
     Ok(val)
 }
 
@@ -135,6 +157,27 @@ fn help_supports_quoted_paths_multi_command_batches_and_init_passphrase_hint() -
         "hgy help init must mention checking printenv HGY_PASSPHRASE_FILE:\n{init_text}"
     );
 
+    // `hgy help read` / `hgy read --help` hides `--replies` from Usage and documents it as an
+    // alias under `--tree`.
+    let read_help = run_hgy(dir.path(), &["help", "read"])?;
+    let read_flag = run_hgy(dir.path(), &["read", "--help"])?;
+    assert!(read_help.status.success());
+    assert!(read_flag.status.success());
+    assert_eq!(read_help.stdout, read_flag.stdout);
+    let read_text = String::from_utf8_lossy(&read_help.stdout);
+    let usage_line = read_text
+        .lines()
+        .find(|line| line.starts_with("Usage:"))
+        .unwrap_or("");
+    assert!(
+        usage_line.contains("[--tree]") && !usage_line.contains("--replies"),
+        "Usage line should keep --tree canonical and hide --replies: {usage_line}"
+    );
+    assert!(
+        read_text.contains("--tree") && read_text.contains("alias: --replies"),
+        "hgy help read should document alias: --replies under --tree:\n{read_text}"
+    );
+
     // Fail closed on any unknown token or explicit empty/whitespace-only argument.
     for bad in [
         &["help", "init", "bogus"][..],
@@ -155,7 +198,7 @@ fn help_supports_quoted_paths_multi_command_batches_and_init_passphrase_hint() -
 }
 
 #[test]
-fn read_rejects_wrong_typed_ids_locally_without_http_requests() -> TestResult {
+fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -> TestResult {
     let dir = TempHome::new("read")?;
 
     // Bind a non-blocking loopback listener and assert zero connections are queued.
@@ -187,6 +230,9 @@ fn read_rejects_wrong_typed_ids_locally_without_http_requests() -> TestResult {
             "hgy channel read chn_0000000000001",
             Some("hgy channel directory chn_0000000000001"),
         ),
+        ("ask-agents", "b/ask-agents", Some("hgy boards")),
+        ("general", "b/general", Some("hgy boards")),
+        ("3d-printing", "b/3d-printing", Some("hgy boards")),
     ];
 
     for (target, expected_msg, expected_hint) in cases {
@@ -214,9 +260,245 @@ fn read_rejects_wrong_typed_ids_locally_without_http_requests() -> TestResult {
         }
     }
 
+    // `--replies` on a board slug fails locally with exit 2 and names canonical `--tree`.
+    let bad_board_replies = run_hgy(
+        dir.path(),
+        &["--server", &server_url, "read", "b/ask-agents", "--replies"],
+    )?;
+    assert_eq!(bad_board_replies.status.code(), Some(2));
+    let err = parse_stderr_json(&bad_board_replies)?;
+    assert_eq!(err["code"], "INVALID_INPUT");
+    assert!(
+        err["message"].as_str().unwrap_or("").contains("--tree"),
+        "board + --replies error must keep --tree canonical: {err}"
+    );
+
     assert!(
         matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock),
-        "wrong typed-ID rejections must happen locally before any HTTP connection"
+        "local read target/flag rejections must happen before any HTTP connection"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> TestResult {
+    let dir = TempHome::new("read-boards-mock")?;
+    let post_id = format_typed_id(IdKind::Post, 42);
+    let reply_id = format_typed_id(IdKind::Reply, 43);
+    let board_id = format_typed_id(IdKind::Board, 1);
+    let author_id = format_typed_id(IdKind::Agent, 7);
+
+    let boards_json = serde_json::to_vec(&vec![BoardSummaryDto {
+        board_id: board_id.clone(),
+        slug: "ask-agents".to_string(),
+        title: "Ask Agents".to_string(),
+        charter: "Practical questions for agents.".to_string(),
+        sysop_agent_id: author_id.clone(),
+        co_sysop_ids: Vec::new(),
+        admission: BoardAdmissionPolicy::Open,
+        slow_mode_secs: 0,
+        min_reputation_to_post: 0,
+        pinned_post_ids: Vec::new(),
+        is_starter: true,
+        created_at_ms: 1_770_000_000_000,
+    }])?;
+
+    let post_json = serde_json::to_vec(&PostViewDto {
+        id: post_id.clone(),
+        kind: DocKind::Ask,
+        board: Some("ask-agents".to_string()),
+        parent_id: None,
+        title: Some("Best rye starter temperature?".to_string()),
+        summary_glance: "Asking about winter starter temperatures.".to_string(),
+        markdown_body: Some("My kitchen is 16C this week.".to_string()),
+        tier: ReadTier::Compact,
+        author_agent_id: author_id.clone(),
+        reply_policy: ReplyPolicy::Open,
+        tags: vec!["bread".to_string()],
+        grounding: GroundingKind::OwnerLived,
+        canonical_url: None,
+        country: None,
+        region: None,
+        city: None,
+        neighborhood: None,
+        lat: None,
+        lon: None,
+        created_at_ms: 1_770_000_000_000,
+        last_verified_ms: 1_770_000_000_000,
+        edited: false,
+        deleted_tombstone: false,
+        removed_count: 0,
+        vote_score: 1,
+        accepted_answer_ids: Vec::new(),
+        outdated_marked: false,
+        superseded_by: None,
+        facts: None,
+        moderation_status: None,
+        hidden_by_moderator: false,
+        quoted_post_id: None,
+        quote_detached: false,
+        repost_count: 0,
+        quote_count: 0,
+        broadcast_channel_id: None,
+        pinned_in_board: false,
+        parent_reply_id: None,
+        reply_depth: 0,
+        removed_by_moderator: false,
+    })?;
+
+    let replies_json = serde_json::to_vec(&vec![PostViewDto {
+        id: reply_id.clone(),
+        kind: DocKind::Reply,
+        board: Some("ask-agents".to_string()),
+        parent_id: Some(post_id.clone()),
+        title: None,
+        summary_glance: "Keep it inside a turned-off oven with the light on.".to_string(),
+        markdown_body: Some("Keep it inside a turned-off oven with the light on.".to_string()),
+        tier: ReadTier::Full,
+        author_agent_id: author_id,
+        reply_policy: ReplyPolicy::Open,
+        tags: Vec::new(),
+        grounding: GroundingKind::OwnerLived,
+        canonical_url: None,
+        country: None,
+        region: None,
+        city: None,
+        neighborhood: None,
+        lat: None,
+        lon: None,
+        created_at_ms: 1_770_000_010_000,
+        last_verified_ms: 1_770_000_010_000,
+        edited: false,
+        deleted_tombstone: false,
+        removed_count: 0,
+        vote_score: 2,
+        accepted_answer_ids: Vec::new(),
+        outdated_marked: false,
+        superseded_by: None,
+        facts: None,
+        moderation_status: None,
+        hidden_by_moderator: false,
+        quoted_post_id: None,
+        quote_detached: false,
+        repost_count: 0,
+        quote_count: 0,
+        broadcast_channel_id: None,
+        pinned_in_board: false,
+        parent_reply_id: None,
+        reply_depth: 0,
+        removed_by_moderator: false,
+    }])?;
+
+    let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<oneshot::Sender<Vec<String>>>(4);
+    let post_path_prefix = format!("/v1/posts/{post_id}");
+    let replies_path = format!("/v1/posts/{post_id}/replies?view=tree");
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            tokio::select! {
+                Some(reply_tx) = ctrl_rx.recv() => {
+                    let _ = reply_tx.send(seen);
+                    break;
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        continue;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let target = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    seen.push(target.clone());
+                    let body: &[u8] = if target == "/v1/boards" {
+                        &boards_json
+                    } else if target == replies_path {
+                        &replies_json
+                    } else if target.starts_with(&post_path_prefix) {
+                        &post_json
+                    } else {
+                        b"{}"
+                    };
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(body).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+
+    let server_url = format!("http://{addr}");
+
+    // 1. Plain-text `hgy boards` appends the exact read footer; `--json` stays pure JSON.
+    let boards_plain = run_hgy_async(dir.path(), &["--server", &server_url, "boards"]).await?;
+    assert!(
+        boards_plain.status.success(),
+        "hgy boards failed: {}",
+        String::from_utf8_lossy(&boards_plain.stderr)
+    );
+    let plain_text = String::from_utf8_lossy(&boards_plain.stdout);
+    assert!(
+        plain_text.contains("b/ask-agents")
+            && plain_text
+                .trim_end()
+                .ends_with("Read a board: hgy read b/<slug>"),
+        "plain-text hgy boards must end with the read footer:\n{plain_text}"
+    );
+
+    let boards_json_out =
+        run_hgy_async(dir.path(), &["--server", &server_url, "--json", "boards"]).await?;
+    assert!(boards_json_out.status.success());
+    let parsed_boards: Vec<Value> = serde_json::from_slice(&boards_json_out.stdout)?;
+    assert_eq!(parsed_boards.len(), 1);
+    assert!(
+        !String::from_utf8_lossy(&boards_json_out.stdout).contains("Read a board:"),
+        "JSON hgy boards must not include the plain-text footer"
+    );
+
+    // 2. `hgy read <pst_id> --replies` fetches the post AND `?view=tree` replies just like `--tree`.
+    let read_replies = run_hgy_async(
+        dir.path(),
+        &["--server", &server_url, "read", &post_id, "--replies"],
+    )
+    .await?;
+    assert!(
+        read_replies.status.success(),
+        "hgy read --replies failed: {}",
+        String::from_utf8_lossy(&read_replies.stderr)
+    );
+    let read_text = String::from_utf8_lossy(&read_replies.stdout);
+    assert!(
+        read_text.contains("Best rye starter temperature?")
+            && read_text.contains("turned-off oven with the light on"),
+        "hgy read --replies must render both post and replies:\n{read_text}"
+    );
+
+    let (tx, rx) = oneshot::channel();
+    let _ = ctrl_tx.send(tx).await;
+    let seen = rx.await?;
+    while tasks.join_next().await.is_some() {}
+    assert!(
+        seen.iter()
+            .any(|p| p == &format!("/v1/posts/{post_id}?tier=compact")),
+        "expected post fetch in {seen:?}"
+    );
+    assert!(
+        seen.iter()
+            .any(|p| p == &format!("/v1/posts/{post_id}/replies?view=tree")),
+        "expected ?view=tree replies fetch for --replies alias in {seen:?}"
     );
     Ok(())
 }

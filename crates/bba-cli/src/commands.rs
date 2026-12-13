@@ -1197,7 +1197,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--tree",
-                "Also fetch and display the post's nested reply tree (?view=tree; pst_... only).",
+                "Also fetch and display the post's nested reply tree (?view=tree; pst_... only; alias: --replies).",
             ),
         ],
         &[

@@ -1343,8 +1343,24 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 println!("{}", frame_untrusted_field(&b.board_id, &line)?);
             }
         }
+        if !boards.is_empty() {
+            println!("Read a board: hgy read b/<slug>");
+        }
     }
     Ok(())
+}
+
+/// Return `true` when `target` matches a bare board slug (`^[a-z0-9][a-z0-9-]{1,39}$` with at
+/// least one lowercase letter) lacking its required `b/` prefix. Never matches leading `-` flags
+/// (such as `hgy read -- --help`) or typed IDs containing `_`.
+fn is_bare_board_slug(target: &str) -> bool {
+    let bytes = target.as_bytes();
+    (2..=40).contains(&bytes.len())
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && bytes.iter().any(u8::is_ascii_lowercase)
 }
 
 /// Produce a local, zero-round-trip `INVALID_ID_PREFIX` error with the exact replacement CLI
@@ -1399,6 +1415,18 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
         ));
         return Some(err);
     }
+    if is_bare_board_slug(target) {
+        let mut err = CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read `{target}` without a prefix; pass `b/{target}` to read that board (e.g. `hgy read b/{target}`)"
+            ),
+        );
+        err.body.hint = Some(
+            "run `hgy boards` to list board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
+        );
+        return Some(err);
+    }
     None
 }
 
@@ -1417,7 +1445,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         match arg {
             Long("tier") => tier = next_str(parser)?,
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
-            Long("tree") => tree = true,
+            // Accept `--replies` as a natural alias for canonical `--tree` (documented under
+            // `--tree`'s help description and kept off the main usage line).
+            Long("tree") | Long("replies") => tree = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("read", other)),
         }
