@@ -10049,3 +10049,353 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
     let _ = fs::remove_dir_all(&tmp);
     Ok(())
 }
+
+/// Fable round-2 RR1 regression test: a staged REMOVE that loses its epoch to a rival commit
+/// MUST NEVER be dropped silently (which would let `sync-mls` exit 0 and subsequent sends encrypt
+/// to the still-present target member).
+///
+/// Verifies all three paths:
+/// 1. Rival commit occupies `target_epoch` -> `bba channel sync-mls <chn>` warns on stderr naming
+///    the target agent, clears the defeated staged removal, and fails ONCE with retryable
+///    `CONFLICT` (exit 1) naming `bba channel remove-member --channel <chn> --agent <target>`.
+/// 2. Rival commit occupies `target_epoch` -> `bba channel send <chn>` warns on stderr, clears the
+///    defeated staged removal, and fails ONCE with retryable `CONFLICT` (exit 1) sending 0
+///    messages (never encrypting plaintext to the un-removed member).
+/// 3. Rival commit occupies `target_epoch` -> re-running `bba channel remove-member --channel <chn>
+///    --agent <target>` warns on stderr, clears the defeated staged removal, catches up past the
+///    rival commit, and commits the removal at the next epoch cleanly in ONE command (exit 0).
+#[tokio::test]
+async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_remove_member_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("rr1-dropped-removal")?;
+    let pass = "rr1-removal-passphrase";
+    let (alice_aid, alice_did) = (973_001u64, 973_101u64);
+    let (bob_aid, bob_did) = (973_002u64, 973_102u64);
+    let (carol_aid, carol_did) = (973_003u64, 973_103u64);
+    let chn_raw = 973_901u64;
+    let chn_s = format_typed_id(IdKind::Channel, chn_raw);
+
+    let mut mock = MultiChannelMockState::new();
+    let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]);
+    ch.allow_external_commit = true;
+    mock.channels.insert(chn_raw, ch);
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let carol =
+        init_agent_fixture(&tmp, "carol", carol_aid, carol_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                st.agents = reg_mock.agents;
+                st.tokens = reg_mock.tokens;
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+    for ag in [&alice, &bob, &carol] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+
+    // Bootstrap channel at epoch 1 with Alice + Bob.
+    assert!(
+        run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &["--json", "channel", "sync-mls", "--upload-key-packages"],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "add-member", &chn_s, "--agent", &bob.aid_str],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &["--json", "channel", "join", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    let expected_rerun = format!("bba channel remove-member --channel {chn_s} --agent {}", bob.aid_str);
+
+    // Helper: inject 503 so Alice's `remove-member --agent bob` stages locally without committing.
+    let stage_remove_under_503 = || async {
+        let (tx, rx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.inject_mls_commit_error = Some((
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "SERVICE_UNAVAILABLE".to_string(),
+                            "simulated transient 503 during remove-member".to_string(),
+                            None,
+                            true,
+                        ));
+                    }
+                }),
+                done: tx,
+            })
+            .await?;
+        rx.await?;
+        let rem_503 = run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &[
+                "--json",
+                "channel",
+                "remove-member",
+                "--channel",
+                &chn_s,
+                "--agent",
+                &bob.aid_str,
+            ],
+        )
+        .await?;
+        assert!(!rem_503.status.success());
+        let stderr_503 = String::from_utf8_lossy(&rem_503.stderr);
+        assert!(
+            stderr_503.contains(&expected_rerun),
+            "unsettled removal hint must recommend `{expected_rerun}`: {stderr_503}"
+        );
+        // Clear injected 503 so rival External Commit / subsequent calls succeed.
+        let (tx, rx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.inject_mls_commit_error = None;
+                    }
+                }),
+                done: tx,
+            })
+            .await?;
+        rx.await?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    };
+
+    // Case 1: Alice stages removal of Bob (1 -> 2), Carol wins epoch 2 via External Commit,
+    // then Alice runs `bba channel sync-mls <chn>` -> MUST warn + fail ONCE with retryable CONFLICT!
+    stage_remove_under_503().await?;
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    let sync_after_rival = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "sync-mls", &chn_s],
+    )
+    .await?;
+    assert_eq!(
+        sync_after_rival.status.code(),
+        Some(1),
+        "sync-mls observing a rival-defeated staged removal must fail ONCE with retryable CONFLICT (exit 1): stderr={}",
+        String::from_utf8_lossy(&sync_after_rival.stderr)
+    );
+    let sync_stderr = String::from_utf8_lossy(&sync_after_rival.stderr);
+    assert!(
+        sync_stderr.contains(&bob.aid_str)
+            && sync_stderr.contains("was NOT applied")
+            && sync_stderr.contains(&expected_rerun),
+        "sync-mls dropped-removal stderr must warn naming Bob and `{expected_rerun}`: {sync_stderr}"
+    );
+    let err_line = sync_stderr
+        .lines()
+        .find(|l| l.trim_start().starts_with('{'))
+        .ok_or("expected JSON CONFLICT error line on stderr")?;
+    let err_json: Value = serde_json::from_str(err_line)?;
+    assert_eq!(err_json["code"].as_str(), Some("CONFLICT"));
+    assert_eq!(err_json["retryable"].as_bool(), Some(true));
+
+    // Pending commit was cleared, so a follow-up `sync-mls` succeeds cleanly (failing only ONCE).
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    // Case 2: Alice stages removal of Bob (2 -> 3), Carol deletes local MLS state and rejoins via
+    // External Commit winning epoch 3, then Alice runs `bba channel send <chn>` -> MUST warn +
+    // fail ONCE with retryable CONFLICT and post ZERO messages!
+    stage_remove_under_503().await?;
+    fs::remove_file(resolve_mls_state_path(None, &carol.ks_path))?;
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    let send_after_rival = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &[
+            "--json",
+            "channel",
+            "send",
+            &chn_s,
+            "--body",
+            "must-not-encrypt-while-bob-remains",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        send_after_rival.status.code(),
+        Some(1),
+        "channel send after rival-defeated removal must fail ONCE with retryable CONFLICT: stderr={}",
+        String::from_utf8_lossy(&send_after_rival.stderr)
+    );
+    let send_stderr = String::from_utf8_lossy(&send_after_rival.stderr);
+    assert!(
+        send_stderr.contains(&bob.aid_str)
+            && send_stderr.contains("was NOT applied")
+            && send_stderr.contains(&expected_rerun),
+        "send dropped-removal stderr must warn naming Bob and `{expected_rerun}`: {send_stderr}"
+    );
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Inspect {
+            f: Box::new(move |st| json!({ "msgs": st.channels[&chn_raw].messages.len() })),
+            reply: tx,
+        })
+        .await?;
+    assert_eq!(
+        rx.await?["msgs"].as_u64(),
+        Some(0),
+        "refused send after rival-defeated removal must post 0 messages"
+    );
+
+    // Sync Alice to epoch 3 before Case 3.
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    // Case 3: Alice stages removal of Bob (3 -> 4), Carol wins epoch 4 via External Commit, then
+    // Alice re-runs `bba channel remove-member --channel <chn> --agent <bob>` -> MUST warn, clear,
+    // catch up to epoch 4, and commit Bob's removal at epoch 5 cleanly in ONE shot!
+    stage_remove_under_503().await?;
+    fs::remove_file(resolve_mls_state_path(None, &carol.ks_path))?;
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    let restage_rem = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &[
+            "--json",
+            "channel",
+            "remove-member",
+            "--channel",
+            &chn_s,
+            "--agent",
+            &bob.aid_str,
+        ],
+    )
+    .await?;
+    assert!(
+        restage_rem.status.success(),
+        "re-running matching remove-member after rival commit must catch up and re-stage cleanly in one shot: {}",
+        String::from_utf8_lossy(&restage_rem.stderr)
+    );
+    let restage_stderr = String::from_utf8_lossy(&restage_rem.stderr);
+    assert!(
+        restage_stderr.contains(&bob.aid_str) && restage_stderr.contains("was NOT applied"),
+        "one-shot remove-member re-stage must still warn on stderr that prior staged removal lost: {restage_stderr}"
+    );
+    let restage_json: Value = serde_json::from_slice(&restage_rem.stdout)?;
+    assert_eq!(restage_json["mls_epoch"].as_u64(), Some(5));
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}

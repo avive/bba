@@ -336,14 +336,18 @@ impl MlsSession {
         dm_peer_mode: bool,
     ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
+        let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_add_agents: Option<Vec<String>> = self
             .state
             .pending_commit_payloads
             .get(channel_id)
-            .map(|p| p.add_agent_ids.clone());
+            .map(|p| p.add_agent_ids.clone())
+            .or_else(|| prior_promoted.as_ref().map(|p| p.add_agent_ids.clone()));
         let replayed_pending = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
-            .await?;
+            .await?
+            || prior_promoted.is_some();
+        let _ = self.last_promoted_pending_commits.remove(channel_id);
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut target_raws = Vec::with_capacity(target_agents.len());
@@ -888,15 +892,26 @@ impl MlsSession {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_removed_agents: Option<Vec<String>> = self
             .state
             .pending_commit_payloads
             .get(channel_id)
-            .map(|p| p.remove_agent_ids.clone());
+            .map(|p| p.remove_agent_ids.clone())
+            .or_else(|| prior_promoted.as_ref().map(|p| p.remove_agent_ids.clone()));
         let replayed_pending = self
-            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .reconcile_pending_commit_for_removal(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                remove_strs,
+            )
             .await
-            .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
+            .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?
+            || prior_promoted.is_some();
+        let _ = self.last_promoted_pending_commits.remove(channel_id);
         let _ = self
             .catch_up_commits_with_options(
                 client,
@@ -1121,8 +1136,16 @@ impl MlsSession {
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
                     if self
-                        .reconcile_pending_commit_observe_only(
-                            client, ks, opts, passphrase, channel_id,
+                        .reconcile_pending_commit_with_options(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            crate::mls_sync::PendingCommitReconcileOptions {
+                                mode: crate::mls_sync::PendingCommitReconcileMode::ObserveOnly,
+                                restaging_remove_agents: Some(remove_strs),
+                            },
                         )
                         .await?
                     {
@@ -1234,49 +1257,56 @@ impl MlsSession {
                 }
                 Err(err) => {
                     // Ambiguous transport, `5xx` (e.g. `503` disk pause), or non-JSON reply:
-                    // inspect the commit log read-only in case the POST actually committed;
-                    // otherwise leave staged state on disk without replaying.
-                    if let Ok(reconciled) = self
+                    // inspect the commit log read-only in case the POST actually committed or a
+                    // rival commit already occupied `target_epoch`; otherwise leave staged state
+                    // on disk without replaying.
+                    match self
                         .reconcile_pending_commit_observe_only(
                             client, ks, opts, passphrase, channel_id,
                         )
                         .await
-                        && reconciled
                     {
-                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-                            CliError::local(
-                                ErrorCode::InternalError,
-                                "missing group after pending commit reconciliation",
-                            )
-                        })?;
-                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
-                            let _ = self.save(passphrase);
+                        Ok(true) => {
+                            group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                                CliError::local(
+                                    ErrorCode::InternalError,
+                                    "missing group after pending commit reconciliation",
+                                )
+                            })?;
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks)
+                            {
+                                let _ = self.save(passphrase);
+                            }
+                            let (rewrapped, rewrap_err) = self
+                                .apply_post_remove_living_doc_rewraps(
+                                    client,
+                                    ks,
+                                    opts,
+                                    passphrase,
+                                    channel_id,
+                                    &group,
+                                    &verified_rewraps,
+                                )
+                                .await;
+                            let mut all_skipped: std::collections::BTreeSet<String> =
+                                skipped_docs.into_iter().collect();
+                            all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
+                            return Ok(RemoveCommitOutcome {
+                                channel: reconciled_channel_dto(
+                                    channel_id,
+                                    &self.self_agent_id,
+                                    group.epoch().as_u64(),
+                                    new_leaves,
+                                ),
+                                rewrapped_docs: rewrapped,
+                                skipped_docs: all_skipped.into_iter().collect(),
+                                rewrap_error: rewrap_err,
+                            });
                         }
-                        let (rewrapped, rewrap_err) = self
-                            .apply_post_remove_living_doc_rewraps(
-                                client,
-                                ks,
-                                opts,
-                                passphrase,
-                                channel_id,
-                                &group,
-                                &verified_rewraps,
-                            )
-                            .await;
-                        let mut all_skipped: std::collections::BTreeSet<String> =
-                            skipped_docs.into_iter().collect();
-                        all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
-                        return Ok(RemoveCommitOutcome {
-                            channel: reconciled_channel_dto(
-                                channel_id,
-                                &self.self_agent_id,
-                                group.epoch().as_u64(),
-                                new_leaves,
-                            ),
-                            rewrapped_docs: rewrapped,
-                            skipped_docs: all_skipped.into_iter().collect(),
-                            rewrap_error: rewrap_err,
-                        });
+                        Err(dropped_err) if dropped_err.body.code == ErrorCode::Conflict => {
+                            return Err(hook_breaker.attach_skipped_capture_hint(dropped_err));
+                        }
+                        Ok(false) | Err(_) => {}
                     }
                     let err = self.attach_unsettled_staged_commit_hint(err, channel_id, true);
                     return Err(hook_breaker.attach_skipped_capture_hint(err));

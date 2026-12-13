@@ -1073,6 +1073,16 @@ pub(crate) async fn run_stateful_channel_remove_member(
     let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
     let mut hook_breaker = crate::mls_doc_rewrap::HookPassBreaker::new();
+    // Reconcile any staged commit for this channel BEFORE `ensure_channel_group_with_breaker` so:
+    // 1) a prior staged removal targeting these same agents that lost to a rival commit warns,
+    //    clears, catches up, and re-stages in one shot; and
+    // 2) a lost-response staged removal that already landed promotes cleanly before member lookup.
+    let _ = session
+        .reconcile_pending_commit_for_removal(
+            &client, &mut ks, opts, pass, channel_id, remove_strs,
+        )
+        .await
+        .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
     let _ = session
         .ensure_channel_group_with_breaker(
             &client,

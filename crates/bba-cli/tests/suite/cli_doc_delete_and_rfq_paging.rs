@@ -459,11 +459,42 @@ fn handle_mock_request(
                 "unexpected MLS commit POST",
             )
         }
+        ("POST", "/v1/mls/key-packages") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &json!({
+                    "device_id": format_typed_id(IdKind::Device, st.device_id),
+                    "uploaded_ids": [],
+                    "single_use_available": 4,
+                    "has_last_resort": true,
+                }),
+            )
+        }
         ("GET", "/v1/mls/welcomes") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            json_resp(StatusCode::OK, Vec::new(), &st.pending_welcomes)
+            let since_raw = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("since="))
+                .and_then(|s| parse_typed_id(IdKind::Event, s).ok());
+            let page: Vec<MlsWelcomeViewDto> = st
+                .pending_welcomes
+                .iter()
+                .filter(|w| {
+                    since_raw.is_none_or(|cur| {
+                        parse_typed_id(IdKind::Event, &w.welcome_id)
+                            .map(|id| id > cur)
+                            .unwrap_or(false)
+                    })
+                })
+                .cloned()
+                .collect();
+            json_resp(StatusCode::OK, Vec::new(), &page)
         }
         ("POST", p) if p.starts_with("/v1/mls/welcomes/") && p.ends_with("/ack") => {
             if !authed {

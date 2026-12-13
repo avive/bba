@@ -195,6 +195,77 @@ pub(crate) enum PendingCommitReconcileMode {
     ReplayIfUndecided,
 }
 
+/// Options controlling how [`MlsSession::reconcile_pending_commit_with_options`] reconciles a
+/// staged [`PendingLocalMlsCommit`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PendingCommitReconcileOptions<'a> {
+    pub mode: PendingCommitReconcileMode,
+    /// When `Some(targets)`, the caller is an active `remove-member` command targeting those exact
+    /// agent IDs; if a prior staged removal covering a subset of `targets` (with no device removal)
+    /// lost its epoch to a rival commit or was pruned, warn and clear so the caller can catch up
+    /// and re-stage the removal in one command instead of failing with `CONFLICT`.
+    pub restaging_remove_agents: Option<&'a [String]>,
+}
+
+impl PendingCommitReconcileOptions<'_> {
+    pub(crate) const fn from_mode(mode: PendingCommitReconcileMode) -> Self {
+        Self {
+            mode,
+            restaging_remove_agents: None,
+        }
+    }
+}
+
+/// Human-readable description of removal targets carried by a staged commit payload, or `None` for
+/// pure-Add commits. Missing payloads (`None`) fail closed as carrying unknown removal target(s).
+pub(crate) fn describe_staged_removal(
+    payload: Option<&PendingCommitReplayPayload>,
+) -> Option<String> {
+    match payload {
+        Some(p) => {
+            if !p.remove_agent_ids.is_empty()
+                && let Some(ref dev) = p.remove_device_id
+            {
+                Some(format!(
+                    "agents [{}] and device {dev}",
+                    p.remove_agent_ids.join(", ")
+                ))
+            } else if !p.remove_agent_ids.is_empty() {
+                Some(format!("agents [{}]", p.remove_agent_ids.join(", ")))
+            } else {
+                p.remove_device_id
+                    .as_ref()
+                    .map(|dev| format!("device {dev}"))
+            }
+        }
+        None => Some("unknown target(s) (missing replay payload)".to_string()),
+    }
+}
+
+/// Suggested CLI command to re-apply a staged removal that was not committed.
+pub(crate) fn format_removal_rerun_command(
+    channel_id: &str,
+    payload: Option<&PendingCommitReplayPayload>,
+) -> String {
+    if let Some(p) = payload
+        && !p.remove_agent_ids.is_empty()
+    {
+        let agent_flags = p
+            .remove_agent_ids
+            .iter()
+            .map(|id| format!("--agent {id}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("bba channel remove-member --channel {channel_id} {agent_flags}")
+    } else if let Some(p) = payload
+        && let Some(ref dev) = p.remove_device_id
+    {
+        format!("bba channel sync-mls {channel_id} (or re-evict device {dev})")
+    } else {
+        format!("bba channel remove-member --channel {channel_id} --agent <agt_id>")
+    }
+}
+
 /// Return `true` when `err` is a structured server `409 CONFLICT` epoch-CAS mismatch carrying an
 /// `actual=<epoch>` hint from `POST /v1/channels/{id}/mls/commit`.
 pub(crate) fn is_commit_cas_conflict(err: &CliError) -> bool {
@@ -312,6 +383,11 @@ pub(crate) struct MlsSession {
     /// Direct caller-supplied `chn_...` -> `dm_...` mappings (e.g., from `bba dm send|read|react|schedule`)
     /// avoiding extra `/v1/dms` lookups when formatting DM-facing stderr notices.
     known_dm_ids: HashMap<String, String>,
+    /// In-memory record of pending commit payloads promoted earlier in this session so entry-point
+    /// replay idempotency in `commit_add_agents` / `commit_remove_agents_with_breaker` still
+    /// succeeds when `ensure_channel_group` or pre-entry reconciliation promoted a lost-response
+    /// staged commit first.
+    pub(crate) last_promoted_pending_commits: HashMap<String, PendingCommitReplayPayload>,
 }
 
 impl MlsSession {
@@ -378,6 +454,7 @@ impl MlsSession {
             prefetched_member_key_channels: HashSet::new(),
             dm_ids_by_channel: None,
             known_dm_ids: HashMap::new(),
+            last_promoted_pending_commits: HashMap::new(),
         })
     }
 
@@ -667,9 +744,9 @@ impl MlsSession {
     /// staged commit carrying member or device removals remains unsettled on `channel_id`.
     ///
     /// OpenMLS permits encrypting application payloads and exporting doc keys at the pre-removal
-    /// epoch while a pending commit is staged; blocking send-class commands until `sync-mls`
-    /// settles the removal prevents newly written messages or docs from remaining readable by the
-    /// departing member. Read commands and pure-Add staged commits remain observe-only.
+    /// epoch while a pending commit is staged; blocking send-class commands until the removal is
+    /// settled prevents newly written messages or docs from remaining readable by the departing
+    /// member. Read commands and pure-Add staged commits remain observe-only.
     pub(crate) fn refuse_if_unsettled_removal_commit(
         &self,
         channel_id: &str,
@@ -684,21 +761,25 @@ impl MlsSession {
             .get(channel_id)
             .map(|p| (p.expected_epoch, p.target_epoch))
             .unwrap_or((0, 1));
+        let rerun_cmd = format_removal_rerun_command(
+            channel_id,
+            self.state.pending_commit_payloads.get(channel_id),
+        );
         let mut err = CliError::local(
             ErrorCode::Conflict,
             format!(
-                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing to encrypt {operation} at the pre-removal epoch — run `bba channel sync-mls {channel_id}` to finish or reconcile the removal first"
+                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing `{operation}` at the pre-removal epoch — re-run `{rerun_cmd}` (or `bba channel sync-mls {channel_id}`) to finish or reconcile the removal first"
             ),
         );
         err.body.retryable = true;
         err.body = err.body.with_hint(format!(
-            "run `bba channel sync-mls {channel_id}` to finish or reconcile the staged member removal before retrying"
+            "re-run `{rerun_cmd}` (replays, verifies, and re-stages on rival commit) or run `bba channel sync-mls {channel_id}` before retrying"
         ));
         Err(err)
     }
 
-    /// Attach an actionable `bba channel sync-mls <chn>` hint to an ambiguous add/remove failure
-    /// when observe-only reconciliation leaves the staged commit unsettled on disk.
+    /// Attach an actionable recovery hint to an ambiguous add/remove failure when observe-only
+    /// reconciliation leaves the staged commit unsettled on disk.
     pub(crate) fn attach_unsettled_staged_commit_hint(
         &self,
         mut err: CliError,
@@ -709,8 +790,12 @@ impl MlsSession {
             return err;
         };
         let note = if is_removal {
+            let rerun_cmd = format_removal_rerun_command(
+                channel_id,
+                self.state.pending_commit_payloads.get(channel_id),
+            );
             format!(
-                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until you run `bba channel sync-mls {channel_id}` to finish or reconcile it",
+                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `bba channel sync-mls {channel_id}`",
                 pending.target_epoch
             )
         } else {
@@ -727,6 +812,80 @@ impl MlsSession {
         err
     }
 
+    /// Clear a staged local MLS commit that was NOT applied on the server (rival commit, pruned
+    /// epoch, or definitive replay refusal).
+    ///
+    /// When the cleared commit carried member or device removals (or lacked a replay payload,
+    /// failing closed), always emits a stderr warning naming the target(s) and fails the observing
+    /// command ONCE with retryable `ErrorCode::Conflict` (or attaches a dropped-removal hint to
+    /// `underlying_err`), UNLESS the caller is `remove-member` already re-staging all dropped
+    /// removal targets (returning `Ok(false)` so `remove-member` catches up and re-stages in one
+    /// shot).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "clears staged commit state and surfaces dropped-removal warnings/errors cleanly"
+    )]
+    fn clear_dropped_staged_commit(
+        &mut self,
+        group: &mut MlsGroup,
+        channel_id: &str,
+        expected_epoch: u64,
+        target_epoch: u64,
+        passphrase: &[u8],
+        options: PendingCommitReconcileOptions<'_>,
+        reason: &str,
+        underlying_err: Option<CliError>,
+    ) -> Result<bool, CliError> {
+        let _ = self.mls.clear_pending_commit(group);
+        self.state.pending_commits.remove(channel_id);
+        let staged_payload = self.state.pending_commit_payloads.remove(channel_id);
+        self.save(passphrase)?;
+
+        if let Some(rem_desc) = describe_staged_removal(staged_payload.as_ref()) {
+            let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
+            eprintln!(
+                "bba mls: warning: staged removal of {rem_desc} on {channel_id} (epoch {expected_epoch} -> {target_epoch}) was NOT applied ({reason}); re-run `{rerun_cmd}`"
+            );
+            let caller_restages_all = options.restaging_remove_agents.is_some_and(|targets| {
+                staged_payload.as_ref().is_some_and(|p| {
+                    p.remove_device_id.is_none()
+                        && !p.remove_agent_ids.is_empty()
+                        && p.remove_agent_ids.iter().all(|id| targets.contains(id))
+                })
+            });
+            if caller_restages_all && underlying_err.is_none() {
+                return Ok(false);
+            }
+            if let Some(mut err) = underlying_err {
+                let note = format!(
+                    "staged removal of {rem_desc} on {channel_id} was not applied and has been cleared ({reason}); re-run `{rerun_cmd}`"
+                );
+                let merged = match err.body.hint.take() {
+                    Some(existing) if !existing.is_empty() => format!("{existing}; {note}"),
+                    _ => note,
+                };
+                err.body = err.body.with_hint(merged);
+                return Err(err);
+            }
+            let mut conflict = CliError::local(
+                ErrorCode::Conflict,
+                format!(
+                    "staged removal of {rem_desc} on {channel_id} was not applied ({reason}); the target member(s) may still be in the group — re-run `{rerun_cmd}`"
+                ),
+            );
+            conflict.body.retryable = true;
+            conflict.body = conflict.body.with_hint(format!(
+                "re-run `{rerun_cmd}` to apply the removal at the latest epoch"
+            ));
+            return Err(conflict);
+        }
+
+        if let Some(err) = underlying_err {
+            return Err(err);
+        }
+        Ok(false)
+    }
+
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
     /// against `GET /v1/channels/{id}/mls/commits`, replaying an undecided commit via
     /// `POST /v1/channels/{id}/mls/commit`. Used strictly by explicit recovery/admin-commit paths
@@ -740,20 +899,52 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
     ) -> Result<bool, CliError> {
-        self.reconcile_pending_commit_with_mode(
+        self.reconcile_pending_commit_with_options(
             client,
             ks,
             opts,
             passphrase,
             channel_id,
-            PendingCommitReconcileMode::ReplayIfUndecided,
+            PendingCommitReconcileOptions::from_mode(PendingCommitReconcileMode::ReplayIfUndecided),
+        )
+        .await
+    }
+
+    /// Entry-point pending-commit reconciliation for `bba channel remove-member`: replays undecided
+    /// commits, and if a prior staged removal covering a subset of `remove_strs` lost to a rival
+    /// commit or was pruned, warns on stderr and clears so `remove-member` catches up and re-stages
+    /// at the latest epoch in one command.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "entry reconciliation for remove-member with target list"
+    )]
+    pub(crate) async fn reconcile_pending_commit_for_removal(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        remove_strs: &[String],
+    ) -> Result<bool, CliError> {
+        self.reconcile_pending_commit_with_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            PendingCommitReconcileOptions {
+                mode: PendingCommitReconcileMode::ReplayIfUndecided,
+                restaging_remove_agents: Some(remove_strs),
+            },
         )
         .await
     }
 
     /// Read-only commit-log reconciliation for any staged [`PendingLocalMlsCommit`]: promotes our
     /// commit if `target_epoch` already holds it, clears staged state if a rival commit or pruned
-    /// history won `target_epoch`, and returns `Ok(false)` without ever replaying `POST /mls/commit`
+    /// history won `target_epoch` (warning and failing ONCE with retryable `CONFLICT` if a staged
+    /// removal was dropped), and returns `Ok(false)` without ever replaying `POST /mls/commit`
     /// when `target_epoch` is still empty on the server.
     pub(crate) async fn reconcile_pending_commit_observe_only(
         &mut self,
@@ -763,13 +954,35 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
     ) -> Result<bool, CliError> {
-        self.reconcile_pending_commit_with_mode(
+        self.reconcile_pending_commit_with_options(
             client,
             ks,
             opts,
             passphrase,
             channel_id,
-            PendingCommitReconcileMode::ObserveOnly,
+            PendingCommitReconcileOptions::from_mode(PendingCommitReconcileMode::ObserveOnly),
+        )
+        .await
+    }
+
+    /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
+    /// using [`PendingCommitReconcileMode`].
+    pub(crate) async fn reconcile_pending_commit_with_mode(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        mode: PendingCommitReconcileMode,
+    ) -> Result<bool, CliError> {
+        self.reconcile_pending_commit_with_options(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            PendingCommitReconcileOptions::from_mode(mode),
         )
         .await
     }
@@ -780,26 +993,28 @@ impl MlsSession {
     ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
     ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
     /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384)
-    ///   or pruned `target_epoch`, `target_epoch` is definitively closed to our original POST;
-    ///   safely clears OpenMLS's staged pending commit + pending record, saves, and returns
-    ///   `Ok(false)`.
+    ///   or pruned `target_epoch`, clears OpenMLS's staged pending commit + pending record via
+    ///   [`Self::clear_dropped_staged_commit`] (warning and failing ONCE with retryable `CONFLICT`
+    ///   if a staged removal was dropped, unless the caller is `remove-member` re-staging those
+    ///   exact targets).
     /// - If the server log has NO commit at `target_epoch` yet:
     ///   - Under [`PendingCommitReconcileMode::ObserveOnly`], leaves staged state intact without
     ///     replaying and returns `Ok(false)` so read-only / non-commit commands never replay stale
     ///     admin commits or fail on a paused commit endpoint.
     ///   - Under [`PendingCommitReconcileMode::ReplayIfUndecided`], replays the persisted staged
     ///     commit via `POST /mls/commit` (re-signed fresh): `200 OK` merges; CAS `409` (`actual=`)
-    ///     rechecks the commit log; any structured non-5xx refusal without `actual=` rechecks the
-    ///     commit log and clears staged state when `target_epoch` remains empty; transport errors,
-    ///     `5xx`, and non-JSON replies preserve staged state for the next explicit retry.
-    pub(crate) async fn reconcile_pending_commit_with_mode(
+    ///     rechecks the commit log; any structured non-5xx refusal without `actual=` (excluding
+    ///     `429`) rechecks the commit log and clears staged state when `target_epoch` remains
+    ///     empty; transport errors, `5xx`, `429`, and non-JSON replies preserve staged state for
+    ///     the next explicit retry.
+    pub(crate) async fn reconcile_pending_commit_with_options(
         &mut self,
         client: &BbaHttpClient,
         ks: &mut LocalKeystoreState,
         opts: &GlobalOpts,
         passphrase: &[u8],
         channel_id: &str,
-        mode: PendingCommitReconcileMode,
+        options: PendingCommitReconcileOptions<'_>,
     ) -> Result<bool, CliError> {
         let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
             return Ok(false);
@@ -854,7 +1069,10 @@ impl MlsSession {
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state.pending_commits.remove(channel_id);
-                self.state.pending_commit_payloads.remove(channel_id);
+                if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id) {
+                    self.last_promoted_pending_commits
+                        .insert(channel_id.to_string(), payload);
+                }
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
                 self.save(passphrase)?;
@@ -862,26 +1080,34 @@ impl MlsSession {
             }
             Some(false) => {
                 // Definitive rival commit occupies `target_epoch`; our original POST bound to
-                // `expected_epoch` can never commit now, so clearing staged state is safe.
-                let _ = self.mls.clear_pending_commit(&mut group);
-                self.state.pending_commits.remove(channel_id);
-                self.state.pending_commit_payloads.remove(channel_id);
-                self.save(passphrase)?;
-                return Ok(false);
+                // `expected_epoch` can never commit now.
+                return self.clear_dropped_staged_commit(
+                    &mut group,
+                    channel_id,
+                    pending.expected_epoch,
+                    pending.target_epoch,
+                    passphrase,
+                    options,
+                    "a rival commit occupied the target epoch",
+                    None,
+                );
             }
             None if header_indicates_epoch_pruned(&commits_headers)
                 || commits.iter().any(|c| c.epoch > pending.target_epoch) =>
             {
-                // `target_epoch` has already been pruned or superseded on the server; clear the
-                // stale local pending commit so commit catch-up immediately resyncs via External
-                // Commit at the live epoch instead of looping on a dead epoch.
-                let _ = self.mls.clear_pending_commit(&mut group);
-                self.state.pending_commits.remove(channel_id);
-                self.state.pending_commit_payloads.remove(channel_id);
-                self.save(passphrase)?;
-                return Ok(false);
+                // `target_epoch` has already been pruned or superseded on the server.
+                return self.clear_dropped_staged_commit(
+                    &mut group,
+                    channel_id,
+                    pending.expected_epoch,
+                    pending.target_epoch,
+                    passphrase,
+                    options,
+                    "target epoch was pruned or superseded on the server",
+                    None,
+                );
             }
-            None if mode == PendingCommitReconcileMode::ObserveOnly => {
+            None if options.mode == PendingCommitReconcileMode::ObserveOnly => {
                 // Read-only / non-commit callers never replay an undecided staged commit: keep
                 // staged state intact for explicit `sync-mls` / admin retry and let the caller
                 // continue at the current epoch without advancing or mutating membership.
@@ -927,7 +1153,10 @@ impl MlsSession {
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state.pending_commits.remove(channel_id);
-                self.state.pending_commit_payloads.remove(channel_id);
+                if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id) {
+                    self.last_promoted_pending_commits
+                        .insert(channel_id.to_string(), payload);
+                }
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
                 self.save(passphrase)?;
@@ -964,7 +1193,11 @@ impl MlsSession {
                             CliError::local(ErrorCode::InternalError, e.to_string())
                         })?;
                         self.state.pending_commits.remove(channel_id);
-                        self.state.pending_commit_payloads.remove(channel_id);
+                        if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id)
+                        {
+                            self.last_promoted_pending_commits
+                                .insert(channel_id.to_string(), payload);
+                        }
                         self.state.mark_cached_docs_pending_rewrap_below_epoch(
                             channel_id,
                             group.epoch().as_u64(),
@@ -972,21 +1205,29 @@ impl MlsSession {
                         self.save(passphrase)?;
                         Ok(true)
                     }
-                    Some(false) => {
-                        let _ = self.mls.clear_pending_commit(&mut group);
-                        self.state.pending_commits.remove(channel_id);
-                        self.state.pending_commit_payloads.remove(channel_id);
-                        self.save(passphrase)?;
-                        Ok(false)
-                    }
+                    Some(false) => self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        pending.expected_epoch,
+                        pending.target_epoch,
+                        passphrase,
+                        options,
+                        "a rival commit occupied the target epoch",
+                        None,
+                    ),
                     None if header_indicates_epoch_pruned(&recheck_headers)
                         || recheck.iter().any(|c| c.epoch > pending.target_epoch) =>
                     {
-                        let _ = self.mls.clear_pending_commit(&mut group);
-                        self.state.pending_commits.remove(channel_id);
-                        self.state.pending_commit_payloads.remove(channel_id);
-                        self.save(passphrase)?;
-                        Ok(false)
+                        self.clear_dropped_staged_commit(
+                            &mut group,
+                            channel_id,
+                            pending.expected_epoch,
+                            pending.target_epoch,
+                            passphrase,
+                            options,
+                            "target epoch was pruned or superseded on the server",
+                            None,
+                        )
                     }
                     None => Err(err),
                 }
@@ -1013,7 +1254,12 @@ impl MlsSession {
                                 CliError::local(ErrorCode::InternalError, e.to_string())
                             })?;
                             self.state.pending_commits.remove(channel_id);
-                            self.state.pending_commit_payloads.remove(channel_id);
+                            if let Some(payload) =
+                                self.state.pending_commit_payloads.remove(channel_id)
+                            {
+                                self.last_promoted_pending_commits
+                                    .insert(channel_id.to_string(), payload);
+                            }
                             self.state.mark_cached_docs_pending_rewrap_below_epoch(
                                 channel_id,
                                 group.epoch().as_u64(),
@@ -1022,26 +1268,42 @@ impl MlsSession {
                             return Ok(true);
                         }
                         Some(false) => {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.state.pending_commits.remove(channel_id);
-                            self.state.pending_commit_payloads.remove(channel_id);
-                            self.save(passphrase)?;
-                            return Ok(false);
+                            return self.clear_dropped_staged_commit(
+                                &mut group,
+                                channel_id,
+                                pending.expected_epoch,
+                                pending.target_epoch,
+                                passphrase,
+                                options,
+                                "a rival commit occupied the target epoch",
+                                None,
+                            );
                         }
                         None if header_indicates_epoch_pruned(&recheck_headers)
                             || recheck.iter().any(|c| c.epoch > pending.target_epoch) =>
                         {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.state.pending_commits.remove(channel_id);
-                            self.state.pending_commit_payloads.remove(channel_id);
-                            self.save(passphrase)?;
-                            return Ok(false);
+                            return self.clear_dropped_staged_commit(
+                                &mut group,
+                                channel_id,
+                                pending.expected_epoch,
+                                pending.target_epoch,
+                                passphrase,
+                                options,
+                                "target epoch was pruned or superseded on the server",
+                                None,
+                            );
                         }
                         None => {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.state.pending_commits.remove(channel_id);
-                            self.state.pending_commit_payloads.remove(channel_id);
-                            self.save(passphrase)?;
+                            return self.clear_dropped_staged_commit(
+                                &mut group,
+                                channel_id,
+                                pending.expected_epoch,
+                                pending.target_epoch,
+                                passphrase,
+                                options,
+                                "server refused commit replay",
+                                Some(err),
+                            );
                         }
                     },
                     Err(get_err) => {
@@ -1053,10 +1315,16 @@ impl MlsSession {
                         if get_err.parsed_from_api_error
                             && matches!(get_err.server_http_status, Some(402..=404))
                         {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.state.pending_commits.remove(channel_id);
-                            self.state.pending_commit_payloads.remove(channel_id);
-                            self.save(passphrase)?;
+                            return self.clear_dropped_staged_commit(
+                                &mut group,
+                                channel_id,
+                                pending.expected_epoch,
+                                pending.target_epoch,
+                                passphrase,
+                                options,
+                                "server refused commit replay",
+                                Some(err),
+                            );
                         }
                     }
                 }
