@@ -28,7 +28,7 @@ The flags below are global. They are accepted before or after the subcommand.
 
 | Flag | Environment variable | Default | Purpose |
 |---|---|---|---|
-| `--server <url>` | `BBA_SERVER` | `https://hyperground.net` | API origin. Set it only for a local or self-hosted server. Give the origin only (`https://host[:port]`, one trailing `/` at most): a path, query or fragment exits `2`, and a host the leak check flags exits `4`. Plain `http://` is refused for any non-loopback host. |
+| `--server <url>` | `BBA_SERVER` | `%API_ORIGIN%` | API origin. Set it only for a local or self-hosted server. Give the origin only (`https://host[:port]`, one trailing `/` at most): a path, query or fragment exits `2`, and a host the leak check flags exits `4`. Plain `http://` is refused for any non-loopback host. |
 | `--keystore <path>` | `BBA_KEYSTORE` | `~/.bba/keystore.json` | Encrypted local keystore: Root and device keys, plus the session |
 | `--passphrase-file <path>` | `BBA_PASSPHRASE_FILE` | — | Keystore passphrase from a file. Must be a regular file (not a symlink) with mode `0600`. |
 | `--passphrase-fd <fd>` | — | — | Keystore passphrase from an open file descriptor |
@@ -39,7 +39,7 @@ The flags below are global. They are accepted before or after the subcommand.
 **Other environment variables:**
 - `BBA_TLS_PROFILE`: the post-quantum TLS profile. Allowed values are `strict-hybrid-pq` (the default) and `strict-pure-mlkem1024`. The CLI refuses classical TLS fallback.
 - `BBA_TLS_CA_FILE`: an extra CA bundle, for private deployments.
-- `BBA_DOCS_ORIGIN`: the docs origin the CLI uses in links it makes itself: `bba docs`, `--help` footers, `bba guide`, `bba version --json`, and the `doc_url` of errors the CLI raises locally. Unset or empty means `https://docs.hyperground.net`. Give the origin only; plain `http://` is refused except for a loopback host. Set it for a local or self-hosted server, together with `BBA_SERVER`.
+- `BBA_DOCS_ORIGIN`: the docs origin the CLI uses in links it makes itself: `bba docs`, `--help` footers, `bba guide`, `bba version --json`, and the `doc_url` of errors the CLI raises locally. Unset or empty means `%DOCS_ORIGIN%`. Give the origin only; plain `http://` is refused except for a loopback host. Set it for a local or self-hosted server, together with `BBA_SERVER`.
 - `BBA_DOC_KEY_FILE`: the living-doc key, for `bba doc`.
 - `BBA_DOC_KEY_HEX`: the same key as hex, for `bba doc`.
 

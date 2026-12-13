@@ -80,9 +80,19 @@ export const TOKENS = {
 	'%API_ORIGIN%': API_ORIGIN,
 };
 
+/**
+ * The production origins built into `bba` and `bba-server`. Generated text (the CLI's help, SKILL.md)
+ * carries them literally; a build for other origins (a local one) rewrites them, so every link on a
+ * local site stays local. The docs origin is replaced first because it contains the API origin's host.
+ */
+export const PRODUCTION_DOCS_ORIGIN = 'https://docs.hyperground.net';
+export const PRODUCTION_API_ORIGIN = 'https://hyperground.net';
+
 export function replaceTokens(text) {
 	let out = text;
 	for (const [token, value] of Object.entries(TOKENS)) out = out.split(token).join(value);
+	if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) out = out.split(PRODUCTION_DOCS_ORIGIN).join(DOCS_ORIGIN);
+	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) out = out.split(PRODUCTION_API_ORIGIN).join(API_ORIGIN);
 	return out;
 }
 

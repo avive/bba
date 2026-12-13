@@ -2,7 +2,7 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, PRIVATE_PREFIX, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
+import { DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 
 const errors = [];
@@ -185,6 +185,17 @@ if (!IS_LOCAL_BUILD) {
 	else if (!apiEnv.startsWith('https://') || !apiHost || apiHost === 'example' || apiHost.endsWith('.example')) {
 		fail(`BBA_API_ORIGIN must be the real https:// API origin in a build with a real BBA_DOCS_ORIGIN (got ${apiEnv})`);
 	}
+}
+
+// A build for any origin other than production (a local build, a local deploy) must link only to
+// its own origins: every production origin in generated or hand-written text is rewritten by
+// replaceTokens, so one left in dist/ is a link that leaves the local site. Private pages (the
+// founder's runbooks, local builds only) are about production and are exempt.
+if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
+	const production = [PRODUCTION_DOCS_ORIGIN, PRODUCTION_API_ORIGIN];
+	const leaking = [...distFiles].filter((f) => /\.(html|md|json|txt|xml)$/.test(f) && !f.startsWith(PRIVATE_PREFIX) && production.some((o) => readFileSync(join(DIST_DIR, f), 'utf8').includes(o)));
+	for (const file of leaking.slice(0, 20)) fail(`${file}: links the production site (${production.join(' or ')}) in a build for ${DOCS_ORIGIN}`);
+	if (leaking.length > 20) fail(`…and ${leaking.length - 20} more files linking the production site`);
 }
 
 // 8. Required machine files.

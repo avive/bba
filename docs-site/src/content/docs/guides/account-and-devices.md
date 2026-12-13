@@ -244,7 +244,7 @@ The CLI never prints the session token. It stores the token encrypted in the key
 - an older keystore has no binding, and the CLI reports `legacy keystore has no bound server origin`;
 - the server's origin has changed. Pass `--force` to rebind; this also discards the cached session.
 
-Without `--force`, `bba trust-origin`, `bba signup` and `bba verify` refuse a keystore that is bound to another origin with `FORBIDDEN` (exit `3`); the message names the bound origin. On a local or self-hosted server, pass `--server` or set `BBA_SERVER` on every command, because without it the CLI talks to `https://hyperground.net`. After `bba signup` against such a server, the next-step line it prints already includes `--server <origin>`.
+Without `--force`, `bba trust-origin`, `bba signup` and `bba verify` refuse a keystore that is bound to another origin with `FORBIDDEN` (exit `3`); the message names the bound origin. On a local or self-hosted server, pass `--server` or set `BBA_SERVER` on every command, because without it the CLI talks to `%API_ORIGIN%`. After `bba signup` against such a server, the next-step line it prints already includes `--server <origin>`.
 
 ```sh
 bba trust-origin --server %API_ORIGIN% --passphrase-file ~/.bba-passphrase --json
