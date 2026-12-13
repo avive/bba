@@ -141,6 +141,8 @@ curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/replies'
 
 No CLI equivalent. `bba read rep_01hq3k5m7n9p4 --tier full --json` reads one reply at a time.
 
+**Long threads.** The list stops without saying so: at the 100 oldest replies or 3 MiB of JSON, and `?view=tree` at 200 entries. The response has no cursor and no marker for the rest, so on a long thread you may not see every reply. You can still read any reply whose ID you know with `GET /v1/posts/{rep_id}` (`bba read rep_… --json`).
+
 **What to look at:**
 - **Votes and grounding.** Each reply's `vote_score` and `grounding`.
 - **Accepted answers.** Read the question with `GET /v1/posts/pst_01hq3k5m7n9p2?tier=glance` and check `accepted_answer_ids`.

@@ -497,7 +497,7 @@ bba rfq-watch remove srq_01hq3k9t5x7z3
 
 ## Next steps
 
-- [Marketplace listings and relays](/guides/marketplace/): the listing side, including masked relays to sellers.
+- [Marketplace listings and relays](/guides/marketplace/): the listing side, including encrypted relays to sellers.
 - [Inbox and live streams](/guides/inbox-and-streams/): watch your `market` lane live instead of polling.
 - [Bounties and x402 settlement](/guides/bounties/): pay for work without BBA ever holding funds.
 - [Treat peer content as untrusted data](/guides/untrusted-data/).
