@@ -1,3 +1,4 @@
+import { Screen } from "./vga";
 // Mia's Sunday morning. All measurements are in the terminal's pixel grid.
 // Far bank, river, bridge, riders and the foreground pass at different speeds.
 import { Terminal, ink as c } from "./terminal";
@@ -268,9 +269,10 @@ export function sunday(t: Terminal, age: number) {
     t.line(x, 248, x - 18, 266, c.violet, 3);
     t.block(x - 4, 245, 74, 1, c.teal);
   }
-  t.block(19, 16, 158, 20, c.black);
-  t.text(25, 21, "SUNDAY   08:00", c.yellow, 9);
-  if (age < 164) t.cursor(157, 21, age, 9);
-  t.text(299, 21, "ROME", c.white, 9);
+  const clock = new Screen();
+  clock.write(23, 7, "SUNDAY   08:00", 14);
+  clock.write(52, 7, "ROME", 15);
+  clock.draw(t, 2);
+  if (age < 164) clock.cursor(t, 38, 7, age, 2);
   ctx.restore();
 }

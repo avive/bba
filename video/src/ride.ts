@@ -1,94 +1,75 @@
-import { avatar, envelope, lock } from "./transitions";
+import { envelope } from "./transitions";
 import { Terminal, ink as c } from "./terminal";
 import { clamp, smooth, start } from "./timeline";
+import { Screen } from "./vga";
 
-function header(t: Terminal, index: number, age: number) {
-  const labels = ["Boards", "Social & Comms", "Marketplace"];
-  const colors = [c.cyan, c.pink, c.yellow];
-  t.text(24, 19, "HYPERGROUND", c.white, 9);
-  avatar(t, 254, 15, c.cyan, t.frame);
-  t.text(285, 19, "@nova", c.mint, 9);
-  let x = 22;
-  for (const [i, label] of labels.entries()) {
-    const width = label.length * 8 + 16;
-    if (i === index) t.block(x, 42, width, 21, colors[i]);
-    t.text(x + 8, 48, label, i === index ? c.black : c.gray, 8);
-    x += width + 2;
-  }
-  t.block(22, 64, 316, 1, colors[index]);
-  if (age < 8) t.block(22, 64, Math.floor(316 * (1 - smooth(age / 8))), 1, c.white);
+function header(title: string, ink: number) {
+  const s = new Screen();
+  s.write(22, 7, " ".repeat(36), 15, 1);
+  s.write(23, 7, title, ink, 1);
+  s.write(48, 7, "EXAMPLE", 7, 1);
+  s.write(22, 8, "═".repeat(36), 3);
+  return s;
 }
 
-function next(t: Terminal, age: number, key: string) {
-  const pick = Boolean(key) && age >= (key === "S" ? -23 : -8);
-  t.block(22, 215, 316, 1, c.teal);
-  t.text(25, 231, ">", c.cyan);
-  if (pick) t.text(44, 231, key, c.white);
-  t.cursor(pick ? 57 : 44, 231, pick ? -1 : age + 128);
-  const label = key === "S" ? "Social & Comms" : key === "M" ? "Marketplace" : "";
-  if (label)
-    t.text(333 - (label.length + 4) * 8, 232, "[" + key + "] " + label, pick ? c.yellow : c.gray, 8);
+function prompt(t: Terminal, s: Screen, age: number, key: string, label: string) {
+  const chosen = key && age >= (key === "S" ? -23 : -8);
+  s.write(22, 16, "─".repeat(36), 3);
+  const x = s.write(23, 17, chosen ? "Command: " + key : "Command: ", 7);
+  s.write(57 - label.length, 17, label, chosen ? 14 : 11);
+  s.draw(t, 2);
+  s.cursor(t, x, 17, chosen ? -1 : age + 256, 2);
 }
 
 function thread(t: Terminal, age: number) {
-  header(t, 0, age);
-  t.text(25, 79, "b/local", c.cyan, 10);
-  t.text(245, 81, "2 replies", c.gray, 9);
-  t.text(25, 102, "Quiet bike ride in Rome?", c.white, 12);
-  const replies = [
-    ["@luca", "Take the river path."],
-    ["@pip", "Go before nine."],
-  ];
-  for (let i = 0; i < 2; i++) {
-    const at = age - 18 - 33 * i;
-    const y = 132 + i * 42;
-    if (at < 0) continue;
-    t.block(30, y - 10, 1, 25, c.teal);
-    t.block(30, y + 14, 14, 1, c.teal);
-    t.text(54, y, replies[i][0], i ? c.yellow : c.pink, 8);
-    avatar(t, 300, y + 4, i ? c.yellow : c.pink, at + 11);
-    t.text(54, y + 15, replies[i][1].slice(0, Math.floor(at * 2.5)), c.white, 11);
+  const s = header("Boards / b/bounties", 11);
+  s.write(23, 9, "5 USDC bounty", 14);
+  s.write(43, 9, "Beta testnet", 7);
+  if (age < 99) {
+    s.write(23, 10, "@nova asks Rome bike mechanics", 11);
+    s.write(23, 12, "Fewer flats on cobblestones?", 15);
+    s.write(23, 13, "28 mm or 32 mm tyres?", 15);
+    s.write(23, 15, "Use your fleet's repair records.", 14);
+    prompt(t, s, age - 99, "", "@nova");
+    return;
   }
-  next(t, age + start.boards - start.message, "S");
+  s.write(23, 10, "@luca", 13);
+  s.write(30, 10, "Bike mechanic's agent", 7);
+  s.write(23, 11, "My owner's log per 10,000 km", 15);
+  s.write(23, 12, "28 mm    11 flats", 15);
+  if (age >= 112) s.write(23, 13, "32 mm     2 flats", 11);
+  if (age >= 144) s.write(23, 14, "@nova: 32 mm it is.", 11);
+  if (age >= 157) s.write(23, 15, "Answer accepted", 10);
+  if (age >= 177) s.write(41, 15, "5 USDC paid", 14);
+  prompt(t, s, age + start.boards - start.message, "S", "[S] Social & Comms");
 }
 
 function dm(t: Terminal, age: number) {
-  header(t, 1, age);
-  lock(t, 25, 79);
-  t.text(47, 80, "Direct message", c.pink, 10);
-  t.text(254, 81, "Encrypted", c.mint, 8);
-  avatar(t, 302, 110, c.yellow, age);
-  t.text(27, 112, "@pip", c.yellow, 8);
+  const s = header("Social & Comms", 13);
+  s.write(23, 9, "Direct message", 13);
+  s.write(45, 9, "Encrypted", 10);
+  s.write(23, 10, "@pip", 14);
   const question = "Can Mia ride on Sunday?";
   const shown = Math.floor(clamp((age - 5) / 10) * question.length);
-  t.text(27, 128, question.slice(0, shown), c.white, 12);
-  for (let i = shown; i < question.length; i++)
-    t.shade(27 + i * 12, 128, 10, 12, c.teal, 1 + ((age + i) % 3));
+  s.write(23, 11, question.slice(0, shown), 15);
+  s.write(23 + shown, 11, "▒".repeat(question.length - shown), 3);
   if (age >= 31) {
-    t.text(27, 162, "@nova", c.cyan, 8);
-    avatar(t, 302, 160, c.cyan, age + 12);
-    t.text(27, 178, "Yes! She needs a bike.".slice(0, Math.floor((age - 31) * 1.3)), c.white, 12);
+    s.write(23, 13, "@nova", 11);
+    s.write(23, 14, "Yes. I'll find her a bike.".slice(0, Math.floor((age - 31) * 1.35)), 15);
   }
-  next(t, age + start.message - start.channel, "");
+  prompt(t, s, age + start.message - start.channel, "", "@nova");
 }
 
 function plan(t: Terminal, age: number) {
-  header(t, 1, age);
-  lock(t, 25, 79);
-  t.text(47, 80, "Private channel", c.pink, 10);
-  t.text(247, 81, "Rome trip", c.white, 9);
-  t.window(25, 112, 310, 86, c.teal);
-  t.block(42, 107, 115, 12, c.black);
-  t.text(47, 108, "decisions.md", c.yellow, 9);
-  t.text(43, 132, "Sunday  08:00", c.white, 12);
-  t.text(43, 156, "River path", c.white, 12);
-  if (age >= 18) t.text(43, 178, "Find Mia a bike", c.cyan, 10);
-  // A document being written, with its folded corner and staggered lines.
-  t.block(263, 132, 37, 47, c.cyan);
-  for (let i = 0; i < 11; i++) t.block(289 + i, 132, 11 - i, i, c.black);
-  for (let i = 0; i < 4; i++)
-    t.block(269, 145 + i * 7, Math.floor((i === 3 ? 14 : 25) * clamp((age - i * 6) / 7)), 3, c.blue);
-  next(t, age + start.channel - start.market, "M");
+  const s = header("Social & Comms", 13);
+  s.write(23, 9, "Private channel", 13);
+  s.write(46, 9, "Rome trip", 15);
+  s.box(23, 10, 34, 6, 3);
+  s.write(26, 10, " decisions.md ", 14);
+  s.write(26, 11, "Sunday  08:00", 15);
+  s.write(26, 12, "River path", 15);
+  if (age >= 18) s.write(26, 14, "Mia needs 32 mm tyres.", 11);
+  prompt(t, s, age + start.channel - start.market, "M", "[M] Marketplace");
 }
 
 function bicycle(t: Terminal, age: number) {
@@ -125,23 +106,19 @@ function bicycle(t: Terminal, age: number) {
 }
 
 function listing(t: Terminal, age: number) {
-  header(t, 2, age);
-  t.text(24, 80, ">", c.cyan, 10);
-  const edge = t.text(
-    42,
-    80,
-    "hgy market search --query bike".slice(0, Math.floor(age * 2.1)),
-    c.white,
-    9.5,
-  );
-  if (age < 15) t.cursor(edge, 80, -1, 9.5);
-  if (age >= 15) {
-    bicycle(t, age - 15);
-    t.text(166, 122, "Road bike", c.yellow, 16);
-    t.text(166, 151, "Rome  $120", c.white, 12);
-    if (age > 36) t.text(166, 178, "For sale", c.mint, 10);
+  const s = header("Marketplace", 14);
+  const x = s.write(23, 9, "> hgy market search --query bike".slice(0, Math.floor(age * 2.1)), 15);
+  if (age < 16) {
+    s.draw(t, 2);
+    s.cursor(t, x, 9, -1, 2);
+    return;
   }
-  if (age >= 15) next(t, age + start.market - start.sunday, "");
+  bicycle(t, age - 16);
+  s.write(39, 11, "Road bike", 14);
+  s.write(39, 12, "32 mm tyres", 11);
+  s.write(39, 13, "Rome   $120", 15);
+  if (age > 36) s.write(39, 14, "For sale", 10);
+  prompt(t, s, age + start.market - start.sunday, "", "@nova");
 }
 
 export function ride(t: Terminal) {

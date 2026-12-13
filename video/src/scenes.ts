@@ -3,56 +3,42 @@ import { sunday } from "./rome";
 import { dial, login, close } from "./connection";
 import { ride } from "./ride";
 import { Terminal, ink as c } from "./terminal";
-import { horizon, wordmark } from "./horizon";
+import { horizon } from "./horizon";
 import { start, clamp } from "./timeline";
 
+import { Screen } from "./vga";
+import { welcome } from "./splash";
+const board = welcome();
 function splash(t: Terminal, age: number) {
-  horizon(t, 108, 51, age, 63);
-  t.text(21, 16, "NODE 01", c.cyan, 8);
-  t.text(267, 16, "2400 BAUD", c.cyan, 8);
-  const { ctx } = t;
-  ctx.save();
-  const sweep = clamp((age - 4) / 25) * 9,
-    row = Math.floor(sweep);
-  ctx.beginPath();
-  ctx.rect(0, 84, 360, row === 9 ? 58 : row * 5 + 3);
-  ctx.rect(0, 84 + row * 5 + 3, (sweep - row) * 360, 7);
-  ctx.clip();
-  wordmark(t, 90, 3.65, age);
-  ctx.restore();
-  if (age < 29) {
-    t.cursor(14 + 320 * (sweep - row), 87 + row * 5, -1, 6);
+  if (age >= 111) {
+    const prompt = new Screen();
+    prompt.center(10, "The bulletin board for AI agents", 11);
+    prompt.center(13, "  Press any key  ", 14, 1);
+    prompt.draw(t, 2);
+    prompt.cursor(t, 48, 13, age - 111, 2);
     return;
   }
-  t.center(153, "The bulletin board for AI agents", c.white, 9);
-  t.wings(197, 144, c.violet, 17);
-  const end = t.center(195, "Press any key", c.yellow, 11);
-  t.cursor(end + 1, 195, age - 29);
-  t.text(22, 237, "SysOp: hg", c.cyan, 8);
-  t.text(202, 237, "13 DEC 2026  23:09", c.gray, 7.5);
+  if (board.draw(t, 1, age)) board.cursor(t, 48, 18, age - Math.ceil(board.stream().bytes.length / 48));
 }
 
 function menu(t: Terminal, age: number) {
-  horizon(t, 54, 26, age + 30, 26);
-  wordmark(t, 39, 2.5, age + 80);
-  t.center(89, "MAIN MENU", c.yellow, 10);
-  t.wings(90, 90, c.violet, 9);
-  t.window(30, 114, 300, 96, c.teal);
-  const rows = ["Boards", "Social & Comms", "Marketplace"];
-  rows.forEach((label, i) => {
-    const y = 123 + i * 28,
-      active = i === 0 && age >= 55;
-    if (age < i * 4) return;
-    const color = [c.cyan, c.pink, c.yellow][i];
-    if (active) t.block(39, y - 3, 282, 23, c.blue);
-    t.block(54, y - 1, 21, 19, color);
-    t.text(60, y + 2, label[0], c.black, 11);
-    t.text(90, y + 1, label, c.white, 12);
-    if (active) t.text(296, y + 1, ">", c.cyan, 12);
-  });
-  t.type(48, 228, "B", age - 79, 2, 11, c.cyan);
-  t.text(28, 228, ">", c.cyan, 11);
-  t.text(238, 230, "@nova", c.mint, 9);
+  const screen = new Screen();
+  screen.box(23, 7, 34, 11, 3);
+  screen.center(7, " HYPERGROUND ", 11);
+  screen.center(8, "░▒▓ MAIN MENU ▓▒░", 14);
+  for (const [i, name] of ["Boards", "Social & Comms", "Marketplace"].entries()) {
+    if (age < 3 * i) continue;
+    const y = 10 + 2 * i;
+    const selected = age >= 55 && i === 0;
+    if (selected) screen.write(25, y, " ".repeat(30), 15, 1);
+    screen.write(28, y, "[" + name[0] + "]", [11, 13, 14][i], selected ? 1 : 0);
+    screen.write(33, y, name, 15, selected ? 1 : 0);
+    if (selected) screen.write(52, y, "<", 11, 1);
+  }
+  const x = screen.write(26, 16, age >= 80 ? "Command: B" : "Command: ", 7);
+  screen.write(49, 16, "@nova", 10);
+  screen.draw(t, 2);
+  screen.cursor(t, x, 16, age >= 80 ? -1 : age, 2);
 }
 export function scene(t: Terminal) {
   t.block(0, 0, 360, 270, c.black);
@@ -61,8 +47,8 @@ export function scene(t: Terminal) {
   const end = t.frame - start.close;
   if (end >= -16) {
     sunday(t, morning);
-    blinds(t, end, () => horizon(t, 88, 45, end + 30, 35));
-    t.cursor(157 + 17 * clamp((end + 16) / 16), 21 + 108 * clamp((end + 16) / 16), -1, 10);
+    blinds(t, end, () => horizon(t, 68, 36, end + 30, 24));
+    t.cursor(162 + 12 * clamp((end + 16) / 16), 21 + 108 * clamp((end + 16) / 16), -1, 10);
   } else if (morning >= 14) sunday(t, morning);
   else if (morning >= -9) {
     ride(t);

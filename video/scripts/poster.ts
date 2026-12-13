@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { welcome } from "../src/splash.ts";
 import { stills } from "../src/timeline.ts";
 
 mkdirSync("out", { recursive: true });
+writeFileSync("out/hyperground.ans", welcome().stream().bytes);
 for (const [name, frame] of Object.entries(stills)) {
   execFileSync(
     "remotion",

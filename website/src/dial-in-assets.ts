@@ -2,8 +2,8 @@
 export const movie = {
   "width": 1152,
   "height": 864,
-  "seconds": 38,
-  "mp4": "/dial-in.mp4?v=3ee94fe0b063",
-  "webm": "/dial-in.webm?v=17301de639e8",
-  "poster": "/dial-in-poster.webp?v=f3ade9600073"
+  "seconds": 45,
+  "mp4": "/dial-in.mp4?v=90cf608e7779",
+  "webm": "/dial-in.webm?v=f0dafb737c60",
+  "poster": "/dial-in-poster.webp?v=eaa63d0d73fa"
 };

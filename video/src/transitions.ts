@@ -2,32 +2,21 @@ import { Terminal, ink as c } from "./terminal";
 import { smooth } from "./timeline";
 
 // One beam travels down the public thread, folds into an envelope at
-// Pip's reply and lands on the lock on Nova's screen.
+// the prompt and lands on the lock on Nova's screen.
 export function envelope(t: Terminal, age: number) {
   const { ctx } = t;
   const enter = smooth((age + 16) / 11);
   const exit = smooth((age - 1) / 10);
   const k = 0.1 + enter * 1.3 - exit * 1.3;
-  const x = 82 + 98 * enter - 149 * exit;
-  const y = 179 - 40 * enter - 53 * exit;
+  const x = 119 + 61 * enter - 28 * exit;
+  const y = 238 - 99 * enter - 67 * exit;
   ctx.save();
   ctx.globalAlpha = 0.84 * (enter - exit);
-  t.block(0, 65, 360, 149, c.black);
+  t.block(0, 62, 360, 143, c.black);
   ctx.globalAlpha = 1;
   ctx.translate(Math.round(x), Math.round(y));
   ctx.scale(k, k);
   const open = smooth((age + 14) / 9);
-  for (let i = 0; i < 20; i++) {
-    const r = 38 + ((age * 3 + i * 13 + 120) % 54);
-    const a = (i * Math.PI) / 10;
-    t.line(
-      Math.cos(a) * r,
-      Math.sin(a) * r * 0.62,
-      Math.cos(a) * (r + 7),
-      Math.sin(a) * (r + 7) * 0.62,
-      i % 2 ? c.teal : c.violet,
-    );
-  }
   t.block(-36, -17, 72, 41, c.blue);
   t.window(-36, -17, 72, 41, c.cyan);
   t.line(-35, 23, 0, -6, c.teal, 2);

@@ -1,5 +1,5 @@
 // One local mono mix. The modem has the line to itself until CONNECT.
-// Key springs, the little answering motif and the pads are synthesized too.
+// A pitched phrase grows out of the dialled number. No backing track.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { modem, connectedAt } from "../src/modem.ts";
 import { fps, start, clamp } from "../src/timeline.ts";
@@ -51,8 +51,9 @@ for (const cut of [
   start.close,
 ])
   key(cut - 1, true);
-for (let i = 0; i < 5; i++) key(start.login + 15 + i * 2.5);
-for (let i = 0; i < 9; i++) key(start.close + i * 1.27);
+for (let i = 0; i < 5; i++) key(start.login + 8 + i * 3.2);
+for (let i = 0; i < 18; i++) key(start.close + 54 + i);
+for (let i = 0; i < 12; i++) key(start.market + i * 1.25);
 
 function bell(at: number, midi: number, gain: number) {
   const hz = 440 * 2 ** ((midi - 69) / 12);
@@ -64,81 +65,43 @@ function bell(at: number, midi: number, gain: number) {
     );
   });
 }
-for (const [i, note] of [72, 79, 83, 86].entries()) bell(connectedAt + 0.105 * i, note, 0.085);
-// Four-beat pulse at 120 bpm. The answering motif returns for
-// the closing cadence. An octave below, short bass notes leave air for typing.
-const chords = [
-  [45, 52, 60, 64, 71],
-  [41, 48, 57, 60, 67],
-  [48, 55, 59, 62, 67],
-  [43, 50, 57, 59, 62],
-];
-const bars = (start.end - start.splash) / (fps * 2);
-for (let bar = 0; bar < bars; bar++) {
-  const at = start.splash / fps + bar * 2;
-  const chord = chords[bar >= bars - 2 ? 2 : bar % 4];
-  for (const note of chord) {
-    const hz = 440 * 2 ** ((note - 69) / 12);
+// Use the two frequencies of the digit 5 (770 and 1336 Hz) as the
+// signature. Their half frequencies return at the keys and answers.
+function chime(frame: number, notes: number[], gain: number) {
+  for (const [i, hz] of notes.entries()) {
+    const at = (frame + 2 * i) / fps;
     sound(
       at,
-      2.55,
-      (t) =>
-        0.022 *
-        clamp(t * 6) *
-        clamp((2.55 - t) * 1.25) *
-        (sine(hz, t) + 0.56 * sine(hz * 1.004, t) + 0.17 * sine(hz * 2, t)),
+      0.52,
+      (t) => gain * clamp(t * 350) * Math.exp(-9 * t) * (sine(hz, t) + 0.13 * sine(hz * 2.01, t)),
     );
   }
-  const melody = bar % 2 ? [4, 2, 3, 1, 4, 3, 2, 1] : [2, 3, 4, 1, 2, 4, 3, 1];
-  for (let step = 0; step < (bar === bars - 1 ? 2 : 8); step++) {
-    const when = at + step * 0.25;
-    const note = chord[melody[step]] + 12;
-    const accent = step % 4 === 0 ? 0.042 : 0.023;
-    bell(when, note, at >= start.sunday / fps ? accent * 0.58 : accent);
-    bell(when + 0.375, note, 0.009);
-    if (step % 2 === 0) {
-      const bass = 440 * 2 ** ((chord[0] - 81) / 12);
-      sound(
-        when,
-        0.37,
-        (t) => 0.068 * clamp(t * 100) * Math.exp(-7 * t) * (sine(bass, t) + 0.5 * sine(2 * bass, t)),
-      );
-      sound(
-        when,
-        0.25,
-        (t) => 0.077 * Math.exp(-21 * t) * Math.sin(tau * (53 * t + 1.8 * (1 - Math.exp(-42 * t)))),
-      );
-    } else {
-      let previous = 0;
-      sound(when, 0.086, (t) => {
-        const current = noise(),
-          high = current - previous;
-        previous = current;
-        return 0.009 * high * Math.exp(-64 * t);
-      });
-    }
-  }
 }
+chime(Math.ceil(connectedAt * fps), [385, 668, 770], 0.072);
+chime(start.login + 26, [668, 770], 0.055);
+chime(start.boards + 99, [770, 668], 0.061);
+chime(start.boards + 157, [385], 0.055);
+chime(start.boards + 177, [385, 668, 770, 1336], 0.043);
+chime(start.message + 11, [770, 668], 0.052);
+chime(start.market + 36, [385, 770], 0.055);
 for (const frame of [
-  start.boards + 18,
-  start.boards + 51,
-  start.message + 31,
+  start.splash + 10,
+  start.menu + 1,
+  start.menu + 4,
+  start.menu + 7,
   start.channel + 18,
-  start.market + 36,
 ]) {
-  bell(frame / fps, 76, 0.054);
-  bell(frame / fps + 0.08, 81, 0.047);
+  sound(frame / fps, 0.07, (t) => 0.032 * (sine(480, t) + noise()) * Math.exp(-55 * t));
 }
 
-// Envelope and bicycle transitions. The bell has two slightly detuned
-// resonances and a much shorter, brighter strike.
-for (const frame of [start.message - 16, start.sunday - 10, start.close - 16]) {
-  let wind = 0;
-  sound(frame / fps, 0.68, (t) => {
-    wind += 0.14 * (noise() - wind);
-    return 0.065 * wind * Math.sin((Math.PI * t) / 0.68) ** 2;
-  });
-}
+// A folded envelope closes with a dry click.
+key(start.message - 5, true);
+key(start.message + 8);
+let rumble = 0;
+sound(start.sunday / fps - 0.2, 6.15, (t) => {
+  rumble += 0.046 * (noise() - rumble);
+  return 0.092 * rumble * clamp(t * 2) * clamp((6.15 - t) * 2);
+});
 for (const offset of [0.28, 0.47]) {
   sound(
     start.sunday / fps + offset,
@@ -153,12 +116,10 @@ for (const offset of [0.28, 0.47]) {
 for (let i = 0; i < 94; i++) {
   sound(start.sunday / fps + 0.24 + i * 0.058, 0.023, (t) => 0.023 * noise() * Math.exp(-224 * t));
 }
-for (const [i, note] of [72, 79, 83, 86, 88, 86, 83, 79, 76].entries()) {
-  bell(start.sunday / fps + 1 + i * 0.5, note, 0.062);
-}
-for (const [i, note] of [72, 79, 83, 86, 84].entries()) {
-  bell(start.close / fps + i * 0.17, note, 0.068);
-}
+// Carry the bell overtone into a short resolving phrase.
+for (const [i, note] of [76, 83, 88, 86, 83, 79].entries())
+  bell(start.sunday / fps + 1.0 + i * 0.62, note, 0.046);
+chime(start.close + 72, [1336, 770, 668, 385], 0.045);
 
 mkdirSync("out", { recursive: true });
 const pcm = Buffer.alloc(mix.length * 2);

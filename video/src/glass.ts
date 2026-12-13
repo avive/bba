@@ -20,15 +20,15 @@ void main(){
   vec2 uv = .5 + .5 * curve / zoom;
   vec2 shift = vec2(.64/size.x,0.) * (1. + .25 * dot(p,p));
   vec3 beam = vec3(texture(phosphor,uv-shift).r, texture(phosphor,uv).g, texture(phosphor,uv+shift).b);
-  vec3 halo = .19*bloom(uv,2.25) + .20*bloom(uv,3.8) + .15*bloom(uv,5.3);
-  float scan = .916 - .084*cos(6.2831853*uv.y*270.);
+  vec3 halo = .15*bloom(uv,2.25) + .11*bloom(uv,3.8) + .04*bloom(uv,5.3);
+  float scan = .916 - .084*cos(6.2831853*uv.y*400.);
   vec3 aperture = cos(6.2831853 * (uv.x*480. + vec3(0.,.333,.667)));
   float strength = mix(.035,.31,smoothstep(1.,8.,zoom));
   vec3 light = beam * (1. + aperture * strength) * scan + halo * (.42 + .58*(1.-beam));
   // The grille resolves into separate glowing slots as the camera moves in.
   float macro = smoothstep(1.5,9.,zoom);
   vec3 slots = pow(.5+.5*aperture,vec3(1.7));
-  float gap = smoothstep(.01,.13,abs(fract(uv.y*270.)-.5));
+  float gap = smoothstep(.01,.13,abs(fract(uv.y*400.)-.5));
   light = mix(light,beam*(.36+1.20*slots)*(.52+.48*gap)+.50*halo,macro);
   float edge = max(abs(curve.x),abs(curve.y));
   float falloff = 1. - .19 * pow(dot(p,p)*.5,2.);

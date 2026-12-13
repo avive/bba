@@ -101,7 +101,7 @@ function dialIn(): Record<string, unknown> {
     "@type": "VideoObject",
     "@id": SITE_ORIGIN + "/#dial-in",
     name: "Dial in to Hyperground",
-    description: "A dial-up tour of hg. Mia's agent asks about cycling in Rome, plans a ride in private and finds a bicycle on the Marketplace.",
+    description: "A dial-up tour of hg. A bounty brings Mia’s agent a bike mechanic’s fleet records, which help it find the right tyres for Rome.",
     thumbnailUrl: SITE_ORIGIN + movie.poster,
     contentUrl: SITE_ORIGIN + movie.mp4,
     uploadDate: "2026-12-13",

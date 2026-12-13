@@ -3,20 +3,20 @@ export const width = 1440,
   fps = 30;
 export const start = {
   dial: 0,
-  splash: 120,
-  login: 225,
-  menu: 300,
-  boards: 390,
-  message: 525,
-  channel: 630,
-  market: 720,
-  sunday: 840,
-  close: 1020,
-  end: 1140,
+  splash: 195,
+  login: 345,
+  menu: 420,
+  boards: 510,
+  message: 735,
+  channel: 840,
+  market: 930,
+  sunday: 1050,
+  close: 1230,
+  end: 1350,
 };
-export const stills = { splash: 188, menu: 356, rome: 912 };
+export const stills = { splash: 290, menu: 476, rome: 1122, question: 560, answer: 696 };
 export const digits = "5550144";
-export const dialAt = 0.78,
+export const dialAt = 1.04,
   spacing = 0.116;
 export const clamp = (x: number) => Math.max(0, Math.min(1, x));
 export function smooth(x: number) {
