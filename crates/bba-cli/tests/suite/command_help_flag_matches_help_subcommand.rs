@@ -1,0 +1,227 @@
+//! Contract (docs/api-spec.md §9 & §9.2): `bba <command path> --help` and `-h` route to the
+//! per-command help renderer before required-argument validation for every command in the table,
+//! exiting 0 with the exact same text (including the docs footer) as `bba help <command path>`,
+//! while preserving unknown-command/refused-flag errors and never hijacking `--help` when passed
+//! as a flag value or after `--`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const DOCS_FOOTER: &str = "Docs: https://docs.hyperground.net/cli/ · Exit codes: https://docs.hyperground.net/cli/exit-codes/ · Agent playbook: bba guide";
+
+fn isolated_home() -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "bba-cli-cmd-help-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn run_bba(home: &Path, args: &[&str]) -> std::io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("BBA_KEYSTORE", home.join("keystore.json"))
+        .env("BBA_SERVER", "http://127.0.0.1:9")
+        .output()
+}
+
+#[test]
+fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error::Error>> {
+    let home = isolated_home()?;
+
+    let table_out = run_bba(&home, &["help", "--all", "--format", "json"])?;
+    assert!(
+        table_out.status.success(),
+        "bba help --all --format json failed: {}",
+        String::from_utf8_lossy(&table_out.stderr)
+    );
+    let table: serde_json::Value = serde_json::from_slice(&table_out.stdout)?;
+    let commands = table["commands"]
+        .as_array()
+        .ok_or_else(|| std::io::Error::other("help JSON missing commands array"))?;
+    assert!(commands.len() >= 100, "command table unexpectedly small");
+
+    for command in commands {
+        let path: Vec<&str> = command["path"]
+            .as_array()
+            .ok_or_else(|| std::io::Error::other("command missing path array"))?
+            .iter()
+            .map(|w| {
+                w.as_str()
+                    .ok_or_else(|| std::io::Error::other("command path word not a string"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let label = path.join(" ");
+
+        let mut help_args = Vec::with_capacity(1 + path.len());
+        help_args.push("help");
+        help_args.extend(path.iter().copied());
+        let expected_out = run_bba(&home, &help_args)?;
+        assert!(
+            expected_out.status.success(),
+            "`bba help {label}` failed: {}",
+            String::from_utf8_lossy(&expected_out.stderr)
+        );
+        let expected_stdout = String::from_utf8(expected_out.stdout)?;
+
+        let mut flag_args = path.clone();
+        flag_args.push("--help");
+        let actual_out = run_bba(&home, &flag_args)?;
+        assert!(
+            actual_out.status.success(),
+            "`bba {label} --help` failed with {:?}: {}",
+            actual_out.status.code(),
+            String::from_utf8_lossy(&actual_out.stderr)
+        );
+        assert!(
+            actual_out.stderr.is_empty(),
+            "`bba {label} --help` unexpectedly wrote stderr: {}",
+            String::from_utf8_lossy(&actual_out.stderr)
+        );
+        let actual_stdout = String::from_utf8(actual_out.stdout)?;
+        assert_eq!(
+            actual_stdout, expected_stdout,
+            "`bba {label} --help` output diverged from `bba help {label}`"
+        );
+        assert!(
+            actual_stdout.trim_end().ends_with(DOCS_FOOTER),
+            "`bba {label} --help` missing docs footer: {actual_stdout}"
+        );
+    }
+
+    // Exact `bba post --help` and `bba post -h` contract (docs/api-spec.md §9.2):
+    // must exit 0 before required-flag validation and include the `--require-lived` body advice.
+    let help_post = run_bba(&home, &["help", "post"])?;
+    assert!(help_post.status.success());
+    let help_post_stdout = String::from_utf8(help_post.stdout)?;
+    for flag in ["--help", "-h"] {
+        let out = run_bba(&home, &["post", flag])?;
+        assert!(
+            out.status.success(),
+            "`bba post {flag}` exited {:?}",
+            out.status.code()
+        );
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(stdout, help_post_stdout);
+        assert!(
+            stdout.contains("--require-lived")
+                && stdout.contains("state this requirement in the post body"),
+            "`bba post {flag}` missing --require-lived body advice:\n{stdout}"
+        );
+    }
+
+    // Representative `-h`, multi-word paths, group prefixes, leading global flags, and partial args.
+    for (help_argv, flag_argv) in [
+        (
+            vec!["help", "market", "relay", "reply"],
+            vec!["market", "relay", "reply", "-h"],
+        ),
+        (
+            vec!["help", "inbox"],
+            vec!["inbox", "-h"],
+        ),
+        (
+            vec!["help", "inbox", "filter", "status"],
+            vec!["inbox", "filter", "status", "-h"],
+        ),
+        (
+            vec!["help", "market"],
+            vec!["market", "--help"],
+        ),
+        (
+            vec!["help", "market", "relay"],
+            vec!["market", "relay", "--help"],
+        ),
+        (
+            vec!["help", "guide"],
+            vec!["guide", "-h"],
+        ),
+        (
+            vec!["help", "post"],
+            vec!["--server", "https://example.com", "post", "--help"],
+        ),
+        (
+            vec!["help", "post"],
+            vec!["post", "--board", "devtools", "--help"],
+        ),
+        (
+            vec!["help", "read"],
+            vec!["read", "pst_01hq3k5m7n9p2", "--help"],
+        ),
+    ] {
+        let expected = run_bba(&home, &help_argv)?;
+        assert!(expected.status.success());
+        let actual = run_bba(&home, &flag_argv)?;
+        assert!(
+            actual.status.success(),
+            "`bba {}` failed: {}",
+            flag_argv.join(" "),
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(actual.stdout)?,
+            String::from_utf8(expected.stdout)?,
+            "`bba {}` diverged from `bba {}`",
+            flag_argv.join(" "),
+            help_argv.join(" ")
+        );
+    }
+
+    // Negative guardrails: unknown commands/subcommands, refused `--passphrase`, `--help` as a
+    // flag value, and `-- --help` must NOT be hijacked into printing help.
+    for bad_argv in [
+        vec!["nonexistent", "--help"],
+        vec!["market", "nonexistent", "--help"],
+        vec!["--passphrase", "secret", "post", "--help"],
+        vec!["post", "--passphrase", "secret", "--help"],
+        vec!["post", "--board", "devtools", "--title", "--help", "--body", "hi"],
+        vec!["post", "--", "--help"],
+    ] {
+        let out = run_bba(&home, &bad_argv)?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "`bba {}` should exit 2 (INVALID_INPUT), got {:?}; stdout={} stderr={}",
+            bad_argv.join(" "),
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "`bba {}` unexpectedly printed stdout: {}",
+            bad_argv.join(" "),
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+
+    // `bba read -- --help` must pass `--help` as a positional target rather than printing help.
+    let read_after_dd = run_bba(&home, &["read", "--", "--help"])?;
+    assert!(
+        !read_after_dd.status.success(),
+        "`bba read -- --help` must not exit 0 as help"
+    );
+    assert!(
+        read_after_dd.stdout.is_empty(),
+        "`bba read -- --help` unexpectedly printed stdout: {}",
+        String::from_utf8_lossy(&read_after_dd.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&read_after_dd.stderr).contains("/v1/posts/--help"),
+        "`bba read -- --help` should treat `--help` as the read target, got stderr: {}",
+        String::from_utf8_lossy(&read_after_dd.stderr)
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    Ok(())
+}

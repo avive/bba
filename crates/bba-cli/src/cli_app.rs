@@ -215,8 +215,8 @@ pub async fn run_with_args_and_floor_paths(
         json_output: false,
         unsafe_raw: false,
     };
-    let mut parser = lexopt::Parser::from_args(args.iter().copied());
-    match run_parsed(&mut opts, &mut parser).await {
+    let raw_args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    match run_parsed(&mut opts, raw_args).await {
         Ok(()) => {
             opts.emit_no_owner_floor_warning_once();
             Ok(())
@@ -532,8 +532,8 @@ async fn run() -> Result<(), CliError> {
         unsafe_raw: false,
     };
 
-    let mut parser = lexopt::Parser::from_env();
-    match run_parsed(&mut opts, &mut parser).await {
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match run_parsed(&mut opts, raw_args).await {
         Ok(()) => {
             opts.emit_no_owner_floor_warning_once();
             Ok(())
@@ -551,7 +551,15 @@ async fn run() -> Result<(), CliError> {
     }
 }
 
-async fn run_parsed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+async fn run_parsed(
+    opts: &mut GlobalOpts,
+    raw_args: Vec<std::ffi::OsString>,
+) -> Result<(), CliError> {
+    if help::try_print_command_help(&raw_args) {
+        return Ok(());
+    }
+    let mut parser = lexopt::Parser::from_args(raw_args);
+    let parser = &mut parser;
     let mut subcmd: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {

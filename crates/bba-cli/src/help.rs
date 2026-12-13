@@ -231,9 +231,107 @@ fn table() -> CliCommandTable {
     }
 }
 
+fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
+    if let Some(exact) = commands::find(path) {
+        return Some(vec![exact]);
+    }
+    let found: Vec<&'static CommandSpec> = commands::COMMANDS
+        .iter()
+        .filter(|c| c.path.starts_with(path))
+        .collect();
+    (!found.is_empty()).then_some(found)
+}
+
+fn flag_takes_value(path: &[&str], name: &str) -> bool {
+    commands::GLOBAL_FLAGS
+        .iter()
+        .any(|f| f.name == name && f.value.is_some())
+        || commands::COMMANDS
+            .iter()
+            .filter(|c| c.path.starts_with(path))
+            .flat_map(|c| c.flags.iter())
+            .any(|f| f.name == name && f.value.is_some())
+}
+
 /// Plain overview printed by `bba`, `bba -h`, and `bba --help`.
 pub(crate) fn print_overview() {
     print!("{}", render_text_overview());
+}
+
+/// Routes `bba <command path> ... --help|-h` to per-command text help before subcommand
+/// argument validation. Returns `true` when help was printed (exit 0).
+pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
+    let (mut i, mut path, mut path_closed) = (0usize, Vec::<&str>::new(), false);
+    while i < raw_args.len() {
+        let Some(tok) = raw_args[i].to_str() else {
+            if path.is_empty() || commands::find(&path).is_none() {
+                return false;
+            }
+            path_closed = true;
+            i += 1;
+            continue;
+        };
+        if tok == "--" {
+            return false;
+        }
+        if tok == "-h" || tok == "--help" {
+            if path.is_empty() {
+                return false;
+            }
+            let Some(selected) = select_commands(&path) else {
+                return false;
+            };
+            let out = selected
+                .iter()
+                .map(|c| render_text_command(c))
+                .collect::<Vec<_>>()
+                .join("\n");
+            println!("{}", out.trim_end());
+            return true;
+        }
+        if tok.starts_with("--") {
+            let (name, has_eq) = tok.split_once('=').map_or((tok, false), |(n, _)| (n, true));
+            if commands::REFUSED_FLAGS.contains(&name) {
+                return false;
+            }
+            let global = commands::GLOBAL_FLAGS.iter().find(|f| f.name == name);
+            if path.is_empty() {
+                let Some(spec) = global else {
+                    return false;
+                };
+                i += 1 + usize::from(spec.value.is_some() && !has_eq);
+            } else {
+                if global.is_none() {
+                    path_closed = true;
+                }
+                i += 1 + usize::from(!has_eq && flag_takes_value(&path, name));
+            }
+            continue;
+        }
+        if tok.starts_with('-') && tok.len() > 1 {
+            if path.is_empty() {
+                return false;
+            }
+            path_closed = true;
+            i += 1;
+            continue;
+        }
+        if !path_closed
+            && commands::COMMANDS.iter().any(|c| {
+                c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == tok
+            })
+        {
+            path.push(tok);
+            i += 1;
+            continue;
+        }
+        if path.is_empty() || commands::find(&path).is_none() {
+            return false;
+        }
+        path_closed = true;
+        i += 1;
+    }
+    false
 }
 
 /// `bba help [<command> [<subcommand>]] [--format text|md|json] [--all]`.
@@ -272,19 +370,12 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let selected: Vec<&'static CommandSpec> = if path.is_empty() {
         Vec::new()
     } else {
-        let found = commands::find(&path).map(|c| vec![c]).unwrap_or_else(|| {
-            commands::COMMANDS
-                .iter()
-                .filter(|c| c.path.starts_with(&path))
-                .collect()
-        });
-        if found.is_empty() {
-            return Err(bad_input(format!(
+        select_commands(&path).ok_or_else(|| {
+            bad_input(format!(
                 "unknown command `{}` (run `bba help`)",
                 path.join(" ")
-            )));
-        }
-        found
+            ))
+        })?
     };
 
     let out = match (format, all || selected.is_empty()) {
