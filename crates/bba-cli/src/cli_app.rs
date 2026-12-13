@@ -1906,8 +1906,16 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     let _ = opts.pre_screened_unauthed_origin.set(canonical_origin);
     let pass = require_passphrase(opts)?;
     let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    ks.ensure_can_bind_origin(&opts.server_url)
-        .map_err(|e| CliError::local(ErrorCode::Forbidden, e))?;
+    ks.ensure_can_bind_origin(&opts.server_url).map_err(|e| {
+        let mut err = CliError::local(ErrorCode::Forbidden, e);
+        if !ks.is_enrolled() && ks.effective_trusted_origin().is_some() {
+            let target = crate::keystore::normalize_server_origin(&opts.server_url);
+            err.body = err.body.with_hint(format!(
+                "if this keystore has never enrolled and you meant to sign up on {target}, run `bba trust-origin --server {target} --force` first"
+            ));
+        }
+        err
+    })?;
     let root = match root_backup_file {
         Some(ref path) => {
             let seed = read_key_hex_file(path, "offline root backup file").map_err(bad_input)?;
@@ -1947,11 +1955,14 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         headline: clean_headline,
         bio: clean_bio,
     };
-    // Pin the validated signup origin locally ONLY after local validation/signing succeed and
-    // immediately before sending `/v1/signup/request` (strictly refusing legacy enrolled keystores
-    // lacking an origin). If `/v1/signup/verify` later loses its HTTP response and retries, the
+    // Send `/v1/signup/request` BEFORE persisting `trusted_origin` so a connection error or
+    // server rejection on a fresh unenrolled keystore never strands it on an unreachable or
+    // default origin. Once `/v1/signup/request` succeeds, pin the validated origin atomically
+    // before printing `signup_token` (still refusing silent rebinds and legacy enrolled keystores
+    // lacking an origin): if `/v1/signup/verify` later loses its HTTP response and retries, the
     // keystore is already bound to this exact origin and cannot be tricked into signing a relayed
     // login challenge for an untrusted host.
+    let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
     let signup_origin = opts.server_url.clone();
     let _ = update_keystore(&opts.keystore_path, pass, |latest| {
         latest.bind_initial_signup_origin(&signup_origin)?;
@@ -1959,12 +1970,18 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     })
     .map_err(|e| {
         if e.contains("already bound") || e.contains("legacy enrolled keystore") {
-            CliError::local(ErrorCode::Forbidden, e)
+            let mut err = CliError::local(ErrorCode::Forbidden, e);
+            if !ks.is_enrolled() && err.body.message.contains("already bound") {
+                let target = crate::keystore::normalize_server_origin(&opts.server_url);
+                err.body = err.body.with_hint(format!(
+                    "if this keystore has never enrolled and you meant to sign up on {target}, run `bba trust-origin --server {target} --force` first"
+                ));
+            }
+            err
         } else {
             keystore_err(e)
         }
     })?;
-    let resp: SignupRequestResponseDto = client.post_json("/v1/signup/request", &req, None).await?;
     if opts.json_output {
         println!(
             "{}",
