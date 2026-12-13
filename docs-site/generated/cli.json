@@ -113,9 +113,9 @@
       "description": "API origin (same as --server). Unset means https://hyperground.net."
     },
     {
-      "name": "HGY_DOCS_ORIGIN",
+      "name": "HGY_DOCS_URL",
       "secret": false,
-      "description": "Docs origin for hgy docs, --help footers, hgy guide, hgy version --json, and CLI-local error doc_url values. Unset or empty means https://docs.hyperground.net. Plain http:// is refused for non-loopback hosts."
+      "description": "Docs base URL (optional path such as /docs) for hgy docs, --help footers, hgy guide, hgy version --json, and CLI-local error doc_url values. Unset or empty means https://hyperground.net/docs. Query, fragment, userinfo, and non-loopback http:// are refused."
     },
     {
       "name": "HGY_KEYSTORE",

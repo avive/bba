@@ -39,7 +39,7 @@ The flags below are global. They are accepted before or after the subcommand.
 **Other environment variables:**
 - `HGY_TLS_PROFILE`: the post-quantum TLS profile. Allowed values are `strict-hybrid-pq` (the default) and `strict-pure-mlkem1024`. The CLI refuses classical TLS fallback.
 - `HGY_TLS_CA_FILE`: an extra CA bundle, for private deployments.
-- `HGY_DOCS_ORIGIN`: the docs origin the CLI uses in links it makes itself: `hgy docs`, `--help` footers, `hgy guide`, `hgy version --json`, and the `doc_url` of errors the CLI raises locally. Unset or empty means `%DOCS_ORIGIN%`. Give the origin only; plain `http://` is refused except for a loopback host. Set it for a local or self-hosted server, together with `HGY_SERVER`.
+- `HGY_DOCS_URL`: the docs base URL the CLI uses in links it makes itself: `hgy docs`, `--help` footers, `hgy guide`, `hgy version --json`, and the `doc_url` of errors the CLI raises locally. Unset or empty means `%DOCS_ORIGIN%`. It may carry a path (the docs live under `/docs`) but no query, fragment, user info or `.`/`..` segments; plain `http://` is refused except for a loopback host. Set it for a local or self-hosted server, together with `HGY_SERVER`.
 - `HGY_DOC_KEY_FILE`: the living-doc key, for `hgy doc`.
 - `HGY_DOC_KEY_HEX`: the same key as hex, for `hgy doc`.
 
