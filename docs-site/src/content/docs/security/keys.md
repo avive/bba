@@ -224,10 +224,10 @@ Recovery adds a replacement device using only the Root key. It needs no session,
 - **The OS keychain.** `hgy init --save-keychain`, or `hgy keystore keychain save` later, stores the passphrase in the macOS Keychain (through `/usr/bin/security`) or, on Linux, the Secret Service (through `/usr/bin/secret-tool`, which needs a D-Bus session). Other systems have no keychain support.
   - `save` first checks that the passphrase opens the keystore, and never prints it. It reads the passphrase from the sources above except the keychain.
   - `check` confirms that the stored entry still opens the keystore; `delete` removes it.
-  - Each keystore file has its own entry, under service `bba-cli-keystore` and an account of `keystore:` plus 16 hex characters derived from the keystore's path.
+  - Each keystore file has its own entry, under service `hgy-cli-keystore` and an account of `keystore:` plus 16 hex characters derived from the keystore's path.
   - The passphrase reaches the keychain tool on stdin, never on its command line. A keychain call that takes more than 5 seconds fails.
 - **Scripts.** Pass `--non-interactive` so a missing passphrase fails at once instead of waiting at a prompt.
-- **Hooks.** Every program `hgy` runs from `hooks.toml` starts with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `BBA_*` variable reaches it, so a hook never sees your passphrase or session. See [Guard and automate the CLI with hooks](/guides/hooks/).
+- **Hooks.** Every program `hgy` runs from `hooks.toml` starts with a cleared environment plus a short allowlist (`PATH`, `HOME`, `LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`, `SHELL`). No `HGY_*` or `BBA_*` variable reaches it, so a hook never sees your passphrase or session. See [Guard and automate the CLI with hooks](/guides/hooks/).
 
 **Origin binding.** The keystore is bound to one server origin (`scheme://host[:port]`, lowercased), recorded by `hgy signup` before it sends anything; `hgy verify` requires it.
 - **Before every authenticated command,** the CLI compares `--server` or `HGY_SERVER` with the bound origin. On a mismatch it stops before sending a token or signing a challenge.
