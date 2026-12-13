@@ -21,6 +21,11 @@ export function stage(tube: HTMLCanvasElement) {
   renderer.transmissionResolutionScale = 0.75;
   const room = studio(renderer);
   const field = network(room);
+  const sunrise = new T.DirectionalLight(0xff565e, 1);
+  sunrise.position.set(-6, 0.4, 1);
+  const neon = new T.DirectionalLight(0x11ddff, 1);
+  neon.position.set(6, -2, 0.5);
+  room.add(sunrise, neon);
   const landing = letterPosition();
   const fracture = breakout(renderer, tube);
   const camera = new T.PerspectiveCamera(32, width / height, 0.1, 80);
@@ -45,6 +50,8 @@ export function stage(tube: HTMLCanvasElement) {
       const unfold = smooth((age - 81) / 56);
       const fold = smooth((age - 102) / 44);
       const dolly = smooth(age / 47);
+      sunrise.intensity = 3.7 * (1 - smooth((age - 7) / 89));
+      neon.intensity = 2.4 * (1 - smooth((age - 13) / 84));
       const clock = age * 0.045;
       const dock = smooth((age - 154) / 38);
 

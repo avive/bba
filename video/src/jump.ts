@@ -13,7 +13,7 @@ function capture() {
   image.height = height;
   const ctx = image.getContext("2d")!;
   ctx.scale(4, 4);
-  sunday(new Terminal(ctx, start.jump - 16), start.jump - start.sunday - 16);
+  sunday(new Terminal(ctx, start.freeze - 16), start.freeze - start.sunday - 16);
   const small = document.createElement("canvas");
   small.width = 80;
   small.height = 25;

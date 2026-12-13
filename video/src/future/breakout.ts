@@ -34,7 +34,8 @@ void main(){
   vec3 lit=vec3(texture2D(beyond,ray+split).r,texture2D(beyond,ray).g,texture2D(beyond,ray-split).b);
   vec3 reflection=reflect(-eye,normal);
   float stripe=smoothstep(.77,.85,sin(11.*reflection.y+4.*reflection.x));
-  vec3 coating=mix(vec3(.1,.25,.37),vec3(.76,1.,.97),stripe);
+  vec3 glaze=mix(vec3(1.,.19,.026),vec3(.003,.71,.84),smoothstep(.14,.88,uv.x));
+  vec3 coating=mix(glaze*.51,glaze+vec3(.43,.38,.25),stripe);
   vec3 clear=lit*mix(vec3(.50,.78,.82),vec3(.91,.96,.98),cosine)+coating*(edge+.13);
   vec3 signal=texture2D(crt,origin).rgb;
   vec3 rgb=mix(signal,clear,lift);

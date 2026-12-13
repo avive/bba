@@ -2,6 +2,7 @@ export const width = 1440,
   height = 1080,
   fps = 30;
 export const networkFrames = 240;
+export const flightFrames = 180;
 export const start = {
   dial: 0,
   splash: 195,
@@ -16,11 +17,13 @@ export const start = {
   message: 816,
   market: 906,
   sunday: 1011,
-  jump: 1125,
-  breakout: 1207,
-  crowd: 1289,
-  close: 1395 + networkFrames,
-  end: 1530 + networkFrames,
+  freeze: 1125,
+  flight: 1140,
+  jump: 1125 + flightFrames,
+  breakout: 1207 + flightFrames,
+  crowd: 1289 + flightFrames,
+  close: 1395 + networkFrames + flightFrames,
+  end: 1530 + networkFrames + flightFrames,
 };
 // The command appears just before each screen changes. Play the key on that frame.
 export const selection = {
@@ -43,7 +46,13 @@ export const stills = {
   wheel: start.close - 32,
   handoff: start.close + 48,
   wordmark: start.close + 116,
-  mosaic: start.jump + 10,
+  mosaic: start.freeze + 10,
+  lift: start.flight + 13,
+  synthwave: start.flight + 80,
+  crossing: start.flight + 91,
+  arcade: start.flight + 118,
+  sun: start.flight + 146,
+  portal: start.flight + 193,
   welcome: start.login + 56,
   menu: start.menu + 81,
   envelope: start.message,

@@ -1,4 +1,4 @@
-// One local mono mix. The modem has the line to itself until CONNECT.
+// Keep the BBS centred in mono. The screen opens into stereo with the road.
 // A pitched phrase grows out of the dialled number. No backing track.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mainMenu } from "../src/splash.ts";
@@ -8,6 +8,7 @@ import { fps, start, clamp, selection, networkFrames } from "../src/timeline.ts"
 
 const rate = 48000;
 const mix = new Float32Array((start.end * rate) / fps);
+const side = new Float32Array(mix.length);
 const tau = 2 * Math.PI;
 const sine = (hz: number, t: number) => Math.sin(tau * hz * t);
 let seed = 14400;
@@ -15,10 +16,13 @@ function noise() {
   seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
   return seed / 2147483648 - 1;
 }
-function sound(at: number, seconds: number, fn: (time: number) => number) {
+function sound(at: number, seconds: number, fn: (time: number) => number, pan = 0) {
   const offset = Math.round(at * rate);
-  for (let i = 0; i < Math.round(seconds * rate) && offset + i < mix.length; i++)
-    mix[offset + i] += fn(i / rate) * clamp((seconds - i / rate) * 120);
+  for (let i = 0; i < Math.round(seconds * rate) && offset + i < mix.length; i++) {
+    const sample = fn(i / rate) * clamp((seconds - i / rate) * 120);
+    mix[offset + i] += sample;
+    side[offset + i] += pan * sample;
+  }
 }
 
 let low = 0,
@@ -92,7 +96,7 @@ for (const frame of [start.splash + 10, ...menuClicks, start.boards + 8]) {
 // A folded envelope closes with a dry click.
 key(start.message - 5, true);
 key(start.message + 8);
-const rideSeconds = (start.jump - start.sunday) / fps;
+const rideSeconds = (start.freeze - start.sunday) / fps;
 let rumble = 0;
 sound(start.sunday / fps - 0.2, rideSeconds + 0.15, (t) => {
   rumble += 0.046 * (noise() - rumble);
@@ -115,10 +119,137 @@ for (let i = 0; i < (rideSeconds - 0.46) / 0.058; i++) {
 // Carry the bell overtone into a short resolving phrase.
 for (const [i, note] of [76, 83, 88, 86, 83, 79].entries())
   bell(start.sunday / fps + 0.84 + i * 0.43, note, 0.046);
+// Four groups of three beats. Play the E minor bicycle-bell figure
+// through detuned oscillators, opening the filter as the camera climbs.
+// The last half beat leaves the modem alone with the cursor again.
+const road = (start.flight + 6) / fps;
+function hz(note: number) {
+  return 440 * 2 ** ((note - 69) / 12);
+}
+const chords = [
+  [40, 55, 59, 64, 66],
+  [36, 55, 59, 62, 64],
+  [33, 52, 55, 59, 64],
+  [35, 54, 59, 64, 66],
+];
+for (const [bar, [bass, ...chord]] of chords.entries()) {
+  const at = road + 1.5 * bar;
+  const duration = bar === 3 ? 1.37 : 1.74;
+  for (const [voice, note] of chord.entries()) {
+    const pitch = hz(note);
+    sound(
+      at,
+      duration,
+      (t) => {
+        const swell = clamp(t * 4.5) * clamp((duration - t) * 3.1);
+        const tremolo = 0.68 + 0.32 * Math.sin(tau * 2 * t - 0.93);
+        const a = pitch * t + 0.0012 * sine(3.2, t);
+        const b = pitch * t * (1.004 + 0.0006 * voice);
+        let sum = 0;
+        for (let k = 1; k < 10; k++) {
+          const cutoff = Math.exp(-k / (2.7 + bar * 0.31 + 1.17 * swell));
+          sum += (cutoff * (Math.sin(tau * a * k) + 0.82 * Math.sin(tau * b * k))) / k;
+        }
+        return 0.027 * swell * tremolo * sum;
+      },
+      [-0.64, 0.49, -0.26, 0.66][voice],
+    );
+  }
+  for (const [n, offset] of [0, 0.25, 0.5, 0.875, 1, 1.25].entries()) {
+    const pitch = hz(bass + (n === 3 || n === 5 ? 12 : 0));
+    sound(at + offset, n === 5 ? 0.2 : 0.29, (t) => {
+      const level = clamp(t * 116) * Math.exp(-8.8 * t);
+      return 0.121 * level * (sine(pitch, t) + 0.31 * sine(2 * pitch, t) + 0.16 * sine(3 * pitch, t));
+    });
+  }
+  // The rear wheel is a damped tom. Its second hit goes to a short, gated space.
+  let reflection = 0;
+  sound(
+    at + 0.5,
+    0.37,
+    (t) => {
+      reflection += 0.34 * (noise() - reflection);
+      const room = clamp((0.34 - t) * 32);
+      return (
+        0.059 *
+        room *
+        (Math.exp(-22 * t) * Math.sin(tau * (157 * t + 1 - Math.exp(-49 * t))) +
+          reflection * (Math.exp(-16 * t) + 0.34 * Math.exp(-4 * t)))
+      );
+    },
+    bar % 2 ? 0.32 : -0.32,
+  );
+  sound(
+    at,
+    0.49,
+    (t) =>
+      0.176 *
+      clamp(t * 840) *
+      Math.exp(-9.7 * t) *
+      Math.sin(tau * (47 * t + 2.5 * (1 - Math.exp(-49 * t)))),
+  );
+}
+// Two echo taps follow each reply. At the crossing, the line inverts.
+const lead = [76, 83, 88, 86, 83, 79, 76, 79, 83, 86, 88, 91, 93, 88, 83, 79, 76, 71, 78, 83, 86, 90, 95];
+for (const [i, note] of lead.entries()) {
+  for (const [delay, gain] of [
+    [0, 0.041],
+    [0.375, 0.013],
+    [0.75, 0.006],
+  ]) {
+    const at = road + i * 0.25 + delay;
+    if (at > road + 5.65) continue;
+    const f = hz(note);
+    sound(
+      at,
+      0.51,
+      (t) => {
+        const sparkle = Math.exp(-13 * t);
+        return (
+          gain *
+          clamp(t * 360) *
+          Math.exp(-8 * t) *
+          (sine(f, t) +
+            0.4 * sine(f * 1.0025, t) +
+            sparkle * 0.44 * sine(2 * f, t) +
+            0.09 * sparkle * sine(3 * f, t))
+        );
+      },
+      delay === 0 ? -0.38 * Math.cos(i * 0.29) : delay > 0.5 ? -0.74 : 0.74,
+    );
+  }
+}
+// Doppler turns at launch, crossover and lift. Short pulses of filtered
+// air come off the seven openings as they pass the lens.
+for (const [frame, span, pitch] of [
+  [42, 0.65, 770],
+  [91, 0.96, 668],
+  [153, 0.92, 385],
+]) {
+  let wind = 0;
+  sound(
+    (start.flight + frame) / fps - span / 2,
+    span,
+    (t) => {
+      const x = t / span;
+      const shape = Math.sin(Math.PI * x) ** 3;
+      wind += 0.19 * (noise() - wind);
+      return shape * (0.046 * wind + 0.021 * Math.sin(tau * pitch * t * (1.18 - 0.22 * x)));
+    },
+    frame === 91 ? 0.62 : -0.52,
+  );
+}
+for (const frame of [82, 98, 112, 124, 135, 145, 154]) {
+  let previous = 0;
+  sound((start.flight + frame) / fps, 0.29, (t) => {
+    previous += 0.064 * (noise() - previous);
+    return 0.073 * previous * Math.sin((Math.PI * t) / 0.29) ** 3;
+  });
+}
 // The dialling pair and the carrier come back from the terminal's small
-// speaker. A 16-frame breath separates the bicycle bell from the climb.
-const lift = (start.jump + 18) / fps;
-const punch = (start.jump + 56) / fps;
+// speaker as the messages meet at the sun.
+const lift = (start.jump - 12) / fps;
+const punch = (start.jump + 38) / fps;
 const drop = (start.breakout + 6) / fps;
 const sweep = punch - lift;
 const climb = (t: number, hz: number) => {
@@ -141,7 +272,7 @@ sound(lift + 0.29, drop - lift - 0.29, (t) => {
   return (
     body *
     clamp((1 - progress) * 8) *
-    (0.068 * air + 0.29 * muffled + 0.014 * sine(60, t)) *
+    (0.047 * air + 0.22 * muffled + 0.014 * sine(60, t)) *
     (0.87 + 0.13 * Math.sin(tau * (2 * t + 1.1 * t * t)))
   );
 });
@@ -185,6 +316,7 @@ for (let shard = 0; shard < 38; shard++) {
       clamp(970 * t) *
       Math.exp(-(9 + shard * 0.4) * t) *
       (sine(pitch, t) + 0.39 * sine(pitch * 1.47, t) + noise() * Math.exp(-92 * t)),
+    0.82 * Math.sin(shard * 2.4),
   );
 }
 for (const [i, note] of [52, 59, 64, 66, 71, 76].entries()) {
@@ -198,6 +330,7 @@ for (const [i, note] of [52, 59, 64, 66, 71, 76].entries()) {
       Math.exp(-0.38 * t) *
       clamp(5.9 - t) *
       (sine(hz, t) + 0.58 * sine(hz * 1.004, t) + 0.22 * sine(2 * hz, t)),
+    0.65 * Math.cos(i * 2.4),
   );
 }
 bell(impact + 1.1, 76, 0.063);
@@ -227,6 +360,7 @@ for (const [i, n] of [16, 33, 42, 51, 60, 70, 89, 106, 122, 143, 163, 184, 204, 
     0.23,
     (t) =>
       (0.036 * sine(hz, t) + 0.022 * noise() * Math.exp(-180 * t)) * clamp(t * 700) * Math.exp(-18 * t),
+    Math.sin(i * 3.63) * 0.57,
   );
 }
 key(start.crowd + 120, true);
@@ -239,9 +373,20 @@ chime(start.close + 8, [385, 668, 770], 0.042);
 chime(start.close + 95, [770, 668, 385], 0.037);
 
 mkdirSync("out", { recursive: true });
-const pcm = Buffer.alloc(mix.length * 2);
+const pcm = Buffer.alloc(mix.length * 4);
 for (let i = 0; i < mix.length; i++) {
   const fade = clamp((mix.length - i - rate * 0.4) / rate);
-  pcm.writeInt16LE(Math.round(32767 * Math.tanh(1.65 * mix[i]) * fade), i * 2);
+  // Feed a few early reflections from the same register. The opposite
+  // polarities cancel in a mono downmix, leaving the original dial tone.
+  const time = i / rate;
+  const spread = clamp((time - road) * 2) * clamp(start.end / fps - 1.1 - time);
+  const width =
+    spread === 0
+      ? 0
+      : spread *
+        (side[i] + 0.14 * (mix[i - 796] - mix[i - 1266]) + 0.083 * (mix[i - 1982] - mix[i - 2586]));
+  const mid = mix[i];
+  pcm.writeInt16LE(Math.round(32767 * Math.tanh(1.65 * (mid - width)) * fade), i * 4);
+  pcm.writeInt16LE(Math.round(32767 * Math.tanh(1.65 * (mid + width)) * fade), i * 4 + 2);
 }
 writeFileSync("out/dial.s16le", pcm);

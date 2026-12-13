@@ -95,6 +95,21 @@ export function network(room: T.Scene) {
     backing.globalAlpha = 0.53 * (1 - smooth((age - 91) / 59));
     backing.drawImage(renderer.domElement, -8, -8, width + 16, height + 16);
     backing.restore();
+    // Sunset and turquoise carry across the broken glass onto the studio wall.
+    if (age < 99) {
+      const light = 1 - smooth((age - 7) / 92);
+      backing.save();
+      backing.globalAlpha = 0.84 * light;
+      const tint = backing.createLinearGradient(0, 0, width, height);
+      tint.addColorStop(0, "#f44087");
+      tint.addColorStop(0.33, "#ff934c");
+      tint.addColorStop(0.62, "#ffc88722");
+      tint.addColorStop(0.9, "#0de6e1");
+      tint.addColorStop(1, "#528ce9");
+      backing.fillStyle = tint;
+      backing.fillRect(0, 0, width, height);
+      backing.restore();
+    }
     background.needsUpdate = true;
   };
 }

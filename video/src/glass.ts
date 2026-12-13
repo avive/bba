@@ -33,6 +33,11 @@ void main(){
   float gap = smoothstep(.01,.13,abs(fract(uv.y*400.)-.5));
   light = mix(light,beam*(.36+1.20*slots)*(.52+.48*gap)+.50*halo,macro);
   light += drive * (1.5*halo + .095*textureLod(phosphor,uv,6.5).rgb);
+  // Last of the sunset and the cyan lane lights in the glass.
+  vec3 warm=vec3(light.r,.56*light.r+.51*light.g,light.b*.4);
+  vec3 cool=vec3(.5*light.r,.55*light.g+.55*light.b,light.b);
+  float dye=drive*smoothstep(.05,.32,abs(light.r-light.b));
+  light=mix(light,mix(cool,warm,smoothstep(-.11,.16,light.r-light.b)),dye*.57);
   float edge = max(abs(curve.x),abs(curve.y));
   float falloff = 1. - .19 * pow(dot(p,p)*.5,2.);
   // A long, very faint studio reflection running up the left shoulder of the tube.

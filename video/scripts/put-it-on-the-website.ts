@@ -18,7 +18,7 @@ const input = [
   "-ar",
   "48000",
   "-ac",
-  "1",
+  "2",
   "-i",
   "out/dial.s16le",
   "-map",
@@ -43,6 +43,7 @@ function encode(ext: string, options: string[]) {
     v.width !== width ||
     v.height !== height ||
     !a?.codec_name ||
+    a.channels !== 2 ||
     Math.abs(Number(probe.format.duration) - seconds) > 1 / fps
   ) {
     throw Error("Check duration, dimensions and audio in " + path);
@@ -67,7 +68,7 @@ const mp4 = encode("mp4", [
   "-c:a",
   "aac",
   "-b:a",
-  "88k",
+  "112k",
 ]);
 const webm = encode("webm", [
   "-c:v",
@@ -81,7 +82,7 @@ const webm = encode("webm", [
   "-c:a",
   "libopus",
   "-b:a",
-  "56k",
+  "72k",
 ]);
 
 function publish(from: string, name: string) {

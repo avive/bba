@@ -25,14 +25,14 @@ function menu(t: Terminal, age: number) {
     screen.cursor(t, chosen ? 34 : 33, 17, chosen ? -1 : age, z);
 }
 export function scene(t: Terminal) {
-  t.block(0, 0, 360, 270, t.frame < 8 || t.frame >= start.jump ? c.black : colors[0]);
+  t.block(0, 0, 360, 270, t.frame < 8 || t.frame >= start.freeze ? c.black : colors[0]);
   if (t.frame >= start.end - 10) return macro(t, (t.frame - start.end + 10) / 9);
   const morning = t.frame - start.sunday;
-  if (t.frame >= start.jump) {
-    jump(t, t.frame - start.jump);
+  if (t.frame >= start.freeze) {
+    jump(t, t.frame - start.freeze);
     return 1;
   }
-  const end = t.frame - start.jump;
+  const end = t.frame - start.freeze;
   if (end >= -16) {
     sunday(t, morning);
     blinds(t, end, () => jump(t, end));

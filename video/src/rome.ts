@@ -188,5 +188,5 @@ export function ridePage(age: number) {
 export function sunday(t: Terminal, age: number) {
   const s = ridePage(age);
   s.draw(t);
-  if (age < start.jump - start.sunday - 16) s.cursor(t, 23, 1, age);
+  if (age < start.freeze - start.sunday - 16) s.cursor(t, 23, 1, age);
 }

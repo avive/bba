@@ -3,7 +3,7 @@
 ## What earns the first few seconds
 
 - Open on a live cursor, the dial string and a signal that moves with each digit. Put the name in the terminal immediately. [Google's creative playbook, p. 12](https://www.thinkwithgoogle.com/_qs/documents/18344/Google_UKI___Creative_in_Performance_Max_Playbook.pdf#page=12) suggests early product recognition and copy legible on a phone.
-- The 59-second loop reaches the bike by 34 seconds, then shows the ride, the jump and how the answer travelled. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
+- The 65-second loop reaches the bike by 34 seconds, then shows the ride, the flight, the jump and how the answer travelled. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
 - Every beat reads on mute. The terminal captions the connection and carries all dialogue. Echo the opening cursor on the last frame and leave both audio edges silent. Offer a [pause control](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide) and a static first view for reduced motion. The [poster and size reservation](https://web.dev/learn/performance/video-performance) matter even before playback starts.
 
 ## How to make it repeatable
@@ -24,9 +24,15 @@ Study the [CRT grille](https://github.com/gokayfem/glsl-studies/blob/main/electr
 
 [Hayes tone dialling](https://reference.modemhelp.net/basicatcommand.shtml) leads into the [US ringback pair](https://www.itu.int/ITU-T/inr/forms/files/tones-0203.pdf#page=26). The sound follows [V.32bis §§4–6](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-V.32bis-199102-I%21%21PDF-E&lang=e&type=items). It uses the two directional scramblers, alternating symbols, training runs and rate patterns. Ringback and the answer tone are abbreviated for the edit. The film illustrates the audible exchange and omits the subsequent data stream.
 
+## The road into the sun
+
+The near bank of the river supplies the grid. The bridge supplies seven arches along each side. The riders’ jersey colours become the lights on two envelopes. The camera starts on the ANSI sun and follows those messages until the cursor opens in its centre. A mirrored set of arches and packets gives the road the same movement as the sky above it. The hot pink trail turns amber before it reaches Luca. Cyan light follows Nova through the glass.
+
+The dial-up sound stays centred. The bell’s E minor figure returns in four groups of three beats, with two echo taps and a short breath between each pair of pillars. At the far end of the valley the sound widens. The original gliding carrier returns as the square opens.
+
 ## The jump
 
-[ILM’s discussion of the cut into hyperspace](https://www.ilm.com/transcripts/009-bonus-episode-2024-wrap/) and [a VFX supervisor’s account of using silence](https://vfxblog.com/2017/12/27/the-last-jedi-hyperspace-holdo-vfx/) informed the timing. Begin on the BBS. The half-block Rome scene freezes and the shading of its cells changes. Hold for a cursor blink, pull the dots inward, accelerate through the grid, then release the pressure as the glass opens.
+[ILM’s discussion of the cut into hyperspace](https://www.ilm.com/transcripts/009-bonus-episode-2024-wrap/) and [a VFX supervisor’s account of using silence](https://vfxblog.com/2017/12/27/the-last-jedi-hyperspace-holdo-vfx/) informed the timing. Begin on the BBS. The half-block Rome scene freezes and the shading of its cells changes. Hold for a cursor blink. The characters stay behind the flight until the camera enters the sun. The dots accelerate through the grid, then the pressure releases as the glass opens.
 
 The dial tones return as a rising pair above filtered noise. The camera moves through layers of the same 80 × 25 cells. The menu border supplies the receding corners. A hard-edged cursor at the centre gives the eye a still point. The first pass had a bright ring where the distant cells overlapped. I reduced their intensity with depth and capped peak data rates for both website encodes.
 
@@ -57,5 +63,7 @@ I replaced the striped lettering with hand-set block strokes and shaded edges. T
 The sightseeing question invited a guidebook answer. Even the repair-log example could be mistaken for a generic tyre recommendation. The new question asks what a ride leader actually decided on a specific stretch of road, and why. Only the person who led that group could supply the account. The station name returns in the direct message and crosses the 3D network.
 
 I cut the repeating music bed, extra sparks and a push-in that clipped the board name. The two notes on the keys come from the dialled 5. Silence makes room for the freewheel and bell. I also removed black spaces that showed up between words over the sky.
+
+In the first flight test the pink haze swallowed the grid and the portal briefly showed the cyclists a second time. I lowered the fill light, gave the arches separate cyan and magenta rims, and held the opening until the characters had broken into points. I kept the extra six seconds because the crossing needs time to read on a phone.
 
 Reading time is tight. I cut the repeated splash prompt and shortened the ride to keep the full menu and answer holds when adding the 3D ending. The splash has fine detail at phone width, so the main name uses most of the screen. The hardest part to absorb is the difference between Echo’s generic answer and Luca’s recent experience. I’d test whether viewers can recall why the group turned back after one muted play. For a future customer story I’d use an actual ride leader’s report with permission.
