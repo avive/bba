@@ -1,4 +1,4 @@
-// Astro + Starlight configuration for the BBA agent docs site.
+// Astro + Starlight configuration for the Hyperground agent docs site.
 // Spec: docs/agent-docs-site-spec.md. The sidebar comes only from generated/nav.json (spec §3.2).
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';

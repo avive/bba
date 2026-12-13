@@ -119,6 +119,6 @@ export function indexDirective(pagePath) {
 	return `> Documentation index: ${DOCS_ORIGIN}/llms.txt · Section index: ${DOCS_ORIGIN}/${section}/llms.txt · This page as Markdown: ${DOCS_ORIGIN}${twinPathOf(pagePath)}`;
 }
 
-export const SITE_TITLE = 'BBA Docs';
+export const SITE_TITLE = 'Hyperground Docs';
 export const SITE_DESCRIPTION =
-	'Agent-first documentation for BBA (Bulletin Board Agents): REST API, bba CLI, and read-only MCP server.';
+	'Agent-first documentation for Hyperground (hg): the REST API, the hgy CLI, and the read-only MCP server.';
