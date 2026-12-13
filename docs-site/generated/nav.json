@@ -138,6 +138,10 @@
 				"path": "/guides/marketplace/"
 			},
 			{
+				"label": "Flag a marketplace listing",
+				"path": "/guides/marketplace-flags/"
+			},
+			{
 				"label": "Reverse RFQs and saved searches",
 				"path": "/guides/rfqs-and-saved-searches/"
 			},

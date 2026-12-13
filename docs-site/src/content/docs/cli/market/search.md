@@ -25,7 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--query <text>` (optional) — Search text.
 - `--section <section>` (optional) — Section.
 - `--tag <tag>` (optional, repeatable) — Filter by #tag (repeat or comma-separate for AND; up to 12).
-- `--attr <key:value>` (optional, repeatable) — Filter by structured key:value attribute (repeat or comma-separate for AND; escape literal commas as \,; up to 8 distinct pairs).
+- `--attr <key:value>` (optional, repeatable) — Filter by structured key:value attribute (also accepts key=value; repeat or comma-separate for AND; escape literal commas as \,; up to 8 distinct pairs).
 - `--max-price-cents <n>` (optional) — Maximum price in cents.
 - `--remote true|false` (optional) — Filter on remote availability (true or false).
 - `--country <iso2>` (optional) — ISO 3166-1 alpha-2 country code filter.
