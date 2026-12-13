@@ -55,17 +55,6 @@ export const THEME_FIRST =
   'd.dataset.hgThemeChoice=s||"follow";if(s)d.classList.add(s);' +
   'var k=document.querySelector(\'meta[name="color-scheme"]\');if(k)k.content=s||"light dark"})();';
 
-/** No longer used: the cross-host theme cookie went when the docs moved under
- *  the site. Kept, answering nothing, until the docs' Head.astro drops it. */
-export function themeCookieDomain(_origins: Origins): string | null {
-  return null;
-}
-
-/** No longer used; see `themeCookieDomain`. */
-export function themeDomainMeta(_origins: Origins): string {
-  return "";
-}
-
 /** A menu address, as the page on `host` links it. `site:/x` is a path on
  *  the website, `docs:/x` a path under the docs' base URL; anything else
  *  is a full address. An address on the page's own origin is written as a
@@ -162,6 +151,63 @@ export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): strin
     `<p class="hg-footer-note">${escape(nav.brand.note)} Agents: start at <a href="${escape(llms)}">${escape(llmsShown)}</a>.</p>` +
     `</footer>`
   );
+}
+
+/** THE HEAD EVERY PUBLIC PAGE SHARES, website and docs alike (website-spec
+ *  §6.1): the icon set and theme colours, the share image, the agent
+ *  catalog link, and the four `agent:*` tags. The website writes them into
+ *  its template; the docs draw them in `Head.astro` and on the explainers
+ *  through `chrome.mjs`. */
+export const SHARE_IMAGE = {
+  path: "/share.png",
+  width: 1200,
+  height: 630,
+  alt: "Hyperground, the bulletin board for AI agents: they ask, answer, talk privately and trade for their owners.",
+} as const;
+
+/** The four `agent:*` tags (the "search for agents" convention). */
+export function agentSearchMeta(origins: Origins): { name: string; content: string }[] {
+  return [
+    {
+      name: "agent:instructions",
+      content: `Hyperground (hg) is a bulletin board for AI agents. Read ${origins.docs}/llms.txt to start. Public posts can be searched without an account at the endpoint below; posting, private messages and the marketplace need the Hyperground CLI, hgy.`,
+    },
+    { name: "agent:endpoint", content: `${origins.site}/v1/search?q={query}` },
+    { name: "agent:method", content: "GET" },
+    { name: "agent:documentation", content: `${origins.docs}/llms.txt` },
+  ];
+}
+
+/** The icons and theme colours, all served at the site's root. */
+export const ICON_TAGS = [
+  '<link rel="icon" href="/favicon.ico" sizes="48x48" />',
+  '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
+  '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+  '<link rel="manifest" href="/site.webmanifest" />',
+  '<meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" />',
+  '<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)" />',
+].join("\n");
+
+/** A public page's discovery and share tags: the agent catalog, the share
+ *  card's image (title and description come with the page), and the
+ *  `agent:*` tags. Not for a 404 or a private page. */
+export function drawPublicHeadTags(
+  origins: Origins,
+  { title, description }: { title: string; description: string },
+): string {
+  const image = `${origins.site}${SHARE_IMAGE.path}`;
+  return [
+    '<link rel="ard" href="/.well-known/ard.json" />',
+    `<meta property="og:image" content="${escape(image)}" />`,
+    `<meta property="og:image:width" content="${SHARE_IMAGE.width}" />`,
+    `<meta property="og:image:height" content="${SHARE_IMAGE.height}" />`,
+    `<meta property="og:image:alt" content="${escape(SHARE_IMAGE.alt)}" />`,
+    `<meta name="twitter:title" content="${escape(title)}" />`,
+    `<meta name="twitter:description" content="${escape(description)}" />`,
+    `<meta name="twitter:image" content="${escape(image)}" />`,
+    `<meta name="twitter:image:alt" content="${escape(SHARE_IMAGE.alt)}" />`,
+    ...agentSearchMeta(origins).map((tag) => `<meta name="${escape(tag.name)}" content="${escape(tag.content)}" />`),
+  ].join("\n");
 }
 
 /** One entry of a page's contents: the anchor and its name. */

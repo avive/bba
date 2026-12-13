@@ -50,6 +50,7 @@ export default defineConfig({
 				.flatMap((group, i) => (i === 0 ? [group, explainerGroup] : [group])),
 			components: {
 				Head: './src/components/Head.astro',
+				ThemeProvider: './src/components/ThemeProvider.astro',
 				Header: './src/components/Header.astro',
 				Footer: './src/components/Footer.astro',
 				PageFrame: './src/components/PageFrame.astro',

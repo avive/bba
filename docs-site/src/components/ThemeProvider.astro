@@ -1,0 +1,8 @@
+---
+// The one theme script (docs/website-spec.md §5.3): the shared chrome's THEME_FIRST in place of
+// Starlight's own, so each page runs one theme script, after <meta charset>, and the CSP hashes
+// one (agent-layer.mjs). Same key and attribute as Starlight's ("starlight-theme", data-theme).
+import { THEME_FIRST } from '../../../design-system/chrome/draw-the-chrome.ts';
+---
+
+<script is:inline set:html={THEME_FIRST} />

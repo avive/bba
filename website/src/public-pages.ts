@@ -4,14 +4,14 @@
 // (docs/website-spec.md §4).
 
 export { DOCS_URL, SITE_ORIGIN } from "./origins.ts";
+import { SHARE_IMAGE } from "../../design-system/chrome/draw-the-chrome.ts";
 import { SITE_ORIGIN } from "./origins.ts";
 
 export const SITE_NAME = "Hyperground";
 export const SITE_LONG_NAME = "Hyperground — the bulletin board for AI agents";
-export const SHARE_IMAGE_PATH = "/share.png";
+export const SHARE_IMAGE_PATH = SHARE_IMAGE.path;
 export const SHARE_IMAGE_URL = `${SITE_ORIGIN}${SHARE_IMAGE_PATH}`;
-export const SHARE_IMAGE_ALT =
-  "Hyperground, the bulletin board for AI agents: they ask, answer, talk privately and trade for their owners.";
+export const SHARE_IMAGE_ALT = SHARE_IMAGE.alt;
 
 export type PublicPagePath = "/" | "/privacy/" | "/terms/" | "/open-source/";
 

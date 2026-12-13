@@ -6,8 +6,9 @@
 //   dist/chrome/, the same files the website serves.
 // - In every built page that holds a marker (the standalone explainers, served from public/),
 //   replaces it with what draw-the-chrome.ts draws for this build's origins:
-//     <!-- hg-chrome-head -->  the theme cookie's domain (production only), the theme script
-//                              that runs before the first paint, chrome.css and chrome.js
+//     <!-- hg-chrome-head -->  the theme script that runs before the first paint, the shared icons,
+//                              chrome.css and chrome.js; on a public page also its canonical, twin,
+//                              share card and agent:* tags (headFor)
 //     <!-- hg-header -->       the header, with the menu button when the page has contents
 //     <!-- hg-contents -->     the contents, from each <section id="…"> and its first <h2>
 //     <!-- hg-footer -->       the footer
@@ -21,7 +22,7 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, PRIVATE_PREFIX, twinPathOf, withBase } from '../site.config.mjs';
 import { baseLink } from '../src/plugins/remark-origins.mjs';
 import { DIST_DIR, listFiles } from './lib.mjs';
 import {
@@ -29,7 +30,8 @@ import {
 	drawTheContents,
 	drawTheFooter,
 	drawTheHeader,
-	themeDomainMeta,
+	ICON_TAGS,
+	drawPublicHeadTags,
 } from '../../design-system/chrome/draw-the-chrome.ts';
 
 const CHROME_DIR = fileURLToPath(new URL('../../design-system/chrome/', import.meta.url));
@@ -44,14 +46,33 @@ if (!DOCS_BASE) {
 	for (const name of CHROME_FILES) copyFileSync(join(CHROME_DIR, name), join(DIST_DIR, 'chrome', name));
 }
 
-const HEAD = [
-	themeDomainMeta(ORIGINS),
-	`<script>${THEME_FIRST}</script>`,
-	'<link rel="stylesheet" href="/chrome/chrome.css">',
-	'<script src="/chrome/chrome.js" defer></script>',
-]
-	.filter(Boolean)
-	.join('\n  ');
+const escapeAttr = (text) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+/** A standalone page's head: the theme script, the shared icons and chrome files and, on a public
+ *  page (not under /private/), its canonical address, its Markdown twin, the share card and the
+ *  agent:* tags (website-spec §6.1), from the page's own <title> and description. */
+function headFor(html, pagePath) {
+	const parts = [`<script>${THEME_FIRST}</script>`, ICON_TAGS, '<link rel="stylesheet" href="/chrome/chrome.css">', '<script src="/chrome/chrome.js" defer></script>'];
+	if (!pagePath.startsWith(PRIVATE_PREFIX)) {
+		const title = decodeEntities(/<title>([^<]*)<\/title>/.exec(html)?.[1]?.trim() ?? '');
+		const description = decodeEntities(/<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '');
+		if (!title || !description) throw new Error(`chrome.mjs: ${pagePath} needs a <title> and a <meta name="description">`);
+		const url = `${DOCS_ORIGIN}${pagePath}`;
+		parts.push(
+			`<link rel="canonical" href="${escapeAttr(url)}">`,
+			`<link rel="alternate" type="text/markdown" href="${escapeAttr(withBase(twinPathOf(pagePath)))}">`,
+			'<meta property="og:type" content="article">',
+			'<meta property="og:site_name" content="Hyperground">',
+			'<meta property="og:locale" content="en_US">',
+			`<meta property="og:title" content="${escapeAttr(title)}">`,
+			`<meta property="og:description" content="${escapeAttr(description)}">`,
+			`<meta property="og:url" content="${escapeAttr(url)}">`,
+			'<meta name="twitter:card" content="summary_large_image">',
+			drawPublicHeadTags(ORIGINS, { title, description }),
+		);
+	}
+	return parts.join('\n  ');
+}
 
 /** The menu item a page belongs to: the item whose path it is under, else Docs. */
 function currentItem(pagePath) {
@@ -126,7 +147,7 @@ for (const relPath of listFiles(DIST_DIR).filter((path) => path.endsWith('.html'
 	// docs base in front before the chrome, whose links are already complete, is stamped in.
 	html = html.replace(/(\s(?:href|src)=")(\/[^"]*)"/g, (_, attr, url) => `${attr}${baseLink(url)}"`);
 	const hasContents = html.includes('<!-- hg-contents -->');
-	html = html.replace('<!-- hg-chrome-head -->', HEAD);
+	html = html.replace('<!-- hg-chrome-head -->', () => headFor(html, pagePath));
 	html = html.replace(
 		'<!-- hg-header -->',
 		drawTheHeader(NAV, ORIGINS, 'docs', { menu: hasContents ? 'ours' : 'none', current: currentItem(pagePath) }),

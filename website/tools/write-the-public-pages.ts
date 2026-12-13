@@ -37,7 +37,6 @@ const drawn = (await import(site("dist-ssr/the-public-pages-drawn.js"))) as {
   llmsTxt: () => string;
   THEME_FIRST: string;
   givePackages: (packages: { name: string; version: string; license: string }[]) => void;
-  themeDomainMeta: (origins: { site: string; docs: string }) => string;
   ORIGINS: { site: string; docs: string };
 };
 
@@ -61,10 +60,7 @@ function sha256(text: string): string {
   return `'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
 }
 
-// The theme cookie's shared domain, when the two hosts share a parent
-// (production), named before the script that reads it.
-const DOMAIN_META = drawn.themeDomainMeta(drawn.ORIGINS);
-const SHADE_SCRIPT = `${DOMAIN_META ? `${DOMAIN_META}\n    ` : ""}<script>${drawn.THEME_FIRST}</script>`;
+const SHADE_SCRIPT = `<script>${drawn.THEME_FIRST}</script>`;
 const SCRIPT_HASHES = [sha256(drawn.THEME_FIRST)];
 
 function write(file: string, text: string): void {

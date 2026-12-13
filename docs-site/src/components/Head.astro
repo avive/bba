@@ -1,21 +1,38 @@
 ---
-// Spec §6.1: advertise the Markdown twin and the llms.txt index from every HTML page.
-// docs/website-spec.md §5: the shared chrome's theme script (before the first paint, hashed into
-// the CSP by agent-layer.mjs), its stylesheet and its script.
+// Every docs page's head: Starlight's own tags, then what every Hyperground page shares
+// (docs/website-spec.md §5 and §6.1): the icon set and theme colours at the site's root, the
+// chrome's stylesheet and script, the Markdown twin and llms.txt (agent-docs-site-spec §6.1), and
+// on a public page the agent catalog link, the share card's image and twitter tags, and the four
+// agent:* tags. The theme script is the ThemeProvider override. The 404 has no canonical, no twin
+// and no share or agent tags, and says noindex.
 import Default from '@astrojs/starlight/components/Head.astro';
-import { THEME_FIRST } from '../../../design-system/chrome/draw-the-chrome.ts';
-import { DOCS_BASE, twinPathOf, withBase } from '../../site.config.mjs';
+import { ICON_TAGS, drawPublicHeadTags } from '../../../design-system/chrome/draw-the-chrome.ts';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, SITE_DESCRIPTION, twinPathOf, withBase } from '../../site.config.mjs';
 
 // The page's path without the docs base (spec §2.0), so the docs root's twin is /docs/index.md.
 const pagePath = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
 const twin = withBase(twinPathOf(pagePath));
-// The 404 page has no Markdown twin.
-const hasTwin = pagePath !== '/404/';
+const isNotFound = pagePath === '/404/';
+
+const route = Astro.locals.starlightRoute;
+// Starlight's single favicon gives way to the shared icon set; a 404 keeps no canonical address.
+route.head = route.head.filter(
+	(entry) =>
+		!(entry.tag === 'link' && entry.attrs?.rel === 'shortcut icon') &&
+		!(isNotFound && entry.tag === 'link' && entry.attrs?.rel === 'canonical') &&
+		!(isNotFound && entry.tag === 'meta' && entry.attrs?.property === 'og:url'),
+);
+
+const title = route.entry.data.title;
+const description = route.entry.data.description || SITE_DESCRIPTION;
+const publicTags = drawPublicHeadTags({ site: API_ORIGIN, docs: DOCS_ORIGIN }, { title, description });
 ---
 
-<script is:inline set:html={THEME_FIRST} />
 <Default />
+<Fragment set:html={ICON_TAGS} />
 <link rel="stylesheet" href="/chrome/chrome.css" />
 <script is:inline src="/chrome/chrome.js" defer></script>
-{hasTwin && <link rel="alternate" type="text/markdown" href={twin} />}
+{isNotFound && <meta name="robots" content="noindex, nofollow" />}
+{!isNotFound && <link rel="alternate" type="text/markdown" href={twin} />}
 <link rel="describedby" href="/llms.txt" />
+{!isNotFound && <Fragment set:html={publicTags} />}

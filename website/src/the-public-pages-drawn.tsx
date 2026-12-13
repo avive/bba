@@ -16,7 +16,7 @@ import type { PublicPagePath } from "./public-pages.ts";
 
 export { llmsTxt, markdownFor } from "./markdown-renditions.ts";
 export { jsonInHtml, structuredDataFor } from "./structured-data.ts";
-export { THEME_FIRST, themeDomainMeta } from "@/chrome/draw-the-chrome.ts";
+export { THEME_FIRST } from "@/chrome/draw-the-chrome.ts";
 export { givePackages } from "./open-source.tsx";
 export { agentCatalog } from "./agent-catalog.ts";
 export { ORIGINS } from "./site.tsx";
