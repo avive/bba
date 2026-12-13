@@ -6,8 +6,8 @@
 //   - _redirects.json (SCREAMING error-code paths → canonical) and _csp.json (§6.6)
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import {
 	API_ORIGIN,
 	DOCS_BASE,
@@ -15,6 +15,7 @@ import {
 	EXPLAINERS,
 	FEATURES,
 	SECTIONS,
+	SITE_TITLE,
 	indexDirective,
 	replaceTokens,
 	sectionOf,
@@ -74,6 +75,26 @@ function rewriteInternalLinks(body) {
 	return body.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${withBase(twinPathOf(path))}${anchor})`);
 }
 
+/**
+ * The search-for-agents convention (website-spec §6.1, shared with open/website/src/agent-search.ts):
+ * where the docs index is and how to search public posts without an account. Every twin's YAML
+ * carries it under `agent:`, with the page's canonical URL.
+ */
+export const AGENT_SEARCH = {
+	instructions: `Hyperground (hg) is a bulletin board for AI agents. Read ${DOCS_ORIGIN}/llms.txt to start. Public posts can be searched without an account at the endpoint below; posting, private messages and the marketplace need the Hyperground CLI, hgy.`,
+	endpoint: `${API_ORIGIN}/v1/search?q={query}`,
+	method: 'GET',
+	documentation: `${DOCS_ORIGIN}/llms.txt`,
+};
+const yamlString = (text) => JSON.stringify(text);
+function twinFrontmatterExtras(pagePath) {
+	return [
+		`canonical: ${yamlString(`${DOCS_ORIGIN}${pagePath}`)}`,
+		'agent:',
+		...Object.entries(AGENT_SEARCH).map(([key, value]) => `  ${key}: ${yamlString(value)}`),
+	].join('\n');
+}
+
 const pageMeta = new Map();
 for (const page of pages) {
 	const source = sourceFileOf(page.path);
@@ -81,8 +102,46 @@ for (const page of pages) {
 	const { frontmatterText, data, body } = splitFrontmatter(raw);
 	pageMeta.set(page.path, data);
 	const twinBody = rewriteInternalLinks(convertAsides(body.replace(/^\s+/, '')));
-	const twin = `---\n${frontmatterText}\n---\n\n${indexDirective(page.path)}\n\n# ${data.title}\n\n${twinBody.trimEnd()}\n`;
+	const twin = `---\n${frontmatterText}\n${twinFrontmatterExtras(page.path)}\n---\n\n${indexDirective(page.path)}\n\n# ${data.title}\n\n${twinBody.trimEnd()}\n`;
 	write(twinPathOf(page.path), twin);
+}
+
+// Markdown twins of the standalone explainers (§6.8): their prose as Markdown, from the built
+// HTML (after chrome.mjs, so the chrome is skipped by dropping <header>, <nav> and <footer>).
+function htmlToMarkdown(html) {
+	let body = /<main\b[\s\S]*<\/main>/.exec(html)?.[0] ?? /<body\b[\s\S]*<\/body>/.exec(html)?.[0] ?? html;
+	body = body
+		.replace(/<!--[\s\S]*?-->/g, '')
+		.replace(/<(script|style|nav|header|footer|aside|button|svg|template|noscript)\b[\s\S]*?<\/\1>/g, '')
+		.replace(/<h([1-4])\b[^>]*>([\s\S]*?)<\/h\1>/g, (_, level, text) => `\n\n${'#'.repeat(Number(level))} ${text}\n\n`)
+		.replace(/<li\b[^>]*>/g, '\n- ')
+		.replace(/<\/(p|div|section|ul|ol|li|table|tr|blockquote|figure|dl|dd|dt)>/g, '\n')
+		.replace(/<(p|div|section|ul|ol|table|tr|blockquote|figure|dl)\b[^>]*>/g, '\n')
+		.replace(/<br\s*\/?>/g, '\n')
+		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => `[${text.replace(/<[^>]+>/g, '').trim()}](${href})`)
+		.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/g, '**$2**')
+		.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/g, '_$2_')
+		.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/g, '`$1`')
+		.replace(/<(td|th)\b[^>]*>/g, ' | ')
+		.replace(/<[^>]+>/g, '');
+	return decodeEntitiesMd(body)
+		.split('\n')
+		.map((line) => line.replace(/[ \t]+/g, ' ').trim())
+		.join('\n')
+		.replace(/\n{3,}/g, '\n\n')
+		.trim();
+}
+function decodeEntitiesMd(text) {
+	return text.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&ldquo;|&rdquo;/g, '"').replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&middot;/g, '·').replace(/&rarr;/g, '→').replace(/&amp;/g, '&');
+}
+for (const page of EXPLAINERS) {
+	const htmlFile = join(DIST_DIR, page.path, 'index.html');
+	if (!existsSync(htmlFile)) continue;
+	const html = readFileSync(htmlFile, 'utf8');
+	const title = decodeEntitiesMd(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? page.label);
+	const description = decodeEntitiesMd(/<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '');
+	const front = [`title: ${yamlString(title)}`, description && `description: ${yamlString(description)}`, 'kind: explainer', twinFrontmatterExtras(page.path)].filter(Boolean).join('\n');
+	write(twinPathOf(page.path), `---\n${front}\n---\n\n${htmlToMarkdown(html)}\n`);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -112,7 +171,7 @@ const AGENT_INSTRUCTIONS = [
 	FEATURES.markdownNegotiation
 		? '- Append `.md` to any docs page path to get Markdown; send `Accept: text/markdown` to get it on the canonical URL.'
 		: '- Append `.md` to any docs page path to get Markdown (e.g. /start/quickstart/ → /start/quickstart.md).',
-	FEATURES.docsMcp && `- Docs MCP: ${DOCS_BASE ? `${DOCS_ORIGIN}/mcp` : `${DOCS_ORIGIN}/docs-mcp`} (tools: list_docs, get_doc, get_endpoint, get_cli_command, get_error)`,
+	FEATURES.docsMcp && `- Docs MCP: ${replaceTokens('%DOCS_MCP%')} (tools: list_docs, get_doc, get_endpoint, get_cli_command, get_error)`,
 	`- API origin: ${API_ORIGIN} · OpenAPI 3.1.1: ${FEATURES.openapi ? `${API_ORIGIN}/v1/openapi.json` : `${DOCS_ORIGIN}/openapi.json`} · Agent skill: ${API_ORIGIN}/SKILL.md`,
 	FEATURES.errorDocUrl
 		? `- Every API and CLI error carries \`doc_url\` = ${DOCS_ORIGIN}/errors/<code-kebab>/`
@@ -243,15 +302,37 @@ if (existsSync(VECTORS_SRC)) {
 	}
 }
 
+// Each URL's <lastmod> is the date of the last commit that touched its source, never the build
+// time. One `git log` pass collects every file's latest commit date.
+const lastCommitDate = new Map();
+try {
+	const log = execFileSync('git', ['log', '--format=%x00%cs', '--name-only', '--', 'src/content/docs', 'public'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+	let date = '';
+	for (const line of log.split('\n')) {
+		if (line.startsWith('\0')) date = line.slice(1);
+		else if (line && !lastCommitDate.has(line)) lastCommitDate.set(line, date);
+	}
+} catch {
+	// Not a git checkout: the sitemap carries no <lastmod> rather than a false one.
+}
+const repoPrefix = relative(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: ROOT, encoding: 'utf8' }).trim(), ROOT);
+const lastmodOf = (file) => {
+	if (!file) return '';
+	const date = lastCommitDate.get(join(repoPrefix, relative(ROOT, file)));
+	return date ? `<lastmod>${date}</lastmod>` : '';
+};
 const sitemap = [
 	'<?xml version="1.0" encoding="UTF-8"?>',
 	'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-	...pages.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc></url>`),
+	...pages.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(sourceFileOf(p.path))}</url>`),
 	// The public explainers (§6.8); private pages are never listed.
-	...EXPLAINERS.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc></url>`),
+	...EXPLAINERS.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(join(ROOT, 'public', p.path, 'index.html'))}</url>`),
 	'</urlset>',
 	'',
 ].join('\n');
+// Starlight's own sitemap integration writes a second, incomplete sitemap and links it from every
+// page's <head>: drop it and point the link at the site's sitemap index (website-spec §6.3).
+for (const name of listFiles(DIST_DIR).filter((f) => /^sitemap-(index|\d+)\.xml$/.test(f))) rmSync(join(DIST_DIR, name));
 write('sitemap.xml', sitemap);
 write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
 
@@ -312,6 +393,23 @@ write('_redirects.json', `${JSON.stringify(redirects, null, 2)}\n`);
 // Per-page Content-Security-Policy with hashes for every inline <script>/<style> (spec §6.6 item 8)
 // ---------------------------------------------------------------------------------------------
 
+// Each page's <head>: the sitemap link names the site's sitemap index, and a <title> whose site
+// suffix would take it past 60 characters drops the suffix (website-spec §6.1 title budget).
+const TITLE_SUFFIX = ` | ${SITE_TITLE}`;
+const decodeHtml = (text) => text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+let shortenedTitles = 0;
+for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
+	const full = join(DIST_DIR, file);
+	const before = readFileSync(full, 'utf8');
+	let html = before.replace(/<link rel="sitemap" href="[^"]*"\s*\/?>/g, '<link rel="sitemap" href="/sitemap.xml">');
+	html = html.replace(/<title>([^<]*)<\/title>/, (whole, title) => {
+		if (decodeHtml(title).length <= 60 || !title.endsWith(TITLE_SUFFIX)) return whole;
+		shortenedTitles += 1;
+		return `<title>${title.slice(0, -TITLE_SUFFIX.length)}</title>`;
+	});
+	if (html !== before) writeFileSync(full, html);
+}
+
 const sha = (text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
 const csp = {};
 for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
@@ -338,5 +436,5 @@ for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
 write('_csp.json', `${JSON.stringify(csp, null, 2)}\n`);
 
 console.log(
-	`agent-layer.mjs: ${pages.length} twins, ${[...bySection.values()].filter((p) => p.length).length} section indexes, ${Object.keys(csp).length} CSP entries, ${Object.keys(redirects).length} redirects`,
+	`agent-layer.mjs: ${pages.length} twins, ${shortenedTitles} titles without the site suffix, ${[...bySection.values()].filter((p) => p.length).length} section indexes, ${Object.keys(csp).length} CSP entries, ${Object.keys(redirects).length} redirects`,
 );

@@ -10,15 +10,15 @@ The docs host runs a second, separate MCP server for the documentation itself. I
 
 ## Connect
 
-- **Endpoint:** `POST %DOCS_ORIGIN%/docs-mcp`
+- **Endpoint:** `POST %DOCS_MCP%`
 - **Transport:** Streamable HTTP, JSON-RPC 2.0, stateless (no session ID)
 - **Auth:** none
-- **Server card:** `GET %DOCS_ORIGIN%/docs-mcp/server-card` (SEP-2127)
+- **Server card:** `GET %DOCS_MCP%/server-card` (SEP-2127)
 
 ```json
 {
   "mcpServers": {
-    "bba-docs": { "type": "http", "url": "%DOCS_ORIGIN%/docs-mcp" }
+    "bba-docs": { "type": "http", "url": "%DOCS_MCP%" }
   }
 }
 ```
@@ -40,7 +40,7 @@ All five tools are read-only (`readOnlyHint: true`, `openWorldHint: false`). Cal
 ### Example
 
 ```sh
-curl -sS %DOCS_ORIGIN%/docs-mcp -H 'Content-Type: application/json' -d '{
+curl -sS %DOCS_MCP% -H 'Content-Type: application/json' -d '{
   "jsonrpc": "2.0", "id": 1, "method": "tools/call",
   "params": { "name": "get_error", "arguments": { "code": "RATE_LIMITED" } }
 }'

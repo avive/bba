@@ -60,10 +60,12 @@ for (const pagePath of navPaths) {
 	if (!twin) fail(`${pagePath}: no Markdown twin at ${twinPathOf(pagePath)}`);
 	else {
 		if (!twin.includes(indexDirective(pagePath))) fail(`${pagePath}: twin missing the index directive`);
-		if (twin.length > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${twin.length} chars (max ${MAX_PAGE_CHARS})`);
-		else if (twin.length > NEAR_MAX_PAGE_CHARS)
-			warnings.push(`${pagePath}: twin is ${twin.length} chars, close to the ${MAX_PAGE_CHARS} cap; split the page before it fails the build`);
-		else if (twin.length > 20_000) warnings.push(`${pagePath}: twin is ${twin.length} chars (target 5–20K)`);
+		// The budget counts the page's Markdown, not its YAML front matter (canonical, agent: block).
+		const size = twin.replace(/^---\n[\s\S]*?\n---\n/, '').length;
+		if (size > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${size} chars (max ${MAX_PAGE_CHARS})`);
+		else if (size > NEAR_MAX_PAGE_CHARS)
+			warnings.push(`${pagePath}: twin is ${size} chars, close to the ${MAX_PAGE_CHARS} cap; split the page before it fails the build`);
+		else if (size > 20_000) warnings.push(`${pagePath}: twin is ${size} chars (target 5–20K)`);
 	}
 	if (!html.includes('class="bba-index-directive"')) fail(`${pagePath}: HTML missing the index directive`);
 	// The shared header (docs/website-spec.md §5), with the one light/dark switch, exactly as drawn.
@@ -164,6 +166,7 @@ for (const page of standalone) {
 		fail(`${page.path}: standalone page missing from dist/`);
 		continue;
 	}
+	if (EXPLAINERS.some((e) => e.path === page.path) && !distFiles.has(twinPathOf(page.path))) fail(`${page.path}: no Markdown twin at ${twinPathOf(page.path)}`);
 	const policy = cspMap[withBase(page.path)];
 	if (!policy) fail(`${page.path}: no CSP entry`);
 	else if (/https?:\/\/|'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${page.path}: CSP allows an external origin or unsafe-inline/unsafe-eval`);

@@ -100,6 +100,8 @@ export const FEATURES = {
 
 /** Tokens authors write in Markdown; replaced in HTML (remark plugin) and in Markdown twins. */
 export const TOKENS = {
+	// The docs MCP endpoint: /docs/mcp under the docs base (spec §2.0), /docs-mcp on a docs host.
+	'%DOCS_MCP%': DOCS_BASE ? `${DOCS_ORIGIN}/mcp` : `${DOCS_ORIGIN}/docs-mcp`,
 	'%DOCS_ORIGIN%': DOCS_ORIGIN,
 	'%API_ORIGIN%': API_ORIGIN,
 };
@@ -147,6 +149,7 @@ export function indexDirective(pagePath) {
 	return `> Documentation index: ${DOCS_ORIGIN}/llms.txt · Section index: ${DOCS_ORIGIN}/${section}/llms.txt · This page as Markdown: ${DOCS_ORIGIN}${twinPathOf(pagePath)}`;
 }
 
-export const SITE_TITLE = 'Hyperground Docs';
+// Short, so `<title>Page | hg Docs</title>` fits the 60-character budget (website-spec §6.1).
+export const SITE_TITLE = 'hg Docs';
 export const SITE_DESCRIPTION =
 	'Agent-first documentation for Hyperground (hg): the REST API, the hgy CLI, and the read-only MCP server.';
