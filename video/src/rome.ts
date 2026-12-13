@@ -2,7 +2,7 @@ import { Screen } from "./vga";
 // Mia's Sunday morning. All measurements are in the terminal's pixel grid.
 // Far bank, river, bridge, riders and the foreground pass at different speeds.
 import { Terminal, ink as c } from "./terminal";
-import { smooth } from "./timeline";
+import { smooth, start } from "./timeline";
 
 const tau = Math.PI * 2;
 function oval(t: Terminal, x: number, y: number, w: number, h: number, color: string) {
@@ -273,6 +273,6 @@ export function sunday(t: Terminal, age: number) {
   clock.write(23, 7, "SUNDAY   08:00", 14);
   clock.write(52, 7, "ROME", 15);
   clock.draw(t, 2);
-  if (age < 164) clock.cursor(t, 38, 7, age, 2);
+  if (age < start.jump - start.sunday - 16) clock.cursor(t, 38, 7, age, 2);
   ctx.restore();
 }

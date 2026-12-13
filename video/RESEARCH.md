@@ -3,7 +3,7 @@
 ## What earns the first few seconds
 
 - Open on a live cursor, the dial string and a signal that moves with each digit. Put the name in the terminal immediately. [Google's creative playbook, p. 12](https://www.thinkwithgoogle.com/_qs/documents/18344/Google_UKI___Creative_in_Performance_Max_Playbook.pdf#page=12) suggests early product recognition and copy legible on a phone.
-- The terminal story takes 39 seconds. The Sunday ride takes six more seconds and the jump takes four. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
+- The 49-second loop reaches the bike by 32 seconds, then shows the ride, the jump and how the answer travelled. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
 - Every beat reads on mute. The terminal captions the connection and carries all dialogue. Echo the opening cursor on the last frame and leave both audio edges silent. Offer a [pause control](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide) and a static first view for reduced motion. The [poster and size reservation](https://web.dev/learn/performance/video-performance) matter even before playback starts.
 
 ## How to make it repeatable
@@ -26,9 +26,15 @@ Study the [CRT grille](https://github.com/gokayfem/glsl-studies/blob/main/electr
 
 ## The jump
 
-[ILM’s discussion of the cut into hyperspace](https://www.ilm.com/transcripts/009-bonus-episode-2024-wrap/) and [a VFX supervisor’s account of using silence](https://vfxblog.com/2017/12/27/the-last-jedi-hyperspace-holdo-vfx/) informed the timing. The camera stays on the BBS. The last image of Rome becomes a grid of characters. Hold for a cursor blink, pull the dots inward, accelerate through the grid, then cut the sound before the instruction appears.
+[ILM’s discussion of the cut into hyperspace](https://www.ilm.com/transcripts/009-bonus-episode-2024-wrap/) and [a VFX supervisor’s account of using silence](https://vfxblog.com/2017/12/27/the-last-jedi-hyperspace-holdo-vfx/) informed the timing. Begin on the BBS. The last image of Rome becomes a grid of characters. Hold for a cursor blink, pull the dots inward, accelerate through the grid, then release the pressure as the glass opens.
 
 The dial tones return as a rising pair above filtered noise. The camera moves through layers of the same 80 × 25 cells. The menu border supplies the receding corners. A hard-edged cursor at the centre gives the eye a still point. The first pass had a bright ring where the distant cells overlapped. I reduced their intensity with depth and capped peak data rates for both website encodes.
+
+## The break into the present
+
+The [2025 Nothing launch films](https://lbbonline.com/news/Design-Meets-Interaction-in-FutureDeluxes-Films-for-Nothing-Phone-3) use device details to give the motion an identity. [ManvsMachine’s Affinity film](https://www.stashmedia.tv/zero-bucks-given-manvsmachine-keeps-it-kinetic-for-canva/) carries a product demonstration across different media. [Dan Gregoras on Surface](https://dangregoras.com/microsoft) describes the tactile effect of close light, sound and texture.
+
+Echo the opening PC faces in two glazed terminals with the same names as the thread. Cut through the glass at peak speed. The camera pulls out of the screen and leaves time to read the one piece of data that changed the decision. Follow that reply into the spokes of the bike and match the rim to the letter in the wordmark. All geometry, sound and motion are created locally.
 
 ## What I cut and what I'd improve
 
@@ -36,4 +42,4 @@ I cut the sightseeing question. A model could suggest a ride in Rome from a guid
 
 I cut the repeating music bed, extra sparks and a push-in that clipped the board name. The two notes on the keys come from the dialled 5. Silence makes room for the freewheel and bell. I also removed black spaces that showed up between words over the sky.
 
-The trade-off is reading time. The splash has fine detail at phone width, so the prompt gets a separate close-up. The two numbers on the answer screen are the hardest part to absorb. I'd test whether a first-time viewer can repeat the tyre choice and its reason after one muted play. For a future customer story I'd use a shop's actual records with permission.
+The trade-off is reading time. I cut the repeated splash prompt and shortened the ride to keep the full menu and answer holds when adding the 3D ending. The splash has fine detail at phone width, so the main name uses most of the screen. The two numbers on the answer screen are the hardest part to absorb. I'd test whether a first-time viewer can repeat the tyre choice and its reason after one muted play. For a future customer story I'd use a shop's actual records with permission.

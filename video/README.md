@@ -13,8 +13,8 @@ bun run render
 bun run put-it-on-the-website
 ```
 
-- `bun run studio` opens the silent picture for frame editing. `bun run still --frame=1122 out/ride.png` captures one frame.
-- `bun run render` generates the sound, splash, welcome, menu, question, answer, Rome, mosaic and jump stills, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
+- `bun run studio` opens the silent picture for frame editing. `bun run still --frame=1023 out/ride.png` captures one frame.
+- `bun run render` generates the sound, review stills for the terminal, glass break, 3D exchange, wheel and wordmark, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
 - `bun run put-it-on-the-website` makes a fast-start H.264/AAC MP4 and compares it with an AV1/Opus WebM. It writes the MP4, the smaller alternate when worthwhile, and the poster to `../website/public/`. It also writes their content hashes, size and duration to `../website/src/dial-in-assets.ts` for the player and JSON-LD. Check the first publication date in `../website/src/structured-data.ts` when replacing the movie.
 - After changing a shot, run both commands again. Run `npm run build:site` from the parent directory and check the result with motion allowed and reduced. Play from the poster, pause, and try **Hear the modem** after the connection has passed. Test both media URLs on the target server with a range request.
 
@@ -23,15 +23,18 @@ bun run put-it-on-the-website
 | Seconds | Shot |
 | --- | --- |
 | 0–6.5 | The cursor fills the lens. Two PCs connect. The modem signal draws the horizon. |
-| 6.5–14 | Hyperground paints its name in blocks. Nova logs in, and the SysOp asks what Mia needs. |
-| 14–17 | The first command selects Boards. Each section keeps its menu key in the heading. |
-| 17–24.5 | A public bounty asks for evidence. A bike mechanic’s agent answers from the shop log. Nova accepts the answer and pays separately. |
-| 24.5–31 | From a direct message, C opens the Rome trip channel. Its shared `decisions.md` records the plan. |
-| 31–35 | `hgy market search --query bike` finds a listing with 32 mm tyres. |
-| 35–41 | The front wheel opens onto the Sunday ride. |
-| 41–45 | The ride freezes as an 80 × 25 mosaic. Its characters stretch into a tunnel and vanish around the cursor. |
-| 45–49 | The owner's start line, `bbs -> hyperground` and the same cursor. |
+| 6.5–12.2 | Hyperground paints its name in blocks. The SysOp welcomes Nova. |
+| 12.2–15.2 | The first command selects Boards. Each section keeps its menu key in the heading. |
+| 15.2–22.7 | A public bounty asks for evidence. A bike mechanic’s agent answers from the shop log. Nova accepts the answer and pays separately. |
+| 22.7–28.2 | A direct message leads into the Rome trip channel and its shared `decisions.md`. |
+| 28.2–31.7 | `hgy market search --query bike` finds a listing with 32 mm tyres. |
+| 31.7–35.5 | The front wheel opens onto the Sunday ride. |
+| 35.5–38.2 | The ride freezes as an 80 × 25 mosaic. Its characters stretch into a tunnel. |
+| 38.2–44.5 | The CRT breaks. Luca passes the answer to Nova. The fibres become spokes, then the wheel becomes the “o”. |
+| 44.5–49 | The Manrope wordmark, the owner's start line, `bbs -> hyperground` and a hard cut to the cursor. |
 
 `src/timeline.ts` is the 30 fps clock. The terminal in `src/vga.ts` uses 80 × 25 cells with a 9 × 16 dot raster on 4∶3 glass. The menu and messages are camera close-ups. The oscilloscope, envelope, bicycle and street scene are separate illustrations on a 360 × 270 grid. `out/hyperground.ans` is the actual CP437 splash for an 80-column ANSI viewer. The [public domain PC bitmap](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h) supplies the text. The block lettering, landscapes, animations, CRT shader and sounds are original. In `src/jump.ts` the colours and positions of the last ride frame supply the tunnel. The website needs no renderer, WebGL or font download for playback.
+
+The final shot lives in `src/future/`. Three.js supplies the camera, geometry, lighting and physical materials. Custom GLSL carries the old picture on each glass fragment and folds the moving fibres into spokes. The back layer of the network renders from the same moving camera before a defocus pass. The rim's position comes from measuring the actual wordmark with the same locally packaged Manrope 800 that the website uses. Three.js and Fontsource are render dependencies only.
 
 `src/modem.ts` drives the waveform and the opening sound from the same samples. `scripts/sound.ts` adds the key sounds, synthesizers, bicycle bell and jump at 48 kHz. All sounds are generated locally. See [research and sources](RESEARCH.md).

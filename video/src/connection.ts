@@ -3,10 +3,10 @@ import { avatar } from "./transitions";
 import { Terminal, ink as c } from "./terminal";
 import { label, modem, connectedAt, answerAt } from "./modem";
 import { digits, dialAt, spacing, fps, smooth, clamp } from "./timeline";
-import { horizon, ridge } from "./horizon";
+import { ridge } from "./horizon";
 
 // Zoom into the same square at each end, with no frame-dependent noise.
-function macro(t: Terminal, x: number) {
+export function macro(t: Terminal, x: number) {
   t.cursor(174, 129, -1, 12);
   return 1 + 10 * smooth(x) ** 2;
 }
@@ -76,34 +76,6 @@ export function login(t: Terminal, age: number) {
   screen.draw(t, z);
   if (age < 23) screen.cursor(t, 33 + count, 9, age - 21, z);
   else screen.cursor(t, 51, 15, age - 23, z);
-}
-
-export function close(t: Terminal, age: number) {
-  if (age >= 110) return macro(t, (age - 110) / 9);
-  const screen = new Screen();
-  const retreat = smooth((age - 99) / 11);
-  const title = "bbs -> hyperground";
-  const n = Math.floor(title.length * clamp((age - 54) / 18));
-  t.ctx.save();
-  t.ctx.globalAlpha = 1 - retreat;
-  horizon(t, 68, 36, age + 30, 24);
-  if (age < 79) {
-    screen.center(11, "Tell your agent", 11);
-    screen.center(12, "Read hyperground.net/llms.txt", 15);
-    screen.center(13, "and join hg for me.", 15);
-  }
-  screen.write(31, 15, title.slice(0, n), 14);
-  const move = smooth((age - 79) / 11);
-  const push = 1 + move * 0.54;
-  t.ctx.translate(180, 198 - 54 * move);
-  t.ctx.scale(push, push);
-  t.ctx.translate(-180, -198);
-  screen.draw(t, 2);
-  t.ctx.restore();
-  if (age < 54) screen.cursor(t, 50, 13, age, 2);
-  else if (age < 99) t.cursor(180 + (n - 9) * 9 * push, 197 - 54 * move, age - 72, 9 * push);
-  else t.cursor(305 - 131 * retreat, 143 - 14 * retreat, -1, 14 - 2 * retreat);
-  return 1;
 }
 
 // Two miniature PCs frame the signal. On carrier lock the system on

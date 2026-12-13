@@ -40,10 +40,10 @@ function key(frame: number, enter = false) {
   sound(frame / fps + 0.038, 0.049, (t) => 0.041 * (noise() + sine(pitch * 3, t)) * Math.exp(-150 * t));
 }
 for (const frame of [9, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22]) key(frame);
-for (const cut of [start.splash, start.login, start.menu, start.close]) key(cut - 1, true);
+for (const cut of [start.splash, start.login, start.menu]) key(cut - 1, true);
 for (const frame of Object.values(selection)) key(frame, true);
 for (let i = 0; i < 5; i++) key(start.login + 8 + i * 3.2);
-for (let i = 0; i < 18; i++) key(start.close + 54 + i);
+
 for (let i = 0; i < 12; i++) key(start.market + i * 1.25);
 
 function bell(at: number, midi: number, gain: number) {
@@ -88,10 +88,11 @@ for (const frame of [
 // A folded envelope closes with a dry click.
 key(start.message - 5, true);
 key(start.message + 8);
+const rideSeconds = (start.jump - start.sunday) / fps;
 let rumble = 0;
-sound(start.sunday / fps - 0.2, 6.15, (t) => {
+sound(start.sunday / fps - 0.2, rideSeconds + 0.15, (t) => {
   rumble += 0.046 * (noise() - rumble);
-  return 0.092 * rumble * clamp(t * 2) * clamp((6.15 - t) * 2);
+  return 0.092 * rumble * clamp(t * 2) * clamp((rideSeconds + 0.15 - t) * 2);
 });
 for (const offset of [0.28, 0.47]) {
   sound(
@@ -104,17 +105,17 @@ for (const offset of [0.28, 0.47]) {
         Math.exp(-7 * t) * (0.6 * sine(3386, t) + 0.3 * sine(4440, t))),
   );
 }
-for (let i = 0; i < 94; i++) {
+for (let i = 0; i < (rideSeconds - 0.46) / 0.058; i++) {
   sound(start.sunday / fps + 0.24 + i * 0.058, 0.023, (t) => 0.023 * noise() * Math.exp(-224 * t));
 }
 // Carry the bell overtone into a short resolving phrase.
 for (const [i, note] of [76, 83, 88, 86, 83, 79].entries())
-  bell(start.sunday / fps + 1.0 + i * 0.62, note, 0.046);
+  bell(start.sunday / fps + 0.84 + i * 0.43, note, 0.046);
 // The dialling pair and the carrier come back from the terminal's small
 // speaker. A 16-frame breath separates the bicycle bell from the climb.
 const lift = (start.jump + 18) / fps;
 const punch = (start.jump + 56) / fps;
-const drop = (start.jump + 108) / fps;
+const drop = (start.breakout + 6) / fps;
 const sweep = punch - lift;
 const climb = (t: number, hz: number) => {
   // Integrate an exponential frequency ramp over two octaves.
@@ -159,7 +160,54 @@ sound(
   0.19,
   (t) => 0.076 * clamp(t * 42) * Math.exp(-12 * t) * Math.sin(tau * 28 * (1 - Math.exp(-13 * t))),
 );
-chime(start.close + 72, [1336, 770, 668, 385], 0.045);
+// 171 moving facets, heard as one short strike and a shower of ringing
+// overtones. The reply and the wheel pick up the colours of the original keys.
+const impact = (start.breakout + 4) / fps;
+sound(
+  impact,
+  0.44,
+  (t) =>
+    0.135 * Math.exp(-13 * t) * Math.sin(tau * (49 * t + 2.67 * (1 - Math.exp(-37 * t)))) +
+    0.103 * noise() * Math.exp(-43 * t),
+);
+for (let shard = 0; shard < 38; shard++) {
+  const onset = 0.032 + Math.pow(0.5 + 0.5 * noise(), 1.8) * 0.57;
+  const pitch = 1120 + (0.5 + 0.5 * noise()) * 4900;
+  sound(
+    impact + onset,
+    0.6,
+    (t) =>
+      0.014 *
+      clamp(970 * t) *
+      Math.exp(-(9 + shard * 0.4) * t) *
+      (sine(pitch, t) + 0.39 * sine(pitch * 1.47, t) + noise() * Math.exp(-92 * t)),
+  );
+}
+for (const [i, note] of [52, 59, 64, 66, 71, 76].entries()) {
+  const hz = 440 * 2 ** ((note - 69) / 12);
+  sound(
+    impact + 0.05 * i,
+    5.9,
+    (t) =>
+      0.018 *
+      clamp(3 * t) *
+      Math.exp(-0.38 * t) *
+      clamp(5.9 - t) *
+      (sine(hz, t) + 0.58 * sine(hz * 1.004, t) + 0.22 * sine(2 * hz, t)),
+  );
+}
+bell(impact + 1.1, 76, 0.063);
+bell(impact + 1.19, 83, 0.055);
+bell(impact + 2.86, 88, 0.05);
+for (let i = 0; i < 41; i++) {
+  sound(
+    impact + 3.4 + 0.036 * i + 0.00065 * i * i,
+    0.042,
+    (t) => 0.024 * (noise() + sine(840, t)) * Math.exp(-145 * t),
+  );
+}
+chime(start.close + 8, [385, 668, 770], 0.042);
+chime(start.close + 95, [770, 668, 385], 0.037);
 
 mkdirSync("out", { recursive: true });
 const pcm = Buffer.alloc(mix.length * 2);

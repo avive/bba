@@ -79,6 +79,7 @@ export function display(canvas: HTMLCanvasElement) {
   ctx.scale(4, 4);
   return {
     ctx,
+    canvas,
     draw(magnification: number, speed: number) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       gl.generateMipmap(gl.TEXTURE_2D);

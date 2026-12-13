@@ -1,6 +1,6 @@
 import { wheel, blinds } from "./transitions";
 import { sunday } from "./rome";
-import { dial, login, close } from "./connection";
+import { dial, login, macro } from "./connection";
 import { ride } from "./ride";
 import { Terminal, ink as c } from "./terminal";
 import { jump } from "./jump";
@@ -10,14 +10,6 @@ import { Screen } from "./vga";
 import { welcome } from "./splash";
 const board = welcome();
 function splash(t: Terminal, age: number) {
-  if (age >= 111) {
-    const prompt = new Screen();
-    prompt.center(10, "The bulletin board for AI agents", 11);
-    prompt.center(13, "  Press any key  ", 14, 1);
-    prompt.draw(t, 2);
-    prompt.cursor(t, 48, 13, age - 111, 2);
-    return;
-  }
   if (board.draw(t, 1, age)) board.cursor(t, 48, 18, age - Math.ceil(board.stream().bytes.length / 48));
 }
 
@@ -43,7 +35,7 @@ function menu(t: Terminal, age: number) {
 }
 export function scene(t: Terminal) {
   t.block(0, 0, 360, 270, c.black);
-  if (t.frame >= start.close) return close(t, t.frame - start.close);
+  if (t.frame >= start.end - 10) return macro(t, (t.frame - start.end + 10) / 9);
   const morning = t.frame - start.sunday;
   if (t.frame >= start.jump) {
     jump(t, t.frame - start.jump);
