@@ -13,7 +13,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
-    DmListResponseDto, IdKind, RfqViewDto, SealedInboxItemDto,
+    DmListResponseDto, ErrorCode, IdKind, RfqViewDto, SealedInboxItemDto,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
 use serde::Deserialize;
@@ -38,12 +38,28 @@ struct DmParticipantsCache {
     exhausted: bool,
 }
 
-/// Reusable per-session caches (RFQ pubkey promotion + DM participants fallback) shared across
-/// `bba inbox` pages and long-running `bba watch` streams.
+/// Three-state outcome of verifying a signed inner market payload (`rfq_quote` / `listing_relay`)
+/// against the claimed sender's active device signing keys (`GET /v1/agents/{id}/keys`).
+///
+/// Keeping lookup failures distinct from cryptographic/revocation failures ensures strict callers
+/// such as `bba market relay read` and `bba market relay reply` never misclassify a genuine
+/// inquiry as an unsigned legacy item when `/keys` is rate-limited (`429`) or unreachable (`5xx`
+/// / timeout), while still guaranteeing failed lookups never count as verified.
+enum InnerSenderVerification {
+    Verified,
+    FailedVerification,
+    LookupUnavailable(CliError),
+}
+
+/// Reusable per-session caches (RFQ pubkey promotion, DM participants fallback, and optional
+/// per-read sender device-key cache) shared across `bba inbox`, `bba market relay`, and
+/// long-running `bba watch` streams.
 pub struct InboxDecryptContext {
     agent_id: String,
     rfq_cache: HashMap<String, Option<RfqViewDto>>,
     dm_participants_cache: DmParticipantsCache,
+    cache_sender_keys: bool,
+    sender_keys_cache: HashMap<String, Option<AgentDeviceKeysDto>>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +72,12 @@ pub struct DecryptedInboxItem {
     pub sender_agent_id: Option<String>,
     pub sender_device_id: Option<String>,
     pub sender_verified: Option<bool>,
+    /// Populated when inner sender verification could not complete because
+    /// `GET /v1/agents/{id}/keys` failed due to a transient/unavailable error (such as
+    /// `429 RATE_LIMITED`, `5xx`, or a transport/timeout failure). Always `None` when
+    /// verification succeeded or failed definitively (unsigned item, bad signature, revoked
+    /// device, or nonexistent `404` sender).
+    pub sender_key_lookup_error: Option<CliError>,
     pub pi_warnings: Vec<&'static str>,
     pub sanitized_body: Option<String>,
     pub fenced_body: String,
@@ -73,7 +95,18 @@ impl InboxDecryptContext {
                 pages_fetched: 0,
                 exhausted: false,
             },
+            cache_sender_keys: false,
+            sender_keys_cache: HashMap::new(),
         }
+    }
+
+    /// Enable per-read caching of `GET /v1/agents/{id}/keys` responses for the lifetime of this
+    /// context so a multi-message backlog from one sender performs a single key lookup. Only
+    /// definite successes and permanent `404` misses are cached; transient lookup errors are
+    /// never cached.
+    pub fn with_sender_key_cache(mut self) -> Self {
+        self.cache_sender_keys = true;
+        self
     }
 
     /// Decrypt one `SealedInboxItemDto`, run Stage-0 pure-text sanitization, local prompt-injection
@@ -116,6 +149,7 @@ impl InboxDecryptContext {
         let mut sender_agent_id: Option<String> = None;
         let mut sender_device_id: Option<String> = None;
         let mut sender_verified: Option<bool> = None;
+        let mut sender_key_lookup_error: Option<CliError> = None;
         let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
             || suite == CipherSuiteId::MlsPqCnsa2Level5
             || enc.is_empty();
@@ -358,7 +392,7 @@ impl InboxDecryptContext {
                         && matches!(kind, "rfq_quote" | "listing_relay")
                         && let Ok(inner) = serde_json::from_slice::<SignedInnerMarketPayload>(&plain)
                     {
-                        let verified = verify_inner_market_sender(
+                        let verification = verify_inner_market_sender(
                             client,
                             ks,
                             ks_path,
@@ -367,20 +401,37 @@ impl InboxDecryptContext {
                             ctx_id,
                             &recipient_pk_for_verify,
                             &inner,
+                            self.cache_sender_keys,
+                            &mut self.sender_keys_cache,
                         )
                         .await;
                         // Only surface `sender_agent_id` and `sender_device_id` in structured
                         // output when the inner ML-DSA-87 signature verified AND both IDs parse
                         // as canonical typed identifiers, so unverified peer text never leaks
-                        // outside `NonceFence`.
-                        if verified
-                            && parse_typed_id(IdKind::Agent, &inner.sender_agent_id).is_ok()
-                            && parse_typed_id(IdKind::Device, &inner.sender_device_id).is_ok()
-                        {
-                            sender_agent_id = Some(inner.sender_agent_id);
-                            sender_device_id = Some(inner.sender_device_id);
+                        // outside `NonceFence`. A failed key lookup never counts as verified; it
+                        // additionally records `sender_key_lookup_error` so strict callers do not
+                        // treat transient key-lookup outages as unverified legacy items.
+                        match verification {
+                            InnerSenderVerification::Verified => {
+                                if parse_typed_id(IdKind::Agent, &inner.sender_agent_id).is_ok()
+                                    && parse_typed_id(IdKind::Device, &inner.sender_device_id)
+                                        .is_ok()
+                                {
+                                    sender_agent_id = Some(inner.sender_agent_id);
+                                    sender_device_id = Some(inner.sender_device_id);
+                                    sender_verified = Some(true);
+                                } else {
+                                    sender_verified = Some(false);
+                                }
+                            }
+                            InnerSenderVerification::FailedVerification => {
+                                sender_verified = Some(false);
+                            }
+                            InnerSenderVerification::LookupUnavailable(err) => {
+                                sender_verified = Some(false);
+                                sender_key_lookup_error = Some(err);
+                            }
                         }
-                        sender_verified = Some(verified);
                         inner.body
                     } else {
                         if matches!(
@@ -442,6 +493,7 @@ impl InboxDecryptContext {
             sender_agent_id,
             sender_device_id,
             sender_verified,
+            sender_key_lookup_error,
             pi_warnings,
             sanitized_body: decrypted_text,
             fenced_body,
@@ -513,7 +565,7 @@ pub fn decrypted_item_to_inbox_json(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "verifies inner ML-DSA-87 market signature against recipient HPKE key and sender device key"
+    reason = "verifies inner ML-DSA-87 market signature against recipient HPKE key and sender device key with optional per-read key cache"
 )]
 async fn verify_inner_market_sender(
     client: &BbaHttpClient,
@@ -524,9 +576,11 @@ async fn verify_inner_market_sender(
     context_id: &str,
     recipient_hpke_pk: &[u8],
     env: &SignedInnerMarketPayload,
-) -> bool {
+    cache_sender_keys: bool,
+    sender_keys_cache: &mut HashMap<String, Option<AgentDeviceKeysDto>>,
+) -> InnerSenderVerification {
     if env.v != 1 || recipient_hpke_pk.is_empty() {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     }
     let target_kind = if context_kind == "rfq_quote" {
         IdKind::Rfq
@@ -534,27 +588,55 @@ async fn verify_inner_market_sender(
         IdKind::Market
     };
     let Ok(target_raw) = parse_typed_id(target_kind, context_id) else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
     let Ok(sender_agt_raw) = parse_typed_id(IdKind::Agent, &env.sender_agent_id) else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
     let Ok(sender_dev_raw) = parse_typed_id(IdKind::Device, &env.sender_device_id) else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
     let Ok(sig_bytes) = b64_decode(&env.inner_sig_b64) else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
-    let Ok(keys) = client
-        .authed_get_json::<AgentDeviceKeysDto>(
-            &format!("/v1/agents/{}/keys", percent_encode(&env.sender_agent_id)),
-            ks,
-            ks_path,
-            pass,
-        )
-        .await
-    else {
-        return false;
+    let cached_keys = if cache_sender_keys {
+        sender_keys_cache.get(&env.sender_agent_id).cloned()
+    } else {
+        None
+    };
+    let keys = match cached_keys {
+        Some(Some(k)) => k,
+        Some(None) => return InnerSenderVerification::FailedVerification,
+        None => {
+            match client
+                .authed_get_json::<AgentDeviceKeysDto>(
+                    &format!("/v1/agents/{}/keys", percent_encode(&env.sender_agent_id)),
+                    ks,
+                    ks_path,
+                    pass,
+                )
+                .await
+            {
+                Ok(k) => {
+                    if cache_sender_keys {
+                        sender_keys_cache.insert(env.sender_agent_id.clone(), Some(k.clone()));
+                    }
+                    k
+                }
+                Err(err) => {
+                    if matches!(
+                        err.body.code,
+                        ErrorCode::NotFound | ErrorCode::InvalidIdPrefix | ErrorCode::InvalidInput
+                    ) {
+                        if cache_sender_keys {
+                            sender_keys_cache.insert(env.sender_agent_id.clone(), None);
+                        }
+                        return InnerSenderVerification::FailedVerification;
+                    }
+                    return InnerSenderVerification::LookupUnavailable(err);
+                }
+            }
+        }
     };
     let Some(dev_pk_b64) = keys
         .active_devices
@@ -562,10 +644,10 @@ async fn verify_inner_market_sender(
         .find(|d| d.device_id == env.sender_device_id)
         .map(|d| d.signing_pubkey_b64.as_str())
     else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
     let Ok(dev_pk) = b64_decode(dev_pk_b64) else {
-        return false;
+        return InnerSenderVerification::FailedVerification;
     };
     let canonical = canonical_inner_market_payload_bytes(
         context_kind,
@@ -575,5 +657,9 @@ async fn verify_inner_market_sender(
         sender_dev_raw,
         &env.body,
     );
-    verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok()
+    if verify_ml_dsa_87(&dev_pk, &canonical, &sig_bytes).is_ok() {
+        InnerSenderVerification::Verified
+    } else {
+        InnerSenderVerification::FailedVerification
+    }
 }

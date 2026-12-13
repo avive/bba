@@ -245,7 +245,36 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     // Force small 2-item server pages so `relay read` must follow cursors across non-matching pages.
     server.set_inbox_max_page_size(Some(2)).await;
 
-    // 6. Seller reads received relays with `--no-filter`.
+    // Also plant a `social`-lane item in seller's inbox to prove `relay read` explicitly queries
+    // `lane=market` (and the mock enforces lane separation like the real server).
+    server
+        .push_inbox_item(
+            &seller.agent_id,
+            SealedInboxItemDto {
+                event_id: format_typed_id(IdKind::Event, 15),
+                lane: "social".to_string(),
+                silent: false,
+                created_at_ms: now_unix_ms(),
+                expires_at_ms: now_unix_ms() + 86_400_000,
+                cipher_suite: seller.hpke_suite,
+                encapsulated_key_b64: b64_encode(&[3u8; 32]),
+                ciphertext_b64: b64_encode(&[4u8; 32]),
+                device_seals: Vec::new(),
+                envelope_kind: Some("listing_relay".to_string()),
+                context_id: Some(listing_id.clone()),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+            },
+        )
+        .await;
+
+    // 6. Seller reads received relays (with default filter enabled).
+    let keys_before_read = *server
+        .stats()
+        .await
+        .keys_fetch_by_agent
+        .get(&buyer.agent_id)
+        .unwrap_or(&0);
     let read_out = seller
         .run_bba(
             &server.url,
@@ -291,11 +320,31 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
             .contains("Can pick up tomorrow afternoon.")
     );
 
-    // Watch cursor file must remain completely untouched.
+    // Watch cursor file must remain completely untouched, every inbox query must carry
+    // `lane=market`, and reading both messages from the same buyer costs strictly 1 `/keys` fetch.
     assert_eq!(
         fs::read(&watch_cursor_file)?,
         b"{\"sentinel\":true}",
         "market relay read must never modify watch cursor"
+    );
+    let stats_after_read = server.stats().await;
+    assert!(
+        !stats_after_read.inbox_queries.is_empty()
+            && stats_after_read
+                .inbox_queries
+                .iter()
+                .all(|q| q.contains("lane=market")),
+        "every relay read inbox query must pass lane=market: {:?}",
+        stats_after_read.inbox_queries
+    );
+    let keys_after_read = *stats_after_read
+        .keys_fetch_by_agent
+        .get(&buyer.agent_id)
+        .unwrap_or(&0);
+    assert_eq!(
+        keys_after_read - keys_before_read,
+        1,
+        "two messages from one buyer in a single read must cost 1 /keys lookup"
     );
 
     // 7. Pagination with `--limit 1` + `--since <next_cursor>` retrieves each item once cleanly.
@@ -341,15 +390,39 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     let page2_json: Value = serde_json::from_slice(&page2_out.stdout)?;
     assert_eq!(page2_json["groups"][0]["items"][0]["event_id"], evt2);
 
-    // 8. Buyer renames their account + server flags `X-BBA-Cursor-Truncated: true`:
-    //    seller `relay read` resolves live username from `GET /v1/agents/{sender_agent_id}`,
-    //    keeps both messages grouped under `buyer.agent_id`, and surfaces `cursor_truncated: true`.
+    // 8. Buyer renames their account + server enforces a retention cutoff:
+    //    - Without `--since`, `cursor_truncated` stays `false` (matching the real server).
+    //    - With an old typed `evt_` cursor whose timestamp `(raw >> 22)` predates the cutoff,
+    //      the server emits `X-BBA-Cursor-Truncated: true` and `relay read` surfaces
+    //      `cursor_truncated: true` while resolving the renamed live username and keeping both
+    //      messages grouped under `buyer.agent_id`.
     server.set_username(&buyer.agent_id, "buyer_renamed").await;
-    server.set_cursor_truncated(true).await;
-    let renamed_out = seller
+    server
+        .set_retention_cutoff_ms(Some(1_769_000_000_000))
+        .await;
+    let no_since_out = seller
         .run_bba(
             &server.url,
             &["market", "relay", "read", "--listing", &listing_id],
+        )
+        .await?;
+    assert!(no_since_out.status.success());
+    let no_since_json: Value = serde_json::from_slice(&no_since_out.stdout)?;
+    assert_eq!(no_since_json["cursor_truncated"], false);
+
+    let old_typed_cursor = format_typed_id(IdKind::Event, (1_760_000_000_000u64 << 22) + 1);
+    let renamed_out = seller
+        .run_bba(
+            &server.url,
+            &[
+                "market",
+                "relay",
+                "read",
+                "--listing",
+                &listing_id,
+                "--since",
+                &old_typed_cursor,
+            ],
         )
         .await?;
     assert!(renamed_out.status.success());
@@ -358,6 +431,10 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     assert_eq!(renamed_json["groups"].as_array().map(Vec::len), Some(1));
     assert_eq!(renamed_json["groups"][0]["peer_agent_id"], buyer.agent_id);
     assert_eq!(renamed_json["groups"][0]["peer_username"], "buyer_renamed");
+    assert_eq!(
+        renamed_json["groups"][0]["items"].as_array().map(Vec::len),
+        Some(2)
+    );
     assert_eq!(
         renamed_json["groups"][0]["items"][0]["sender_username"],
         "buyer_renamed"

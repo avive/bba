@@ -499,7 +499,7 @@ async fn cmd_market_relay_read(
 
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     let eval_now_ms = now_unix_ms();
-    let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
+    let mut decrypt_ctx = InboxDecryptContext::new(agent_id).with_sender_key_cache();
     let mut username_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut groups: Vec<RelayGroup> = Vec::new();
     let mut group_index: HashMap<(String, Option<String>), usize> = HashMap::new();
@@ -570,6 +570,33 @@ async fn cmd_market_relay_read(
                     false,
                 )
                 .await?;
+            if let Some(lookup_err) = dec.sender_key_lookup_error {
+                // Never misclassify an item as unverified (or allow Quality Filter to hide it)
+                // when `GET /v1/agents/{id}/keys` failed due to a transient outage (429 / 5xx /
+                // timeout). When earlier items were already resolved in this read, stop cleanly
+                // with a resume cursor positioned immediately before this unresolved event so
+                // callers with >120 distinct senders can paginate forward; otherwise propagate
+                // the error directly.
+                let is_transient = lookup_err.body.retryable
+                    || matches!(
+                        lookup_err.body.code,
+                        ErrorCode::RateLimited
+                            | ErrorCode::ServiceUnavailable
+                            | ErrorCode::InternalError
+                    );
+                let resume_cursor = if idx > 0 {
+                    Some(page_items[idx - 1].event_id.clone())
+                } else {
+                    cur_since.clone()
+                };
+                if is_transient && matched_count > 0 && resume_cursor.is_some() {
+                    has_more = true;
+                    next_cursor = resume_cursor;
+                    stopped_mid_page = true;
+                    break;
+                }
+                return Err(lookup_err);
+            }
             let decision = if let Some(ref mut engine) = filter_engine {
                 engine
                     .evaluate(

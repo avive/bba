@@ -13,6 +13,7 @@ mod help_json_matches_committed_docs_cli_table;
 mod hooks_toml_validation_and_guardrails;
 mod market_relay_blocked_in_either_direction_refused;
 mod market_relay_closed_or_expired_listing_refused;
+mod market_relay_key_lookup_cache_and_rate_limit_recovery;
 mod market_relay_multidevice_selection_and_validation;
 mod market_relay_one_buyer_on_two_listings;
 mod market_relay_two_buyers_isolated_groups;

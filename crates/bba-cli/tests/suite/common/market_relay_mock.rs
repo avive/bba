@@ -11,10 +11,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, IdKind, MarketListingStatus, MarketListingViewDto,
-    MarketRelayMessageDto, MarketRelayResponseDto, MarketSection, PublicDeviceKeyDto,
-    ReputationMetrics, RevokedDeviceKeyDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AuthSessionResponseDto, CipherSuiteId, IdKind, InboxLane, MarketListingStatus,
+    MarketListingViewDto, MarketRelayMessageDto, MarketRelayResponseDto, MarketSection,
+    PublicDeviceKeyDto, ReputationMetrics, RevokedDeviceKeyDto, SealedInboxItemDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::json;
@@ -230,11 +230,20 @@ pub enum RelayPostFault {
     OnceSessionExpired,
 }
 
+#[derive(Clone, Debug)]
+pub enum KeysFault {
+    None,
+    RateLimited,
+    ServiceUnavailable,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MockServerStats {
     pub relay_post_count: usize,
     pub verified_outer_sigs: usize,
     pub inbox_queries: Vec<String>,
+    pub keys_fetch_count: usize,
+    pub keys_fetch_by_agent: HashMap<String, usize>,
 }
 
 enum AdminOp {
@@ -246,8 +255,10 @@ enum AdminOp {
     AddBlock(String, String, oneshot::Sender<()>),
     PushInboxItem(String, SealedInboxItemDto, oneshot::Sender<()>),
     SetRelayFault(RelayPostFault, oneshot::Sender<()>),
+    SetKeysRateLimit(Option<usize>, oneshot::Sender<()>),
+    SetKeysFaultForAgent(String, KeysFault, oneshot::Sender<()>),
     SetInboxMaxPageSize(Option<usize>, oneshot::Sender<()>),
-    SetCursorTruncated(bool, oneshot::Sender<()>),
+    SetRetentionCutoffMs(Option<u64>, oneshot::Sender<()>),
     GetStats(oneshot::Sender<MockServerStats>),
     Stop,
 }
@@ -380,6 +391,26 @@ impl MockRelayServer {
         let _ = rx.await;
     }
 
+    /// Set the per-reader `/v1/agents/{id}/keys` rate limit (default: 120, matching the server)
+    /// and reset per-reader counters for the current window.
+    pub async fn set_keys_rate_limit(&self, max_per_reader: Option<usize>) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self
+            .admin_tx
+            .send(AdminOp::SetKeysRateLimit(max_per_reader, tx));
+        let _ = rx.await;
+    }
+
+    pub async fn set_keys_fault_for_agent(&self, agent_id: &str, fault: KeysFault) {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.admin_tx.send(AdminOp::SetKeysFaultForAgent(
+            agent_id.to_string(),
+            fault,
+            tx,
+        ));
+        let _ = rx.await;
+    }
+
     pub async fn set_inbox_max_page_size(&self, max_items: Option<usize>) {
         let (tx, rx) = oneshot::channel();
         let _ = self
@@ -388,11 +419,14 @@ impl MockRelayServer {
         let _ = rx.await;
     }
 
-    pub async fn set_cursor_truncated(&self, truncated: bool) {
+    /// Configure the inbox retention cutoff timestamp (ms). Mirrors the server's
+    /// `X-BBA-Cursor-Truncated` check: emitted strictly when the caller supplies a non-opaque
+    /// typed `evt_` cursor whose timestamp `(since_raw >> 22)` is older than `cutoff_ms`.
+    pub async fn set_retention_cutoff_ms(&self, cutoff_ms: Option<u64>) {
         let (tx, rx) = oneshot::channel();
         let _ = self
             .admin_tx
-            .send(AdminOp::SetCursorTruncated(truncated, tx));
+            .send(AdminOp::SetRetentionCutoffMs(cutoff_ms, tx));
         let _ = rx.await;
     }
 
@@ -418,8 +452,11 @@ struct ServerState {
     challenges: HashMap<String, (String, String, [u8; 32])>,
     sessions: HashMap<String, (String, String)>,
     relay_fault: RelayPostFault,
+    keys_rate_limit: Option<usize>,
+    keys_reads_by_reader: HashMap<String, usize>,
+    keys_fault_by_agent: HashMap<String, KeysFault>,
     inbox_max_page_size: Option<usize>,
-    cursor_truncated: bool,
+    retention_cutoff_ms: Option<u64>,
     stats: MockServerStats,
 }
 
@@ -430,13 +467,18 @@ impl ServerState {
             listings: HashMap::new(),
             blocks: HashSet::new(),
             inboxes: HashMap::new(),
-            next_event_id: 100,
+            // Use realistic snowflake-style event IDs (`ts_ms << 22 | seq`) so typed `--since`
+            // retention-cutoff checks match the production inbox scan route.
+            next_event_id: (1_770_000_000_000u64 << 22) + 100,
             next_token_seq: 1,
             challenges: HashMap::new(),
             sessions: HashMap::new(),
             relay_fault: RelayPostFault::None,
+            keys_rate_limit: Some(120),
+            keys_reads_by_reader: HashMap::new(),
+            keys_fault_by_agent: HashMap::new(),
             inbox_max_page_size: None,
-            cursor_truncated: false,
+            retention_cutoff_ms: None,
             stats: MockServerStats::default(),
         }
     }
@@ -479,12 +521,25 @@ impl ServerState {
                 self.relay_fault = fault;
                 let _ = ack.send(());
             }
+            AdminOp::SetKeysRateLimit(limit, ack) => {
+                self.keys_rate_limit = limit;
+                self.keys_reads_by_reader.clear();
+                let _ = ack.send(());
+            }
+            AdminOp::SetKeysFaultForAgent(agent_id, fault, ack) => {
+                if matches!(fault, KeysFault::None) {
+                    self.keys_fault_by_agent.remove(&agent_id);
+                } else {
+                    self.keys_fault_by_agent.insert(agent_id, fault);
+                }
+                let _ = ack.send(());
+            }
             AdminOp::SetInboxMaxPageSize(max_items, ack) => {
                 self.inbox_max_page_size = max_items;
                 let _ = ack.send(());
             }
-            AdminOp::SetCursorTruncated(truncated, ack) => {
-                self.cursor_truncated = truncated;
+            AdminOp::SetRetentionCutoffMs(cutoff_ms, ack) => {
+                self.retention_cutoff_ms = cutoff_ms;
                 let _ = ack.send(());
             }
             AdminOp::GetStats(reply) => {
@@ -712,10 +767,51 @@ fn handle_http_request(
     }
 
     if method == "GET" && path.starts_with("/v1/agents/") && path.ends_with("/keys") {
-        if st.auth_session(auth_hdr).is_none() {
+        let Some((reader_agt_id, _)) = st.auth_session(auth_hdr) else {
             return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
-        }
+        };
         let agt_id = &path["/v1/agents/".len()..path.len() - "/keys".len()];
+        st.stats.keys_fetch_count += 1;
+        *st.stats
+            .keys_fetch_by_agent
+            .entry(agt_id.to_string())
+            .or_insert(0) += 1;
+        if let Some(fault) = st.keys_fault_by_agent.get(agt_id).cloned() {
+            match fault {
+                KeysFault::None => {}
+                KeysFault::RateLimited => {
+                    return err_resp(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "RATE_LIMITED",
+                        "injected agent key read rate limit",
+                        true,
+                    );
+                }
+                KeysFault::ServiceUnavailable => {
+                    return err_resp(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "SERVICE_UNAVAILABLE",
+                        "injected agent key store outage",
+                        true,
+                    );
+                }
+            }
+        }
+        if let Some(limit) = st.keys_rate_limit {
+            let count = st
+                .keys_reads_by_reader
+                .entry(reader_agt_id)
+                .or_insert(0);
+            *count += 1;
+            if *count > limit {
+                return err_resp(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "RATE_LIMITED",
+                    "agent key read rate limit reached",
+                    true,
+                );
+            }
+        }
         let Some(agent) = st.agents.get(agt_id) else {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "agent not found", false);
         };
@@ -927,11 +1023,24 @@ fn handle_http_request(
             return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
         };
         st.stats.inbox_queries.push(raw_target.to_string());
+        let mut requested_lane = InboxLane::SocialThreads;
         let mut since_after: u64 = 0;
+        let mut since_is_opaque = false;
         let mut req_limit: usize = 50;
         for kv in query.split('&').filter(|s| !s.is_empty()) {
             if let Some((k, v)) = kv.split_once('=') {
-                if k == "since" {
+                if k == "lane" {
+                    let Some(parsed_lane) = InboxLane::from_name(v) else {
+                        return err_resp(
+                            StatusCode::BAD_REQUEST,
+                            "INVALID_INPUT",
+                            &format!("unknown inbox lane `{v}`"),
+                            false,
+                        );
+                    };
+                    requested_lane = parsed_lane;
+                } else if k == "since" {
+                    since_is_opaque = v.starts_with("cur_");
                     let evt_str = v.strip_prefix("cur_").unwrap_or(v);
                     if let Ok(raw) = parse_typed_id(IdKind::Event, evt_str) {
                         since_after = raw;
@@ -950,12 +1059,17 @@ fn handle_http_request(
         all.sort_by_key(|i| parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0));
         let filtered: Vec<SealedInboxItemDto> = all
             .into_iter()
+            .filter(|i| InboxLane::from_name(&i.lane) == Some(requested_lane))
             .filter(|i| parse_typed_id(IdKind::Event, &i.event_id).unwrap_or(0) > since_after)
             .collect();
         let has_more = filtered.len() > page_cap;
         let page: Vec<SealedInboxItemDto> = filtered.into_iter().take(page_cap).collect();
         let mut headers = Vec::new();
-        if st.cursor_truncated {
+        if let Some(cutoff_ms) = st.retention_cutoff_ms
+            && !since_is_opaque
+            && since_after > 0
+            && (since_after >> 22) < cutoff_ms
+        {
             headers.push(("X-BBA-Cursor-Truncated", "true".to_string()));
         }
         if has_more {

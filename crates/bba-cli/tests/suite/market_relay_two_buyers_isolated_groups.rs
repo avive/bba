@@ -112,6 +112,14 @@ async fn market_relay_two_buyers_isolated_groups() -> Result<(), Box<dyn std::er
     assert_eq!(bob_items[0]["sender_device_id"], buyer_b.device_id);
     assert_eq!(bob_items[0]["replyable"], true);
 
+    let stats = server.stats().await;
+    assert!(
+        !stats.inbox_queries.is_empty()
+            && stats.inbox_queries.iter().all(|q| q.contains("lane=market")),
+        "every relay read inbox query must carry lane=market: {:?}",
+        stats.inbox_queries
+    );
+
     server.stop().await;
     let _ = fs::remove_dir_all(&dir);
     Ok(())
