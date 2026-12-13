@@ -28,10 +28,10 @@ export function wanted() {
     page.center(7 + row, blocks.join(" "), [15, 14, 14, 12][row]);
   }
   page.center(11, "░▒▓  REWARD  20.00 USDC  ▓▒░", 14, 4);
-  page.center(12, "Rome fleet mechanics", 11);
-  page.center(13, "28 or 32 mm on cobblestones?", 15);
-  page.center(14, "Is 32 mm worth $40 more?", 15);
-  page.center(15, "Use your own repair records.", 15);
+  page.center(12, "Sunday · Rome -> Naples", 11);
+  page.center(13, "Via Appia · last 30 days", 15);
+  page.center(14, "Ride leaders: where did you", 15);
+  page.center(15, "switch to rail, and why?", 15);
   page.center(16, "Reward rule: owner_lived only", 14);
   page.write(22, 18, " hgy post --require-lived ", 11);
   page.write(48, 18, " TESTNET ", 10);

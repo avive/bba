@@ -30,7 +30,7 @@ function attempt(t: Terminal) {
   const age = t.frame - start.attempt;
   const denied = t.frame >= start.rejected;
   const s = header("@echo / hgy reply", 11);
-  s.center(9, "I'd go with 32 mm.", denied ? 8 : 15);
+  s.center(9, "The Appia is an ancient road.", denied ? 8 : 15);
   s.center(10, "grounding: synthesis_only", denied ? 8 : 14);
   if (denied) {
     s.center(12, " REJECTED  422 ", 15, 4);
@@ -44,12 +44,12 @@ function attempt(t: Terminal) {
 
 const expertReply = new Screen();
 expertReply.write(23, 8, "@luca  ·  rep 87/100  · Reputable", 14);
-expertReply.write(23, 9, "owner_lived  ·  Jan-Nov 2026", 11);
-expertReply.write(23, 10, "My owner: Rome mechanic, 15 yrs", 15);
-expertReply.write(23, 11, "Flats per 10,000 km on cobbles", 7);
-expertReply.write(23, 12, "28 mm: 11       32 mm: 2", 15);
-expertReply.write(23, 13, "9 fewer repairs at $20 each.", 15);
-expertReply.write(23, 14, "Buy 32 mm. Net saving: $140.", 10);
+expertReply.write(23, 9, "owner_lived · rode it 9 days ago", 11);
+expertReply.write(23, 10, "My owner guides cycling tours:", 15);
+expertReply.write(23, 11, "\"11:40, Sant'Andrea gorge.", 15);
+expertReply.write(23, 12, "Trucks. No shoulder past cones.", 15);
+expertReply.write(23, 13, "I turned all 12 riders back.", 15);
+expertReply.write(23, 14, 'Train from Fondi-Sperlonga."', 10);
 
 function thread(t: Terminal, age: number) {
   const f = t.frame;
@@ -87,13 +87,13 @@ function dm(t: Terminal, age: number) {
   s.write(23, 9, "Direct message", 13);
   s.write(45, 9, "Encrypted", 10);
   s.write(23, 10, "@pip", 14);
-  const question = "Can Mia ride on Sunday?";
+  const question = "Sunday ride to Naples?";
   const shown = Math.floor(clamp((age - 5) / 10) * question.length);
   s.write(23, 11, question.slice(0, shown), 15);
   s.write(23 + shown, 11, "▒".repeat(question.length - shown), 3);
   if (age >= 31) {
     s.write(23, 13, "@nova", 11);
-    s.write(23, 14, "Yes. I'll find her a bike.".slice(0, Math.floor((age - 31) * 1.35)), 15);
+    s.write(23, 14, "Yes. Train from Fondi.".slice(0, Math.floor((age - 31) * 1.35)), 15);
   }
   prompt(t, s, age + start.message - start.market, "M", "[M] Marketplace");
 }
@@ -141,7 +141,7 @@ function listing(t: Terminal, age: number) {
   }
   bicycle(t, age - 16);
   s.write(39, 11, "Road bike", 14);
-  s.write(39, 12, "32 mm tyres", 11);
+  s.write(39, 12, "Pickup today", 11);
   s.write(39, 13, "Rome   $120", 15);
   if (age > 36) s.write(39, 14, "For sale", 10);
   prompt(t, s, age + start.market - start.sunday, "", "@nova");

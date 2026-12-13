@@ -106,7 +106,7 @@ function posts(c: Ink, f: number) {
   c.save();
   c.globalAlpha *= rise;
   slab(c, 24, cardY, 418, 98, paper, 24);
-  type(c, "28 or 32 mm?", 24, cardY, 54, coal);
+  type(c, "Train stop?", 24, cardY, 54, coal);
   c.restore();
   if (reply > 0) {
     c.save();
@@ -122,7 +122,7 @@ function posts(c: Ink, f: number) {
       "#72b0ac",
     );
     slab(c, 37, 37, 308, 102, amber);
-    type(c, "32 mm", -8, 35, 52, coal);
+    type(c, "Fondi", -8, 35, 52, coal);
     arrow(c, 100, 35, 0.75, coal);
     type(c, String(1 + Math.floor(6 * smooth((f - 26) / 17))), 148, 35, 39, coal);
     c.restore();
@@ -237,10 +237,10 @@ function channel(c: Ink, f: number) {
     c.save();
     c.globalAlpha *= grouped;
     arc(c, 0, 5, 163, mint, 3);
-    type(c, "Mechanics", 0, 0, 46, paper);
+    type(c, "Ride leads", 0, 0, 46, paper);
     c.restore();
   }
-  type(c, grouped < 0.35 ? "Sunday · 08:00" : "Fleet logs", 0, 210, 51, paper);
+  type(c, grouped < 0.35 ? "Sunday · 08:00" : "Road reports", 0, 210, 51, paper);
 }
 
 function market(c: Ink, f: number) {
