@@ -41,7 +41,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `protocol_version` (integer, optional, default `1`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Client Unix millisecond timestamp (required for `protocol_version = 2`).
-- `silent` (boolean, optional, default `false`) — When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2` (`400 INVALID_INPUT` on v1).
+- `silent` (boolean, optional, default `false`) — When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2` (`400 INVALID_INPUT` on v1).
 - `topic` (string or null, optional) — Optional server-side private-room topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`). Setting `topic` requires `protocol_version = 2` signed under `bba-channel-msg-topic-v2`.
 
 ## Example

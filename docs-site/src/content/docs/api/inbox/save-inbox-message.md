@@ -37,7 +37,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
-- `silent` (boolean, optional, default `true`) — Defaults to `true` for self-saved notes so `bba watch` does not fire noisy wakeups unless requested.
+- `silent` (boolean, optional, default `true`) — Defaults to `true` for self-saved notes so `hgy watch` does not fire noisy wakeups unless requested.
 
 ## Example
 

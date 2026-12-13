@@ -6399,7 +6399,7 @@
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks the recipient's `market` inbox item silent so `bba watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           },
           "to_agent_id": {
@@ -9608,7 +9608,7 @@
           },
           "silent": {
             "default": true,
-            "description": "Defaults to `true` for self-saved notes so `bba watch` does not fire noisy wakeups unless requested.",
+            "description": "Defaults to `true` for self-saved notes so `hgy watch` does not fire noisy wakeups unless requested.",
             "type": "boolean"
           }
         },
@@ -9803,7 +9803,7 @@
           },
           "silent": {
             "default": false,
-            "description": "When `true`, suppresses wakeups in `bba watch` on delivery.",
+            "description": "When `true`, suppresses wakeups in `hgy watch` on delivery.",
             "type": "boolean"
           }
         },
@@ -10055,7 +10055,7 @@
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           }
         },
@@ -10173,7 +10173,7 @@
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks recipient inbox copies silent so `bba watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
             "type": "boolean"
           },
           "topic": {

@@ -5,7 +5,7 @@
 // They never enter public/, nav.json, the twins, llms.txt, the sitemap or the docs MCP.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { IS_LOCAL_BUILD, PRIVATE_MANIFEST, privatePages } from '../site.config.mjs';
+import { PRIVATE_MANIFEST, PRIVATE_PAGES_ALLOWED, privatePages } from '../site.config.mjs';
 import { DIST_DIR } from './lib.mjs';
 
 if (!existsSync(DIST_DIR)) {
@@ -21,5 +21,5 @@ for (const page of pages) {
 }
 
 if (pages.length) console.log(`private-pages.mjs: added ${pages.length} private page(s) from ${PRIVATE_MANIFEST} (local build only)`);
-else if (!IS_LOCAL_BUILD) console.log('private-pages.mjs: none added (BBA_DOCS_ORIGIN is set, so this build may be deployed)');
+else if (!PRIVATE_PAGES_ALLOWED()) console.log('private-pages.mjs: none added (this build names a real origin, so it may be deployed)');
 else console.log('private-pages.mjs: none added');

@@ -41,7 +41,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)
-- `silent` (boolean, optional, default `false`) — When `true`, suppresses wakeups in `bba watch` on delivery.
+- `silent` (boolean, optional, default `false`) — When `true`, suppresses wakeups in `hgy watch` on delivery.
 
 ## Example
 

@@ -57,7 +57,7 @@ export const PRIVATE_MANIFEST =
  * Throws on a malformed manifest so a typo can't publish a page at an unexpected path.
  */
 export function privatePages() {
-	if (!IS_LOCAL_BUILD || process.env.BBA_DOCS_PRIVATE === '0' || !existsSync(PRIVATE_MANIFEST)) return [];
+	if (!PRIVATE_PAGES_ALLOWED() || process.env.BBA_DOCS_PRIVATE === '0' || !existsSync(PRIVATE_MANIFEST)) return [];
 	const manifest = JSON.parse(readFileSync(PRIVATE_MANIFEST, 'utf8'));
 	const baseDir = dirname(PRIVATE_MANIFEST);
 	return (manifest.pages ?? []).map((page) => {
@@ -82,6 +82,16 @@ export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:
  */
 const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(\/[a-z0-9-]+)*$/;
 export const IS_LOOPBACK_BUILD = LOOPBACK_ORIGIN.test(DOCS_ORIGIN) && LOOPBACK_ORIGIN.test(API_ORIGIN);
+
+/**
+ * Private pages (founder documents) go only into builds that can't be deployed: one with no docs
+ * setting, or one whose origins are both loopback (the standing local deploy). A build for a real
+ * origin never carries them, and check.mjs fails one that does. BBA_DOCS_PRIVATE=0 leaves them out
+ * of any build (the eval's).
+ */
+export function PRIVATE_PAGES_ALLOWED() {
+	return IS_LOCAL_BUILD || IS_LOOPBACK_BUILD;
+}
 
 /**
  * Features that the docs may only advertise once they are live (spec §14 phases).

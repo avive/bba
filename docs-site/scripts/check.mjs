@@ -2,7 +2,7 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
@@ -185,7 +185,7 @@ if (readFileSync(NAV_FILE, 'utf8').includes(PRIVATE_PREFIX)) fail('generated/nav
 for (const file of [...distFiles].filter((f) => /(\.md|llms[^/]*\.txt|sitemap\.xml|\.json)$/.test(f))) {
 	if (PRIVATE_LINK.test(readFileSync(join(DIST_DIR, file), 'utf8'))) fail(`${file}: links a private page`);
 }
-if (!IS_LOCAL_BUILD && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
+if (!PRIVATE_PAGES_ALLOWED() && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
 	fail(`dist${PRIVATE_PREFIX} exists in a build with a real BBA_DOCS_ORIGIN; private pages must never be deployed`);
 }
 // A deploy build (real BBA_DOCS_ORIGIN) must also name the real API origin, or every example
