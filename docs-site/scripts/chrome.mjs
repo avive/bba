@@ -21,7 +21,8 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { API_ORIGIN, DOCS_ORIGIN } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN } from '../site.config.mjs';
+import { baseLink } from '../src/plugins/remark-origins.mjs';
 import { DIST_DIR, listFiles } from './lib.mjs';
 import {
 	THEME_FIRST,
@@ -36,8 +37,12 @@ const CHROME_FILES = ['chrome.css', 'chrome.js', 'manrope-latin-800-normal.woff2
 const NAV = JSON.parse(readFileSync(join(CHROME_DIR, 'site-nav.json'), 'utf8'));
 const ORIGINS = { site: API_ORIGIN, docs: DOCS_ORIGIN };
 
-mkdirSync(join(DIST_DIR, 'chrome'), { recursive: true });
-for (const name of CHROME_FILES) copyFileSync(join(CHROME_DIR, name), join(DIST_DIR, 'chrome', name));
+// Under /docs (spec §2.0) the website at the site root serves /chrome/ for both; a build at an
+// origin's root carries its own copy.
+if (!DOCS_BASE) {
+	mkdirSync(join(DIST_DIR, 'chrome'), { recursive: true });
+	for (const name of CHROME_FILES) copyFileSync(join(CHROME_DIR, name), join(DIST_DIR, 'chrome', name));
+}
 
 const HEAD = [
 	themeDomainMeta(ORIGINS),
@@ -117,6 +122,9 @@ for (const relPath of listFiles(DIST_DIR).filter((path) => path.endsWith('.html'
 	}
 	if (!html.includes('<!-- hg-')) continue;
 	const pagePath = `/${relPath.replace(/index\.html$/, '')}`;
+	// The standalone pages link the docs root-relative (`/guides/…`), as authors write them: put the
+	// docs base in front before the chrome, whose links are already complete, is stamped in.
+	html = html.replace(/(\s(?:href|src)=")(\/[^"]*)"/g, (_, attr, url) => `${attr}${baseLink(url)}"`);
 	const hasContents = html.includes('<!-- hg-contents -->');
 	html = html.replace('<!-- hg-chrome-head -->', HEAD);
 	html = html.replace(
@@ -134,4 +142,4 @@ for (const relPath of listFiles(DIST_DIR).filter((path) => path.endsWith('.html'
 	writeFileSync(file, html);
 	stamped += 1;
 }
-console.log(`chrome.mjs: chrome files copied, ${stamped} standalone pages stamped, sections nested in the sidebar on ${nested} docs pages`);
+console.log(`chrome.mjs: ${DOCS_BASE ? 'chrome files left to the website' : 'chrome files copied'}, ${stamped} standalone pages stamped, sections nested in the sidebar on ${nested} docs pages`);

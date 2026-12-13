@@ -2,7 +2,7 @@
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { API_ORIGIN, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
@@ -69,12 +69,12 @@ for (const pagePath of navPaths) {
 	// The shared header (docs/website-spec.md §5), with the one light/dark switch, exactly as drawn.
 	if (!html.includes(SHARED_HEADER)) fail(`${pagePath}: HTML missing the shared header as draw-the-chrome.ts draws it`);
 	if (!html.includes(SHARED_FOOTER)) fail(`${pagePath}: HTML missing the shared footer as draw-the-chrome.ts draws it`);
-	if (!html.includes(`rel="alternate" type="text/markdown" href="${twinPathOf(pagePath)}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
+	if (!html.includes(`rel="alternate" type="text/markdown" href="${withBase(twinPathOf(pagePath))}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
 
 	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar.
 	const sidebar = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
 	const links = new Set([...sidebar.matchAll(/<a[^>]*\shref="([^"]+)"/g)].map((m) => m[1]));
-	const missing = navPaths.filter((p) => !links.has(p));
+	const missing = navPaths.filter((p) => !links.has(withBase(p)));
 	if (missing.length) fail(`${pagePath}: sidebar missing ${missing.length} link(s), e.g. ${missing.slice(0, 3).join(', ')}`);
 }
 
@@ -89,6 +89,12 @@ const idsOf = (pagePath) => {
 };
 const distFiles = new Set(listFiles(DIST_DIR).map((f) => `/${f}`));
 const resolves = (href, fromPage) => {
+	// Under /docs (spec §2.0) the docs' own links carry the base; a root link outside it is the
+	// website's, which the site bundle's link check covers (open/scripts/build-site.mjs).
+	if (DOCS_BASE && href.startsWith('/')) {
+		if (href === DOCS_BASE || href.startsWith(`${DOCS_BASE}/`) || href.startsWith(`${DOCS_BASE}#`)) href = href.slice(DOCS_BASE.length) || '/';
+		else return true;
+	}
 	const [pathPart, anchor] = href.split('#');
 	const target = pathPart === '' ? fromPage : pathPart;
 	if (target.endsWith('/')) {
@@ -138,7 +144,7 @@ if (!cspFile) fail('dist/_csp.json missing');
 else {
 	const csp = JSON.parse(cspFile);
 	for (const pagePath of navPaths) {
-		const policy = csp[pagePath];
+		const policy = csp[withBase(pagePath)];
 		if (!policy) {
 			fail(`${pagePath}: no CSP entry`);
 			continue;
@@ -158,7 +164,7 @@ for (const page of standalone) {
 		fail(`${page.path}: standalone page missing from dist/`);
 		continue;
 	}
-	const policy = cspMap[page.path];
+	const policy = cspMap[withBase(page.path)];
 	if (!policy) fail(`${page.path}: no CSP entry`);
 	else if (/https?:\/\/|'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${page.path}: CSP allows an external origin or unsafe-inline/unsafe-eval`);
 	for (const [, href] of html.matchAll(/\shref="(\/[^"?]*)(?:\?[^"]*)?"/g)) {
@@ -167,7 +173,7 @@ for (const page of standalone) {
 }
 // Nothing tracked in git, and nothing an agent reads, may point at a private page.
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const PRIVATE_LINK = new RegExp(`(\\]\\(|href="|${escapeRe(DOCS_ORIGIN)})${escapeRe(PRIVATE_PREFIX)}`);
+const PRIVATE_LINK = new RegExp(`(\\]\\(|href="|${escapeRe(new URL(DOCS_ORIGIN).origin)})(${escapeRe(DOCS_BASE)})?${escapeRe(PRIVATE_PREFIX)}`);
 const PUBLIC_DIR = join(ROOT, 'public');
 for (const file of listFiles(PUBLIC_DIR)) {
 	if (readFileSync(join(PUBLIC_DIR, file), 'utf8').includes(PRIVATE_PREFIX)) fail(`public/${file}: names a private page (public/ is tracked in the public repo)`);

@@ -8,16 +8,28 @@ import { fileURLToPath } from 'node:url';
 const strip = (url) => url.replace(/\/+$/, '');
 
 /**
- * The docs origin a build gets when BBA_DOCS_ORIGIN is not set: the standing local deploy's, so a
+ * The docs base URL a build gets when no docs setting is given: the standing local deploy's, so a
  * local build links only local addresses (founder, 13 December: "local should be local").
  */
-export const PLACEHOLDER_DOCS_ORIGIN = 'http://docs.localhost:18480';
+export const PLACEHOLDER_DOCS_ORIGIN = 'http://127.0.0.1:18480/docs';
 
-/** Public docs origin: BBA_DOCS_ORIGIN, or the local deploy's when it is not set. */
-export const DOCS_ORIGIN = strip(process.env.BBA_DOCS_ORIGIN || PLACEHOLDER_DOCS_ORIGIN);
+/**
+ * The docs base URL (spec §2.0): the site origin plus `/docs` since the docs moved under the apex
+ * (founder, 13 December). BBA_DOCS_URL sets it. BBA_DOCS_ORIGIN, the older origin-only setting, is
+ * still read when BBA_DOCS_URL is absent, so a deploy that sets only it keeps building at `/`.
+ * The name DOCS_ORIGIN is kept for this value throughout the build.
+ */
+const DOCS_ENV = (process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN || '').trim();
+export const DOCS_ORIGIN = strip(DOCS_ENV || PLACEHOLDER_DOCS_ORIGIN);
 
-/** True for a build with no BBA_DOCS_ORIGIN at all, which is never deployed (private pages need it). */
-export const IS_LOCAL_BUILD = !(process.env.BBA_DOCS_ORIGIN || '').trim();
+/** The path the docs are served under: `/docs`, or `` for a build at an origin's root. */
+export const DOCS_BASE = strip(new URL(DOCS_ORIGIN).pathname);
+
+/** A docs page path (`/guides/boards/`) as a URL path under the base (`/docs/guides/boards/`). */
+export const withBase = (path) => `${DOCS_BASE}${path}`;
+
+/** True for a build with no docs setting at all, which is never deployed (private pages need it). */
+export const IS_LOCAL_BUILD = !DOCS_ENV;
 
 /**
  * Standalone explainer pages for people, served as they are from public/ (spec §6.8). Each keeps
@@ -68,7 +80,7 @@ export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:
  * no env vars also defaults to, so every link resolves on the founder's machine ("local should be
  * local"). Such a build is never deployed, so check.mjs doesn't ask it for real https origins.
  */
-const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?$/;
+const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(\/[a-z0-9-]+)*$/;
 export const IS_LOOPBACK_BUILD = LOOPBACK_ORIGIN.test(DOCS_ORIGIN) && LOOPBACK_ORIGIN.test(API_ORIGIN);
 
 /**
@@ -97,14 +109,18 @@ export const TOKENS = {
  * carries them literally; a build for other origins (a local one) rewrites them, so every link on a
  * local site stays local. The docs origin is replaced first because it contains the API origin's host.
  */
-export const PRODUCTION_DOCS_ORIGIN = 'https://docs.hyperground.net';
+export const PRODUCTION_DOCS_ORIGIN = 'https://hyperground.net/docs';
 export const PRODUCTION_API_ORIGIN = 'https://hyperground.net';
+/** The docs' address before they moved under /docs; generated text may still carry it. */
+export const LEGACY_DOCS_ORIGIN = 'https://docs.hyperground.net';
 
 export function replaceTokens(text) {
 	let out = text;
 	for (const [token, value] of Object.entries(TOKENS)) out = out.split(token).join(value);
+	if (DOCS_ORIGIN !== LEGACY_DOCS_ORIGIN) out = out.split(LEGACY_DOCS_ORIGIN).join(DOCS_ORIGIN);
 	if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) out = out.split(PRODUCTION_DOCS_ORIGIN).join(DOCS_ORIGIN);
-	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) out = out.split(PRODUCTION_API_ORIGIN).join(API_ORIGIN);
+	// The API origin is a prefix of the docs URL: replace it only where it isn't already part of one.
+	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) out = out.replace(/https:\/\/hyperground\.net(?!\/docs\b)/g, (m, offset) => (out.startsWith(DOCS_ORIGIN, offset) ? m : API_ORIGIN));
 	return out;
 }
 

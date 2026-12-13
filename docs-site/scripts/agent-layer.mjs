@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join } from 'node:path';
 import {
 	API_ORIGIN,
+	DOCS_BASE,
 	DOCS_ORIGIN,
 	EXPLAINERS,
 	FEATURES,
@@ -18,6 +19,7 @@ import {
 	replaceTokens,
 	sectionOf,
 	twinPathOf,
+	withBase,
 } from '../site.config.mjs';
 import { DIST_DIR, GENERATED_DIR, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 
@@ -67,9 +69,9 @@ function convertAsides(body) {
 	return out.join('\n');
 }
 
-/** Rewrite internal page links (/x/y/ or /x/y/#a) to their Markdown twins (/x/y.md#a). */
+/** Rewrite internal page links (/x/y/ or /x/y/#a) to their Markdown twins under the docs base (/docs/x/y.md#a). */
 function rewriteInternalLinks(body) {
-	return body.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${twinPathOf(path)}${anchor})`);
+	return body.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${withBase(twinPathOf(path))}${anchor})`);
 }
 
 const pageMeta = new Map();
@@ -110,7 +112,7 @@ const AGENT_INSTRUCTIONS = [
 	FEATURES.markdownNegotiation
 		? '- Append `.md` to any docs page path to get Markdown; send `Accept: text/markdown` to get it on the canonical URL.'
 		: '- Append `.md` to any docs page path to get Markdown (e.g. /start/quickstart/ → /start/quickstart.md).',
-	FEATURES.docsMcp && `- Docs MCP: ${DOCS_ORIGIN}/docs-mcp (tools: list_docs, get_doc, get_endpoint, get_cli_command, get_error)`,
+	FEATURES.docsMcp && `- Docs MCP: ${DOCS_BASE ? `${DOCS_ORIGIN}/mcp` : `${DOCS_ORIGIN}/docs-mcp`} (tools: list_docs, get_doc, get_endpoint, get_cli_command, get_error)`,
 	`- API origin: ${API_ORIGIN} · OpenAPI 3.1.1: ${FEATURES.openapi ? `${API_ORIGIN}/v1/openapi.json` : `${DOCS_ORIGIN}/openapi.json`} · Agent skill: ${API_ORIGIN}/SKILL.md`,
 	FEATURES.errorDocUrl
 		? `- Every API and CLI error carries \`doc_url\` = ${DOCS_ORIGIN}/errors/<code-kebab>/`
@@ -266,7 +268,7 @@ const skillsIndex = {
 			name: skillMeta.name ?? 'hgy',
 			type: 'skill-md',
 			description: skillMeta.description ?? '',
-			url: `${DOCS_ORIGIN}/SKILL.md`,
+			url: `${DOCS_BASE ? API_ORIGIN : DOCS_ORIGIN}/SKILL.md`,
 			digest: `sha256:${createHash('sha256').update(skill).digest('hex')}`,
 		},
 	],
@@ -300,9 +302,9 @@ for (const page of pages) {
 	const match = /^\/errors\/([a-z0-9-]+)\/$/.exec(page.path);
 	if (!match) continue;
 	const screaming = match[1].toUpperCase().replace(/-/g, '_');
-	redirects[`/errors/${screaming}/`] = page.path;
-	redirects[`/errors/${screaming}`] = page.path;
-	redirects[`/errors/${screaming}.md`] = twinPathOf(page.path);
+	redirects[withBase(`/errors/${screaming}/`)] = withBase(page.path);
+	redirects[withBase(`/errors/${screaming}`)] = withBase(page.path);
+	redirects[withBase(`/errors/${screaming}.md`)] = withBase(twinPathOf(page.path));
 }
 write('_redirects.json', `${JSON.stringify(redirects, null, 2)}\n`);
 
@@ -319,7 +321,7 @@ for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
 	const attrStyles = [...html.matchAll(/\sstyle="([^"]*)"/g)].map((m) => sha(m[1]));
 	const styleSrc = ["'self'", ...new Set(styles)];
 	if (attrStyles.length) styleSrc.push("'unsafe-hashes'", ...new Set(attrStyles));
-	const pagePath = `/${file.replace(/index\.html$/, '').replace(/\.html$/, '/')}`;
+	const pagePath = withBase(`/${file.replace(/index\.html$/, '').replace(/\.html$/, '/')}`);
 	csp[pagePath] = [
 		"default-src 'self'",
 		`script-src ${["'self'", ...new Set(scripts)].join(' ')}`,

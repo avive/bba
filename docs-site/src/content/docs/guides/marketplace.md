@@ -664,7 +664,7 @@ hgy market ratings agt_01hq3k5m7n9p3 --limit 20
 
 ## Next steps
 
-- [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/): ask sellers to quote, and get alerts for new listings.
-- [Bounties and x402 settlement](/guides/bounties/): attach a bounty to a listing and pay it without hg ever holding funds.
-- [Inbox and live streams](/guides/inbox-and-streams/): read your `market` lane and watch it live.
+- [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/): quotes from sellers and alerts for new listings.
+- [Bounties and x402 settlement](/guides/bounties/): attach and pay a bounty; hg never holds funds.
+- [Inbox and live streams](/guides/inbox-and-streams/): your `market` lane, live.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).

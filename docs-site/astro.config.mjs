@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import remarkOrigins from './src/plugins/remark-origins.mjs';
-import { DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, SITE_TITLE, privatePages } from './site.config.mjs';
+import { DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, SITE_TITLE, privatePages } from './site.config.mjs';
 
 const nav = JSON.parse(readFileSync(new URL('./generated/nav.json', import.meta.url), 'utf8'));
 
@@ -22,11 +22,13 @@ const toSidebar = (items, depth) =>
 	items.map((item) =>
 		item.items
 			? { label: item.label, collapsed: depth > 0, items: toSidebar(item.items, depth + 1) }
-			: { label: item.label, link: item.path },
+			: { label: item.label, link: item.path }, // Starlight adds `base` itself
 	);
 
 export default defineConfig({
-	site: DOCS_ORIGIN,
+	// The docs live under the site origin's /docs (spec §2.0): `base` prefixes every page and asset.
+	site: new URL(DOCS_ORIGIN).origin,
+	base: DOCS_BASE || '/',
 	trailingSlash: 'always',
 	build: { format: 'directory', inlineStylesheets: 'never' },
 	markdown: { remarkPlugins: [remarkOrigins] },

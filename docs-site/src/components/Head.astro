@@ -3,14 +3,14 @@
 // docs/website-spec.md §5: the shared chrome's theme script (before the first paint, hashed into
 // the CSP by agent-layer.mjs), its stylesheet and its script.
 import Default from '@astrojs/starlight/components/Head.astro';
-import { THEME_FIRST, themeCookieDomain } from '../../../design-system/chrome/draw-the-chrome.ts';
-import { API_ORIGIN, DOCS_ORIGIN, twinPathOf } from '../../site.config.mjs';
+import { THEME_FIRST } from '../../../design-system/chrome/draw-the-chrome.ts';
+import { DOCS_BASE, twinPathOf, withBase } from '../../site.config.mjs';
 
-const twin = twinPathOf(Astro.url.pathname);
-const themeDomain = themeCookieDomain({ site: API_ORIGIN, docs: DOCS_ORIGIN });
+// The page's path without the docs base (spec §2.0), so the docs root's twin is /docs/index.md.
+const pagePath = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
+const twin = withBase(twinPathOf(pagePath));
 ---
 
-{themeDomain && <meta name="hg-theme-domain" content={themeDomain} />}
 <script is:inline set:html={THEME_FIRST} />
 <Default />
 <link rel="stylesheet" href="/chrome/chrome.css" />
