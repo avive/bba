@@ -69,6 +69,7 @@ require_cmd curl
 require_cmd tar
 require_cmd mktemp
 require_cmd awk
+require_cmd wc
 require_cmd cp
 require_cmd chmod
 require_cmd mv
@@ -232,6 +233,7 @@ download_https() {
     max_size="$4"
     rc=0
     curl -q --globoff --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --max-redirs 5 \
         --connect-timeout 15 --speed-limit 1024 --speed-time 10 \
         --max-time "$max_time" --max-filesize "$max_size" \
         -fsSL -o "$dest" "$url" || rc=$?
@@ -240,6 +242,12 @@ download_https() {
             fail "download timed out for ${url} (curl exit 28; connect, low-speed, or max-time limit exceeded)" 1
         fi
         fail "failed to download ${url} over HTTPS (curl exit ${rc})" 1
+    fi
+    # Defense-in-depth for curl < 8.4.0 hosts where --max-filesize does not abort chunked bodies.
+    downloaded_bytes="$(wc -c < "$dest" | awk '{print $1}')"
+    if [ -z "$downloaded_bytes" ] || [ "$downloaded_bytes" -gt "$max_size" ]; then
+        rm -f "$dest"
+        fail "downloaded file from ${url} exceeded size limit (${max_size} bytes)" 1
     fi
 }
 
